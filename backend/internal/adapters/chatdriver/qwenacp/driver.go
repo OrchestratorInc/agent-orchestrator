@@ -22,11 +22,20 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
+		// Subagents are tagged in Qwen's own way; see subagents.go.
+		RewriteUpdates: newSubagentRewriter,
 		Harness:        domain.HarnessQwen,
+		HideCommand:    hiddenCommand,
 		Configure:      configure,
 		SessionMode:    sessionMode,
 		SessionOptions: sessionOptions,
 		VersionProbe:   probe,
+		SteerDrain:     steerDrain,
+		// Qwen reports compression as reply text; one row says it instead.
+		CompactionMessage: compactionMessage,
+		// Qwen lists and cancels its own tasks; see background_tasks.go.
+		BackgroundTasks:    backgroundTasks,
+		StopBackgroundTask: stopBackgroundTask,
 		Capabilities: ports.ChatCapabilities{
 			// Qwen enforces approval modes over session/request_permission.
 			ports.ChatCapabilityApprovals: true,

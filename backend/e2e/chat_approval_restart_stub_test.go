@@ -4,15 +4,20 @@ package e2e
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 // TestFakeApprovalACP is launched by the disposable opencode shim below. It
@@ -22,6 +27,7 @@ func TestFakeApprovalACP(t *testing.T) {
 		return
 	}
 	logPath := os.Getenv("AO_E2E_ACP_CALLS")
+	discoveryDir := filepath.Join(os.Getenv("AO_DATA_DIR"), "model-discovery")
 	var pending []string
 	classified, background := false, false
 	record := func(method string) {
@@ -60,10 +66,11 @@ func TestFakeApprovalACP(t *testing.T) {
 			continue
 		}
 		if frame.Method == "session/new" {
-			// Cosmetic naming uses a disposable background workspace. The restart
-			// assertions below count only the durable worker's provider calls.
+			// Naming and model discovery use disposable background workspaces.
+			// Restart assertions count only the durable worker's provider calls.
 			classified = true
-			background = strings.Contains(filepath.ToSlash(frame.Params.Cwd), "/background-tasks/")
+			background = strings.Contains(filepath.ToSlash(frame.Params.Cwd), "/background-tasks/") ||
+				filepath.Clean(frame.Params.Cwd) == discoveryDir
 			for _, method := range pending {
 				record(method)
 			}
@@ -93,7 +100,10 @@ func TestFakeApprovalACP(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
+// useFakeApprovalAgent puts an opencode shim running TestFakeApprovalACP first on PATH and
+// returns the log of the provider calls it gets.
+func useFakeApprovalAgent(t *testing.T) string {
+	t.Helper()
 	binDir := t.TempDir()
 	testBinary, err := os.Executable()
 	if err != nil {
@@ -110,6 +120,11 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
 	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
 	t.Setenv("AO_E2E_ACP_CALLS", callsPath)
+	return callsPath
+}
+
+func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
+	callsPath := useFakeApprovalAgent(t)
 
 	dataDir := t.TempDir()
 	d := startDaemon(t, dataDir)
@@ -127,15 +142,7 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	if approval.RequestID == "" || len(approval.decisions()) != 2 || len(before.Turns) != 1 || len(providerActivities(before)) != 1 {
 		t.Fatalf("invalid pending approval before restart:\n%s", describe(before))
 	}
-	var read struct {
-		Session struct {
-			Status string `json:"status"`
-		} `json:"session"`
-	}
-	d.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &read)
-	if read.Session.Status != "needs_input" {
-		t.Fatalf("status before restart = %q, want needs_input", read.Session.Status)
-	}
+	d.awaitSessionStatus(session, "needs_input", 10*time.Second)
 	hostPID := persistentHostPID(t, dataDir, session)
 	d.kill()
 	if !processAlive(hostPID) {
@@ -149,10 +156,7 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 		after.Turns[0].ID != before.Turns[0].ID || terminal(after.Turns[0].State) {
 		t.Fatalf("pending approval changed across restart:\n%s", describe(after))
 	}
-	restarted.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &read)
-	if read.Session.Status != "needs_input" {
-		t.Fatalf("status after restart = %q, want needs_input", read.Session.Status)
-	}
+	restarted.awaitSessionStatus(session, "needs_input", 10*time.Second)
 	restarted.mustCall("POST", "/sessions/"+session+"/conversation/approvals/"+replayed.RequestID+"/resolve",
 		http.StatusNoContent, map[string]any{"decisionId": "allow"}, nil)
 	finished := restarted.awaitConversation(session, 30*time.Second, "approved turn to finish", func(s snapshot) bool {
@@ -309,4 +313,54 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 		t.Fatalf("provider got %d prompts, want one:\n%s", got, calls)
 	}
 	restarted.mustCall("POST", "/sessions/"+retry.Session.ID+"/kill", http.StatusOK, nil, nil)
+}
+
+// A daemon that dies as a moved session's agent starts has not recorded the agent yet. The cancel
+// that a restarted daemon accepts must leave none running: the session goes on in AO Cloud.
+func TestCancelledMoveHereLeavesNoAgentAfterDaemonSIGKILL(t *testing.T) {
+	useFakeApprovalAgent(t)
+	binDir, pidFile := t.TempDir(), filepath.Join(t.TempDir(), "agent.pid")
+	shim := "#!/bin/sh\ncase \"$1\" in\n  auth) printf '0 credentials\\n'; exit ;;\n  --version) printf '1.0.0\\n'; exit ;;\nesac\n" +
+		"echo $$ > \"$AO_E2E_AGENT_PID\"\n[ \"$1\" = acp ] && exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$'\nexec sleep 300\n"
+	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AO_E2E_AGENT_PID", pidFile)
+	for _, mode := range []string{"tui", "chat"} {
+		t.Run(mode, func(t *testing.T) {
+			_ = os.Remove(pidFile)
+			dataDir := t.TempDir()
+			d := startDaemon(t, dataDir)
+			session := spawn(t, d, map[string]any{
+				"projectId": seedProject(t, d, "move-"+mode), "kind": "worker", "harness": "opencode", "mode": mode,
+				"prompt": "Wait.", "clientRequestId": "move-1",
+			}).Session.ID
+			var pid int
+			for deadline := time.Now().Add(30 * time.Second); pid == 0; time.Sleep(50 * time.Millisecond) {
+				data, _ := os.ReadFile(pidFile)
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+				if pid == 0 && time.Now().After(deadline) {
+					t.Fatalf("the agent never started\n%s", d.tailLog())
+				}
+			}
+			d.kill()
+			db, err := sql.Open("sqlite", filepath.Join(dataDir, "ao.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec(`UPDATE sessions SET client_request_committed = 0, runtime_handle_id = '', runtime_launch_id = '', provider_conversation_id = '' WHERE id = ?`, session)
+			if err := errors.Join(err, db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if !processAlive(pid) {
+				t.Fatal("the agent did not outlive its daemon")
+			}
+			restarted := startDaemon(t, dataDir)
+			restarted.mustCall("POST", "/sessions/move/cancel", http.StatusNoContent, map[string]any{"moveId": "move-1"}, nil)
+			if processAlive(pid) {
+				t.Fatal("the cancelled move left its agent running")
+			}
+		})
+	}
 }

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	"sync/atomic"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ACP 0.13.5 removed the legacy model selector from its generated API while
@@ -33,17 +34,32 @@ type legacyACPTransport struct {
 	toolCallToRPCID       map[string]string
 	latestPermissionRPCID string
 	pendingAnswers        map[string]map[string]string
+	// clientCapabilities are added to the initialize request: capabilities
+	// the pinned SDK's ClientCapabilities has no field for.
+	clientCapabilities map[string]any
 }
 
 type lockedWriteCloser struct {
 	mu    sync.Mutex
 	inner io.WriteCloser
+	// broken closes when a write to the agent fails. Nothing sent after that
+	// reaches the agent, so no reply to it can come back.
+	broken    chan struct{}
+	breakOnce sync.Once
+}
+
+func newLockedWriteCloser(inner io.WriteCloser) *lockedWriteCloser {
+	return &lockedWriteCloser{inner: inner, broken: make(chan struct{})}
 }
 
 func (w *lockedWriteCloser) Write(data []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.inner.Write(data)
+	n, err := w.inner.Write(data)
+	if err != nil {
+		w.breakOnce.Do(func() { close(w.broken) })
+	}
+	return n, err
 }
 
 func (w *lockedWriteCloser) Close() error {
@@ -68,7 +84,7 @@ type legacyACPResponse struct {
 }
 
 func newLegacyACPTransport(stdin io.WriteCloser) (*legacyACPTransport, io.WriteCloser, io.Reader) {
-	writer := &lockedWriteCloser{inner: stdin}
+	writer := newLockedWriteCloser(stdin)
 	sdkReader, sdkWriter := io.Pipe()
 	transport := &legacyACPTransport{
 		writer:          writer,
@@ -183,6 +199,16 @@ func (t *legacyACPTransport) modelState() *legacySessionModelState {
 }
 
 func (t *legacyACPTransport) setModel(ctx context.Context, sessionID, modelID string) error {
+	return t.call(ctx, "session/set_model", map[string]string{
+		"sessionId": sessionID,
+		"modelId":   modelID,
+	})
+}
+
+// call sends one request whose method the pinned SDK will not send, because it
+// lacks ACP's underscore extension prefix, and waits for its error or success.
+// The result body is not read.
+func (t *legacyACPTransport) call(ctx context.Context, method string, params any) error {
 	requestID := fmt.Sprintf("ao-legacy-%d", t.nextID.Add(1))
 	response := make(chan legacyACPResponse, 1)
 	t.mu.Lock()
@@ -192,11 +218,8 @@ func (t *legacyACPTransport) setModel(ctx context.Context, sessionID, modelID st
 	request := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      requestID,
-		"method":  "session/set_model",
-		"params": map[string]string{
-			"sessionId": sessionID,
-			"modelId":   modelID,
-		},
+		"method":  method,
+		"params":  params,
 	}
 	encoded, err := json.Marshal(request)
 	if err == nil {
@@ -287,10 +310,64 @@ type permissionResponseRewriter struct {
 }
 
 func (r *permissionResponseRewriter) Write(data []byte) (int, error) {
-	if r.transport != nil && r.transport.hasPendingAnswers() {
-		data = r.transport.rewriteResponse(data)
+	if r.transport != nil {
+		data = r.transport.rewriteInitialize(data)
+		if r.transport.hasPendingAnswers() {
+			data = r.transport.rewriteResponse(data)
+		}
 	}
 	return r.inner.Write(data)
+}
+
+// advertiseClientCapability adds a client capability to the initialize
+// request.
+func (t *legacyACPTransport) advertiseClientCapability(name string, value any) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.clientCapabilities == nil {
+		t.clientCapabilities = map[string]any{}
+	}
+	t.clientCapabilities[name] = value
+}
+
+func (t *legacyACPTransport) rewriteInitialize(data []byte) []byte {
+	t.mu.Lock()
+	added := t.clientCapabilities
+	t.mu.Unlock()
+	if len(added) == 0 || !bytes.Contains(data, []byte(`"`+acpsdk.AgentMethodInitialize+`"`)) {
+		return data
+	}
+	var frame, params map[string]json.RawMessage
+	if json.Unmarshal(data, &frame) != nil || string(frame["method"]) != `"`+acpsdk.AgentMethodInitialize+`"` ||
+		json.Unmarshal(frame["params"], &params) != nil {
+		return data
+	}
+	capabilities := map[string]json.RawMessage{}
+	if raw := params["clientCapabilities"]; len(raw) > 0 && json.Unmarshal(raw, &capabilities) != nil {
+		return data
+	}
+	for name, value := range added {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return data
+		}
+		capabilities[name] = encoded
+	}
+	var err error
+	if params["clientCapabilities"], err = json.Marshal(capabilities); err != nil {
+		return data
+	}
+	if frame["params"], err = json.Marshal(params); err != nil {
+		return data
+	}
+	rewritten, err := json.Marshal(frame)
+	if err != nil {
+		return data
+	}
+	t.mu.Lock()
+	t.clientCapabilities = nil
+	t.mu.Unlock()
+	return append(rewritten, '\n')
 }
 
 func (r *permissionResponseRewriter) Close() error {

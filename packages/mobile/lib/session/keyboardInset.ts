@@ -19,6 +19,12 @@ export const MIN_DOCK_INSET = 8;
  */
 export const KEYBOARD_DOCK_GAP = 8;
 
+/** Room between the end of a conversation and a composer floating over it. */
+export const CONVERSATION_END_GAP = 24;
+
+/** How much of `CONVERSATION_END_GAP` the conversation gives up, with the keys, while the keyboard is up. */
+export const KEYBOARD_END_GAP_TUCK = 8;
+
 // KeyboardAvoidingView measures against the window while this screen begins
 // below a native-stack header. Supplying that stack's measured header height
 // reconciles those coordinate spaces without assuming a particular iPhone,
@@ -73,6 +79,21 @@ export function dockInset(kbHeight: number, insetsBottom: number, keyboardVisibl
  */
 export function dockRestingInset(insetsBottom: number): number {
 	return insetsBottom > 0 ? insetsBottom : MIN_DOCK_INSET;
+}
+
+/**
+ * How far above the open keyboard a drag down the conversation takes hold of
+ * it on Android: the composer's visible height, so the keyboard follows the
+ * finger from the composer's top edge, as in Messages and WhatsApp, and a
+ * scroll anywhere above that leaves it open.
+ *
+ * `composerHeight` is the floating dock's measured height, which counts its
+ * resting inset; with the keyboard up the dock rises by that inset less
+ * `KEYBOARD_DOCK_GAP`, so only the gap stays between the composer and the keys.
+ */
+export function keyboardDragOffset(composerHeight: number, restingInset: number): number {
+	if (composerHeight <= 0) return 0;
+	return Math.max(0, Math.round(composerHeight - restingInset + KEYBOARD_DOCK_GAP));
 }
 
 /**

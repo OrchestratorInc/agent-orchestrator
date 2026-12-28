@@ -50,6 +50,7 @@ type clineProviderSettings struct {
 	APIKeyAlt string             `json:"apikey"`
 	Auth      *clineProviderAuth `json:"auth"`
 	Provider  string             `json:"provider"`
+	Model     string             `json:"model"`
 }
 
 type clineProviderAuth struct {
@@ -62,14 +63,18 @@ func clineProviderAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, 
 	if err := ctx.Err(); err != nil {
 		return ports.AgentAuthStatusUnknown, false, err
 	}
-	home, err := os.UserHomeDir()
+	// Read the same profile the launch reads, including CLINE_DIR and its
+	// overrides, so readiness never reports another profile's credential.
+	path, err := providerSettingsPath("", launchEnv(nil))
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, false, err
 	}
-	if home == "" {
+	// A relative profile resolves against each session's workspace at launch.
+	// Readiness has no workspace, so it stays inconclusive rather than vouching
+	// for a file relative to the daemon's working directory.
+	if !filepath.IsAbs(path) {
 		return ports.AgentAuthStatusUnknown, false, nil
 	}
-	path := filepath.Join(home, ".cline", "data", "settings", "providers.json")
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return ports.AgentAuthStatusUnknown, false, nil

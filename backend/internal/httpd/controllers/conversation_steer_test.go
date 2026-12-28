@@ -362,6 +362,11 @@ func TestSteerRouteRefusalsAreTypedAndCoded(t *testing.T) {
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_UNCERTAIN",
 		},
 		{
+			name:       "recovered handle was never received",
+			err:        chatsvc.ErrMessageNotReceived,
+			wantStatus: http.StatusNotFound, wantCode: "CHAT_MESSAGE_NOT_RECEIVED",
+		},
+		{
 			name:       "client handle reused for different guidance",
 			err:        chatsvc.ErrSteerIdempotencyConflict,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_IDEMPOTENCY_CONFLICT",
@@ -370,6 +375,11 @@ func TestSteerRouteRefusalsAreTypedAndCoded(t *testing.T) {
 			name:       "interface transition",
 			err:        chatsvc.ErrControllerHandoff,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_INTERFACE_TRANSITION",
+		},
+		{
+			name:       "chat open in another process",
+			err:        chatsvc.ErrChatOpenElsewhere,
+			wantStatus: http.StatusConflict, wantCode: "CHAT_OPEN_ELSEWHERE",
 		},
 		{
 			name:       "terminal-mode session",
@@ -489,5 +499,37 @@ func TestQueuedTurnSteerRoutePromotesTheSelectedTurn(t *testing.T) {
 	}
 	if body["sourceTurnId"] != "queued-2" || body["providerTurnId"] != "provider-running" || body["activityId"] != "activity-steer" {
 		t.Fatalf("response = %#v", body)
+	}
+}
+
+// Sending a later queued message now, while an earlier one waits, is a conflict
+// the client can explain rather than a generic failure.
+func TestQueuedTurnSteerRouteReportsAnEarlierQueuedMessage(t *testing.T) {
+	svc := &promoteQueuedStub{
+		fakeConversationService: &fakeConversationService{},
+		err:                     fmt.Errorf("%w: queued-2", chatsvc.ErrTurnNotNextQueued),
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Sessions: newFakeSessionService(), Conversations: svc,
+	}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	resp, err := http.Post(
+		srv.URL+"/api/v1/sessions/p1-1/conversation/turns/queued-2/steer",
+		"application/json", nil)
+	if err != nil {
+		t.Fatalf("POST queued steer: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", resp.StatusCode)
+	}
+	var body steerErrorBody
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.Kind != "conflict" || body.Code != "CHAT_TURN_NOT_NEXT" {
+		t.Fatalf("error = %+v, want conflict CHAT_TURN_NOT_NEXT", body)
 	}
 }

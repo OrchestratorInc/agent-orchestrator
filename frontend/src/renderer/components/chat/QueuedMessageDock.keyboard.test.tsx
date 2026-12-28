@@ -1,7 +1,14 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "../ui/tooltip";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
+
+function render(ui: ReactElement) {
+	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return { ...result, rerender: (next: ReactElement) => result.rerender(<TooltipProvider>{next}</TooltipProvider>) };
+}
 
 // Real DndContext (no mock): proves the grip is wired to dnd-kit's KeyboardSensor.
 
@@ -44,7 +51,8 @@ describe("QueuedMessageDock keyboard reorder", () => {
 		const [grip] = screen.getAllByRole("button", { name: "Drag to reorder queued message" });
 		grip.focus();
 		await user.keyboard(" ");
-		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/queued-2/));
+		// The first grip is the next message to send: rows read in send order.
+		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/queued-1/));
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/cancelled/i));
 		expect(onReorder).not.toHaveBeenCalled();

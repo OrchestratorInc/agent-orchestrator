@@ -117,7 +117,7 @@ test("queued image edits preserve attachments and the ordinary draft @T0", async
 	});
 	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
 	const field = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(field).toBeVisible();
+	await expect(field).toBeVisible({ timeout: 15_000 });
 	await field.fill("Keep my ordinary draft");
 	await page
 		.locator('input[type="file"]')

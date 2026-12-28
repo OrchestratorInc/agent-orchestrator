@@ -10,11 +10,10 @@ for (const mode of ["light", "dark"]) {
 			Object.defineProperty(navigator, "userAgentData", { get: () => ({ platform: "macOS" }), configurable: true });
 			localStorage.setItem("ao.theme", theme);
 		}, mode);
-		await page.route("**/api/v1/projects/ao-demo/cues", (route) => route.fulfill({ json: { cues: [] } }));
 		await page.goto("/#/projects/ao-demo/sessions/demo-working");
 		await expect(page.locator(".workspace-topbar-actions").first()).toBeVisible({ timeout: 20_000 });
 		await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, mode);
-		const actions = page.locator(".center-panel-shell--floating-topbar .workspace-topbar-actions");
+		const actions = page.locator(".center-panel-shell--floating-topbar .workspace-topbar-container .workspace-topbar-actions");
 		const button = actions.locator("button.group\\/button:not(:disabled)").first();
 		await expect(button).toBeVisible();
 		if (mode === "light") {
@@ -28,13 +27,11 @@ for (const mode of ["light", "dark"]) {
 			});
 			await expect(button).toHaveCSS("color", foreground);
 		}
-		await expect(button).toHaveCSS("transition-property", /gap/);
-		await expect(button).toHaveCSS("transition-property", /padding-inline/);
-		const run = actions.getByRole("button", { name: "Run a cue", exact: true });
-		await run.hover();
-		await expect(page.getByRole("menu")).toBeVisible();
-		const hoverFill = await run.evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
-		const expectedHover = await run.evaluate((element) => {
+		await expect(button).not.toHaveCSS("transition-property", /gap/);
+		await expect(button).not.toHaveCSS("transition-property", /padding-inline/);
+		await expect(actions.getByRole("button", { name: "Run a cue", exact: true })).toHaveCount(0);
+		await button.hover();
+		const expectedHover = await button.evaluate((element) => {
 			const reference = document.createElement("span");
 			reference.style.backgroundColor = "var(--color-interactive-hover)";
 			element.append(reference);
@@ -42,18 +39,12 @@ for (const mode of ["light", "dark"]) {
 			reference.remove();
 			return color;
 		});
-		expect(hoverFill).toBe(expectedHover);
-		await page.getByRole("menu").hover();
-		expect(await run.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("0");
-		await page.keyboard.press("Escape");
-		const editor = actions.getByRole("button", { name: "Open in Cursor", exact: true });
-		const editorGroup = editor.locator("../..");
-		await editor.click();
-		await page.mouse.move(0, 0);
-		await expect.poll(() => editorGroup.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("0");
-		await page.keyboard.press("Tab");
-		await expect(actions.getByRole("button", { name: "Open workspace options" })).toBeFocused();
-		await expect.poll(() => editorGroup.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("1");
+		// The theme was switched just above and the fill can lag that switch, so a
+		// slow runner can still read the old theme's tint on the first look.
+		await expect
+			.poll(() => button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor))
+			.toBe(expectedHover);
+		await expect(actions.getByRole("button", { name: "Open in Cursor", exact: true })).toHaveCount(0);
 		await button.evaluate((element) => {
 			const clone = element.cloneNode(true) as HTMLButtonElement;
 			clone.disabled = true;
@@ -61,7 +52,7 @@ for (const mode of ["light", "dark"]) {
 			element.parentElement!.append(clone);
 		});
 		const disabled = page.getByTestId("disabled-topbar-fixture");
-		await expect(disabled).toHaveCSS("cursor", "not-allowed");
+		await expect(disabled).toHaveCSS("cursor", "default");
 		await expect(disabled).toHaveCSS("pointer-events", "auto");
 		await expect(disabled).toHaveCSS("opacity", "0.35");
 		await disabled.hover();

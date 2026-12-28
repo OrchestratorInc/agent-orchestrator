@@ -5,13 +5,17 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"encoding/binary"
-	"fmt"
 	"math"
+	"slices"
 )
 
 const (
-	conPTYHostProtocolVersion         = 4
+	// Version 5 adds MsgControlReq; older hosts ignore it and replay as before.
+	// Version 6 adds MsgReplayEnd after every viewer's snapshot.
+	conPTYHostProtocolVersion         = 6
 	conPTYStyledOutputProtocolVersion = 2
 	// Older hosts ignore MsgWatchForegroundReq and would stream raw output.
 	conPTYForegroundProtocolVersion = 3
@@ -35,6 +39,8 @@ const (
 	MsgForegroundState    byte = 0x0c // host -> watcher: JSON ForegroundPayload, sent on change
 	MsgWatchTitleReq      byte = 0x0d // client -> host: empty; turns the connection into a title watcher
 	MsgTitleState         byte = 0x0e // host -> watcher: JSON TitlePayload, sent on change
+	MsgControlReq         byte = 0x0f // client -> host: empty; sent first, the connection gets no replay and no terminal output
+	MsgReplayEnd          byte = 0x10 // host -> viewer: empty; follows every snapshot, even an empty one
 )
 
 // JSON payload structs shared with later tasks (kept minimal).
@@ -59,6 +65,9 @@ type ForegroundPayload struct {
 	PGID int      `json:"pgid"`
 	Argv []string `json:"argv,omitempty"`
 	Busy bool     `json:"busy"`
+	// EchoOnly marks a settled-screen update whose only new output was the
+	// echo of typed input. Hosts from before this field never set it.
+	EchoOnly bool `json:"echoOnly,omitempty"`
 }
 
 // TitlePayload is the MsgTitleState body: the normalized title the program last
@@ -76,16 +85,17 @@ type GetOutputReq struct {
 // It allocates a fresh slice of exactly 5+len(payload) bytes.
 // Returns an error if the payload exceeds the 4-byte length field capacity.
 func EncodeMessage(msgType byte, payload []byte) ([]byte, error) {
+	// The payload must fit both the wire field and the slice with its header.
+	const headerSize = 5
+	const maxPayload = min(math.MaxUint32, math.MaxInt-headerSize)
 	n := len(payload)
-	if n > math.MaxUint32 {
-		return nil, fmt.Errorf("conpty: payload too large (%d bytes, max %d)", n, math.MaxUint32)
+	if n > maxPayload {
+		return nil, errors.Errorf("conpty: payload too large (%d bytes, max %d)", n, maxPayload)
 	}
-	payloadLen := uint32(n) // safe: n <= math.MaxUint32 checked above
-	frame := make([]byte, 5+n)
-	frame[0] = msgType
-	binary.BigEndian.PutUint32(frame[1:5], payloadLen)
-	copy(frame[5:], payload)
-	return frame, nil
+	var header [headerSize]byte
+	header[0] = msgType
+	binary.BigEndian.PutUint32(header[1:], uint32(n))
+	return slices.Concat(header[:], payload), nil
 }
 
 // MessageParser is a streaming parser for the binary framing protocol.
@@ -95,6 +105,8 @@ func EncodeMessage(msgType byte, payload []byte) ([]byte, error) {
 type MessageParser struct {
 	buf       []byte
 	onMessage func(msgType byte, payload []byte)
+	want      func(msgType byte) bool // nil accepts every type
+	skip      int                     // payload bytes of an unwanted frame still to discard
 }
 
 // NewMessageParser returns a parser that calls onMessage for each complete frame.
@@ -103,14 +115,34 @@ func NewMessageParser(onMessage func(msgType byte, payload []byte)) *MessagePars
 	return &MessageParser{onMessage: onMessage}
 }
 
+// newFilteredParser returns a parser that calls onMessage only for the types
+// want accepts; other payloads are dropped as they arrive, never buffered.
+func newFilteredParser(want func(msgType byte) bool, onMessage func(msgType byte, payload []byte)) *MessageParser {
+	return &MessageParser{onMessage: onMessage, want: want}
+}
+
 // Feed appends chunk to the internal buffer and dispatches all complete frames.
 // It matches the semantics of MessageParser.feed in pty-host.ts exactly:
 // arbitrary chunk boundaries and multiple frames per chunk are both handled.
 func (p *MessageParser) Feed(chunk []byte) {
+	if p.skip > 0 {
+		n := min(p.skip, len(chunk))
+		p.skip -= n
+		chunk = chunk[n:]
+	}
 	p.buf = append(p.buf, chunk...)
 
 	for len(p.buf) >= 5 {
 		payloadLen := binary.BigEndian.Uint32(p.buf[1:5])
+		if p.want != nil && !p.want(p.buf[0]) {
+			if buffered := len(p.buf) - 5; buffered < int(payloadLen) {
+				p.skip = int(payloadLen) - buffered
+				p.buf = p.buf[:0]
+				return
+			}
+			p.buf = p.buf[5+int(payloadLen):]
+			continue
+		}
 		frameLen := 5 + int(payloadLen)
 		if len(p.buf) < frameLen {
 			break

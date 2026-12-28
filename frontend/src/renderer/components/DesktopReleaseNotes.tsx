@@ -1,7 +1,9 @@
 import { useMemo } from "react";
 import Markdown, { type Components } from "react-markdown";
+import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { prepareDesktopReleaseNotes } from "../lib/desktop-release-notes";
-import { ProductExternalLink } from "./ProductExternalLink";
+import { cn } from "../lib/utils";
+import { AppLink } from "./AppLink";
 
 // Published release bodies retain the old owner after a repository rename.
 const AO_RELEASE_LINK_PATTERN =
@@ -23,13 +25,18 @@ const releaseNoteComponents: Components = {
 		</blockquote>
 	),
 	code: ({ children }) => <code className="font-mono text-[0.92em]">{children}</code>,
+	// Release notes open in the user's own browser, never the Orchestrator
+	// Browser, whichever way the link is activated.
 	a: ({ href, children }) => href ? (
-		<ProductExternalLink
+		<AppLink
 			href={href}
+			systemBrowser
+			rel="noopener noreferrer"
+			target="_blank"
 			className="underline decoration-settings-muted underline-offset-2 transition-colors hover:text-foreground"
 		>
 			{children}
-		</ProductExternalLink>
+		</AppLink>
 	) : <>{children}</>,
 };
 
@@ -42,11 +49,12 @@ export function DesktopReleaseNotes({ notes, textClassName }: {
 	textClassName: string;
 }) {
 	const prepared = useMemo(() => prepareDesktopReleaseNotes(notes), [notes]);
+	const fadeRef = useEdgeFadeRef<HTMLDivElement>();
 
 	if (!prepared) return null;
 
 	return (
-		<div className={textClassName}>
+		<div ref={fadeRef} className={cn("edge-fade", textClassName)}>
 			<Markdown components={releaseNoteComponents} urlTransform={releaseNoteUrl}>
 				{prepared}
 			</Markdown>

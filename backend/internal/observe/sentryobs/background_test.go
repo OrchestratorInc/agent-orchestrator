@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +15,26 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
+// Receiving an event only proves SendEvent published it. The capture goroutine
+// may still own a shared admission slot or the old Sentry client. Drain before
+// the next test reinitializes globals, especially the four-slot saturation test.
+func finishBackgroundCaptureTest(t *testing.T) {
+	t.Helper()
+	SetPolicyCheck(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := Drain(ctx); err != nil {
+		t.Error(err)
+	}
+	enabled.Store(false)
+}
+
 func TestCaptureBackgroundScrubsAndTagsFailure(t *testing.T) {
 	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
-	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_stable", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
 	SetPolicyCheck(func(context.Context) bool { return true })
 	const secret = "PrivateProjectOrSession_Z9"
 	CaptureBackground(context.Background(), fmt.Errorf("spawn %s: %w", secret, context.DeadlineExceeded), "session_manager", "chat_spawn", map[string]string{
@@ -41,10 +56,10 @@ func TestCaptureBackgroundScrubsAndTagsFailure(t *testing.T) {
 
 func TestCaptureBackgroundSkipsCanceledAndUnregistered(t *testing.T) {
 	transport := &recordingTransport{events: make(chan *sentry.Event, 4)}
-	if err := Init(Config{DSN: "https://public@example.com/1", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
 	SetPolicyCheck(func(context.Context) bool { return true })
 	CaptureBackground(context.Background(), nil, "reaper", "reaper_tick", nil)
 	CaptureBackground(context.Background(), fmt.Errorf("stop: %w", context.Canceled), "reaper", "reaper_tick", nil)
@@ -67,10 +82,10 @@ func TestCaptureBackgroundSkipsCanceledAndUnregistered(t *testing.T) {
 
 func TestCaptureBackgroundGroupsOnlyValidatedTags(t *testing.T) {
 	transport := &recordingTransport{events: make(chan *sentry.Event, 2)}
-	if err := Init(Config{DSN: "https://public@example.com/1", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
 	SetPolicyCheck(func(context.Context) bool { return true })
 	CaptureBackground(context.Background(), errors.New("boom"), "reaper", "reaper_tick", nil)
 	first := <-transport.events
@@ -98,7 +113,7 @@ func TestCaptureBackgroundDoesNotBlockAndOptOutDrainsAdmittedSends(t *testing.T)
 		recordingTransport: recordingTransport{events: make(chan *sentry.Event, 5)},
 		release:            make(chan struct{}),
 	}
-	if err := Init(Config{DSN: "https://public@example.com/1", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -112,7 +127,7 @@ func TestCaptureBackgroundDoesNotBlockAndOptOutDrainsAdmittedSends(t *testing.T)
 		enabled.Store(false)
 	})
 	SetPolicyCheck(func(context.Context) bool { return true })
-	for _, operation := range []string{"model_discovery", "agent_install", "chat_turn", "chat_spawn"} {
+	for _, operation := range []string{"reconcile", "agent_install", "chat_turn", "chat_spawn"} {
 		returned := make(chan struct{})
 		go func() {
 			CaptureBackground(context.Background(), errors.New("boom"), "chat", operation, nil)
@@ -160,6 +175,10 @@ func TestFaultCodesAreTitledAndTimeoutsDetected(t *testing.T) {
 			t.Fatalf("expected state %s registered as a fault", code)
 		}
 	}
+	if !IsFault("UNSUPPORTED_EFFORT", errors.New("unsupported model effort")) ||
+		IsFault("UNSUPPORTED_EFFORT", fmt.Errorf("refused: %w", ErrCallerInput)) {
+		t.Fatal("IsFault did not separate a daemon fault from refused caller input")
+	}
 	if !IsServerTimeout(http.StatusServiceUnavailable, fmt.Errorf("git: %w", context.DeadlineExceeded)) ||
 		IsServerTimeout(http.StatusServiceUnavailable, errors.New("database is locked")) ||
 		IsServerTimeout(http.StatusInternalServerError, context.DeadlineExceeded) {
@@ -198,11 +217,11 @@ func TestErrorBudgetOverflowIsPerOperation(t *testing.T) {
 
 func TestCaptureErrorAsyncOwnsTagsAndPreservesHTTPMetadata(t *testing.T) {
 	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
-	if err := Init(Config{DSN: "https://public@example.com/1", Transport: transport}); err != nil {
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
 	SetPolicyCheck(func(context.Context) bool { return true })
-	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
 	tags := map[string]string{"operation": "http_request", "category": "http_fault", "status": "409", "error_code": "CHAT_RESUME_FAILED"}
 	CaptureErrorAsync(context.Background(), errors.New("private"), tags, "123456789abcdef0", telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{})
 	tags["operation"] = "mutated"
@@ -218,5 +237,47 @@ func TestCaptureErrorAsyncOwnsTagsAndPreservesHTTPMetadata(t *testing.T) {
 		}
 	default:
 		t.Fatal("HTTP capture missing")
+	}
+}
+
+func TestModelDiscoveryFailuresAreNotReported(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	// A missing or misconfigured agent CLI is user setup state, exec_exit included.
+	CaptureBackground(context.Background(), &exec.ExitError{}, "session_manager", "model_discovery", map[string]string{"agent": "codex"})
+	select {
+	case event := <-transport.events:
+		t.Fatalf("model discovery failure reached Sentry: %+v", event.Tags)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// A background failure whose error recorded no stack (a stdlib or driver error
+// returned as it is) used to reach Sentry with no frames at all. It now carries
+// the stack of the code that reported it.
+func TestCaptureBackgroundGivesAStacklessErrorTheReportingStack(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	CaptureBackground(context.Background(), errors.New("database is locked"), "reaper", "reaper_tick", nil)
+	event := <-transport.events
+	var functions []string
+	for _, exception := range event.Exception {
+		if exception.Stacktrace == nil {
+			continue
+		}
+		for _, frame := range exception.Stacktrace.Frames {
+			functions = append(functions, frame.Module+"."+frame.Function)
+		}
+	}
+	if !strings.Contains(strings.Join(functions, "\n"), "TestCaptureBackgroundGivesAStacklessErrorTheReportingStack") {
+		t.Fatalf("background event frames = %q, want the reporting caller", functions)
 	}
 }

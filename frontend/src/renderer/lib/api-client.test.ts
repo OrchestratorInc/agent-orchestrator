@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	eventStreamBaseUrl,
+	mediaBaseUrl,
 	apiClient,
 	apiErrorDetails,
 	apiErrorMessage,
+	CLIENT_TIME_ZONE_HEADER,
 	getApiBaseUrl,
 	hasTrustedApiBaseUrl,
 	normalizeApiOperation,
@@ -34,7 +36,7 @@ describe("remote daemon reporting fetch", () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 500 }));
 		const response = await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"));
 		expect(await response.json()).toEqual(body);
-		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined);
+		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined, "private details");
 	});
 
 	it.each(["UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"])("keeps remote proxy state %s out of Sentry without consuming the response", async (code) => {
@@ -46,11 +48,51 @@ describe("remote daemon reporting fetch", () => {
 		expect(captureMock).not.toHaveBeenCalled();
 	});
 
+	// The hover card's expected outcome for a page or PR its host would not
+	// return. The daemon already keeps these out of its own Sentry (AO-ELECTRON-42).
+	it.each([
+		["/api/v1/link-preview?url=https%3A%2F%2Fexample.test", "LINK_PREVIEW_FETCH_FAILED"],
+		["/api/v1/pr-preview?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1", "PR_PREVIEW_FETCH_FAILED"],
+	])("keeps an unreadable preview (%s, %s) out of Sentry", async (path, code) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code, message: "could not be read" }), { status: 502 }));
+		const response = await reportingFetch(new Request(`http://127.0.0.1:4123${path}`));
+		expect(response.status).toBe(502);
+		expect(sentryCaptureMock).not.toHaveBeenCalled();
+	});
+
 	it("preserves cancellation without reporting an error", async () => {
 		const error = new DOMException("cancelled", "AbortError");
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(error);
 		await expect(reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"))).rejects.toBe(error);
 		expect(sentryCaptureMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("client time zone header", () => {
+	afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+	it("tags writes to a remote daemon with the app's time zone", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/sessions", { method: "POST", body: "{}" }));
+		const sent = fetchSpy.mock.calls[0]?.[0] as Request;
+		expect(sent.headers.get(CLIENT_TIME_ZONE_HEADER)).toBe(zone);
+	});
+
+	it("leaves reads untagged so polling GETs need no CORS preflight", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/sessions"));
+		const sent = fetchSpy.mock.calls[0]?.[0] as Request;
+		expect(sent.headers.has(CLIENT_TIME_ZONE_HEADER)).toBe(false);
+	});
+
+	it("tags writes through the local daemon client", async () => {
+		setApiBaseUrl("http://127.0.0.1:3001");
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		await apiClient.POST("/api/v1/sessions", { body: {} as never });
+		const [input, init] = fetchSpy.mock.calls[0] ?? [];
+		const headers = input instanceof Request ? input.headers : new Headers((init as RequestInit | undefined)?.headers);
+		expect(headers.get(CLIENT_TIME_ZONE_HEADER)).toBe(zone);
 	});
 });
 
@@ -290,10 +332,6 @@ describe("subscribeApiBaseUrl", () => {
 });
 
 describe("normalizeApiOperation", () => {
-    it("normalizes Stay Awake source identifiers", () => {
-        expect(normalizeApiOperation("POST", "/api/v1/awake/sessions/private-source/end")).toBe("POST /api/v1/awake/sessions/:id/end");
-        expect(normalizeApiOperation("GET", "/api/v1/awake")).toBe("GET /api/v1/awake");
-    });
 	it("never leaks identifiers from routes missing a template", () => {
 		expect(normalizeApiOperation("PUT", "/api/v1/sessions/ao-7/conversation/side-chats/24109bad-e350-4680-9ddd-76caf539d12a/draft")).toBe(
 			"PUT /api/v1/sessions/:id/conversation/side-chats/:id/draft",
@@ -542,10 +580,10 @@ describe("apiErrorMessage", () => {
 	it("preserves the message when it contains parenthetical detail", () => {
 		expect(
 			apiErrorMessage({
-				code: "RUNTIME_PREREQUISITE_MISSING",
-				message: "tmux required (RUNTIME_PREREQUISITE_MISSING)",
+				code: "AGENT_BINARY_NOT_FOUND",
+				message: "claude not found (AGENT_BINARY_NOT_FOUND)",
 			}),
-		).toBe("tmux required (RUNTIME_PREREQUISITE_MISSING)");
+		).toBe("claude not found (AGENT_BINARY_NOT_FOUND)");
 	});
 
 	it("reads the nested daemon error envelope", () => {
@@ -569,4 +607,20 @@ describe("apiErrorDetails", () => {
 			expect(apiErrorDetails(error)).toBeUndefined();
 		},
 	);
+});
+
+// Chat media loads at low priority; on the API host it queued behind every request.
+describe("mediaBaseUrl", () => {
+	afterEach(() => setApiDaemonStatus({ state: "stopped" }));
+
+	it("moves the loopback daemon to its own media host while it serves [::1]", () => {
+		expect(mediaBaseUrl("http://127.0.0.1:3001/", true)).toBe("http://ao-media.localhost:3001");
+		expect(mediaBaseUrl("http://127.0.0.1:3001", false)).toBe("http://127.0.0.1:3001");
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		expect(mediaBaseUrl("http://127.0.0.1:3001")).toBe("http://ao-media.localhost:3001");
+	});
+
+	it("leaves remote hosts alone", () => {
+		expect(mediaBaseUrl("https://box-a.example.ts.net:8443/", true)).toBe("https://box-a.example.ts.net:8443");
+	});
 });

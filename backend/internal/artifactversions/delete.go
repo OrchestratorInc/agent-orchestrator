@@ -3,11 +3,12 @@ package artifactversions
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -19,7 +20,7 @@ import (
 const trashDir = "artifacts-trash"
 
 // DeleteSession deletes a session's artifact files, version history included,
-// and its version rows, and leaves an empty artifact directory behind so a
+// and its artifact rows, and leaves an empty artifact directory behind so a
 // restored session starts with one.
 //
 // It holds the capture lock, so a capture in flight finishes before the delete
@@ -41,21 +42,21 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 	trash := filepath.Join(c.dataDir, trashDir)
 	c.emptyTrash(trash)
 	if err := os.MkdirAll(trash, 0o700); err != nil {
-		return fmt.Errorf("delete artifacts %s: %w", id, err)
+		return errors.Errorf("delete artifacts %s: %w", id, err)
 	}
 	moved := filepath.Join(trash, fmt.Sprintf("%s-%d", id, c.now().UnixNano()))
 	if err := os.Rename(dir, moved); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("delete artifacts %s: %w", id, err)
+			return errors.Errorf("delete artifacts %s: %w", id, err)
 		}
 		moved = ""
 	}
 	delete(c.observed, id)
 	delete(c.swept, id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("delete artifacts %s: recreate dir: %w", id, err)
+		return errors.Errorf("delete artifacts %s: recreate dir: %w", id, err)
 	}
-	if err := c.store.DeleteSessionArtifactVersions(ctx, id); err != nil {
+	if err := c.store.ClearSessionArtifacts(ctx, id); err != nil {
 		return err
 	}
 	if moved != "" {
@@ -66,24 +67,25 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 	return nil
 }
 
-// DeleteVersions deletes the version rows of one artifact path, and each of
-// their blobs that no other version of the session still refers to, after the
-// user deleted that file.
+// DeleteArtifact deletes the artifact at one path and its version rows, and
+// each of their blobs that no other version of the session still refers to,
+// after the user deleted that file. Deleting the row alone would drop its
+// versions and leave their blobs, so the two go together, under the lock.
 //
 // It holds the capture lock, so a capture that read the file before it was
 // removed records its version first and that version is deleted here; a later
 // capture finds no file.
-func (c *Capturer) DeleteVersions(ctx context.Context, sess domain.SessionRecord, relPath string) error {
+func (c *Capturer) DeleteArtifact(ctx context.Context, sess domain.SessionRecord, relPath string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.observed[sess.ID], relPath)
-	sums, err := c.store.DeleteSessionArtifactPathVersions(ctx, sess.ID, relPath)
+	sums, err := c.store.DeleteSessionArtifactWithVersions(ctx, sess.ID, relPath)
 	if err != nil || len(sums) == 0 {
 		return err
 	}
 	root, err := os.OpenRoot(cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID)))
 	if err != nil {
-		return fmt.Errorf("delete artifact versions %s %q: %w", sess.ID, relPath, err)
+		return errors.Errorf("delete artifact versions %s %q: %w", sess.ID, relPath, err)
 	}
 	defer func() { _ = root.Close() }()
 	blobs := blobStore{root: root}

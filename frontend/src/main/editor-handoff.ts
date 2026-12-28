@@ -1,3 +1,4 @@
+import { terminalCommand, LINUX_TERMINAL_LAUNCHERS } from "./terminal-command";
 import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
@@ -123,6 +124,12 @@ export type EditorHandoff = {
 	openArtifacts(input: OpenSessionArtifactsInput): Promise<OpenSessionTargetResult>;
 	openArtifactInBrowser(input: OpenArtifactInBrowserInput): Promise<void>;
 	copyWorkspacePath(sessionId: string): Promise<void>;
+	/**
+	 * Discovers terminal apps once in the background at startup, so the first
+	 * "Open in" already lists them instead of growing a row when its own
+	 * refresh lands. Reads never wait on it.
+	 */
+	warmTerminals(): Promise<void>;
 };
 
 function defaultIsExecutable(candidatePath: string, platform: Platform): boolean {
@@ -230,62 +237,18 @@ function resolveOnPath(
 	return undefined;
 }
 
-function shellQuote(value: string): string {
-	return `'${value.replaceAll("'", `'\\''`)}'`;
-}
-
-function appleScriptString(value: string): string {
-	return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-}
-
-function windowsCommandArg(value: string): string {
-	return `"${value.replaceAll('"', '""')}"`;
-}
-
-const LINUX_TERMINAL_LAUNCHERS = [
-	{ command: "x-terminal-emulator", argsBeforeCommand: ["-e"] },
-	{ command: "gnome-terminal", argsBeforeCommand: ["--"] },
-	{ command: "konsole", argsBeforeCommand: ["-e"] },
-	{ command: "xfce4-terminal", argsBeforeCommand: ["--execute"] },
-	{ command: "kitty", argsBeforeCommand: [] },
-	{ command: "alacritty", argsBeforeCommand: ["-e"] },
-] as const;
-
 function resolveTerminalEditor(editorCommand: string, deps: EditorHandoffDeps, isExecutable: (candidatePath: string) => boolean): ResolvedCommand | undefined {
-	if (deps.platform === "darwin") {
-		return {
-			command: "/usr/bin/osascript",
-			argsForWorkspace: (workspacePath) => {
-				const commandLine = `exec ${shellQuote(editorCommand)} ${shellQuote(workspacePath)}`;
-				const script = `tell application "Terminal"\nactivate\ndo script ${appleScriptString(commandLine)}\nend tell`;
-				return ["-e", script];
-			},
-		};
-	}
-	if (deps.platform === "win32") {
-		return {
-			command: deps.env.ComSpec || deps.env.COMSPEC || "cmd.exe",
-			argsForFile: (filePath) => ["/d", "/s", "/v:off", "/k", `"${[editorCommand, filePath].map(windowsCommandArg).join(" ")}"`],
-			argsForWorkspace: () => {
-				// launch() sets cwd to the workspace, so opening "." avoids sending the
-				// workspace path through cmd.exe variable expansion (for example %TEMP%).
-				const commandLine = [editorCommand, "."].map(windowsCommandArg).join(" ");
-				// /s strips the first and last quotes around the command string. The
-				// extra outer pair preserves the quotes around both executable paths.
-				return ["/d", "/s", "/v:off", "/k", `"${commandLine}"`];
-			},
-		};
-	}
-	for (const launcher of LINUX_TERMINAL_LAUNCHERS) {
-		const resolved = resolveOnPath(launcher.command, deps.platform, deps.env, isExecutable);
-		if (resolved) {
-			return {
-				command: resolved,
-				argsForWorkspace: (workspacePath) => [...launcher.argsBeforeCommand, editorCommand, workspacePath],
-			};
+	const resolve = (target: string) => terminalCommand([editorCommand, target], deps.platform, deps.env, isExecutable);
+	const spec = resolve(".");
+	return spec
+		? {
+			command: spec.command,
+			argsForFile: (filePath) => resolve(filePath)!.args,
+			// launch() sets cwd to the workspace, so opening "." on Windows keeps the
+			// workspace path out of cmd.exe variable expansion (for example %TEMP%).
+			argsForWorkspace: (workspace) => resolve(deps.platform === "win32" ? "." : workspace)!.args,
 		}
-	}
-	return undefined;
+		: undefined;
 }
 
 // Expands a candidate's Windows install locations into real paths. Each entry
@@ -395,11 +358,15 @@ function resolveTerminal(
 		};
 	}
 	if (deps.platform === "win32") {
+		// The launcher detaches with null stdio, so a bare cmd.exe exits at once.
+		// start gives the prompt its own console; it inherits the launch cwd, so
+		// the workspace path never passes through cmd.exe parsing (e.g. %TEMP%).
+		const spec = terminalCommand([deps.env.ComSpec || deps.env.COMSPEC || "cmd.exe"], deps.platform, deps.env, isExecutable)!;
 		return {
 			target: { id: "terminal", name: "Command Prompt", kind: "terminal" },
 			command: {
-				command: deps.env.ComSpec || deps.env.COMSPEC || "cmd.exe",
-				argsForWorkspace: () => [],
+				command: spec.command,
+				argsForWorkspace: () => spec.args,
 			},
 		};
 	}
@@ -518,9 +485,10 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 		return icon;
 	};
 
-	// Only an explicit menu refresh queries Launch Services and renders bundle
-	// icons. Readiness polling, CDC invalidations, and launches use this shared
-	// main-process snapshot; file existence is still checked at resolution time.
+	// Only an explicit menu refresh, and one background warm-up at startup,
+	// query Launch Services and render bundle icons. Readiness polling, CDC
+	// invalidations, and launches use this shared main-process snapshot; file
+	// existence is still checked at resolution time.
 	let macApps: MacTerminalApp[] = [];
 	let terminalRefresh: Promise<void> | undefined;
 	const refreshTerminals = () => {
@@ -629,6 +597,7 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 			const cwd = isDirectory(realTarget) ? realTarget : api.dirname(realTarget);
 			await deps.launch(editor.command.command, (editor.command.argsForFile ?? editor.command.argsForWorkspace)(realTarget), cwd);
 		},
+		warmTerminals: refreshTerminals,
 		async getState(sessionId, options) {
 			if (options?.refreshTerminals === true) await refreshTerminals();
 			const editors = resolveEditors();

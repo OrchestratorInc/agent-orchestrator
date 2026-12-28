@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { normalizeServerHost, type EndpointKind } from "./endpoints";
-import { useCallback, useEffect, useState } from "react";
 
 // The user points the app at their AO daemon (over Tailscale/LAN). We store the
 // host + API port; HTTP and WS URLs are derived from them. The Go daemon serves
@@ -144,24 +143,4 @@ export function hostMachineIdentity(hostId: string): string {
 
 export function isConfigured(cfg: ServerConfig): boolean {
 	return normalizeServerHost(cfg.host).length > 0;
-}
-
-// Small reactive hook so screens re-render when the config changes.
-export function useServerConfig() {
-	const [config, setConfig] = useState<ServerConfig | null>(null);
-
-	const reload = useCallback(async () => {
-		setConfig(await loadConfig());
-	}, []);
-
-	useEffect(() => {
-		reload();
-	}, [reload]);
-
-	const update = useCallback(async (cfg: ServerConfig) => {
-		await saveConfig(cfg);
-		setConfig(cfg);
-	}, []);
-
-	return { config, update, reload };
 }

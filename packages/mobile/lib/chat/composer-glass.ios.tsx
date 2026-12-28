@@ -1,9 +1,9 @@
-import { Host } from "@expo/ui";
 import { Group, Spacer } from "@expo/ui/swift-ui";
 import { frame } from "@expo/ui/swift-ui/modifiers";
 import { Platform, StyleSheet, View } from "react-native";
 import { glassPanel } from "../glass";
 import { useThemeState } from "../ThemeProvider";
+import { InlineHost } from "../native-host";
 
 /**
  * The chat composer's Liquid Glass, drawn natively behind the row.
@@ -33,7 +33,7 @@ export function ComposerGlass({ radius }: { radius: number }) {
 	if (!composerGlassSupported) return null;
 	return (
 		<View pointerEvents="none" style={StyleSheet.absoluteFill}>
-			<Host ignoreSafeArea="all" style={StyleSheet.absoluteFill} colorScheme={scheme}>
+			<InlineHost style={StyleSheet.absoluteFill} colorScheme={scheme}>
 				{/* The frame comes first — the material is drawn in the space the frame
 				    claims — and the spacer is what gives that frame something to lay
 				    out: SwiftUI will not size an empty group. No height: the host already
@@ -41,7 +41,7 @@ export function ComposerGlass({ radius }: { radius: number }) {
 				<Group modifiers={[frame({ maxWidth: 2000, maxHeight: 2000 }), glassPanel(radius, undefined, false)]}>
 					<Spacer />
 				</Group>
-			</Host>
+			</InlineHost>
 		</View>
 	);
 }

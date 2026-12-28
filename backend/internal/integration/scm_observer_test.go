@@ -169,7 +169,9 @@ type lifecycleMarkTerminator struct {
 	lcm *lifecycle.Manager
 }
 
-func (t lifecycleMarkTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
+func (lifecycleMarkTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (t lifecycleMarkTerminator) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	return true, t.lcm.MarkTerminated(ctx, id)
 }
 
@@ -178,7 +180,9 @@ type failOnceTerminator struct {
 	calls int
 }
 
-func (t *failOnceTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
+func (*failOnceTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (t *failOnceTerminator) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	t.calls++
 	if t.calls == 1 {
 		return false, errors.New("transient runtime teardown failure")

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { cloudCpMock, deleteMock, getMock, postMock, putMock } = vi.hoisted(() => ({
 	cloudCpMock: { client: {}, ready: false, baseUrl: "" },
@@ -20,6 +20,7 @@ const { remoteGetMock, remotePostMock, remoteDeleteMock, remotePutMock, clientFo
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock, POST: postMock, PUT: putMock, DELETE: deleteMock },
+	apiErrorCode: (error: unknown) => (error as { code?: string } | undefined)?.code,
 	apiErrorMessage: () => "request failed",
 	hasTrustedApiBaseUrl: () => true,
 }));
@@ -32,7 +33,12 @@ vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => cloudCpMock,
 }));
 
-import { useSessionInterfaceTransition } from "./useSessionInterfaceTransition";
+import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
+
+import {
+	interfaceTransitionRefetchInterval,
+	useSessionInterfaceTransition,
+} from "./useSessionInterfaceTransition";
 
 function wrapper({ children }: { children: ReactNode }) {
 	const queryClient = new QueryClient({
@@ -155,6 +161,21 @@ describe("session-scoped interface transition mutations", () => {
 		await waitFor(() => expect(result.current.transition?.phase).toBe("draining"));
 		await act(async () => { await result.current.refreshStatus(); });
 		await waitFor(() => expect(result.current.transition).toBeUndefined());
+	});
+
+	it("does not infer success from unchanged chat mode when a Cloud account move disappears", async () => {
+		const transition = {
+			id: "move", sessionId: "s", sourceMode: "chat", targetMode: "chat", phase: "draining",
+			sourceAccountId: "original", targetAccountId: "requested",
+		};
+		const getInterfaceTransition = vi.fn().mockResolvedValueOnce({ supported: true, transition }).mockResolvedValue({ supported: true });
+		cloudCpMock.client = { getSession: async () => ({ session: { interfaceMode: "chat" } }), getInterfaceTransition };
+		cloudCpMock.ready = true;
+		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }), { wrapper });
+		await waitFor(() => expect(result.current.transition?.phase).toBe("draining"));
+		await act(async () => { await result.current.refreshStatus(); });
+		await waitFor(() => expect(result.current.transition).toBeUndefined());
+		expect(result.current.status?.endedAccountMove).toEqual(transition);
 	});
 
 	it("keeps a Cloud handoff active across its status refetch", async () => {
@@ -765,6 +786,34 @@ describe("session-scoped interface transition mutations", () => {
 });
 
 describe("interface switch readiness", () => {
+	describe.each(["local", "cloud"])("%s terminal status", (environment) => {
+		it.each([
+			["cancelled", 0], ["completed", 0],
+			["cancelled", 70], ["completed", 70],
+		] as const)("finishes settling %s after a %i ms refresh without a parent redraw", async (phase, delay) => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const invalidate = vi.spyOn(client, "invalidateQueries").mockImplementation(() =>
+				delay ? new Promise<void>((resolve) => setTimeout(resolve, delay)) : Promise.resolve());
+			const status = { supported: true, transition: { id: "move", phase, sourceMode: "chat", targetMode: "chat", targetAccountId: "b" } };
+			const active = { ...status, transition: { ...status.transition, phase: "draining" } };
+			cloudCpMock.ready = environment === "cloud";
+			cloudCpMock.client = {
+				getSession: async () => ({ session: { interfaceMode: "chat" } }),
+				getInterfaceTransition: vi.fn().mockResolvedValueOnce(active).mockResolvedValue(status),
+			};
+			getMock.mockResolvedValueOnce({ data: active }).mockResolvedValue({ data: status });
+			const { result } = renderHook(() => useSessionInterfaceTransition("s", cloudCpMock.ready ? { orgId: "org" } : null), {
+				wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			await waitFor(() => expect(result.current.transition?.phase).toBe("draining"));
+			await result.current.refreshStatus();
+			await waitFor(() => expect(result.current.transition?.phase).toBe(phase));
+			expect(invalidate).toHaveBeenCalledTimes(2);
+			await waitFor(() => expect(result.current.settling).toBe(false));
+			expect(invalidate).toHaveBeenCalledTimes(2);
+		});
+	});
+
 	it("clears settling after navigating away and back during refresh", async () => {
 		const refresh = deferred<void>();
 		const settled = {
@@ -1029,5 +1078,279 @@ describe("interface switch readiness", () => {
 		await waitFor(() =>
 			expect(result.current.transition?.noticeAcknowledgedAt).toBe("2026-08-13T08:00:00Z"),
 		);
+	});
+});
+
+describe("interface transition poll budget", () => {
+	const draining = { supported: true, transition: { id: "t1", phase: "draining" } };
+	const waiting = { supported: false, reasonCode: "NATIVE_SESSION_UNVERIFIED" };
+
+	// A stand-in for react-query's Query: the scheduler only reads its state.
+	function fakeQuery(data?: object) {
+		const query = {
+			state: {
+				data: data as never,
+				dataUpdateCount: data ? 1 : 0,
+				dataUpdatedAt: data ? 1 : 0,
+				error: null as unknown,
+				errorUpdateCount: 0,
+			},
+		};
+		const next = () => interfaceTransitionRefetchInterval(query);
+		next();
+		return {
+			query,
+			next,
+			answer(nextData = query.state.data as object) {
+				query.state = {
+					...query.state,
+					data: nextData as never,
+					dataUpdateCount: query.state.dataUpdateCount + 1,
+					dataUpdatedAt: query.state.dataUpdatedAt + 1,
+					error: null,
+				};
+				return next();
+			},
+			fail(error: unknown = new Error("offline")) {
+				query.state = { ...query.state, error, errorUpdateCount: query.state.errorUpdateCount + 1 };
+				return next();
+			},
+		};
+	}
+
+	it("stops a readiness recheck after ten answers", () => {
+		const poll = fakeQuery(waiting);
+		const delays = [poll.next()];
+		while (delays.at(-1) !== false && delays.length < 50) delays.push(poll.answer());
+		expect(delays).toEqual([...Array(10).fill(1_000), false]);
+	});
+
+	it("backs off 1/2/4/8s on failures and stops after five when nothing is live", () => {
+		const idle = fakeQuery(waiting);
+		expect([1, 2, 3, 4, 5].map(() => idle.fail())).toEqual([1_000, 2_000, 4_000, 8_000, false]);
+	});
+
+	it("keeps retrying a live handoff on the capped backoff", () => {
+		const live = fakeQuery(draining);
+		expect(live.next()).toBe(250);
+		const delays = Array.from({ length: 20 }, () => live.fail());
+		expect(delays.slice(0, 5)).toEqual([1_000, 2_000, 4_000, 8_000, 8_000]);
+		expect(delays.at(-1)).toBe(8_000);
+	});
+
+	it.each([draining, waiting])("stops on Cloud authentication refusal and recovers after a successful read (%#)", (status) => {
+		const poll = fakeQuery(status);
+		expect(poll.fail(new CloudCpAuthError("Sign in again", { status: 401 }))).toBe(false);
+		expect(poll.next()).toBe(false);
+		expect(poll.answer()).toBe(status === draining ? 250 : 1_000);
+	});
+
+	it("stops when the first scheduler check sees a cached authentication error", () => {
+		expect(interfaceTransitionRefetchInterval({ state: {
+			data: draining as never, dataUpdateCount: 1, dataUpdatedAt: 1,
+			error: new CloudCpAuthError("Sign in again", { status: 401 }), errorUpdateCount: 1,
+		} })).toBe(false);
+	});
+
+	it("keeps retrying ordinary Cloud failures during a live handoff", () => {
+		const poll = fakeQuery(draining);
+		const error = new CloudCpError("Unavailable", { status: 503 });
+		expect(Array.from({ length: 6 }, () => poll.fail(error))).toEqual([1_000, 2_000, 4_000, 8_000, 8_000, 8_000]);
+	});
+
+	it("stops polling once the daemon says the session is gone", () => {
+		const live = fakeQuery(draining);
+		expect(live.fail({ code: "SESSION_NOT_FOUND" })).toBe(false);
+	});
+
+	it("stops when the handoff succeeds on try N", () => {
+		const live = fakeQuery(draining);
+		live.fail();
+		live.fail();
+		expect(live.answer()).toBe(250);
+		expect(live.answer({ supported: true, transition: { id: "t1", phase: "completed" } })).toBe(false);
+	});
+
+	it("resets both budgets when a new transition starts", () => {
+		const poll = fakeQuery(waiting);
+		for (let i = 0; i < 10; i += 1) poll.answer();
+		expect(poll.next()).toBe(false);
+		for (let i = 0; i < 4; i += 1) poll.fail();
+		// An accepted start lands new data: the failure count clears and the
+		// live phase polls at full speed.
+		expect(poll.answer(draining)).toBe(250);
+		expect(poll.fail()).toBe(1_000);
+		// The handoff falls back to a readiness wait: a fresh ten answers.
+		const delays = [poll.answer(waiting)];
+		while (delays.at(-1) !== false && delays.length < 50) delays.push(poll.answer());
+		expect(delays).toEqual([...Array(10).fill(1_000), false]);
+	});
+});
+
+describe("interface transition polling through react-query", () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	async function elapse(ms: number) {
+		await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+	}
+
+	describe.each(["local", "cloud"])("%s account cancellation", (environment) => {
+		const cloud = environment === "cloud";
+		const move = { id: "move", phase: "draining", sourceMode: "chat", targetMode: "chat", sourceAccountId: "a", targetAccountId: "b" };
+		function setup() {
+			const read = vi.fn().mockResolvedValue({ supported: true, transition: move });
+			const cancel = vi.fn();
+			cloudCpMock.ready = cloud;
+			cloudCpMock.client = {
+				getSession: async () => ({ session: { interfaceMode: "chat" } }),
+				getInterfaceTransition: read,
+				cancelInterfaceTransition: cancel,
+			};
+			getMock.mockImplementation(async () => ({ data: await read() }));
+			deleteMock.mockImplementation(async () => {
+				try {
+					return await cancel();
+				} catch (error) {
+					const { code, status } = error as CloudCpError;
+					return { error: { code }, response: { status } };
+				}
+			});
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const invalidate = vi.spyOn(client, "invalidateQueries");
+			const { result } = renderHook(() => useSessionInterfaceTransition("s", cloud ? { orgId: "org" } : null), {
+				wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			return { read, cancel, result, invalidate };
+		}
+
+		it.each(["cancelled", "failed", "source_stopping"])("reconciles a stale cancel with %s before the next poll", async (phase) => {
+			const { read, cancel, result } = setup();
+			await elapse(1);
+			expect(result.current.transition?.id).toBe(move.id);
+			const gone = phase === "cancelled";
+			read.mockResolvedValue({ supported: true, transition: cloud && gone ? undefined : { ...move, phase } });
+			const code = gone ? "INTERFACE_TRANSITION_NOT_FOUND" : "INTERFACE_TRANSITION_NOT_CANCELLABLE";
+			cancel.mockRejectedValue(new CloudCpError("Too late", { status: gone && !cloud ? 404 : 409, code }));
+			await act(async () => { await expect(result.current.cancel()).rejects.toMatchObject({ code }); });
+			await elapse(1);
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(result.current.transition?.phase).toBe(cloud && gone ? undefined : phase);
+			expect(result.current.cancelError).toBeUndefined();
+			if (cloud && gone) expect(result.current.status?.endedAccountMove?.id).toBe(move.id);
+		});
+
+		it("keeps the active handoff on a failed conflict read and refreshes only its own workspace at completion", async () => {
+			const { read, cancel, result, invalidate } = setup();
+			await elapse(1);
+			cancel.mockRejectedValue(new CloudCpError("Too late", { status: 409 }));
+			read.mockRejectedValueOnce(new Error("offline"));
+			await act(async () => { await expect(result.current.cancel()).rejects.toBeDefined(); });
+			await elapse(1);
+			expect(result.current.statusError).toBeDefined();
+			expect(result.current.transition?.phase).toBe("draining");
+			read.mockResolvedValue({ supported: true, transition: { ...move, phase: "completed" } });
+			await act(async () => { await result.current.refreshStatus(); });
+			await elapse(1);
+			expect(result.current.transition?.phase).toBe("completed");
+			expect(result.current.cancelError).toBeUndefined();
+			expect(result.current.statusError).toBeUndefined();
+			const keys = invalidate.mock.calls.map(([filter]) => filter?.queryKey?.[0]);
+			expect(keys).toContain(cloud ? "cloud-sessions" : "workspaces");
+			expect(keys).not.toContain(cloud ? "workspaces" : "cloud-sessions");
+			await elapse(10_000);
+			expect(read).toHaveBeenCalledTimes(3);
+		});
+
+		it.each([200, 409])("ignores an older cancellation (%s) once a new move is active", async (status) => {
+			const { read, cancel, result } = setup();
+			await elapse(1);
+			const reply = Promise.withResolvers<unknown>();
+			cancel.mockReturnValueOnce(reply.promise);
+			let request!: Promise<unknown>;
+			act(() => { request = result.current.cancel().catch((error) => error); });
+			await elapse(1);
+			expect(result.current.cancelling).toBe(true);
+			read.mockResolvedValueOnce({ supported: true, transition: { ...move, id: "next", sourceAccountId: "b", targetAccountId: "a" } });
+			await act(async () => { await result.current.refreshStatus(); });
+			await elapse(1);
+			expect(result.current.transition?.id).toBe("next");
+			const nextPending = result.current.cancelling;
+			await act(async () => {
+				if (status === 409) reply.reject(new CloudCpError("Too late", { status }));
+				else reply.resolve({ ok: true });
+				await request;
+			});
+			await elapse(1);
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(result.current.transition?.id).toBe("next");
+			expect(result.current.cancelError).toBeUndefined();
+			expect(nextPending).toBe(false);
+		});
+	});
+
+	it("issues the mount read plus ten readiness rechecks, then stops", async () => {
+		getMock.mockResolvedValue({
+			data: { supported: false, targetMode: "chat", reasonCode: "NATIVE_SESSION_MISSING" },
+			error: undefined,
+		});
+		renderHook(() => useSessionInterfaceTransition("session-1"), { wrapper });
+		await elapse(30_000);
+		expect(getMock).toHaveBeenCalledTimes(11);
+	});
+
+	it.each(["getSession", "getInterfaceTransition"] as const)("stops a cached live Cloud handoff when %s refuses authentication", async (refusingRead) => {
+		const transition = {
+			id: "cloud-transition", sessionId: "session-1", sourceMode: "tui", targetMode: "chat",
+			policy: "drain", phase: "draining", createdAt: "2026-11-11T00:00:00Z", updatedAt: "2026-11-11T00:00:00Z",
+		};
+		const getSession = vi.fn().mockResolvedValue({ session: { interfaceMode: "tui" } });
+		const getInterfaceTransition = vi.fn().mockResolvedValue({ supported: true, targetMode: "chat", transition });
+		const reads = { getSession, getInterfaceTransition };
+		cloudCpMock.ready = true;
+		cloudCpMock.client = reads;
+		const { result } = renderHook(() => useSessionInterfaceTransition("session-1", { orgId: "org-1" }), { wrapper });
+		await elapse(0);
+		expect(result.current.transition?.phase).toBe("draining");
+		reads[refusingRead].mockRejectedValue(new CloudCpAuthError("Sign in again", { status: 401 }));
+		await elapse(251);
+		expect(result.current.statusError).toBe("request failed");
+		expect(result.current.transition?.phase).toBe("draining");
+		expect(getSession).toHaveBeenCalledTimes(2);
+		expect(getInterfaceTransition).toHaveBeenCalledTimes(2);
+		await elapse(60_000);
+		expect(getSession).toHaveBeenCalledTimes(2);
+		expect(getInterfaceTransition).toHaveBeenCalledTimes(2);
+
+		// A successful explicit refresh after sign-in can settle the handoff.
+		getSession.mockResolvedValue({ session: { interfaceMode: "chat" } });
+		getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "completed" } });
+		await act(async () => { await result.current.refreshStatus(); });
+		await elapse(1);
+		expect(result.current.transition?.phase).toBe("completed");
+		expect(result.current.statusError).toBeUndefined();
+		await elapse(30_000);
+		expect(getSession).toHaveBeenCalledTimes(3);
+		expect(getInterfaceTransition).toHaveBeenCalledTimes(3);
+	});
+
+	it("backs off a failing poll and gives up after five failures", async () => {
+		getMock.mockResolvedValue({ data: undefined, error: { code: "DAEMON_UNAVAILABLE" } });
+		const { result } = renderHook(() => useSessionInterfaceTransition("session-1"), { wrapper });
+		await elapse(0);
+		expect(getMock).toHaveBeenCalledTimes(1);
+		await elapse(1_000);
+		expect(getMock).toHaveBeenCalledTimes(2);
+		await elapse(1_999);
+		expect(getMock).toHaveBeenCalledTimes(2);
+		await elapse(1);
+		expect(getMock).toHaveBeenCalledTimes(3);
+		await elapse(4_000 + 8_000);
+		expect(getMock).toHaveBeenCalledTimes(5);
+		await elapse(60_000);
+		expect(getMock).toHaveBeenCalledTimes(5);
+		// Same end state as mobile: no spinner, the error is the switch's reason.
+		expect(result.current.isLoading).toBe(false);
+		expect(result.current.statusError).toBe("request failed");
 	});
 });

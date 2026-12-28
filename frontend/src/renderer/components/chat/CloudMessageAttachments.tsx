@@ -1,12 +1,11 @@
 /**
  * Files a cloud chat message carries, shown under the message: images in
- * place (opening full size like any chat image), PDFs as their first page
- * (opening the whole document), and any other file as a chip that saves it.
+ * place, PDFs as their first page, and text files in the attachment reader.
  * The bytes come from the control plane through the main process, so they are
  * shown as data URLs or read straight into the PDF viewer.
  */
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -18,12 +17,9 @@ import { PdfPreview } from "../PdfPreview";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Pressable } from "../ui/pressable";
 import { ChatImage, ChatImageAttachmentRow } from "./ChatImage";
-import { ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_OVERLAY_PILL_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentTypeLabel } from "./messageAttachments";
+import { attachmentPreviewKind, ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_OVERLAY_PILL_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentTypeLabel } from "./messageAttachments";
+import { AttachmentPreviewButton, CloudAttachmentSourceContext, type CloudAttachmentSource } from "./AttachmentPreviewButton";
 import { AttachmentFileCard } from "./StagedAttachmentItems";
-
-type CloudAttachmentSource = { baseUrl: string; orgId: string; sessionId: string };
-
-const CloudAttachmentSourceContext = createContext<CloudAttachmentSource | undefined>(undefined);
 
 /** Where a cloud chat's attachments are read from. */
 export function CloudAttachmentSourceProvider({ source, children }: { source: CloudAttachmentSource | undefined; children: ReactNode }) {
@@ -60,21 +56,29 @@ function dataUrl(bytes: Uint8Array, contentType: string): string {
 }
 
 function CloudImageAttachment({ source, attachment }: { source: CloudAttachmentSource | undefined; attachment: CloudAttachment }) {
-	// A file this person just sent is still in memory: shown from there, not read back.
+	// A file this person just sent is still in memory: shown from there, not read
+	// back, unless that copy fails to draw.
 	const local = useSentAttachmentPreview(cloudAttachmentReference(attachment));
-	const bytes = useAttachmentBytes(source, attachment, !local);
-	return <ChatImage src={local ?? (bytes.data ? dataUrl(bytes.data, attachment.contentType) : undefined)} alt={attachment.fileName} />;
+	const bytes = useAttachmentBytes(source, attachment, !local.url);
+	return <ChatImage src={local.url ?? (bytes.data ? dataUrl(bytes.data, attachment.contentType) : undefined)} alt={attachment.fileName} onError={local.onError} />;
 }
 
 function CloudPdfAttachment({ source, attachment }: { source: CloudAttachmentSource | undefined; attachment: CloudAttachment }) {
 	const [open, setOpen] = useState(false);
 	const [failed, setFailed] = useState(false);
-	const local = useSentAttachmentPreview(cloudAttachmentReference(attachment));
+	const { url: local, onError: onLocalError } = useSentAttachmentPreview(cloudAttachmentReference(attachment));
 	const bytes = useAttachmentBytes(source, attachment, !local);
 	// The PDF viewer takes ownership of the bytes it is given, so each viewer
 	// gets a copy and the cached bytes stay readable for the next one.
 	const load = async () => {
-		if (local) return new Uint8Array(await (await fetch(local)).arrayBuffer());
+		if (local) {
+			try {
+				return new Uint8Array(await (await fetch(local)).arrayBuffer());
+			} catch {
+				// The local copy is gone or blocked: let it go, and read the control plane's copy below.
+				onLocalError?.();
+			}
+		}
 		if (bytes.data) return bytes.data.slice();
 		const result = await bytes.refetch();
 		if (!result.data) throw result.error ?? new Error("The PDF could not be read.");
@@ -86,7 +90,7 @@ function CloudPdfAttachment({ source, attachment }: { source: CloudAttachmentSou
 			<Pressable
 				onClick={() => setOpen(true)}
 				title={attachment.fileName}
-				className={cn(ATTACHMENT_TILE_CLASS, "focus-visible:ring-2 focus-visible:ring-ring")}
+				className={cn(ATTACHMENT_TILE_CLASS, "cursor-zoom-in focus-visible:ring-2 focus-visible:ring-ring")}
 			>
 				<AttachmentFileCard name={attachment.fileName} bytes={attachment.size} />
 				<span inert className="pointer-events-none absolute inset-0 flex flex-col overflow-hidden">
@@ -147,6 +151,15 @@ export function CloudMessageAttachments({ attachments, className }: { attachment
 							<CloudImageAttachment source={source} attachment={attachment} />
 						) : attachment.contentType === "application/pdf" ? (
 							<CloudPdfAttachment source={source} attachment={attachment} />
+						) : attachmentPreviewKind(attachment.fileName) === "text" || attachment.contentType.startsWith("text/") ? (
+							<AttachmentPreviewButton
+								path={cloudAttachmentReference(attachment)}
+								name={attachment.fileName}
+								mimeType={attachment.contentType}
+								variant="tile"
+							>
+								<AttachmentFileCard name={attachment.fileName} bytes={attachment.size} />
+							</AttachmentPreviewButton>
 						) : (
 							<CloudFileAttachment source={source} attachment={attachment} />
 						)}

@@ -2,12 +2,12 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -60,11 +60,12 @@ func (c *LinkPreviewController) preview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, LinkPreviewResponse{
-		URL:         p.URL,
-		Title:       p.Title,
-		Description: p.Description,
-		ImageURL:    p.ImageURL,
-		SiteName:    p.SiteName,
-		FaviconURL:  p.FaviconURL,
+		URL:            p.URL,
+		Title:          p.Title,
+		Description:    p.Description,
+		ImageURL:       p.ImageURL,
+		SiteName:       p.SiteName,
+		FaviconURL:     p.FaviconURL,
+		FaviconDarkURL: p.FaviconDarkURL,
 	})
 }

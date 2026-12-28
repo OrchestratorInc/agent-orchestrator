@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { SSE_BACKOFF_INIT_MS, SSE_BACKOFF_MAX_MS, computeSseRetryDelayMs } from "./sse-backoff";
 

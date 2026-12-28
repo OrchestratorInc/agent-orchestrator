@@ -1,10 +1,13 @@
 import { Check, Link2 } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import type { TFunction } from "i18next";
+import type { ShareScope } from "./accessLabels";
 import type { LinkAccess } from "./linkAccess";
 
 /** How long the button says "Link copied". */
@@ -16,17 +19,27 @@ export function canCopy(access: LinkAccess): boolean {
 	return !busy && (mode === "ready" || mode === "new" || mode === "replace");
 }
 
+/** What the plain link copied with link access off does: it opens only for people with access. */
+function restrictedCopyHint(t: TFunction, scope: ShareScope, people: boolean): string {
+	if (scope === "project") return people ? t("share.copyRestrictedProject") : t("share.copyRestrictedProjectNoPeople");
+	return people ? t("share.copyRestrictedSession") : t("share.copyRestrictedSessionNoPeople");
+}
+
 /**
  * Copies the link general access describes. A link this device made is
  * copied as it is; one made elsewhere can't be shown again, so the button
  * makes a new link with the same access ("Copy new link"), asking first
  * when that link can write, as turning writing on does. A Trusted link, which
- * no new link can match, is replaced, after asking. With link access off there is nothing to copy, and the button says
- * how to get one. It stays focusable while it can't copy, so focus never
- * drops out of the dialog and the reason can be read.
+ * no new link can match, is replaced, after asking. With link access off it
+ * copies the plain link to the project or session, which grants nothing: it
+ * opens only for people who already have access. It stays focusable while it
+ * can't copy, so focus never drops out of the dialog and the reason can be read.
  */
-export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef }: {
+export function CopyLinkButton({ access, scope, plainUrl, people, onCopied, onAsk, buttonRef, size, fallbackHost }: {
 	access: LinkAccess;
+	scope: ShareScope;
+	/** The link to the project or session itself, copied while link access is off. */
+	plainUrl?: string;
 	/** Whether people can be added in this dialog, for the hint when link access is off. */
 	people: boolean;
 	/** Announces the copy, with who the link lets in. */
@@ -37,6 +50,9 @@ export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef }: {
 	 */
 	onAsk: () => Promise<string | undefined>;
 	buttonRef?: React.Ref<HTMLButtonElement>;
+	size?: "sm";
+	/** Where the link to select by hand shows when the clipboard refuses it; under the button by default. */
+	fallbackHost?: HTMLElement | null;
 }) {
 	const { t } = useTranslation();
 	const hintId = useId();
@@ -46,16 +62,19 @@ export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef }: {
 	const timer = useRef<number | undefined>(undefined);
 	useEffect(() => () => window.clearTimeout(timer.current), []);
 	const { mode } = access.copy;
-	const available = canCopy(access);
+	const plain = mode === "off" && !access.copy.busy && Boolean(plainUrl);
+	const available = canCopy(access) || plain;
 
 	const copy = async () => {
 		if (!available) return;
 		setFallback(undefined);
 		let url: string | undefined;
 		try {
-			url = mode === "ready"
-				? access.url
-				: mode === "new" && access.broadest?.role !== "editor" ? await access.copyNew.mutateAsync() : await onAsk();
+			url = mode === "off"
+				? plainUrl
+				: mode === "ready"
+					? access.url
+					: mode === "new" && access.broadest?.role !== "editor" ? await access.copyNew.mutateAsync() : await onAsk();
 		} catch {
 			// The error shows with the dialog's others.
 			return;
@@ -75,13 +94,20 @@ export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef }: {
 
 	const label = state === "copied" ? t("share.linkCopied") : mode === "new" || mode === "replace" ? t("share.copyNewLink") : t("share.copyLink");
 	const hint = mode === "off"
-		? people ? t("share.copyNeedsLinkAccess") : t("share.copyNeedsLinkAccessNoPeople")
+		? restrictedCopyHint(t, scope, people)
 		: mode === "new" ? t("share.copyNewLinkHint") : mode === "replace" ? t("share.copyReplaceHint") : undefined;
+	const copyFallback = (
+		<div className="flex w-80 max-w-full flex-col gap-1" data-share-copy-fallback="">
+			<Input readOnly value={fallback} aria-label={t("share.link")} className="font-mono text-xs" autoFocus onFocus={(event) => event.currentTarget.select()} />
+			<p role="alert" className="text-caption leading-4 text-error">{t("share.copyFailed")}</p>
+		</div>
+	);
 	const button = (
 		<Button
 			ref={buttonRef}
 			type="button"
 			variant="secondary"
+			size={size}
 			// Wide enough for every label, so the footer doesn't move as it changes.
 			className="min-w-34 gap-1.5 aria-disabled:cursor-default aria-disabled:opacity-50"
 			aria-disabled={!available || undefined}
@@ -90,7 +116,7 @@ export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef }: {
 			data-share-copy-link={state === "copied" ? "copied" : mode}
 			data-share-copy-busy={access.copy.busy || undefined}
 		>
-			{state === "copied" ? <Check className="size-3.5" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
+			{state === "copied" ? <Check className="size-icon-sm" aria-hidden="true" /> : <Link2 className="size-icon-sm" aria-hidden="true" />}
 			{label}
 		</Button>
 	);
@@ -106,12 +132,7 @@ export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef }: {
 					<span id={hintId} className="sr-only">{hint}</span>
 				</>
 			) : button}
-			{fallback ? (
-				<div className="flex w-80 max-w-full flex-col gap-1" data-share-copy-fallback="">
-					<Input readOnly value={fallback} aria-label={t("share.link")} className="font-mono text-xs" autoFocus onFocus={(event) => event.currentTarget.select()} />
-					<p role="alert" className="text-caption leading-4 text-error">{t("share.copyFailed")}</p>
-				</div>
-			) : null}
+			{fallback ? (fallbackHost ? createPortal(copyFallback, fallbackHost) : copyFallback) : null}
 		</div>
 	);
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudAccount } from "../shared/cloud-account";
 import { createPendingCloudSignIn } from "./pending-cloud-sign-in";

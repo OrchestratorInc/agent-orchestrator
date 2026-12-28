@@ -9,6 +9,7 @@ const { theme } = vi.hoisted(() => ({
 	theme: { accent: "accent", accentTint: "tint", bgBase: "base", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim", onAccent: "#000000", bgElevatedHover: "hover" },
 }));
 
+vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0, useHeaderOverlap: () => 0 }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "android" },
 	Pressable: "Pressable",
@@ -17,7 +18,12 @@ vi.mock("react-native", () => ({
 	Text: "Text",
 	View: "View",
 }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
+vi.mock("react-native-keyboard-controller", () => ({
+	KeyboardAvoidingView: "KeyboardAvoidingView",
+	KeyboardControllerNative: { viewPositionInWindow: vi.fn() },
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("@expo/ui/jetpack-compose", async () => (await import("./nativeFormTestDoubles")).composeDouble());
 vi.mock("@expo/ui/jetpack-compose/modifiers", async () => (await import("./nativeFormTestDoubles")).composeModifierDouble());
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `${name}.xml` }));
@@ -29,6 +35,7 @@ vi.mock("./ThemeProvider", () => ({
 	useThemedStyles: (factory: (value: typeof theme) => unknown) => factory(theme),
 }));
 
+import { FormHost, FormKeyboardScrollView } from "./formKeyboard";
 import { MachineEditorForm } from "./MachineEditorForm.android";
 
 const host: Host = {
@@ -54,7 +61,6 @@ function editor(patch: Partial<MachineEditor> = {}): MachineEditor {
 		setHost: vi.fn(),
 		setPort: vi.fn(),
 		setPassword: vi.fn(),
-		setSecure: vi.fn(),
 		save: vi.fn(async () => true),
 		...patch,
 	};
@@ -73,21 +79,25 @@ const supporting = (node: ReactTestInstance) => node.findAllByType("OutlinedText
 describe("the Android machine editor", () => {
 	it("puts each error on the field it is about", () => {
 		act(() => {
-			renderer = create(<MachineEditorForm host={host} editor={editor({ failure: { message: "That password was rejected. Check it and try again.", field: "password" }, portError: "Enter a port from 1 to 65535." })} />);
+			renderer = create(<MachineEditorForm host={host} editor={editor({ failure: { message: "That code or password was rejected. Get a new code and try again.", field: "password" }, portError: "Enter a port from 1 to 65535." })} />);
 		});
 		expect(byTag("environment-password-a").props.isError).toBe(true);
-		expect(supporting(byTag("environment-password-a"))).toEqual(["That password was rejected. Check it and try again."]);
+		expect(supporting(byTag("environment-password-a"))).toEqual(["That code or password was rejected. Get a new code and try again."]);
 		expect(supporting(byTag("environment-port-a"))).toEqual(["Enter a port from 1 to 65535."]);
 		expect(byTag("environment-host-a").props.isError).toBe(false);
 	});
 
 	// The keyboard controller stops the window resizing for the IME, so without
-	// this the port, password and TLS rows sit under the keyboard, unscrollable.
-	it("pads itself above the keyboard, so every field can scroll into sight", () => {
+	// this the port and password rows sit under the keyboard, unscrollable.
+	it("keeps every field's section above the keyboard", () => {
 		act(() => { renderer = create(<MachineEditorForm host={host} editor={editor()} />); });
-		const avoider = renderer!.root.findByType("KeyboardAvoidingView" as never);
-		expect(avoider.props).toMatchObject({ behavior: "padding", automaticOffset: true });
-		expect(avoider.findByType("ScrollView" as never).props.keyboardShouldPersistTaps).toBe("handled");
+		const page = renderer!.root.findByType(FormKeyboardScrollView);
+		expect(page.props.keyboardShouldPersistTaps).toBe("handled");
+		for (const field of page.findAllByType("OutlinedTextField" as never)) {
+			let node = field.parent;
+			while (node && node.type !== FormHost) node = node.parent;
+			expect(node?.type).toBe(FormHost);
+		}
 	});
 
 	it("leaves an account machine's route to the account", () => {

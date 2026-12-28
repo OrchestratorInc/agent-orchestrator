@@ -1,11 +1,13 @@
 import {
 	Fragment,
 	forwardRef,
+	useState,
 	type HTMLAttributes,
 	type ReactNode,
 } from "react";
 import type { ExternalLinkComponent } from "./external-link";
 import {
+	CircleDotIcon,
 	GitBranchIcon,
 	GitPullRequestIcon,
 	LoaderCircleIcon,
@@ -22,6 +24,7 @@ import {
 	type ProductUITranslator,
 } from "./session-presentation";
 import type { KanbanColumn, SessionActivity, SessionStatus } from "./session-models";
+import { branchTopic } from "./formatting";
 import { UserAvatar } from "./UserAvatar";
 import { cn } from "./utils";
 
@@ -37,7 +40,7 @@ export type BoardSessionPresentation = {
 	kanbanColumn?: KanbanColumn;
 	/**
 	 * Daemon-derived phrase for what is happening inside {@link kanbanColumn}
-	 * ("Fixing CI failures", "Needs human review"), replacing {@link status} as
+	 * ("Fixing CI failures", "Awaiting review"), replacing {@link status} as
 	 * the card's status text. Translated via `getDisplayStatusLabel` for known
 	 * phrases (see {@link DisplayStatus}); an unrecognized one -- a newer
 	 * daemon that shipped a phrase before this build -- renders as the raw,
@@ -47,6 +50,14 @@ export type BoardSessionPresentation = {
 	 * send one falls back to the translated {@link status} label.
 	 */
 	displayStatus?: string;
+	/**
+	 * How a multi-PR session's live PRs stand when they do not all agree with
+	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
+	 * that state, replaces the phrase with its count ("2 awaiting review"), and
+	 * `detail` follows it, muted ("1 waiting on #8277"). Absent for a single PR
+	 * or when every live PR is in one state.
+	 */
+	prMix?: { lead?: string; detail: string };
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * Daemon-confirmed termination fact. `status` can already read "merged"
@@ -61,7 +72,7 @@ export type BoardSessionPresentation = {
 	/** Paint the plain card surface instead of the status's own tint, such as the terminated red. */
 	plainSurface?: boolean;
 	title: string;
-	trackerIssueId?: string;
+	trackerIssue?: BoardTrackerIssue;
 	updatedAt: string;
 	lastUserMessageAt?: string;
 };
@@ -80,21 +91,11 @@ export type BoardPullRequestState = "closed" | "open" | "draft" | "merged";
 // AO-driven loop working the PR. Settled phrases ("Mergeable", "Approved",
 // "Merged") are deliberately absent — see #4725 and #5081.
 const IN_PROGRESS_DISPLAY_STATUSES = new Set<string>([
-	"Review pending",
+	"Working",
 	"Fixing CI failures",
 	"Addressing comments",
 	"Reviewing",
-]);
-
-// Display statuses whose PR is done for good. A live worker still reads
-// `status: working` under them (the agent can keep running after its PR
-// merges), but the delivery loop has nothing left to turn, so the loader stays
-// off. "Mergeable" and "Approved" are absent: the agent may still be working
-// on a PR that has not landed.
-const SETTLED_DISPLAY_STATUSES = new Set<string>([
-	"Merged",
-	"Closed without merge",
-	"Terminated",
+	"Retrying review",
 ]);
 
 export type BoardReviewerPresentation = {
@@ -110,6 +111,14 @@ export type BoardPullRequestPresentation = {
 	url: string;
 };
 
+export type BoardTrackerIssue = {
+	number: number;
+	repo: string;
+	url: string;
+	/** Stamped by tracker intake, rather than typed at spawn. */
+	intake?: boolean;
+};
+
 export type BoardPullRequestProgress = Record<BoardPullRequestState, number> & {
 	total: number;
 };
@@ -120,8 +129,10 @@ export type BoardUsagePresentation = {
 };
 
 export type BoardPullRequestLabels = {
+	more?: (count: number) => string;
 	progress?: (progress: BoardPullRequestProgress) => string;
 	short: string;
+	showLess?: string;
 	states: Record<BoardPullRequestState, string>;
 };
 
@@ -154,7 +165,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 	return (
 		<div
-			className="board-horizontal-scrollbar h-full overflow-x-auto overflow-y-hidden"
+			className="board-horizontal-scrollbar scrollbar-none h-full overflow-x-auto overflow-y-hidden"
 			data-testid="board-horizontal-scroll"
 		>
 			<div className="relative grid h-full min-w-[64rem] grid-cols-4 divide-x divide-border-strong xl:min-w-0">
@@ -199,7 +210,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			data-testid="board-column"
 			data-column={column.column}
 		>
-			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4">
+			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4" data-telemetry-zone="board.column_header">
 				<span
 					data-testid="board-column-swatch"
 					className="size-[var(--size-swatch)] rounded-full"
@@ -210,7 +221,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
-			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pl-3 pr-2 pb-3 pt-3">
+			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
 						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>
@@ -235,6 +246,8 @@ export type SessionCardViewProps = {
 	labels: {
 		formatTime: (timestamp: string) => string;
 		intakeIssue: (id: string) => string;
+		/** The label of an issue typed at spawn; falls back to intakeIssue. */
+		issue?: (id: string) => string;
 		pr: BoardPullRequestLabels;
 		updatedAt: (timestamp: string) => string;
 	};
@@ -244,9 +257,6 @@ export type SessionCardViewProps = {
 	renderAvatar: (provider: string) => ReactNode;
 	/** A static rendering of the card (a hover preview): no attention pulse. */
 	still?: boolean;
-	/** The card before the new sidebar design: a merged PR keeps the Ready
-	 * tone, and the loader follows a live worker even after its PR settled. */
-	legacyStatus?: boolean;
 	renderUsage?: (usage: BoardUsagePresentation) => ReactNode;
 	/** Live cost on the machine (memory, CPU while working), shown before
 	 * token usage. Grey unless this card is part of the fix for a tight machine. */
@@ -278,7 +288,6 @@ export function SessionCardView({
 	session,
 	tag,
 	still = false,
-	legacyStatus = false,
 	translate,
 	usage,
 }: SessionCardViewProps) {
@@ -291,20 +300,29 @@ export function SessionCardView({
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
-			: session.displayStatus === "Merged" && !legacyStatus
+			: session.displayStatus === "Merged"
 				? "text-status-merged"
-				: session.status === "mergeable" || session.displayStatus === "Mergeable"
+				// The daemon's phrase decides; `status` only speaks for a daemon too old
+				// to send one (a PR stacked on another session's PR can still read
+				// "mergeable" there while the phrase says it waits on its parent).
+				: (session.displayStatus ? session.displayStatus === "Mergeable" : session.status === "mergeable")
 				? "text-success"
 				: (session.statusPresentation?.className ?? column.titleClassName);
 	const branch = session.branch ?? "";
-	const showBranch = Boolean(branchLabel) || (branch !== "" && !sameLabel(branch, session.title) && !sameLabel(branch, session.id));
+	const topic = branchTopic(branch);
+	const showBranch = Boolean(branchLabel) || (branch !== "" && !sameLabel(topic, session.title) && !sameLabel(topic, session.id));
 	const renderedStatusLabel =
 		session.statusReadiness === "checking"
 			? translateStatus("session.statusChecking")
 			: session.statusReadiness === "unavailable"
 				? translateStatus("session.statusUnavailable")
 				: (statusPresentation?.label ??
+					session.prMix?.lead ??
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
+	const statusDetail =
+		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
+			? session.prMix?.detail
+			: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can
@@ -316,36 +334,123 @@ export function SessionCardView({
 		prs.length > 0 && isFinishedForPullRequestProgress
 			? labels.pr.progress?.(countBoardPullRequests(prs))
 			: undefined;
+	// The loader follows the label: it spins only when the phrase itself names
+	// work in progress, so a card never spins beside a settled phrase. Fall back
+	// to `status` only for a daemon too old to send `displayStatus`.
 	const showStatusLoader =
 		session.statusReadiness === "checking" || (session.statusReadiness !== "unavailable" &&
 		!needsAttention &&
-		session.displayStatus !== "Needs human review" &&
-		// "Draft" describes the PR, not work AO is turning, so it gets no loader
-		// even while the worker is live.
-		session.displayStatus !== "Draft" &&
-		((session.status === "working" && (legacyStatus || !SETTLED_DISPLAY_STATUSES.has(session.displayStatus ?? ""))) ||
-			// The label reads `displayStatus`, so the loader must too. `status`
-			// aggregates the session's WORST open PR while `displayStatus` describes
-			// its BEST one, so keying the loader off `status` spun a settled
-			// "Mergeable" card forever whenever a sibling PR was still review-pending
-			// (#5081). Fall back to `status` only for a daemon too old to send
-			// `displayStatus`.
-			(session.displayStatus
-				? IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus)
-				: session.status === "review_pending")));
+		(session.displayStatus
+			? IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus)
+			: session.status === "working" || session.status === "review_pending"));
+
+	const statusLabel = (
+		<span
+			className={cn(
+				"inline-flex min-w-0 max-w-full items-center text-caption font-medium",
+				needsAttentionChip
+					? "text-status-needs-you"
+					: statusClassName,
+			)}
+			data-kanban-column={statusPresentation ? undefined : column.column}
+			data-testid="session-status"
+		>
+			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
+			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
+			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
+				{renderedStatusLabel}
+				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
+			</span>
+		</span>
+	);
+	const metrics = (
+		<>
+			{resource ? (
+				<SessionUsageMetricView
+					className={cn(resource.tone === "critical" && "text-destructive", resource.tone === "warning" && "text-warning")}
+					data-resource-tone={resource.tone ?? "neutral"}
+					data-testid="session-resource"
+					usage={resource}
+				/>
+			) : null}
+			{resource ? <span aria-hidden="true" className="text-border-strong">·</span> : null}
+			{usage ? renderUsage(usage) : null}
+			{usage ? <span aria-hidden="true" className="text-border-strong">·</span> : null}
+			<span className="tabular-nums text-muted-foreground" title={labels.updatedAt(session.updatedAt)}>
+				{labels.formatTime(session.updatedAt)}
+			</span>
+		</>
+	);
+	const [prsExpanded, setPrsExpanded] = useState(false);
+	const limitedPrs = limitBoardPullRequests(prs);
+	const hasOverflowPrs = limitedPrs.hiddenCount > 0;
+	const visiblePrs = prsExpanded || !hasOverflowPrs ? prs : limitedPrs.visible;
+	const prGroups = groupBoardPullRequests(visiblePrs).flatMap((group) => {
+		const compactGroup = group.prs.filter((pr) => (pr.commentCount ?? 0) === 0);
+		const commented = group.prs.filter((pr) => (pr.commentCount ?? 0) > 0);
+		return [
+			...(compactGroup.length > 0 ? [{ ...group, prs: compactGroup }] : []),
+			...commented.map((pr) => ({ ...group, prs: [pr] })),
+		];
+	}).map((group) => (
+		<BoardPullRequestGroup
+			externalLink={externalLink}
+			group={group}
+			key={`${group.state}-${group.prs.map((pr) => pr.url || pr.number).join("-")}`}
+			labels={labels.pr}
+		/>
+	));
+	const ExternalLink = externalLink;
+	const issueLink = session.trackerIssue ? (
+		<ExternalLink
+			ariaLabel={(session.trackerIssue.intake ? labels.intakeIssue : (labels.issue ?? labels.intakeIssue))(`${session.trackerIssue.repo}#${session.trackerIssue.number}`)}
+			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
+			href={session.trackerIssue.url}
+			stopPropagation
+			telemetryId="board.issue_link"
+		>
+			<CircleDotIcon className="size-icon-sm shrink-0" />
+			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
+		</ExternalLink>
+	) : null;
+	const prOverflowToggle = hasOverflowPrs ? (
+		<button
+			aria-expanded={prsExpanded}
+			className="self-start rounded-sm py-0.5 text-caption text-muted-foreground hover:text-foreground hover:underline"
+			data-testid="session-pr-overflow-toggle"
+			onClick={(event) => {
+				event.stopPropagation();
+				setPrsExpanded((current) => !current);
+			}}
+			type="button"
+		>
+			{prsExpanded
+				? (labels.pr.showLess ?? "Show less")
+				: (labels.pr.more ? labels.pr.more(limitedPrs.hiddenCount) : `+${limitedPrs.hiddenCount} more`)}
+		</button>
+	) : null;
+	const branchRow = showBranch ? (
+		<>
+			{branchIcon ?? <GitBranchIcon aria-hidden="true" className="size-icon-xs shrink-0" />}
+			{branchLabel ?? <span className="truncate text-muted-foreground" title={branch}>{topic}</span>}
+			{branchAction}
+		</>
+	) : null;
 
 	return (
 		<div
 			onClick={interactive ? onOpen : undefined}
+			data-pointer-control={interactive ? "" : undefined}
+			data-telemetry-id={interactive ? "board.card" : undefined}
 			role={interactive || still ? undefined : "listitem"}
 			className={cn(
 				still
 					? // A hover preview: one elevated surface, no outline, no motion.
 						"relative w-full rounded-lg bg-popover text-left"
-					: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-[120ms] ease-out",
+					: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-fast ease-out",
 				!still && ((session.plainSurface ? undefined : badge.cardClassName) ?? "border-border bg-surface"),
 				interactive &&
-					"cursor-pointer hover:bg-interactive-hover focus-within:bg-interactive-hover active:scale-[0.99] has-[button:active]:scale-100 has-[a:active]:scale-100",
+					"hover:bg-interactive-hover focus-within:bg-interactive-hover active:scale-[0.99] has-[button:active]:scale-100 has-[a:active]:scale-100",
 				needsAttention &&
 					(still
 						? "bg-[color-mix(in_srgb,var(--color-status-needs-you)_10%,var(--popover))]"
@@ -357,7 +462,7 @@ export function SessionCardView({
 			{interactive && onOpen ? (
 				<button
 					aria-label={session.title}
-					className="pointer-events-none absolute inset-0 outline-none"
+					className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none"
 					type="button"
 				/>
 			) : null}
@@ -370,7 +475,7 @@ export function SessionCardView({
 				<div className={cn("flex min-w-0 items-center", still ? "gap-2" : "gap-2.5")}>
 					{renderAvatar(session.provider)}
 					<div
-						className="min-w-0 flex-1 line-clamp-2 overflow-hidden text-balance text-sm-md font-semibold leading-tight tracking-tight text-foreground"
+						className="min-w-0 flex-1 line-clamp-2 overflow-hidden text-balance text-label font-semibold leading-tight tracking-tight text-foreground"
 						title={session.title}
 					>
 						{session.title}
@@ -382,35 +487,19 @@ export function SessionCardView({
 						</div>
 					) : null}
 				</div>
-				{showBranch && (
-					<div className={cn("flex min-w-0 items-center gap-1.5 font-sans text-2xs text-muted-foreground", still ? "mt-1" : "mt-1.5")}>
-						{branchIcon ?? <GitBranchIcon aria-hidden="true" className="size-icon-2xs shrink-0" />}
-						{branchLabel ?? <span className="truncate text-muted-foreground">{branch}</span>}
-						{branchAction}
+				{showBranch ? (
+					<div className={cn("flex min-w-0 items-center gap-1.5 font-sans text-caption text-muted-foreground", still ? "mt-1" : "mt-1.5")}>
+						{branchRow}
 					</div>
-				)}
+				) : null}
 			</div>
-			{prs.length > 0 && (
+			{(issueLink || prs.length > 0) && (
 				<div className={cn("flex min-w-0 flex-col gap-1.5 pb-1", still ? "px-3" : "px-3.5")}>
-					{prs.length > 0 && (
-						<div className="flex min-w-0 flex-col gap-y-1 font-sans text-2xs text-muted-foreground">
-							{groupBoardPullRequests(prs).flatMap((group) => {
-								const compact = group.prs.filter((pr) => (pr.commentCount ?? 0) === 0);
-								const commented = group.prs.filter((pr) => (pr.commentCount ?? 0) > 0);
-								return [
-									...(compact.length > 0 ? [{ ...group, prs: compact }] : []),
-									...commented.map((pr) => ({ ...group, prs: [pr] })),
-								];
-							}).map((group) => (
-								<BoardPullRequestGroup
-									externalLink={externalLink}
-									group={group}
-									key={`${group.state}-${group.prs.map((pr) => pr.url || pr.number).join("-")}`}
-									labels={labels.pr}
-								/>
-							))}
-						</div>
-					)}
+					<div className="flex min-w-0 flex-col gap-y-1 font-sans text-caption text-muted-foreground">
+						{issueLink}
+						{prGroups}
+						{prOverflowToggle}
+					</div>
 				</div>
 			)}
 			{artifacts ? <div className="relative z-10 min-w-0 px-3.5 pb-2">{artifacts}</div> : null}
@@ -421,39 +510,14 @@ export function SessionCardView({
 				)}
 			>
 				<div className="flex min-w-0 flex-1">
-					<span
-						className={cn(
-							"inline-flex min-w-0 max-w-full items-center text-2xs font-medium",
-							needsAttentionChip
-								? "text-status-needs-you"
-								: statusClassName,
-						)}
-						data-kanban-column={statusPresentation ? undefined : column.column}
-						data-testid="session-status"
-					>
-						{showStatusLoader ? <LoaderCircleIcon aria-hidden="true" className="mr-1 size-icon-2xs animate-spin" /> : null}
-						<span className="min-w-0 truncate">{renderedStatusLabel}</span>
-					</span>
+					{statusLabel}
 				</div>
-				<div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-2xs text-muted-foreground">
-					{resource ? (
-						<SessionUsageMetricView
-							className={cn(resource.tone === "critical" && "text-destructive", resource.tone === "warning" && "text-warning")}
-							data-resource-tone={resource.tone ?? "neutral"}
-							data-testid="session-resource"
-							usage={resource}
-						/>
-					) : null}
-					{resource ? <span aria-hidden="true" className="text-border-strong">·</span> : null}
-					{usage ? renderUsage(usage) : null}
-					{usage ? <span aria-hidden="true" className="text-border-strong">·</span> : null}
-					<span className="tabular-nums text-muted-foreground" title={labels.updatedAt(session.updatedAt)}>
-						{labels.formatTime(session.updatedAt)}
-					</span>
+				<div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground">
+					{metrics}
 				</div>
 				{pullRequestProgressLabel ? (
 					<div
-						className="col-span-2 min-w-0 truncate text-2xs text-muted-foreground"
+						className="col-span-2 min-w-0 truncate text-caption text-muted-foreground"
 						data-testid="session-pr-progress"
 						title={pullRequestProgressLabel}
 					>
@@ -462,7 +526,7 @@ export function SessionCardView({
 				) : null}
 			</div>
 			{error ? (
-				<div className="border-t border-border px-3.5 py-1.5 text-2xs text-destructive" role="alert">
+				<div className="border-t border-border px-3.5 py-1.5 text-caption text-destructive" role="alert">
 					{error}
 				</div>
 			) : null}
@@ -476,7 +540,9 @@ function boardSessionNeedsAttention(session: BoardSessionPresentation): boolean 
 	if (session.statusPresentation) return false;
 	switch (session.displayStatus) {
 		case "Blocked":
+		case "Needs input":
 		case "CI failing":
+		case "Merge conflicts":
 		case "Changes requested":
 			return true;
 		case undefined:
@@ -495,7 +561,7 @@ export const SessionUsageMetricView = forwardRef<
 	<span
 		{...props}
 		className={cn(
-			"inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-sans text-2xs text-muted-foreground",
+			"inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-sans text-caption text-muted-foreground",
 			className,
 		)}
 		ref={ref}
@@ -547,6 +613,7 @@ function BoardPullRequestGroup({
 							)}
 							href={pr.url}
 							stopPropagation
+							telemetryId="board.pr_link"
 						>
 			<PullRequestLifecycleIcon state={group.state} />
 			<span className="sr-only">{labels.short}</span>
@@ -572,9 +639,11 @@ function BoardPullRequestGroup({
 								ariaLabel={`${pr.commentCount} comments on PR #${pr.number}`}
 								className={cn("ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground", linkClassName)}
 								href={pr.url}
+								section="comments"
 								stopPropagation
+								telemetryId="board.pr_comments"
 							>
-								<MessageSquareIcon aria-hidden="true" className="size-icon-2xs" />
+								<MessageSquareIcon aria-hidden="true" className="size-icon-xs" />
 								{pr.commentCount}
 							</ExternalLink>
 						) : null}
@@ -588,6 +657,74 @@ function BoardPullRequestGroup({
 function PullRequestLifecycleIcon({ state }: { state: BoardPullRequestState }) {
 	const className = cn("size-icon-sm shrink-0", lifecycleClassName(state));
 	return <GitPullRequestIcon aria-hidden="true" className={className} />;
+}
+
+export const BOARD_MERGED_PR_LIMIT = 3;
+export const BOARD_TOTAL_PR_LIMIT = 6;
+
+export type LimitedBoardPullRequests<T extends { state: BoardPullRequestState }> = {
+	hiddenCount: number;
+	visible: T[];
+};
+
+/**
+ * Caps how many pull requests a session card shows at once so long-lived
+ * sessions with many merged or stacked PRs do not take over the card.
+ * Actionable PRs (open, draft) keep priority; settled PRs (merged, closed)
+ * are capped independently and keep their most recent entries.
+ */
+export function limitBoardPullRequests<T extends { state: BoardPullRequestState }>(
+	prs: readonly T[],
+	options: { mergedLimit?: number; totalLimit?: number } = {},
+): LimitedBoardPullRequests<T> {
+	const mergedLimit = Math.max(0, options.mergedLimit ?? BOARD_MERGED_PR_LIMIT);
+	const totalLimit = Math.max(0, options.totalLimit ?? BOARD_TOTAL_PR_LIMIT);
+
+	const open: T[] = [];
+	const draft: T[] = [];
+	const merged: T[] = [];
+	const closed: T[] = [];
+	for (const pr of prs) {
+		switch (pr.state) {
+			case "open":
+				open.push(pr);
+				break;
+			case "draft":
+				draft.push(pr);
+				break;
+			case "merged":
+				merged.push(pr);
+				break;
+			case "closed":
+				closed.push(pr);
+				break;
+		}
+	}
+
+	if (prs.length <= totalLimit && merged.length + closed.length <= mergedLimit) {
+		return { hiddenCount: 0, visible: [...prs] };
+	}
+
+	let remaining = totalLimit;
+	const visibleOpen = open.slice(0, remaining);
+	remaining -= visibleOpen.length;
+
+	const visibleDraft = draft.slice(0, remaining);
+	remaining -= visibleDraft.length;
+
+	let settledBudget = Math.min(mergedLimit, remaining);
+	const mergedTake = Math.min(merged.length, settledBudget);
+	const visibleMerged = mergedTake > 0 ? merged.slice(-mergedTake) : [];
+	settledBudget -= visibleMerged.length;
+
+	const closedTake = Math.min(closed.length, settledBudget);
+	const visibleClosed = closedTake > 0 ? closed.slice(-closedTake) : [];
+
+	const visible = [...visibleOpen, ...visibleDraft, ...visibleMerged, ...visibleClosed];
+	return {
+		hiddenCount: prs.length - visible.length,
+		visible,
+	};
 }
 
 export function groupBoardPullRequests(

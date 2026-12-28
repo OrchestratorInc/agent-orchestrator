@@ -2,10 +2,11 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 
@@ -27,7 +28,10 @@ var backgroundComponents = map[string]struct{}{
 	"scm":             {},
 	"systeminstall":   {},
 	"trackerintake":   {},
-	"agent_catalog":   {},
+	"chat_host":       {},
+	"mcp":             {},
+	"review":          {},
+	"agent_accounts":  {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -46,7 +50,10 @@ var backgroundOperationLabels = map[string]string{
 	"scm_persist":          "SCM observer write failed",
 	"agent_install":        "Agent install job failed",
 	"tracker_spawn":        "Tracker auto-spawn failed",
-	"model_discovery":      "Model discovery failed",
+	"helper_exit":          "Helper process exited with an error",
+	"helper_panic":         "Helper process panicked",
+	"review_trigger":       "Automatic review start failed",
+	"default_account":      "Default agent account unusable",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,
@@ -77,7 +84,7 @@ func isBackgroundComponent(value string) bool {
 // scrubber. The fingerprint groups by component, operation, error type and
 // code, so one failing path is one Sentry issue.
 func CaptureBackground(ctx context.Context, err error, component, operation string, extra map[string]string) {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) {
 		return
 	}
 	if ctx == nil {
@@ -109,13 +116,20 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 		}
 	}
 	fingerprint := telemetrymeta.Fingerprint("background", component, operation, errorType, code, tags["agent"], tags["reason"])
-	captureAsync(ctx, tags, fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
+	// Used only when err carries no stack of its own (a driver or stdlib
+	// error returned as it is): the event then shows who reported it.
+	site := telemetrymeta.CallerFailureSite()
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, site, operation)
 }
 
 // captureAsync shares bounded admission across HTTP and background reports.
-// Admission pins consent; only owned metadata crosses the goroutine boundary.
-func captureAsync(ctx context.Context, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
-	if ctx.Err() != nil || !enterCapture(ctx) {
+// Admission pins consent. Errors and owned metadata cross the goroutine boundary.
+func captureAsync(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
+	if ctx.Err() != nil {
+		return
+	}
+	tags, send := admitPlan(tags)
+	if !send || !enterCapture(ctx) {
 		return
 	}
 	select {
@@ -124,16 +138,17 @@ func captureAsync(ctx context.Context, tags map[string]string, fingerprint strin
 		leaveCapture()
 		return
 	}
-	if !allowErrorFingerprintFor(fingerprint, operation, time.Now().UTC()) {
+	ok, dropped := admitErrorFingerprint(fingerprint, operation, time.Now().UTC())
+	if !ok {
 		<-backgroundSends
 		leaveCapture()
 		return
 	}
-	tags = maps.Clone(tags)
+	tags = maps.Clone(withDropped(tags, dropped))
 	go func() {
 		defer leaveCapture()
 		defer func() { <-backgroundSends }()
-		capture(sentry.LevelError, tags, fingerprint, route, site, false)
+		capture(sentry.LevelError, err, tags, fingerprint, route, site, false)
 	}()
 }
 
@@ -141,6 +156,8 @@ func captureAsync(ctx context.Context, tags map[string]string, fingerprint strin
 // failures that have no error type of their own (a tripped breaker, a
 // quarantine, a provider-reported error event).
 var backgroundReasons = map[string]struct{}{
+	"signed_out":         {},
+	"another_login":      {},
 	"mass_death":         {},
 	"durable_completion": {},
 	"state_record":       {},
@@ -172,4 +189,26 @@ func safeBackgroundTag(key, value string) (bool, bool) {
 		return ok, true
 	}
 	return false, false
+}
+
+// repeatError marks a failure whose state was already reported (see Repeat).
+type repeatError struct{ err error }
+
+func (e *repeatError) Error() string { return e.err.Error() }
+func (e *repeatError) Unwrap() error { return e.err }
+
+// Repeat marks err as the same failure state its owner already reported, so
+// every capture path skips it. A polled read that keeps failing the same way
+// then reports once per state change instead of once per poll (AO-DAEMON-9).
+func Repeat(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &repeatError{err: err}
+}
+
+// IsRepeat reports whether err was marked with Repeat.
+func IsRepeat(err error) bool {
+	var repeat *repeatError
+	return errors.As(err, &repeat)
 }

@@ -72,7 +72,7 @@ export function ExecutionContextView({
 			>
 				<summary
 					aria-label={labels.executionContext}
-					className="flex h-8 cursor-pointer list-none items-center gap-1.5 px-4 text-xs text-passive outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+					className="flex h-8 list-none items-center gap-1.5 px-4 text-xs text-passive outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 					data-testid="execution-context-toggle"
 				>
 					<span className="truncate font-medium text-foreground" title={projectName}>{projectName}</span>
@@ -93,12 +93,12 @@ export function ExecutionContextView({
 						</span>
 					) : null}
 					<ChevronIcon
-						className="ml-auto size-3.5 shrink-0 transition-transform group-open:rotate-180"
+						className="ml-auto size-icon-sm shrink-0 transition-transform group-open:rotate-180"
 						direction="down"
 					/>
 				</summary>
 				{path ? (
-					<div className="flex min-w-0 items-center gap-2 px-4 pb-2 text-2xs text-passive">
+					<div className="flex min-w-0 items-center gap-2 px-4 pb-2 text-caption text-passive">
 						<span className="truncate">{path}</span>
 					</div>
 				) : null}
@@ -137,7 +137,7 @@ export function ExecutionContextView({
 						</dl>
 					) : null}
 					{path ? (
-						<div className="mt-2 flex min-w-0 items-center gap-1 text-2xs text-passive" title={path}>
+						<div className="mt-2 flex min-w-0 items-center gap-1 text-caption text-passive" title={path}>
 							<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-passive" />
 							<span className="truncate">{labels.path}: {path}</span>
 						</div>

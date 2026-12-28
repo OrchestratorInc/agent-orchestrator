@@ -1,4 +1,6 @@
-import { preloadLinkPreview } from "../hooks/useLinkPreview";
+import { linkOrigin, linkPreviewQueryKey, preloadLinkPreview } from "../hooks/useLinkPreview";
+import { preloadPullRequestPreview, pullRequestPreviewQueryKey } from "../hooks/usePullRequestPreview";
+import { useUiStore } from "../stores/ui-store";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
@@ -6,6 +8,7 @@ import type { WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST } from "./hosts";
 import { isRasterImagePath, isSvgPath } from "./image-files";
 import { queryClient } from "./query-client";
+import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, type ArtifactLinkTarget } from "./session-links";
 
 // Long enough that links scrolled past or streamed in partially never fetch.
@@ -16,7 +19,12 @@ const MAX_CONCURRENT = 2;
 const RETRY_AFTER_MS = 5 * 60_000;
 const MAX_REMEMBERED = 500;
 
-const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/;
+const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/(\d+)\/?$/;
+
+function hasValidPullRequestNumber(pathname: string): boolean {
+	const number = Number(PULL_REQUEST_PATH.exec(pathname)?.[1]);
+	return Number.isSafeInteger(number) && number > 0;
+}
 
 /**
  * Whether a link is a plain GitHub pull request URL. Preloading contacts the
@@ -35,7 +43,7 @@ export function isPullRequestLink(href: string): boolean {
 		&& !url.username
 		&& !url.password
 		&& !url.search
-		&& PULL_REQUEST_PATH.test(url.pathname);
+		&& hasValidPullRequestNumber(url.pathname);
 }
 
 function warmImage(src: string, crossOrigin?: "anonymous") {
@@ -45,7 +53,7 @@ function warmImage(src: string, crossOrigin?: "anonymous") {
 	image.src = src;
 }
 
-async function preloadPullRequest(href: string) {
+async function preloadPage(href: string) {
 	const preview = await preloadLinkPreview(href);
 	// Same request modes as the card, so its images come from the HTTP cache.
 	if (preview?.imageUrl) warmImage(preview.imageUrl);
@@ -57,7 +65,7 @@ function findLocalArtifact(target: ArtifactLinkTarget) {
 	const workspace = workspaces?.find((candidate) => candidate.id === target.projectId);
 	const session = workspace?.sessions.find((candidate) => candidate.id === target.sessionId);
 	if (!session || session.cloud || (session.hostId && session.hostId !== LOCAL_HOST)) return undefined;
-	const artifact = session.artifactFiles?.find((candidate) => candidate.path === target.path);
+	const artifact = artifactAtPath(session.artifactFiles, target.path);
 	return artifact ? { artifact, session } : undefined;
 }
 
@@ -76,10 +84,14 @@ async function preloadArtifact(href: string, target: ArtifactLinkTarget) {
 	await queryClient.prefetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl));
 }
 
-function preloadTask(href: string): (() => Promise<void>) | undefined {
-	if (isPullRequestLink(href)) return () => preloadPullRequest(href);
+function preloadTask(href: string, prCard: boolean): Watcher | undefined {
+	if (isPullRequestLink(href)) {
+		return prCard
+			? { href: `pr:${pullRequestPreviewQueryKey(href)[1]}`, run: () => preloadPullRequestPreview(href) }
+			: { href, run: () => preloadPage(href) };
+	}
 	const artifact = parseArtifactLink(href);
-	return artifact ? () => preloadArtifact(href, artifact) : undefined;
+	return artifact ? { href, run: () => preloadArtifact(href, artifact) } : undefined;
 }
 
 type Watcher = { href: string; run: () => Promise<void>; dwell?: number };
@@ -137,16 +149,112 @@ function onIntersection(entries: IntersectionObserverEntry[]) {
 	}
 }
 
+// An IP literal, a single label (localhost, an intranet name) or a local
+// suffix names a machine, not a public site with an icon worth asking for.
+const MACHINE_HOST = /^(\[.*\]|[\d.]+|[^.]+|.+\.(local|localhost|internal|lan|home\.arpa))$/i;
+// Favicons load as soon as a link appears, so they get their own small queue
+// rather than waiting behind the hover-card warmers.
+const MAX_CONCURRENT_FAVICONS = 3;
+const DRAFT_SETTLE_MS = 400;
+const DRAFT_URL = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi;
+
+/**
+ * The HTTPS site root a link's favicon is read from. Only the root is asked
+ * for, never the link: its path and query can carry data or act on a GET, as
+ * above. An http link's root is asked for over HTTPS, never in the clear.
+ */
+function faviconOrigin(href: string): string | undefined {
+	let url: URL;
+	try {
+		url = new URL(href);
+	} catch {
+		return undefined;
+	}
+	if (url.username || url.password || MACHINE_HOST.test(url.hostname)) return undefined;
+	return linkOrigin(href);
+}
+
+const faviconQueue = new Set<string>();
+let faviconsActive = 0;
+
+async function preloadFavicon(origin: string) {
+	const preview = await preloadLinkPreview(origin);
+	// Same request mode as the icon's first load, so it comes from the HTTP cache.
+	const icon = (useUiStore.getState().resolvedTheme === "dark" && preview?.faviconDarkUrl) || preview?.faviconUrl;
+	if (icon) warmImage(icon, "anonymous");
+}
+
+function drainFavicons() {
+	for (const origin of faviconQueue) {
+		if (faviconsActive >= MAX_CONCURRENT_FAVICONS) return;
+		faviconQueue.delete(origin);
+		if (attemptedRecently(origin)) continue;
+		rememberAttempt(origin);
+		faviconsActive += 1;
+		void preloadFavicon(origin).catch(() => undefined).finally(() => {
+			faviconsActive -= 1;
+			drainFavicons();
+		});
+	}
+}
+
+function queueFavicon(origin: string) {
+	if (attemptedRecently(origin) || queryClient.getQueryData(linkPreviewQueryKey(origin))) return;
+	faviconQueue.add(origin);
+	drainFavicons();
+}
+
+/** Whether a link's site icon can be asked for at all (a public web site). */
+export function canLoadLinkFavicon(href: string): boolean {
+	return faviconOrigin(href) !== undefined;
+}
+
+/** Loads a web link's site icon now, once per site, for a link on screen. */
+export function preloadLinkFavicon(href: string) {
+	const origin = faviconOrigin(href);
+	if (origin) queueFavicon(origin);
+}
+
+/**
+ * Warms the site icons of the links typed into a draft, so a sent link shows
+ * its icon at once. A link erased before its turn in the queue is dropped; one
+ * already asked for finishes, since the daemon caches it either way.
+ */
+export function createDraftFaviconWarmer() {
+	let origins = new Set<string>();
+	let timer: number | undefined;
+	const apply = (text: string) => {
+		const next = new Set<string>();
+		for (const [url] of text.matchAll(DRAFT_URL)) {
+			const origin = faviconOrigin(url);
+			if (origin) next.add(origin);
+		}
+		for (const origin of next) if (!origins.has(origin)) queueFavicon(origin);
+		for (const origin of origins) if (!next.has(origin)) faviconQueue.delete(origin);
+		origins = next;
+	};
+	return {
+		update(text: string) {
+			window.clearTimeout(timer);
+			timer = window.setTimeout(() => apply(text), DRAFT_SETTLE_MS);
+		},
+		dispose() {
+			window.clearTimeout(timer);
+			for (const origin of origins) faviconQueue.delete(origin);
+			origins.clear();
+		},
+	};
+}
+
 /**
  * Warms a link's hover card once the link has stayed on screen, so the card
  * opens with its content. Any other link keeps loading on hover and costs
  * nothing here. Returns the function that stops watching the element.
  */
-export function observeLinkForPreload(element: Element | null, href: string | undefined): (() => void) | undefined {
+export function observeLinkForPreload(element: Element | null, href: string | undefined, prCard: boolean): (() => void) | undefined {
 	if (!element || !href || typeof IntersectionObserver === "undefined") return undefined;
-	const run = preloadTask(href);
-	if (!run) return undefined;
-	const watcher: Watcher = { href, run };
+	const watcher = preloadTask(href, prCard);
+	if (!watcher) return undefined;
 	watchers.set(element, watcher);
 	observer ??= new IntersectionObserver(onIntersection);
 	observer.observe(element);

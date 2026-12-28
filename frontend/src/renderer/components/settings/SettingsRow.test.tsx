@@ -1,5 +1,8 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
+import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsPageTitleContext, SettingsSection } from "./SettingsSection";
 
@@ -41,6 +44,46 @@ describe("SettingsRow", () => {
 		expect(control).not.toHaveClass("flex-1");
 	});
 
+	it("lets a click on the label, description or empty row work the row's one control", () => {
+		const onToggle = vi.fn();
+		render(
+			<SettingsSection title="Rows" grouped>
+				<SettingsRow label="Sounds" description="Play a sound when a task finishes">
+					<Switch aria-label="Sounds" onCheckedChange={onToggle} />
+				</SettingsRow>
+				<SettingsRow label="Theme">
+					<SettingsOptionMenu aria-label="Theme" value="dark" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} onChange={() => {}} />
+				</SettingsRow>
+				<SettingsRow label="Name">
+					<input aria-label="Name" />
+				</SettingsRow>
+			</SettingsSection>,
+		);
+		fireEvent.click(screen.getByText("Sounds"));
+		fireEvent.click(screen.getByText("Play a sound when a task finishes"));
+		expect(onToggle.mock.calls).toEqual([[true], [false]]);
+		fireEvent.click(screen.getByText("Name"));
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+		fireEvent.click(screen.getByText("Theme"));
+		expect(screen.getByRole("menuitem", { name: "Light" })).toBeInTheDocument();
+	});
+
+	it("leaves rows inert when the control is destructive, opted out, one of several, or the click hit a link", () => {
+		const pressed = vi.fn();
+		render(
+			<SettingsSection title="Rows" grouped>
+				<SettingsRow label="Delete account"><Button variant="destructive-ghost" onClick={pressed}>Delete</Button></SettingsRow>
+				<SettingsRow label="Signed in" activatesControl={false}><Button variant="secondary" onClick={pressed}>Sign out</Button></SettingsRow>
+				<SettingsRow label="Two actions"><Button onClick={pressed}>Edit</Button><Button onClick={pressed}>Copy</Button></SettingsRow>
+				<SettingsRow label="Updates" description={<a href="#notes">Release notes</a>}><Button onClick={pressed}>Check</Button></SettingsRow>
+			</SettingsSection>,
+		);
+		for (const text of ["Delete account", "Signed in", "Two actions", "Release notes"]) fireEvent.click(screen.getByText(text));
+		expect(pressed).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByText("Updates"));
+		expect(pressed).toHaveBeenCalledTimes(1);
+	});
+
 	it("truncates a label that has no description", () => {
 		render(<SettingsRow label="A very long paired device name from someone's phone" />);
 		const label = screen.getByText("A very long paired device name from someone's phone");
@@ -63,6 +106,20 @@ describe("SettingsSection", () => {
 		expect(heading.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(card).toHaveClass("settings-grouped-rows");
 		expect(card).not.toContainElement(toolbar);
+	});
+
+	it("keeps a title-less toolbar inside the page body's top padding", () => {
+		render(
+			<SettingsPageTitleContext.Provider value="Harness">
+				<SettingsSection title="Harness" sectionId="harness" toolbar={<div data-testid="toolbar" />}>
+					<SettingsRow label="Row" />
+				</SettingsSection>
+			</SettingsPageTitleContext.Provider>,
+		);
+		expect(screen.queryByRole("heading", { name: "Harness" })).not.toBeInTheDocument();
+		// The page title is in the top bar, so nothing in the body to tuck under:
+		// a negative top margin would pull the search onto the panel's top edge.
+		expect(screen.getByTestId("toolbar").parentElement?.className).not.toMatch(/(^|\s)-mt-/);
 	});
 
 	it("hides only a heading equal to the page title", () => {

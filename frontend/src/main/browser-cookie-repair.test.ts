@@ -1,8 +1,9 @@
+// @vitest-environment node
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import Database from "better-sqlite3";
+import { SqliteDatabase as Database } from "./sqlite";
 import { cookieKey, importedCookieKeys, repairBrowserProfileCookies, repairCookies, type RepairCookie } from "./browser-cookie-repair";
 
 const cookie = (domain: string, name: string, value: string, extra: Partial<RepairCookie> = {}): RepairCookie => ({

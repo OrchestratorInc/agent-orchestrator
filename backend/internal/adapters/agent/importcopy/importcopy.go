@@ -10,11 +10,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // RewriteLine returns the line to write in place of one JSON Lines record.
@@ -129,7 +129,7 @@ func copyLines(in io.Reader, out io.Writer, rewrite RewriteLine) error {
 		if len(bytes.TrimSpace(body)) > 0 {
 			rewritten, err := rewrite(body)
 			if err != nil {
-				return fmt.Errorf("line %d: %w", n, err)
+				return errors.Errorf("line %d: %w", n, err)
 			}
 			body = rewritten
 		}
@@ -177,6 +177,20 @@ func SetStringField(line []byte, field, value string) ([]byte, error) {
 		return nil, err
 	}
 	record[field] = encoded
+	return marshal(record)
+}
+
+// DeleteField returns the JSON record without a top-level field. Every other
+// field keeps its exact value; a record without the field is re-encoded as is.
+func DeleteField(line []byte, field string) ([]byte, error) {
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(line, &record); err != nil {
+		return nil, err
+	}
+	if record == nil {
+		return nil, errors.New("record is not a JSON object")
+	}
+	delete(record, field)
 	return marshal(record)
 }
 

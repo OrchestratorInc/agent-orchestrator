@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppBrowserLinkContext, AppLink } from "./AppLink";
-import { LinkPreviewCard } from "./LinkPreviewCard";
+import { forgetSettledFavicons, LinkFavicon, LinkPreviewCard } from "./LinkPreviewCard";
 import { aoBridge } from "../lib/bridge";
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
@@ -35,11 +35,15 @@ describe("AppLink link preview", () => {
 		const open = vi.fn();
 		getMock.mockResolvedValue({ data: { url: "https://redirect.example.com/", title: "Clickable title" } });
 		render(<AppBrowserLinkContext.Provider value={open}><AppLink href={originalUrl}>docs</AppLink></AppBrowserLinkContext.Provider>);
-		fireEvent.pointerOver(screen.getByRole("link", { name: "docs" }), { pointerType: "mouse" });
+		const link = screen.getByRole("link", { name: "docs" });
+		fireEvent.pointerOver(link, { pointerType: "mouse" });
 		const title = await screen.findByRole("link", { name: "Clickable title" });
 		expect(title).toHaveAttribute("href", originalUrl);
 		fireEvent.click(title);
-		fireEvent.click(screen.getByRole("link", { name: "redirect.example.com" }));
+		// Following a link on the card closes it; hovering the link again brings it back.
+		await waitFor(() => expect(screen.queryByRole("link", { name: "Clickable title" })).not.toBeInTheDocument());
+		fireEvent.pointerOver(link, { pointerType: "mouse" });
+		fireEvent.click(await screen.findByRole("link", { name: "redirect.example.com" }));
 		expect(open.mock.calls).toEqual([[originalUrl], [originalUrl]]);
 	});
 
@@ -163,6 +167,8 @@ describe("AppLink link preview", () => {
 	describe("favicon theme handling", () => {
 		const faviconPreview = { url, title: "Page", faviconUrl: "https://example.com/favicon.svg" };
 		const favicon = () => screen.getByTestId("link-preview-card").querySelector("img")!;
+		// Settled icons are remembered per URL for the run; each case starts fresh.
+		beforeEach(forgetSettledFavicons);
 
 		it("loads with CORS and inverts a dark glyph in dark themes", () => {
 			vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
@@ -199,6 +205,41 @@ describe("AppLink link preview", () => {
 			rerender(<LinkPreviewCard url={url} preview={{ ...faviconPreview, faviconUrl: "https://other.example/favicon.svg" }} />);
 			expect(favicon()).toHaveAttribute("src", "https://other.example/favicon.svg");
 			expect(favicon()).toHaveAttribute("crossorigin", "anonymous");
+		});
+
+		describe("after the shimmer times out", () => {
+			beforeEach(() => {
+				vi.useFakeTimers();
+				vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+			});
+			afterEach(() => vi.useRealTimers());
+			const shimmering = (container: HTMLElement) => container.querySelector(".link-favicon-shimmer") !== null;
+
+			it("still shows a site icon whose address arrives late", () => {
+				const { container, rerender } = render(<LinkFavicon pending />);
+				expect(shimmering(container)).toBe(true);
+				act(() => vi.advanceTimersByTime(4_000));
+				expect(shimmering(container)).toBe(false);
+				// A slow site answered after the lookup stopped shimmering.
+				rerender(<LinkFavicon pending faviconUrl="https://slow.example/favicon.ico" />);
+				const icon = container.querySelector("img")!;
+				expect(icon).toHaveAttribute("src", "https://slow.example/favicon.ico");
+				fireEvent.load(icon);
+				expect(icon).not.toHaveClass("hidden");
+				expect(container.querySelector("svg")).toBeNull();
+			});
+
+			it("keeps loading a slow icon and swaps it in for the still globe", () => {
+				const { container } = render(<LinkFavicon faviconUrl="https://slow-image.example/favicon.ico" />);
+				act(() => vi.advanceTimersByTime(4_000));
+				expect(shimmering(container)).toBe(false);
+				expect(container.querySelector("svg")).not.toBeNull();
+				const icon = container.querySelector("img")!;
+				expect(icon).toHaveClass("hidden");
+				fireEvent.load(icon);
+				expect(icon).not.toHaveClass("hidden");
+				expect(container.querySelector("svg")).toBeNull();
+			});
 		});
 	});
 

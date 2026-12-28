@@ -2,8 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -11,6 +9,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -35,7 +34,7 @@ func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.Sessio
 	}
 	switch projectKind {
 	case domain.ProjectKindScratch:
-		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, truncated, err := scratchWorkspaceFiles(ctx, rec.Metadata.WorkspacePath)
 		if err != nil {
 			return WorkspaceManifest{}, err
 		}
@@ -115,7 +114,7 @@ func (s *Service) gitWorkspaceManifest(
 func (s *Service) workspaceProjectManifest(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceManifest, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return WorkspaceManifest{}, fmt.Errorf("list workspace project rows: %w", err)
+		return WorkspaceManifest{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		prs, err := s.workspaceComparePRs(ctx, rec.ID)

@@ -1,12 +1,13 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type InvalidateQueryFilters, type QueryClient } from "@tanstack/react-query";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { baseUrlForHost, subscribeConnectedHosts } from "./host-clients";
-import { sessionUiKey } from "./hosts";
+import { cloudHostOrg, sessionUiKey } from "./hosts";
 import { probeRemoteSse } from "./remote-sse-probe";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 
 const INVALIDATE_DEBOUNCE_MS = 150;
 const EVENTSOURCE_CLOSED = 2;
+const MANIFEST_GAP_MS = 10_000;
 // The commit selection is not here: its key (the SHAs, a view's fenced tip and base, or
 // the manifest version) names content that never changes.
 const CONTENT_QUERY_NAMES = ["session-workspace-history", "session-workspace-branches", "session-workspace-file", "session-workspace-file-revision", "session-workspace-diffs", "files-review-end-of-file", "files-preview-end-of-file"] as const;
@@ -118,6 +119,22 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 				});
 		}, 2000);
 	};
+	const awaitingRead = new Set<string>();
+	const refreshRemote = (queryKey: string[]) => {
+		const refresh = (filters: InvalidateQueryFilters) => {
+			void queryClient.invalidateQueries(filters, { cancelRefetch: false });
+		};
+		const inFlight = queryClient.getQueryCache().findAll({ queryKey, fetchStatus: "fetching" });
+		refresh({ queryKey, predicate: (query) => query.state.fetchStatus !== "fetching" });
+		for (const query of inFlight) {
+			if (awaitingRead.has(query.queryHash)) continue;
+			awaitingRead.add(query.queryHash);
+			void Promise.allSettled([query.promise]).then(() => {
+				awaitingRead.delete(query.queryHash);
+				if (!stream.disposed) refresh({ queryKey: query.queryKey, exact: true });
+			});
+		}
+	};
 	const scheduleInvalidation = (names: readonly string[]) => {
 		if (names.includes("session-workspace-file")) scheduleAnnotations();
 		for (const name of names) stream.pendingInvalidations.add(name);
@@ -129,11 +146,29 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 			const pending = [...stream.pendingInvalidations];
 			stream.pendingInvalidations.clear();
 			for (const name of pending) {
-				void queryClient.invalidateQueries({ queryKey: queryPrefix(hostId && name === "workspace-file-paths" ? "remote-workspace-file-paths" : name) });
+				const queryKey = queryPrefix(hostId && name === "workspace-file-paths" ? "remote-workspace-file-paths" : name);
+				if (hostId) refreshRemote(queryKey);
+				else void queryClient.invalidateQueries({ queryKey });
 			}
 		}, INVALIDATE_DEBOUNCE_MS);
 	};
 	const invalidate = () => scheduleInvalidation(ALL_QUERY_NAMES);
+	// An answer after a gap means the worker is back, so reads that failed meanwhile are asked again.
+	const followManifest = () => {
+		const manifestKey = hashKey(queryPrefix("session-workspace-files"));
+		let answeredAt = 0;
+		stream.lastVersion = queryClient.getQueryData<{ workspaceVersion?: string }>(queryPrefix("session-workspace-files"))?.workspaceVersion;
+		return queryClient.getQueryCache().subscribe((event) => {
+			if (event.type !== "updated" || event.action.type !== "success" || event.query.queryHash !== manifestKey) return;
+			const version = (event.query.state.data as { workspaceVersion?: string } | undefined)?.workspaceVersion;
+			const changed = stream.lastVersion !== undefined && stream.lastVersion !== version;
+			stream.lastVersion = version;
+			const resumed = Date.now() - answeredAt > MANIFEST_GAP_MS;
+			answeredAt = Date.now();
+			if (changed) scheduleInvalidation(ALL_QUERY_NAMES.filter((name) => name !== "session-workspace-files"));
+			else if (resumed) for (const name of ALL_QUERY_NAMES) void queryClient.invalidateQueries({ queryKey: queryPrefix(name), predicate: (query) => query.state.status === "error" });
+		});
+	};
 	const scheduleRetry = (generation: number) => {
 		if (stream.disposed || stream.retry) return;
 		stream.phase = "waiting";
@@ -194,22 +229,46 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 			stream.retries = 0;
 			setWorkspaceFileConnectionState(key, "connecting");
 		}
-		if (hostId) {
-			if (stream.sourceBaseUrl === baseUrl) return;
+		if (cloudHostOrg(hostId)) {
+			if (stream.phase !== "idle") return;
 			stream.sourceBaseUrl = baseUrl;
+			stream.phase = "open";
+			stream.stopRemote = followManifest();
+			setWorkspaceFileConnectionState(key, "connected");
+			return;
+		}
+		if (hostId) {
+			if (stream.phase !== "idle") return;
+			stream.sourceBaseUrl = baseUrl;
+			stream.phase = "connecting";
+			const generation = ++stream.generation;
 			invalidate();
 			stream.poll = setInterval(invalidate, 2_000);
-			setWorkspaceFileConnectionState(key, "connected");
+			if (stream.failures === 0) setWorkspaceFileConnectionState(key, "connected");
+			const stopPolling = () => {
+				if (stream.poll !== undefined) clearInterval(stream.poll);
+				stream.poll = undefined;
+			};
 			stream.stopRemote = probeRemoteSse(
 				`${baseUrl.replace(/\/+$/, "")}/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace/events`,
 				["workspace_changed"],
 				invalidate,
 				() => {
-					if (stream.poll !== undefined) clearInterval(stream.poll);
-					stream.poll = undefined;
+					stopPolling();
+					stream.phase = "open";
+					stream.failures = 0;
+					stream.retries = 0;
+					setWorkspaceFileConnectionState(key, "connected");
 					invalidate();
 				},
-				invalidate,
+				() => {
+					stopPolling();
+					stream.stopRemote = undefined;
+					stream.failures += 1;
+					setWorkspaceFileConnectionState(key, stream.failures >= 3 ? "degraded" : "connecting");
+					invalidate();
+					scheduleRetry(generation);
+				},
 			);
 			return;
 		}

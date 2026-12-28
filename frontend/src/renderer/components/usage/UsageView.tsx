@@ -1,28 +1,51 @@
 import { ChevronLeft, ChevronRight, Gauge, RefreshCw } from "lucide-react";
+import { Filter } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
-import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
-import { useUsageLimitWindows, useUsageReport } from "../../hooks/useUsageReport";
+import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useNow } from "../../hooks/useNow";
+import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
+import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
+import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
+import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
-import { HARNESS_TAB_CLASS, HARNESS_TABS_CLASS } from "../settings/harness/harness-ui";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
+import { EmptyState } from "../EmptyState";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
-import { Badge } from "../ui/badge";
+import { FilterChip } from "../PageToolbar";
 import { Button } from "../ui/button";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuLabel,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { CloudPlanUsage } from "./CloudPlanUsage";
+import { CloudTokenUsage } from "./CloudTokenUsage";
+import { CloudUsageLimits } from "./CloudUsageLimits";
+import { useCursorSignedIn } from "./CursorLimits";
 import { UsageLimits } from "./UsageLimits";
+import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
-import { UsageWindows } from "./UsageWindows";
 
-type UsageTab = "spend" | "limits" | "windows";
+/** Limits and Spend in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
+export type UsageTab = "limits" | "spend" | "aoCloud";
+const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
+/** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
+export type UsageScope = "local" | "cloud";
+const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
 	{ days: 1, label: "usage.period.day" },
@@ -30,28 +53,38 @@ const PERIODS = [
 	{ days: 30, label: "usage.period.month" },
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
+const DEFAULT_DAYS = 7;
 
-function useNow(intervalMs: number): Date {
-	const [now, setNow] = useState(() => new Date());
-	useEffect(() => {
-		const id = window.setInterval(() => setNow(new Date()), intervalMs);
-		return () => window.clearInterval(id);
-	}, [intervalMs]);
-	return now;
-}
-
-export function UsageView() {
+export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
-	const [chosenTab, setTab] = useState<UsageTab>("spend");
-	const developerMode = useUiStore((state) => state.developerMode);
+	const [tab, setTab] = useState<UsageTab>(initialView);
+	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const tab = chosenTab === "windows" && !developerMode ? "spend" : chosenTab;
 	const [unit, setUnit] = useState<UsageUnit>("cost");
-	const [days, setDays] = useState(7);
+	const [days, setDays] = useState(DEFAULT_DAYS);
 	const [offset, setOffset] = useState(0);
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
-	const [refreshingLimits, setRefreshingLimits] = useState(false);
+	// A refresh in flight: a vendor read (Codex limits) can outlast every query's fetch.
+	const [refreshPending, setRefreshPending] = useState(false);
 	const now = useNow(30_000);
+	const queryClient = useQueryClient();
+	// Cloud has the views Local has, Spend (token usage) and Limits (the plan
+	// limits of its subscription logins), where the control plane keeps agent
+	// accounts, and AO Cloud (the org's plan usage) where it bills self-serve.
+	const tokenUsageAvailable = useCloudTokenUsageAvailable();
+	const planUsageAvailable = useCloudPlanUsageAvailable();
+	const cloudAvailable = tokenUsageAvailable || planUsageAvailable;
+	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
+	const isCloud = scope === "cloud";
+	const views: UsageTab[] = isCloud
+		? [...(tokenUsageAvailable ? (["limits", "spend"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
+		: LOCAL_VIEWS;
+	// A view the other scope lacks (AO Cloud, in Local) falls back to its first.
+	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "limits";
+	const cloudSpend = isCloud && view === "spend";
+	const cloudLimitsView = isCloud && view === "limits";
+	const cloudPlan = isCloud && view === "aoCloud";
+	const cloudUsage = useCloudTokenUsage(days, offset, cloudSpend, now);
 
 	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
 	const projects = useMemo(
@@ -63,135 +96,210 @@ export function UsageView() {
 		[projects, t],
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
-	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
-	const accounts = useAgentAccounts(tab === "limits");
-	const limitWindows = useUsageLimitWindows(7, tab === "windows");
+	const localSpend = !isCloud && view === "spend";
+	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend);
+	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
-	const isLimits = tab === "limits";
-	const isWindows = tab === "windows";
+	const isLimits = !isCloud && view === "limits";
+	const cursorSignedIn = useCursorSignedIn(isLimits);
+	const showPeriod = view === "spend";
+	const periodChosen = days !== DEFAULT_DAYS || offset !== 0;
+	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
+	const cloudAccounts = useCloudAgentAccounts(cloudLimitsView);
+	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
+	const cloudActions = useCloudAgentAccountActions();
 
 	const refresh = async () => {
-		if (isWindows) {
-			await limitWindows.refetch();
+		if (isCloud) {
+			setRefreshPending(true);
+			try {
+				if (cloudSpend) await cloudUsage.refetch();
+				else if (cloudLimitsView) await cloudActions.refreshLimits();
+				else if (cloudPlan) {
+					await Promise.all([
+						queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }),
+						queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }),
+					]);
+				}
+			} catch (error) {
+				showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
+			} finally {
+				setRefreshPending(false);
+			}
 			return;
 		}
 		if (!isLimits) {
 			await report.refetch();
 			return;
 		}
-		setRefreshingLimits(true);
+		setRefreshPending(true);
 		try {
 			await accountActions.refresh();
 		} catch (error) {
 			showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
 		} finally {
-			setRefreshingLimits(false);
+			setRefreshPending(false);
 		}
 	};
-	const refreshing = isWindows ? limitWindows.isFetching : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
-	const loading = <UsageSkeleton view={tab} />;
+	const refreshing = refreshPending || (isCloud ? (cloudSpend && cloudUsage.isFetching) || (cloudLimitsView && (cloudLimits.isFetching || cloudAccounts.isFetching)) : isLimits ? accounts.isFetching : report.isFetching);
+	const loading = <UsageSkeleton view={view === "limits" ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
-	const range = report.data ? formatRange(report.data.since, report.data.until, i18n.language) : null;
+	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
+	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
+	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
+	const cloudCursorAccounts = (cloudAccounts.data ?? []).filter((account) => account.agent === "cursor");
+	const cloudLimitsBody = cloudLimits.data === null ? (
+		// The control plane keeps accounts but doesn't report their limits.
+		<>
+			{staleError(cloudLimitsError)}
+			<div className={cn("flex flex-col items-center gap-1 text-center", cloudCursorAccounts.length > 0 ? "py-16" : "flex-1 justify-center pb-empty-offset-y")}>
+				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
+				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
+			</div>
+			{cloudCursorAccounts.length > 0 ? <CloudUsageLimits accounts={cloudCursorAccounts} limits={[]} now={now} /> : null}
+		</>
+	) : cloudAccounts.data ? (
+		<>
+			{staleError(cloudLimitsError)}
+			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
+		</>
+	) : cloudAccounts.error ? (
+		failed(cloudAccounts.error)
+	) : (
+		loading
+	);
+	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar
-				lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-md" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>}
-				actions={
-					<>
-						{tab === "spend" && filterProjects.length > 0 ? (
-							<SettingsOptionMenu
-								aria-label={t("usage.projectFilter")}
-								value={projectFilter}
-								options={[{ value: ALL_PROJECTS, label: t("usage.allProjects") }, ...filterProjects.map((project) => ({ value: project.id, label: projectNames.get(project.id) ?? project.name }))]}
-								onChange={setProjectFilter}
-								menuAlign="end"
-								menuClassName="max-h-72"
-								triggerClassName="h-(--size-control-md)! text-xs!"
-							/>
-						) : null}
-						{tab === "spend" ? (
-							<div className="flex items-center gap-0.5">
-								<Button variant="ghost" size="icon" aria-label={t("usage.period.previous")} onClick={() => setOffset((value) => value + 1)} className="size-8">
-									<ChevronLeft aria-hidden="true" className="size-icon-sm" />
-								</Button>
-								<SettingsOptionMenu
-									aria-label={t("usage.period")}
-									value={String(days)}
-									options={PERIODS.map((period) => ({ value: String(period.days), label: t(period.label) }))}
-									onChange={(value) => {
-										setDays(Number(value));
-										setOffset(0);
-									}}
-									menuAlign="end"
-									triggerClassName="h-(--size-control-md)! text-xs!"
-									renderTrigger={(selected) => (
-										<span className="min-w-0 truncate">
-											{offset === 0 || !range ? selected?.label : null}
-											{range ? <span className="text-muted-foreground">{offset === 0 ? ` · ${range}` : range}</span> : null}
-										</span>
-									)}
-								/>
-								<Button variant="ghost" size="icon" aria-label={t("usage.period.next")} disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - 1))} className="size-8">
-									<ChevronRight aria-hidden="true" className="size-icon-sm" />
-								</Button>
-							</div>
-						) : null}
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button variant="ghost" size="icon" aria-label={t("usage.refresh")} disabled={refreshing} onClick={() => void refresh()} className="size-8">
-									<RefreshCw aria-hidden="true" className={cn("size-icon-sm", refreshing && "animate-spin")} />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("usage.refresh")}</TooltipContent>
-						</Tooltip>
-					</>
-				}
-			/>
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-sm" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>} />
 			<div className="shrink-0">
-				<div className="mx-auto w-full max-w-6xl px-6">
-					<Tabs value={tab} onValueChange={(value) => setTab(value as UsageTab)}>
-						<TabsList aria-label={t("usage.views")} className={HARNESS_TABS_CLASS}>
-							<TabsTrigger value="spend" className={HARNESS_TAB_CLASS}>{t("usage.view.spend")}</TabsTrigger>
-							<TabsTrigger value="limits" className={HARNESS_TAB_CLASS}>{t("usage.view.limits")}</TabsTrigger>
-							{developerMode ? (
-								<TabsTrigger value="windows" className={cn(HARNESS_TAB_CLASS, "gap-1.5")}>
-									{t("usage.view.windows")}
-									<Badge className="h-4 px-1.5 text-2xs font-normal">{t("usage.windows.experimental")}</Badge>
-								</TabsTrigger>
+				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
+					<div className="flex min-h-control-md items-center gap-2">
+						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
+							{views.map((value) => (
+								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
+									{t(`usage.view.${value}`)}
+								</Button>
+							))}
+						</div>
+						<div className="ms-auto flex shrink-0 items-center gap-0.5">
+							{!isCloud && view === "spend" && filterProjects.length > 0 ? (
+								<DropdownMenu>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<DropdownMenuTrigger asChild>
+												<Button type="button" size="icon-sm" variant="quiet" aria-label={t("usage.filter")} data-active={projectFilter !== ALL_PROJECTS ? "true" : undefined}>
+													<Filter aria-hidden="true" className="size-icon-sm" />
+												</Button>
+											</DropdownMenuTrigger>
+										</TooltipTrigger>
+										<TooltipContent side="bottom">{t("usage.filter")}</TooltipContent>
+									</Tooltip>
+									<DropdownMenuContent align="end" className="max-h-72 min-w-52 overflow-y-auto" data-browser-native-overlay="true">
+										<DropdownMenuLabel>{t("usage.projectFilter")}</DropdownMenuLabel>
+										<DropdownMenuRadioGroup value={projectFilter} onValueChange={setProjectFilter}>
+											<DropdownMenuRadioItem value={ALL_PROJECTS}>{t("usage.allProjects")}</DropdownMenuRadioItem>
+											{filterProjects.map((project) => <DropdownMenuRadioItem key={project.id} value={project.id}><span className="truncate">{projectNames.get(project.id) ?? project.name}</span></DropdownMenuRadioItem>)}
+										</DropdownMenuRadioGroup>
+									</DropdownMenuContent>
+								</DropdownMenu>
 							) : null}
-						</TabsList>
-					</Tabs>
+							{showPeriod ? (
+								<div className="flex items-center gap-0.5">
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.period.previous")} onClick={() => setOffset((value) => value + 1)}>
+										<ChevronLeft aria-hidden="true" className="size-icon-sm" />
+									</Button>
+									<SettingsOptionMenu
+										aria-label={t("usage.period")}
+										value={String(days)}
+										options={PERIODS.map((period) => ({ value: String(period.days), label: t(period.label) }))}
+										onChange={(value) => {
+											setDays(Number(value));
+											setOffset(0);
+										}}
+										menuAlign="end"
+										triggerClassName="h-(--size-control-md)! text-xs!"
+										renderTrigger={(selected) => (
+											<span className="min-w-0 truncate">
+												{offset === 0 || !range ? selected?.label : null}
+												{range ? <span className="text-muted-foreground">{offset === 0 ? ` · ${range}` : range}</span> : null}
+											</span>
+										)}
+									/>
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.period.next")} disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - 1))}>
+										<ChevronRight aria-hidden="true" className="size-icon-sm" />
+									</Button>
+								</div>
+							) : null}
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+										<RefreshCw aria-hidden="true" className="size-icon-sm" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>
+							</Tooltip>
+							{cloudAvailable ? (
+								<div role="group" aria-label={t("usage.scope")} className="ms-1.5 flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
+									{SCOPES.map((value) => (
+										<Button key={value} type="button" size="sm" variant={scope === value ? "secondary" : "ghost"} aria-pressed={scope === value} onClick={() => setScope(value)}>
+											{t(`usage.scope.${value}`)}
+										</Button>
+									))}
+								</div>
+							) : null}
+						</div>
+					</div>
+					{!isCloud && view === "spend" && selectedProjectName ? (
+						<div className="mt-2 flex flex-wrap items-center gap-1.5">
+							<FilterChip
+								label={t("usage.projectFilter")}
+								value={selectedProjectName}
+								removeLabel={t("usage.removeFilter", { filter: `${t("usage.projectFilter")}: ${selectedProjectName}` })}
+								onRemove={() => setProjectFilter(ALL_PROJECTS)}
+							/>
+						</div>
+					) : null}
 				</div>
 			</div>
 			<ScrollArea.Root asChild type="hover" scrollHideDelay={500}>
 				<main className="relative min-h-0 flex-1 overflow-hidden">
-					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
-						<div className="mx-auto w-full max-w-6xl px-6 py-6">
-							{isWindows ? (
-								limitWindows.data ? (
-									<>
-										{staleError(limitWindows.error)}
-										<UsageWindows history={limitWindows.data} now={now} />
-									</>
-								) : limitWindows.isLoading ? (
-									loading
-								) : limitWindows.error ? (
-									failed(limitWindows.error)
-								) : null
+					{/* An empty page sits in the middle of the height; Radix's inner box has to stretch for that. */}
+					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none [&>div]:flex! [&>div]:min-h-full [&>div]:flex-col">
+						<div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-5 pb-6">
+							<UsageNudge className="mb-5" />
+							{isCloud ? (
+								<>
+									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (
+										<>
+											{staleError(cloudUsage.error)}
+											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60", cloudUsage.data.report.rows.length === 0 && "flex flex-1 flex-col")}>
+												<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
+											</div>
+										</>
+									) : cloudUsage.error ? (
+										failed(cloudUsage.error)
+									) : (
+										loading
+									)}
+								</>
 							) : isLimits ? (
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} now={now} />
+										<UsageLimits accounts={accounts.data} cursorSignedIn={cursorSignedIn} illustration={!accounts.error} now={now} />
 									</>
 								) : accounts.isLoading ? (
 									loading
 								) : accounts.error ? (
-									failed(accounts.error)
+									<>
+										{failed(accounts.error)}
+										{cursorSignedIn ? <UsageLimits accounts={[]} cursorSignedIn now={now} /> : null}
+									</>
 								) : (
-									<UsageLimits accounts={[]} now={now} />
+									<UsageLimits accounts={[]} cursorSignedIn={cursorSignedIn} now={now} />
 								)
 							) : report.data && report.data.rows.length > 0 ? (
 								<>
@@ -205,10 +313,7 @@ export function UsageView() {
 							) : report.error ? (
 								failed(report.error)
 							) : (
-								<div className="flex flex-col items-center gap-1 py-16 text-center">
-									<p className="text-control font-medium text-foreground">{t("usage.empty.title")}</p>
-									<p className="max-w-sm text-xs text-muted-foreground">{t("usage.empty.body")}</p>
-								</div>
+								<EmptyState className="flex-1 justify-center pb-empty-offset-y" scene={periodChosen || projectFilter !== ALL_PROJECTS ? undefined : "usage"} title={t("usage.empty.title")} description={t("usage.empty.body")} />
 							)}
 						</div>
 					</ScrollArea.Viewport>

@@ -67,7 +67,7 @@ itself. Everything it knows arrives as `ports.SCMObservation` /
 
 ## How PR Facts Enter the System
 
-Three write paths create or update `pr` rows. All of them converge on
+Four write paths create or update `pr` rows. All of them converge on
 `Store.WriteSCMObservation` / `Store.ClaimPR` (`pr_store.go`), which own
 identity resolution and alias collapse:
 
@@ -76,9 +76,20 @@ identity resolution and alias collapse:
    persists a baseline row before the first detail fetch.
 2. **Observer refresh** (the rest of `Poll`): batch GraphQL detail fetches,
    review-thread refreshes, and terminal reconciliation update existing rows.
-3. **Explicit claim** (`ao session claim-pr`, `spawn --claim-pr`, gh-wrapper
-   capture): resolves a PR ref against the project origin and claims the row
-   for a session, including takeover rules for terminated owners.
+3. **Explicit claim** (`ao session claim-pr`, `spawn --claim-pr`): resolves a
+   PR ref against the project origin and claims the row for a session,
+   including takeover rules for terminated owners.
+4. **Created-PR claim** (`Service.ClaimCreatedPRs`): when a session's own
+   `gh pr create` or `glab mr create` succeeds, the URL it printed is claimed
+   for that session without takeover, whatever branch the PR is on. This
+   covers topic branches outside the session namespace, which discovery's
+   branch-prefix match cannot attribute. `domain.CreatedPRURLs` reads the
+   command and its output; the chat controller reports them for chat sessions
+   and the `post-tool-use` hook reports them for terminal sessions. It runs
+   in the background through the same `ClaimPR`, so a PR another active
+   session owns or one outside the session's repositories is left alone. As
+   in discovery, so is a PR older than the session or authored by another
+   account.
 
 The **read model** (`ListPRSummaries`) groups rows through `pr_url_alias` so a
 PR observed under multiple URLs renders as one card, then derives the summary
@@ -139,7 +150,10 @@ Stage notes:
   (replace/merge/preserve) because thread pagination is expensive and
   intentionally bounded.
 - **Dispatch** persists first, notifies lifecycle second, then re-persists the
-  acknowledged hashes (see invariants below).
+  acknowledged hashes (see invariants below). Each session's observations run
+  in order on their own goroutine, and a poll's open-PR reactions share one
+  `DefaultLifecycleTimeout` budget, so wedged sessions cost a poll one budget,
+  not one each.
 
 ### The lifecycle boundary
 
@@ -147,7 +161,9 @@ Stage notes:
 is the only LCM entrypoint. It projects the observation into reaction logic
 (CI-failure injection, review-comment injection, merge-driven teardown) and
 emits/resolves notifications (PR merged, ready-to-merge). It ignores
-`Fetched=false` observations entirely. LCM never reads provider APIs.
+`Fetched=false` observations entirely. LCM reads the provider only through the
+observer: right before relaying review-comment feedback it re-reads the PR's
+threads (`Observer.ReviewThreads`) and drops any resolved since the poll.
 
 ## Durable-State Invariants
 

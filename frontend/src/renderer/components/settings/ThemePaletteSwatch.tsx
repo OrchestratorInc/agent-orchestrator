@@ -12,7 +12,7 @@ export function ThemePaletteSwatch({ palette, compact = false }: { palette: Them
 	return (
 		<span
 			aria-hidden="true"
-			className="inline-flex h-4.5 shrink-0 items-center gap-[3px] rounded-[4px] px-1 ring-1 ring-border"
+			className="inline-flex h-4.5 shrink-0 items-center gap-[3px] rounded-xs px-1 ring-1 ring-border"
 			style={{ backgroundColor: palette.bg }}
 		>
 			{hues.map((color, index) => (

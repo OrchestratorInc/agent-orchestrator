@@ -1,10 +1,10 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { MoreVertical, Archive, Columns2, Pencil, Rows2, Ungroup, X } from "@/components/app-icons";
 import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionInterfaceMode } from "../hooks/useSessionInterfaceTransition";
 import { runAppShortcut } from "../hooks/useAppShortcut";
 import { agentLabel } from "../lib/agent-options";
-import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { contextMenuKit, dropdownMenuKit, MenuCloseContext, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { useSessionMenuEntries } from "./SessionContextMenuItems";
@@ -18,10 +18,9 @@ import { Pressable } from "./ui/pressable";
 
 /**
  * Split actions for one tab; an absent action shows disabled. Another tab
- * splits beside the one on screen; the tab on screen splits off a new
- * terminal (`newTerminal`), as ⌘D and ⌘⇧D do.
+ * splits beside the one on screen; the tab on screen splits off a new terminal.
  */
-export type TabSplitActions = { right?: () => void; down?: () => void; newTerminal?: boolean };
+export type TabSplitActions = { right?: () => void; down?: () => void };
 
 /**
  * Provided only while split panes are on (a Developer Mode preview); tab menus
@@ -30,16 +29,18 @@ export type TabSplitActions = { right?: () => void; down?: () => void; newTermin
 export const TabSplitMenuContext = createContext<((tabKey: string) => TabSplitActions) | undefined>(undefined);
 
 /**
- * The agent and interface rows of a local session's tab, provided by the
- * session view while they apply: the terminal's agent picker and the switch
- * to the other interface. Absent on Cloud sessions and while a switch runs.
+ * The agent and interface rows of a session's tab, provided by the session
+ * view while they apply: a local terminal's agent picker and the switch to
+ * the other interface. Absent while a switch runs.
  */
 export type SessionTabAgentMenu = {
 	session: WorkspaceSession;
 	hostId?: string;
 	/** The agent is working, so it cannot be replaced right now. */
 	blocked: boolean;
-	/** The interface a switch goes to; "chat" means the tab shows a terminal, which picks its agent here. */
+	/** A terminal picks its agent here (a Cloud one where its control plane can switch it); a chat does so from its composer. */
+	picksAgent: boolean;
+	/** The interface a switch goes to. */
 	switchTarget: SessionInterfaceMode;
 	switchAction?: { disabled: boolean; reason?: string; run: () => void };
 };
@@ -54,7 +55,10 @@ export const SessionTabAgentMenuContext = createContext<SessionTabAgentMenu | un
 export type TabMenuSpec = {
 	/** The tab's key in the strip, for split actions. */
 	tabKey?: string;
-	/** The tab's close action; absent, Close tab shows disabled. */
+	/**
+	 * The tab's close action. Absent, Close tab shows disabled, except on the
+	 * session's own tab, which never closes and so lists no Close tab at all.
+	 */
 	onClose?: () => void;
 	/** The active tab's close chord applies to this tab. */
 	closeShortcut?: boolean;
@@ -70,11 +74,12 @@ export type TabMenuSpec = {
 
 /**
  * The rows of a tab's menu, in order: the tab's own actions, Split (while
- * split panes are on), Close tab, then Archive for a session behind one
- * separator. A split group's tab leads with Ungroup.
+ * split panes are on), Close tab (not on the session's own tab), then Archive for a
+ * session behind one separator. A split group's tab leads with Ungroup.
  */
 export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const split = useContext(TabSplitMenuContext);
 	const agentMenu = useContext(SessionTabAgentMenuContext);
 	const own = spec.kind === "group" ? spec.member : spec;
@@ -95,8 +100,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 	if (!own) return entries;
 
 	if (session && agentMenu && agentMenu.session.id === session.session.id) {
-		// A terminal picks its agent here; a chat switches agent from its composer.
-		if (agentMenu.switchTarget === "chat") {
+		if (agentMenu.picksAgent) {
 			entries.push({
 				kind: "custom",
 				id: "agent-picker",
@@ -110,7 +114,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				kind: "item",
 				id: "switch-interface",
 				disabled: switchAction.disabled,
-				icon: <RoundedInterfaceIcon className="size-icon-lg" target={agentMenu.switchTarget} />,
+				icon: <RoundedInterfaceIcon className="size-icon-md" target={agentMenu.switchTarget} />,
 				label: agentMenu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
 				onSelect: switchAction.run,
 				title: switchAction.reason,
@@ -142,7 +146,6 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				icon: <Columns2 aria-hidden="true" />,
 				label: t("tabMenu.splitRight"),
 				onSelect: actions.right,
-				shortcutId: actions.newTerminal ? "split-shell-terminal" : undefined,
 			},
 			{
 				kind: "item",
@@ -150,19 +153,23 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				icon: <Rows2 aria-hidden="true" />,
 				label: t("tabMenu.splitDown"),
 				onSelect: actions.down,
-				shortcutId: actions.newTerminal ? "split-shell-terminal-down" : undefined,
 			},
 			{ kind: "separator", id: "split-sep" },
 		);
 	}
-	entries.push({
-		kind: "item",
-		id: "close-tab",
-		icon: <X aria-hidden="true" />,
-		label: t("tabMenu.close"),
-		onSelect: own.onClose,
-		shortcutId: own.closeShortcut ? "close-shell-terminal" : undefined,
-	});
+	// The session's own tab never closes, so it gets no dead Close tab row
+	// (MenuEntries folds the separators around the gap into one). As a split
+	// group member it does close, so it keeps the row there.
+	if (own.kind !== "session" || own.onClose) {
+		entries.push({
+			kind: "item",
+			id: "close-tab",
+			icon: <X aria-hidden="true" />,
+			label: t("tabMenu.close"),
+			onSelect: own.onClose,
+			shortcutId: own.closeShortcut ? "close-shell-terminal" : undefined,
+		});
+	}
 	// Only where the ⇧⌘A confirmation is mounted (SessionTopbarActions).
 	if (session?.canArchive) {
 		entries.push(
@@ -172,7 +179,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				id: "archive-session",
 				destructive: true,
 				icon: <Archive aria-hidden="true" />,
-				label: t("shell.archiveSession"),
+				label: t(workerLabels ? "worker.archive" : "shell.archiveSession"),
 				// After the menu closes, like the command palette, so the
 				// confirmation dialog takes focus from the session.
 				onSelect: () => window.setTimeout(() => runAppShortcut({ id: "archive-session" }), 0),
@@ -241,7 +248,7 @@ export function TabDropdownMenu({ spec, label }: { spec: TabMenuSpec; label: str
 				{/* A native title: a Radix tooltip would reopen when the menu hands focus back. */}
 				<Pressable
 					aria-label={label}
-					className={cn(terminalTabActionClassName, "data-[state=open]:bg-interactive-hover data-[state=open]:text-foreground")}
+					className={terminalTabActionClassName}
 					data-session-actions-trigger
 					title={label}
 					type="button"
@@ -266,6 +273,7 @@ export const TabMenuSpecContext = createContext<TabMenuSpec | undefined>(undefin
 /** The session tab's ⋮ button, placed by the session view in the tab's action slot. */
 export function SessionTabMenuButton() {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const spec = useContext(TabMenuSpecContext);
-	return spec ? <TabDropdownMenu label={t("session.actionsMenu")} spec={spec} /> : null;
+	return spec ? <TabDropdownMenu label={t(workerLabels ? "worker.actions" : "session.actionsMenu")} spec={spec} /> : null;
 }

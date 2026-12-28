@@ -11,7 +11,10 @@
  * ordinary text for the agent.
  */
 
+import type { ComposerMention } from "../../lib/cloud-mentions";
+import type { ArtifactKind } from "../../types/workspace";
 import type { ChatSkill } from "../../types/conversation";
+import type { ComposerFeature, ComposerFeatureId } from "./composerFeatures";
 
 /** What kind of thing the caret is currently completing. */
 export type TriggerKind = "skill" | "file";
@@ -53,6 +56,10 @@ export function findActiveTrigger(text: string, caret: number): ActiveTrigger | 
 
 		const preceding = i > 0 ? text[i - 1]! : undefined;
 		const atBoundary = preceding === undefined || TRIGGER_BOUNDARY.test(preceding);
+		// A slash inside a word is part of a path being typed after `@`
+		// (`@src/auth/`), so keep looking for the `@` that started it; with none,
+		// `and/or` and `src/app` stay ordinary words.
+		if (!atBoundary && char === "/") continue;
 		if (!atBoundary) return undefined;
 
 		return {
@@ -87,16 +94,115 @@ function score(value: string, query: string, base: number): number | null {
 	return null;
 }
 
+/** Word separators a person may or may not type. */
+const LOOSE_SEPARATORS = /[-_\s]+/g;
+
+/**
+ * {@link score}, ignoring hyphens, underscores and spaces on both sides, so
+ * `runaofast`, `run-ao-fast` and `run_ao` find the same skills in the same order.
+ * The words are joined and their starts remembered, which keeps the
+ * start-of-a-word band: `plan` still ranks `ce-plan` above `explanation`.
+ */
+function looseScore(value: string, query: string, base: number): number | null {
+	const needle = query.replace(LOOSE_SEPARATORS, "");
+	if (needle === "") return base;
+	const lower = value.toLowerCase();
+	// Most candidates do not match at all; rule them out natively before walking
+	// a long description character by character on every keystroke.
+	if (!lower.replace(LOOSE_SEPARATORS, "").includes(needle)) return null;
+	let joined = "";
+	const wordStarts: number[] = [];
+	let atWordStart = true;
+	for (const char of lower) {
+		if (char === "-" || char === "_" || /\s/.test(char)) {
+			atWordStart = true;
+			continue;
+		}
+		if (atWordStart) wordStarts.push(joined.length);
+		// After `/`, `:` or `.` the next character starts a word too.
+		atWordStart = char === "/" || char === ":" || char === ".";
+		joined += char;
+	}
+	if (joined === needle) return base;
+	if (joined.startsWith(needle)) return base + 1;
+	if (wordStarts.some((start) => start > 0 && joined.startsWith(needle, start))) return base + 2;
+	const at = joined.indexOf(needle);
+	if (at >= 0) return base + 3 + Math.min(at, 20) / 100;
+	return null;
+}
+
 /** One row in the suggestion menu. */
 export interface Suggestion {
 	/** Stable key, and the value a selection inserts. */
 	value: string;
-	/** The label shown. */
+	/** The label shown. A `/` row shows the name without its slash or `skill:` prefix. */
 	label: string;
 	/** Secondary line, when there is something worth saying. */
 	detail?: string;
 	/** Right-aligned provenance, e.g. a skill's scope. */
 	badge?: string;
+	/** The @ menu's section this row opens or continues; a heading shows where it changes. */
+	section?: string;
+	/** A person or team: picking it makes a mention chip instead of inserting `value`. */
+	mention?: ComposerMention;
+	/** A session or pull request: picking it makes its chip instead of inserting `value`. */
+	reference?: ComposerReference;
+	/**
+	 * Opens this level of the menu in place: a group, a plugin's skills or a
+	 * folder. A folder still inserts `value` on Enter; the others only open.
+	 */
+	opens?: MenuLevel;
+	/** The level's first row, which goes back to this level. */
+	back?: MenuLevel;
+	/** An Orchestrator feature: picking it inserts this chip. */
+	feature?: ComposerFeature;
+	/** An artifact, by its picker key: picking it attaches the file. */
+	artifact?: string;
+	/** What the row shows before its name, when its kind alone does not say. */
+	icon?: SuggestionIcon;
+}
+
+/** Where the `/` or `@` menu is: [] is its top level, then each opened level's id. */
+export type MenuLevel = readonly string[];
+
+export type SuggestionIcon =
+	| { kind: "feature"; id: ComposerFeatureId }
+	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" }
+	| { kind: "skill" }
+	| { kind: "compact" }
+	| { kind: "agent"; provider: string }
+	| { kind: "artifact"; artifact: { kind: ArtifactKind; path: string } };
+
+/** What a picked session or pull request puts in the message. */
+export type ComposerReference =
+	| { kind: "link"; href: string }
+	| { kind: "session"; href: string; title: string; provider: string };
+
+export interface ComposerSessionCandidate {
+	/** The session's `ao://sessions/...` link. */
+	href: string;
+	title: string;
+	/** The agent running it, for its logo. */
+	provider: string;
+	detail?: string;
+}
+
+export interface ComposerPullRequestCandidate {
+	url: string;
+	number: number;
+	detail?: string;
+	badge?: string;
+}
+
+/** Sessions, pull requests and changed files for the `@` menu, beside files. */
+export interface ComposerReferenceSource {
+	/** Told when `@` is typed, so the changed files are read only once it is used. */
+	onQuery?: () => void;
+	changedPaths?: ReadonlySet<string>;
+	sessions: readonly ComposerSessionCandidate[];
+	pullRequests: readonly ComposerPullRequestCandidate[];
+	/** This session's own agent, for the `/model` row's logo. */
+	provider?: string;
 }
 
 /**
@@ -110,6 +216,77 @@ export interface Suggestion {
 export const MAX_SUGGESTIONS = 50;
 
 /**
+ * Pi-style ACP agents list each skill as the command `skill:<name>`. The prefix
+ * is how the agent is told to run it, not part of its name.
+ */
+const SKILL_COMMAND_PREFIX = "skill:";
+
+/**
+ * The name a skill command is shown by: `skill:Better Interface` reads as
+ * `Better Interface`. Undefined for any other command. Display only; the command
+ * name is still what is inserted and sent.
+ */
+export function skillCommandName(name: string): string | undefined {
+	if (!name.startsWith(SKILL_COMMAND_PREFIX)) return undefined;
+	const bare = name.slice(SKILL_COMMAND_PREFIX.length).trim();
+	return bare === "" ? undefined : bare;
+}
+
+/** Words read as initialisms rather than capitalized: `better-ui` is "Better UI". */
+const INITIALISMS = new Set([
+	"ai", "api", "btw", "ce", "ci", "cli", "cso", "css", "dx", "gh", "html", "ide", "json", "llm", "mcp",
+	"pdf", "pr", "prd", "qa", "sdk", "seo", "sql", "svg", "tdd", "ui", "url", "ux", "yaml",
+]);
+/** Words with their own casing. A Map, so a skill named `constructor` finds nothing inherited. */
+const WORD_CASING = new Map([
+	["github", "GitHub"],
+	["ios", "iOS"],
+	["macos", "macOS"],
+]);
+
+/**
+ * A slug as a title: `ce-plan` is "CE Plan", `__remote-workflow` is "Remote
+ * Workflow". A word the author already cased (`Better`, `iOS`) is kept as written.
+ */
+function titleFromSlug(slug: string): string {
+	const words = slug.split(/[-_\s]+/).filter(Boolean);
+	if (words.length === 0) return slug;
+	return words
+		.map((word) => {
+			if (/[A-Z]/.test(word)) return word;
+			const lower = word.toLowerCase();
+			const cased = WORD_CASING.get(lower);
+			if (cased) return cased;
+			if (INITIALISMS.has(lower)) return lower.toUpperCase();
+			return lower.charAt(0).toUpperCase() + lower.slice(1);
+		})
+		.join(" ");
+}
+
+/**
+ * How a listed entry reads in the menu: a name, not an invocation. A label the
+ * provider or the skill's own metadata gave is used as written. Otherwise the
+ * name is read as a title, without the `skill:` prefix or a plugin namespace
+ * (shown quietly when it matters), so every agent's menu reads alike.
+ */
+export function skillLabel(skill: ChatSkill): string {
+	if (skill.displayName && skill.displayName !== skill.name) return skillCommandName(skill.displayName) ?? skill.displayName;
+	const bare = skillCommandName(skill.name) ?? skill.name;
+	// A malformed name such as `plugin:` has nothing after its namespace; show it whole.
+	return titleFromSlug(bare.slice(bare.lastIndexOf(":") + 1)) || bare;
+}
+
+/**
+ * The namespace in front of a skill's name (`plugin:skill`), if it has one. Shown
+ * quietly only when two listed skills would otherwise read the same.
+ */
+export function skillNamespace(name: string): string | undefined {
+	const id = skillCommandName(name) ?? name;
+	const colon = id.lastIndexOf(":");
+	return colon > 0 ? id.slice(0, colon) : undefined;
+}
+
+/**
  * Rank skills for a `/` query.
  *
  * Matching runs over the invocable name, the label, and the description — a user
@@ -120,26 +297,35 @@ export function rankSkills(skills: readonly ChatSkill[], query: string): Suggest
 	const needle = query.trim().toLowerCase();
 	const scored: { suggestion: Suggestion; score: number; name: string }[] = [];
 
+	const labelCounts = new Map<string, number>();
+	for (const skill of skills) {
+		if (!skill.name) continue;
+		const label = skillLabel(skill);
+		labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+	}
+
 	for (const skill of skills) {
 		if (!skill.name) continue;
 		const candidates = [
-			score(skill.name, needle, 0),
-			score(skill.displayName || skill.name, needle, 10),
+			looseScore(skill.name, needle, 0),
+			looseScore(skill.displayName || skill.name, needle, 10),
 			// Only searched when the user typed something; an empty query must not be
 			// ranked by description text.
-			needle === "" ? null : score(skill.description ?? "", needle, 40),
-			needle === "" ? null : score(skill.inputHint ?? "", needle, 50),
+			needle === "" ? null : looseScore(skill.description ?? "", needle, 40),
+			needle === "" ? null : looseScore(skill.inputHint ?? "", needle, 50),
 		].filter((value): value is number => value !== null);
 		if (candidates.length === 0) continue;
 
+		const label = skillLabel(skill);
+		const namespace = (labelCounts.get(label) ?? 0) > 1 ? skillNamespace(skill.name) : undefined;
 		scored.push({
 			score: Math.min(...candidates),
 			name: skill.name,
 			suggestion: {
 				value: skill.name,
-				label: skill.displayName || skill.name,
+				label,
 				detail: skillDetail(skill),
-				badge: skill.source,
+				badge: namespace ?? skill.source,
 			},
 		});
 	}
@@ -150,11 +336,27 @@ export function rankSkills(skills: readonly ChatSkill[], query: string): Suggest
 	return scored.slice(0, MAX_SUGGESTIONS).map((entry) => entry.suggestion);
 }
 
-function skillDetail(skill: ChatSkill): string | undefined {
-	const description = firstLine(skill.description);
+export function skillDetail(skill: ChatSkill): string | undefined {
+	const description = summary(skill.description);
 	const hint = firstLine(skill.inputHint);
 	if (description && hint) return `${description} · ${hint}`;
 	return description || hint;
+}
+
+const FOLDERS = new WeakMap<readonly string[], string[]>();
+
+/** Every folder above the listed paths, each with its trailing slash. */
+function foldersOf(paths: readonly string[]): string[] {
+	let folders = FOLDERS.get(paths);
+	if (!folders) {
+		const seen = new Set<string>();
+		for (const path of paths) {
+			for (let slash = path.indexOf("/"); slash > 0; slash = path.indexOf("/", slash + 1)) seen.add(path.slice(0, slash + 1));
+		}
+		folders = [...seen];
+		FOLDERS.set(paths, folders);
+	}
+	return folders;
 }
 
 /**
@@ -162,11 +364,16 @@ function skillDetail(skill: ChatSkill): string | undefined {
  *
  * The basename is scored ahead of the full path: people search for `ChatComposer`,
  * not for the directories above it. The full path is still matched so a directory
- * fragment narrows the list.
+ * fragment narrows the list. A query with a slash also offers folders, and
+ * `chat/` puts that folder first. Changed files lead their equals and wear a badge.
  */
-export function rankFiles(paths: readonly string[], query: string): Suggestion[] {
+export function rankFiles(
+	paths: readonly string[],
+	query: string,
+	changed?: { paths: ReadonlySet<string>; badge: string },
+): Suggestion[] {
 	const needle = query.trim().toLowerCase();
-	const scored: { suggestion: Suggestion; score: number; path: string }[] = [];
+	const scored: { suggestion: Suggestion; score: number; path: string; changed: boolean }[] = [];
 
 	for (const path of paths) {
 		if (!path) continue;
@@ -182,23 +389,154 @@ export function rankFiles(paths: readonly string[], query: string): Suggestion[]
 		);
 		if (candidates.length === 0) continue;
 
+		const isChanged = Boolean(changed?.paths.has(path));
 		scored.push({
 			score: Math.min(...candidates),
 			path,
+			changed: isChanged,
 			// The row reads as "name, then where it lives", but the value inserted is
 			// always the whole path — the label is never what the agent resolves.
-			suggestion: { value: path, label: base, detail: parent || undefined },
+			suggestion: {
+				value: path,
+				label: base,
+				detail: parent || undefined,
+				...(isChanged ? { badge: changed?.badge } : {}),
+			},
 		});
+	}
+
+	if (needle.includes("/")) {
+		const folderNeedle = needle.replace(/\/+$/, "");
+		for (const path of foldersOf(paths)) {
+			const name = path.slice(0, -1);
+			const slash = name.lastIndexOf("/");
+			const base = slash < 0 ? name : name.slice(slash + 1);
+			const candidates = [score(base, folderNeedle, 0), score(name, folderNeedle, 10)].filter(
+				(value): value is number => value !== null,
+			);
+			if (candidates.length === 0) continue;
+			scored.push({
+				score: Math.min(...candidates),
+				path,
+				changed: false,
+				suggestion: { value: path, label: `${base}/`, detail: slash < 0 ? undefined : name.slice(0, slash) },
+			});
+		}
 	}
 
 	// Shorter paths first among equals: a file at the repo root is more often what
 	// was meant than one buried six directories deep.
 	scored.sort(
 		(a, b) =>
-			a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path),
+			a.score - b.score ||
+			Number(b.changed) - Number(a.changed) ||
+			a.path.length - b.path.length ||
+			a.path.localeCompare(b.path),
 	);
 	return scored.slice(0, MAX_SUGGESTIONS).map((entry) => entry.suggestion);
 }
+
+function rankCandidates<T>(
+	candidates: readonly T[],
+	rank: (candidate: T) => number | null,
+	row: (candidate: T) => Suggestion,
+): Suggestion[] {
+	return candidates
+		.flatMap((candidate, index) => {
+			const rating = rank(candidate);
+			return rating === null ? [] : [{ rating, index, candidate }];
+		})
+		.sort((a, b) => a.rating - b.rating || a.index - b.index)
+		.map((entry) => row(entry.candidate));
+}
+
+function best(...ratings: Array<number | null>): number | null {
+	const found = ratings.filter((value): value is number => value !== null);
+	return found.length > 0 ? Math.min(...found) : null;
+}
+
+/** Rank sessions for an `@` query by title, keeping the given order among equals. */
+function rankSessions(sessions: readonly ComposerSessionCandidate[], query: string): Suggestion[] {
+	const needle = query.trim().toLowerCase();
+	return rankCandidates(
+		sessions,
+		(session) => looseScore(session.title, needle, 0),
+		(session) => ({
+			value: session.href,
+			label: session.title,
+			detail: session.detail,
+			reference: { kind: "session", href: session.href, title: session.title, provider: session.provider },
+		}),
+	);
+}
+
+/** Rank pull requests for an `@` query by number, by `pr`, then by what the row says of them. */
+function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[], query: string): Suggestion[] {
+	const needle = query.trim().toLowerCase();
+	return rankCandidates(
+		pullRequests,
+		(pullRequest) =>
+			best(
+				score(`#${pullRequest.number}`, needle, 0),
+				score(String(pullRequest.number), needle, 0),
+				"pr".startsWith(needle) ? 5 : null,
+				needle === "" ? null : looseScore(pullRequest.detail ?? "", needle, 20),
+			),
+		(pullRequest) => ({
+			value: pullRequest.url,
+			label: `#${pullRequest.number}`,
+			detail: pullRequest.detail,
+			badge: pullRequest.badge,
+			reference: { kind: "link", href: pullRequest.url },
+		}),
+	);
+}
+
+/** Rows of each kind shown for a bare `@`, then for a typed query. */
+const REFERENCE_ROWS = {
+	bare: { files: 2, sessions: 2, pullRequests: 1 },
+	typed: { files: 5, sessions: 3, pullRequests: 3 },
+} as const;
+
+/**
+ * The `@` menu with sessions and pull requests beside files: the top few of each
+ * kind under its own heading, files first so the row Enter takes stays a file.
+ * With no session or pull request to offer the files are returned as they came.
+ */
+export function withReferences(
+	files: Suggestion[],
+	source: ComposerReferenceSource,
+	query: string,
+	sections: { files: string; sessions: string; pullRequests: string },
+): Suggestion[] {
+	const sessions = rankSessions(source.sessions, query);
+	const pullRequests = rankPullRequests(source.pullRequests, query);
+	if (sessions.length === 0 && pullRequests.length === 0) return files;
+	const rows = query.trim() === "" ? REFERENCE_ROWS.bare : REFERENCE_ROWS.typed;
+	return [
+		...files.slice(0, rows.files).map((row) => ({ ...row, section: sections.files })),
+		...sessions.slice(0, rows.sessions).map((row) => ({ ...row, section: sections.sessions })),
+		...pullRequests.slice(0, rows.pullRequests).map((row) => ({ ...row, section: sections.pullRequests })),
+	];
+}
+
+/**
+ * A description cut to what a one-line row can say. Skill descriptions are
+ * written for the model and run on ("…. Use when the user asks …"); the first
+ * sentence is the summary. Claude also appends where a skill came from, such
+ * as "(user)", which the row does not need. Other trailing parentheses, such as
+ * "(PDF)", are part of the description and stay.
+ */
+function summary(text: string | undefined): string | undefined {
+	const line = firstLine(text)?.replace(PROVENANCE_TAGS, "");
+	if (!line) return undefined;
+	// A sentence ends where the next one starts with a capital, so "e.g. this" stays whole.
+	const sentence = line.split(/(?<=[\w)\]`'"][.!?])\s+(?=[A-Z(`"'])/, 1)[0]!;
+	return sentence.replace(/(?<!\.)\.$/, "") || undefined;
+}
+
+/** Claude's trailing source tags: "(user)", "(project)", "(plugin)" and the like. */
+const PROVENANCE_TAGS = /(?:\s*\((?:user|project|local|managed|plugin|builtin|bundled|policy)\))+$/i;
 
 function firstLine(text: string | undefined): string | undefined {
 	if (!text) return undefined;

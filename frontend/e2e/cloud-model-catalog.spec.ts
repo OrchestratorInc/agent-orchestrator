@@ -5,9 +5,9 @@ const notices: Record<string, RegExp | undefined> = {
 	release: undefined,
 	worker: undefined,
 	legacy: /can't list its models/,
-	handler404: /Couldn't load Cloud's models/,
-	unavailable: /Cloud has no model list/,
-	failed: /Couldn't load Cloud's models/,
+	handler404: /Couldn't load Orchestrator Cloud's models/,
+	unavailable: /Orchestrator Cloud has no model list/,
+	failed: /Couldn't load Orchestrator Cloud's models/,
 };
 
 for (const variant of Object.keys(notices)) {

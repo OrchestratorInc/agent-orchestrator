@@ -3,8 +3,10 @@ import { ChevronLeft, ChevronRight, CircleArrowUp, LoaderCircle, TriangleAlert }
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
-import { agentAccountProviderFor, agentAccountsQueryKey, fetchAgentAccounts, followsSavedAccount } from "../../../hooks/useAgentAccounts";
-import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
+import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount, refreshAgentAccounts } from "../../../hooks/useAgentAccounts";
+import { apiErrorCode } from "../../../lib/api-client";
+import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
+import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth, type AgentAuthAction } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
 import {
 	agentReadinessQueryKeyForHost,
@@ -27,36 +29,45 @@ import {
 	updateAdvisoryQueryKey,
 	upsertInstallJob,
 	useHarnessUpdates,
+	trackInstallRequest,
 	useStartHarnessUpdate,
 	versionLabel,
 	type AgentUpdateAdvisory,
 	type HarnessInUse,
 	type InstallJob,
 } from "../../../hooks/useHarnessUpdates";
+import { useRefreshAfterEndpointChange } from "../../../hooks/useAgentEndpoint";
+import { fetchProviderKeys, providerKeysQueryKey, removeProviderKey, useInvalidateProviderKeys, useProviderKeys, type ProviderKey } from "../../../hooks/useProviderKeys";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
-import { agentLabel, AGENT_OPTIONS, type AgentId } from "../../../lib/agent-options";
+import { agentLabel, AGENT_OPTIONS, otherOpenCode, type AgentId } from "../../../lib/agent-options";
+import { isUnusedBuiltInAgent, listedAgentId, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
 import { clientForSessionHost, labelForHost } from "../../../lib/host-clients";
 import { LOCAL_HOST } from "../../../lib/hosts";
-import type { HarnessDiagnosticsRequest } from "../../../stores/ui-store";
+import { useUiStore, type HarnessDiagnosticsRequest } from "../../../stores/ui-store";
 import { cn } from "../../../lib/utils";
 import { AgentAvatar } from "../../AgentAvatar";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
-import { describeHarness, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
+import { describeHarness, reportsAuthDiagnostic, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
 import { HarnessAccountTab } from "./HarnessAccountTab";
+import { HarnessAbilitiesTab } from "./HarnessAbilitiesTab";
+import { HarnessPluginsTab } from "./HarnessPluginsTab";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
+import { HarnessSavedKeys } from "./HarnessSavedKeys";
 import { closeAuthTerminal, type AuthTerminalWorkflow } from "./HarnessAuthTerminalPanel";
-import { diagnosticsText, healthText, machineText } from "./harness-diagnostics";
+import { diagnosticsText, healthText, machineText, updateDiagnosticsText } from "./harness-diagnostics";
 import { HarnessHealthTab } from "./HarnessHealthTab";
+import { HarnessConnectorsPanel } from "./HarnessConnectorsPanel";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessStatusDot, useWideLayout, type HarnessDetailTab } from "./harness-ui";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
+import { StandaloneDefaultSettings } from "./DefaultModelSettings";
 import { HarnessSessionsDialog } from "./HarnessSessionsDialog";
 import { IMPORTABLE_AGENTS } from "../../../lib/session-import-agents";
 import { SessionImportPanel } from "./SessionImportPanel";
@@ -67,10 +78,12 @@ const AUTH_TERMINAL_LIFETIME_MS = 15 * 60_000;
 // a few times before the panel reports it did not take.
 const AUTH_VERIFY_ATTEMPTS = 4;
 const AUTH_VERIFY_RETRY_MS = 1_500;
+// Harnesses whose auth probe reports stored credentials as "configured", never "authorized".
+const LOCALLY_CONFIRMED_AUTH_AGENTS = new Set(["mimo-code", "minimax-code", "freebuff"]);
 
 function authWorkflowSucceeded(workflow: AuthTerminalWorkflow, status: string | undefined): boolean {
 	if (workflow.action === "logout") return status === "unauthorized";
-	return status === "authorized" || (status === "configured" && (workflow.action === "setup" || workflow.agentId === "mimo-code" || workflow.agentId === "claude-code"));
+	return status === "authorized" || (status === "configured" && (workflow.action === "setup" || LOCALLY_CONFIRMED_AUTH_AGENTS.has(workflow.agentId) || workflow.agentId === "claude-code"));
 }
 
 type AgentAuthStates = Partial<Record<AgentId, AgentAuthState>>;
@@ -91,6 +104,7 @@ const INSTALL_STATE_RANK = {
 export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void }) {
 	const { i18n, t } = useTranslation();
 	const queryClient = useQueryClient();
+	const developerMode = useUiStore((state) => state.developerMode);
 	const client = clientForSessionHost(hostId);
 	const readinessKey = useMemo(() => agentReadinessQueryKeyForHost(hostId), [hostId]);
 	const installerKey = useMemo(() => installerQueryKeyForHost(hostId), [hostId]);
@@ -104,11 +118,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const authPlans = useAgentAuthPlans(hostId);
 	const startAgentAuth = useStartAgentAuth(hostId);
 	const startAgentLogout = useStartAgentAuth(hostId, "logout");
+	const startAgentConnect = useStartAgentAuth(hostId, "connect");
 	const [logoutRequest, setLogoutRequest] = useState<AgentId | null>(null);
+	const [connectRequest, setConnectRequest] = useState<AgentId | null>(null);
 	// An update that cannot run alongside open sessions lists the ones it waits for.
 	const [inUseSessions, setInUseSessions] = useState<{ agentId: AgentId; inUse: HarnessInUse } | null>(null);
 	const [authStates, setAuthStates] = useState<AgentAuthStates>({});
 	const [checkingAuth, setCheckingAuth] = useState<AgentId[]>([]);
+	// Harnesses whose install or update just succeeded and whose readiness is
+	// still being checked again: their job reads as verifying until it answers.
+	const [confirmingInstalls, setConfirmingInstalls] = useState<AgentId[]>([]);
 	const [authCheckErrors, setAuthCheckErrors] = useState<Partial<Record<AgentId, string>>>({});
 	const [actionErrors, setActionErrors] = useState<Partial<Record<AgentId, string>>>({});
 	const [selectedMethods, setSelectedMethods] = useState<Partial<Record<AgentId, string>>>({});
@@ -118,12 +137,25 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const [uiLoginAgent, setUiLoginAgent] = useState<AgentId | null>(null);
 	const pendingUILogins = useSyncExternalStore(subscribeAgentLogins, pendingAgentLogins);
 	const uiLoginAgentRef = useRef<AgentId | null>(null);
-	const closeUILogin = () => { uiLoginAgentRef.current = null; setUiLoginAgent(null); };
+	// The harness whose verified sign-in just closed its login panel; its
+	// Account tab announces it and takes focus back.
+	const [signedInAgent, setSignedInAgent] = useState<AgentId | null>(null);
+	// The harness whose override key was removed from AO but could not be
+	// withdrawn from this device's environment.
+	const [keyWithdrawWarning, setKeyWithdrawWarning] = useState<AgentId | null>(null);
+	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
+	const closeUILogin = (signedIn = false) => {
+		setSignedInAgent(signedIn ? uiLoginAgentRef.current : null);
+		uiLoginAgentRef.current = null;
+		setUiLoginAgent(null);
+	};
 	const authWorkflowRef = useRef<AuthTerminalWorkflow | null>(null);
 	const authStartPendingRef = useRef(false);
 	const mountedRef = useRef(true);
 	authWorkflowRef.current = authWorkflow;
 	const activeInstallJobs = useRef(new Set<AgentId>());
+	// Post-job readiness confirmations still running, per harness.
+	const pendingConfirmations = useRef(new Map<AgentId, number>());
 	const expandedFailures = useRef(new Map<AgentId, string>());
 	const pendingActions = useRef(new Set<AgentId>());
 	const authChecksInFlight = useRef(new Map<AgentId, Promise<AgentAuthProbeResult | undefined>>());
@@ -132,7 +164,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const focusHandledRef = useRef(false);
 	const focusPrimaryActionRef = useRef(false);
 	const focusDiagnosticsRef = useRef(false);
-	// The failure a notice shortcut reported, kept for the Health report until
+	// The failure a notice shortcut reported, kept for the update diagnostics until
 	// a later attempt supersedes it: one started here, or a new job in the shared query.
 	const [noticeError, setNoticeError] = useState<{ agentId: AgentId; error: string; jobStartedAt?: string } | null>(null);
 	const currentNoticeError = (agentId: AgentId) => noticeError?.agentId === agentId
@@ -148,6 +180,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const modelsRefreshPending = useRef<AgentId | null>(null);
 	const openDetail = (agentId: AgentId, tab: HarnessDetailTab = "account") => {
 		if (uiLoginAgentRef.current && (uiLoginAgentRef.current !== agentId || tab !== "account")) closeUILogin();
+		setSignedInAgent(null);
 		selectedAgentRef.current = agentId;
 		setSelectedAgentId(agentId);
 		setDetailTab(tab);
@@ -175,6 +208,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const agentAuthPlans = useMemo(() => new Map(authPlans.data?.map((plan) => [plan.agentId, plan]) ?? []), [authPlans.data]);
 	const readinessAgents = useMemo(() => new Map(agents.data?.agents.map((agent) => [agent.id, agent]) ?? []), [agents.data]);
 	const installed = useMemo(() => installedAgentIds(agents.data), [agents.data]);
+	// Saved provider keys, fetched only while a panel that offers one is open,
+	// or while a harness that is not installed is open: its saved keys can
+	// only be removed from its page.
+	const providerKeys = useProviderKeys(hostId, Boolean(uiLoginAgent && agentAuthPlans.get(uiLoginAgent)?.methods?.some((method) => method.id.startsWith("env_") || method.id === "gemini_api_key"))
+		|| Boolean(selectedAgentId && agents.data && !agents.error && !installed.has(selectedAgentId)));
+	const invalidateProviderKeys = useInvalidateProviderKeys(hostId);
 	const refreshModelsOnOpen = (agentId: AgentId) => {
 		if (!installed.has(agentId) || (needsAuthentication(agentId) && !MULTI_PROVIDER_HARNESSES.has(agentId))) return;
 		const options = agentModelsQueryOptions(agentId, "", hostId, true);
@@ -213,12 +252,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	};
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
 	const normalizedSearch = search.trim().toLowerCase();
-	const targetAgentId = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
-	const rows = AGENT_OPTIONS
+	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
+	const targetAgentId = focused && !installed.has(focused) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
+	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
+	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
 		.sort((left, right) => {
 			const leftAgent = readinessAgents.get(left);
 			const rightAgent = readinessAgents.get(right);
+			const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
+			if (unusedOrder !== 0) return unusedOrder;
 			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
 				- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
 			if (authOrder !== 0) return authOrder;
@@ -232,9 +275,32 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		}));
 	}, []);
 	const checkAuthRef = useRef<(agentId: AgentId) => Promise<unknown>>(async () => undefined);
-	const refreshInstalledAgent = useCallback((agentId: AgentId) => {
+	const refreshInstalledAgent = useCallback((agentId: AgentId, { confirmsJob = false }: { confirmsJob?: boolean } = {}) => {
 		setActionErrors((current) => ({ ...current, [agentId]: undefined }));
-		void checkAuthRef.current(agentId).finally(async () => {
+		if (confirmsJob) {
+			pendingConfirmations.current.set(agentId, (pendingConfirmations.current.get(agentId) ?? 0) + 1);
+			setConfirmingInstalls((current) => current.includes(agentId) ? current : [...current, agentId]);
+		}
+		void checkAuthRef.current(agentId).then((confirmed) => {
+			if (!confirmsJob) return;
+			// Checks for one harness queue behind each other: only the last to
+			// settle, holding the newest readiness, ends Verifying.
+			const remaining = (pendingConfirmations.current.get(agentId) ?? 1) - 1;
+			if (remaining > 0) {
+				pendingConfirmations.current.set(agentId, remaining);
+				return;
+			}
+			pendingConfirmations.current.delete(agentId);
+			setConfirmingInstalls((current) => current.filter((id) => id !== agentId));
+			// A failed readiness refresh confirms nothing: no Done, and the row
+			// reports the check so it can be run again. A job that succeeded but
+			// still reads not installed says why, beside the retry.
+			const installation = queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents.find((agent) => agent.id === agentId)?.installation;
+			const error = confirmed === undefined ? t("settings.harness.health.checkFailed")
+				: installation?.state === "not_installed" ? installation.reason || t("settings.harness.verifyFailed", { agent: agentLabel(agentId) })
+				: undefined;
+			if (error) setActionErrors((current) => ({ ...current, [agentId]: error }));
+		}).finally(async () => {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: updateAdvisoryQueryKey(agentId, hostId) }),
 				queryClient.invalidateQueries({ queryKey: installerKey }),
@@ -242,7 +308,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				invalidateAgentModelCatalogs(queryClient, agentId, hostId),
 			]);
 		});
-	}, [authPlansKey, hostId, installerKey, queryClient]);
+	}, [authPlansKey, hostId, installerKey, queryClient, readinessKey, t]);
 
 	useEffect(() => {
 		let active = true;
@@ -289,19 +355,20 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		if (focusHandledRef.current || !targetAgentId) return;
 		if (agents.isPending || installers.isPending || jobs.isPending || authPlans.isPending) return;
 		focusHandledRef.current = true;
-		// A failed update notice lands here: open that attempt's job diagnostics
-		// ready to copy. A failure with no job of its own, or one whose job has
-		// since been replaced, opens the Health report with the error it showed.
+		// A failed update notice lands here: open the update diagnostics under
+		// the Account tab's update row, ready to copy. They show that attempt's
+		// job; a failure with no job of its own, or one whose job has since been
+		// replaced, shows the error the notice showed instead.
 		const targetJob = jobMap.get(targetAgentId);
-		if (showDiagnostics?.jobStartedAt && targetJob?.startedAt === showDiagnostics.jobStartedAt && describe(targetAgentId).hasDiagnostics) {
+		const jobMatches = Boolean(showDiagnostics?.jobStartedAt && targetJob?.startedAt === showDiagnostics.jobStartedAt && describe(targetAgentId).hasDiagnostics);
+		if (showDiagnostics?.error && !jobMatches) setNoticeError({ agentId: targetAgentId, error: showDiagnostics.error, jobStartedAt: targetJob?.startedAt ?? undefined });
+		if (jobMatches || showDiagnostics?.error) {
 			focusDiagnosticsRef.current = true;
 			setExpandedDiagnostics((current) => ({ ...current, [targetAgentId]: true }));
-			openDetail(targetAgentId);
 		} else {
 			focusPrimaryActionRef.current = true;
-			if (showDiagnostics?.error) setNoticeError({ agentId: targetAgentId, error: showDiagnostics.error, jobStartedAt: targetJob?.startedAt ?? undefined });
-			openDetail(targetAgentId, showDiagnostics ? "health" : "account");
 		}
+		openDetail(targetAgentId);
 		setHighlightedAgentId(targetAgentId);
 		highlightTimerRef.current = window.setTimeout(() => setHighlightedAgentId(null), FOCUS_HIGHLIGHT_MS);
 	}, [agents.isPending, authPlans.isPending, installers.isPending, jobs.isPending, showDiagnostics, targetAgentId]);
@@ -383,7 +450,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			}
 			const completedWhileMounted = activeInstallJobs.current.delete(agentId);
 			if (job.status !== "succeeded" || !completedWhileMounted) continue;
-			refreshInstalledAgent(agentId);
+			refreshInstalledAgent(agentId, { confirmsJob: true });
 		}
 	}, [jobs.data, refreshInstalledAgent]);
 
@@ -447,10 +514,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		setPendingAgentIds(new Set(pendingActions.current));
 	};
 
+	const authWorkflowBlocks = (agentId: AgentId) => authWorkflowRef.current?.agentId === agentId && authWorkflowRef.current.phase !== "finished";
+
 	const startAgentOperation = async (agentId: AgentId, method: string, operation: AgentOperation): Promise<boolean> => {
 		if (isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(jobsKey)?.find((job) => job.target === agentId))
 			|| uiLoginAgentRef.current === agentId || isAgentLoginPending(agentId, hostId)
-			|| authWorkflowRef.current?.agentId === agentId || authStartPendingRef.current) return false;
+			|| authWorkflowBlocks(agentId) || authStartPendingRef.current) return false;
 		if (operation === "update" && (!installed.has(agentId)
 			|| operationMethodId(agentId) !== method
 			|| !supportsUpdate(plans.get(agentId)?.methods.find((candidate) => candidate.id === method)))) return false;
@@ -481,16 +550,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (!result.job) return false;
 				data = result.job;
 			} else {
-				const response = await client.POST("/api/v1/agents/{agent}/install", {
+				const response = await trackInstallRequest(client.POST("/api/v1/agents/{agent}/install", {
 					params: { path: { agent: agentId } },
 					body: { method, operation },
-				});
+				}));
 				if (response.error || !response.data) return fail(apiErrorMessage(response.error, t("settings.harness.startFailed")));
 				data = response.data;
 			}
 			setOperationAttempts((current) => ({ ...current, [agentId]: { operation, startedAt: data.startedAt } }));
 			updateJob(data);
-			if (data.status === "succeeded") refreshInstalledAgent(agentId);
+			if (data.status === "succeeded") refreshInstalledAgent(agentId, { confirmsJob: true });
 			return true;
 		} catch (error) {
 			return fail(error instanceof Error ? error.message : t("settings.harness.startFailed"));
@@ -502,7 +571,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const requestUpdate = (agentId: AgentId) => {
 		if (!installed.has(agentId) || pendingActions.current.has(agentId) || isActiveInstallJob(jobMap.get(agentId))
 			|| uiLoginAgentRef.current === agentId || isAgentLoginPending(agentId, hostId)
-			|| authWorkflowRef.current?.agentId === agentId || authStartPendingRef.current) return;
+			|| authWorkflowBlocks(agentId) || authStartPendingRef.current) return;
 		const methods = plans.get(agentId)?.methods ?? [];
 		const method = operationMethodId(agentId);
 		if (!method || !supportsUpdate(methods.find((candidate) => candidate.id === method))) return;
@@ -524,16 +593,19 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				return;
 			}
 			updateJob(data);
-			if (data.status === "succeeded") refreshInstalledAgent(agentId);
+			if (data.status === "succeeded") refreshInstalledAgent(agentId, { confirmsJob: true });
 		} finally {
 			endAction(agentId);
 		}
 	};
 
 	/** Diagnostics plus the machine they were taken on. */
-	const copyDiagnostics = async (agentId: AgentId, job: InstallJob) => {
+	const copyDiagnostics = async (agentId: AgentId, job: InstallJob | undefined) => {
 		const machine = await machineText(queryClient, hostId ? client : undefined);
-		await copyText(agentId, [diagnosticsText(agentId, job), healthReport(describe(agentId)), machine].filter(Boolean).join("\n\n"));
+		// A notice failure the job does not describe replaces the job's own diagnostics.
+		const noticeFailure = currentNoticeError(agentId);
+		const failure = noticeFailure ? updateDiagnosticsText(agentId, noticeFailure) : job ? diagnosticsText(agentId, job) : "";
+		await copyText(agentId, [failure, healthReport(describe(agentId)), machine].filter(Boolean).join("\n\n"));
 	};
 
 	const copyText = async (agentId: AgentId, text: string) => {
@@ -542,10 +614,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		window.setTimeout(() => setCopiedAgent((current) => (current === agentId ? null : current)), 1_500);
 	};
 
-	const startAuth = async (agentId: AgentId, action: "login" | "logout" = "login", terminal = false): Promise<boolean> => {
+	const startAuth = async (agentId: AgentId, action: AgentAuthAction = "login", terminal = false): Promise<boolean> => {
 		if (authWorkflowRef.current || uiLoginAgentRef.current || isAgentLoginPending(agentId, hostId) || authStartPendingRef.current || pendingActions.current.has(agentId) || isActiveInstallJob(jobMap.get(agentId))) return false;
 		if (action === "logout" && !agentAuthPlans.get(agentId)?.logoutCommand) return false;
-		if (action === "login" && !terminal && agentAuthPlans.get(agentId)?.methods?.length) {
+		const authPlan = agentAuthPlans.get(agentId);
+		// Any new login or logout ends the last sign-in's announcement.
+		setSignedInAgent(null);
+		setKeyWithdrawWarning(null);
+		// Any plan with inline methods opens the Account login panel; a plan
+		// without methods falls back to its terminal or documentation flow.
+		if (action === "login" && !terminal && authPlan?.methods?.length) {
 			uiLoginAgentRef.current = agentId;
 			setUiLoginAgent(agentId);
 			return true;
@@ -558,7 +636,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				await aoBridge.app.openExternal(plan.documentationUrl);
 				return true;
 			}
-			const result = await (action === "logout" ? startAgentLogout : startAgentAuth).mutateAsync(agentId);
+			const result = await { login: startAgentAuth, logout: startAgentLogout, connect: startAgentConnect }[action].mutateAsync(agentId);
 			if (!mountedRef.current) {
 				await closeAuthTerminal(result.terminal.handleId, hostId);
 				queryClient.setQueryData<ShellTerminal[]>(shellKey, (current) => current?.filter((terminal) => terminal.handleId !== result.terminal.handleId));
@@ -632,18 +710,43 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// changed, and returns whether the CLI is logged in by any method, an API
 	// key included.
 	const refreshCliLogin = useCallback(async (agentId: AgentId): Promise<boolean | undefined> => {
-		const provider = hostId ? null : agentAccountProviderFor(agentId);
+		const provider = agentAccountProviderFor(agentId);
+		if (agentId === "grok") void refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
 		if (!provider) return undefined;
-		const accounts = await fetchAgentAccounts(true).catch(() => undefined);
+		const accounts = await refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
 		if (!accounts) return undefined;
-		queryClient.setQueryData(agentAccountsQueryKey, accounts);
 		return accounts.find((account) => account.provider === provider && account.device)?.loggedIn;
 	}, [hostId, queryClient]);
 
-	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
-		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
-		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined };
+	// The computer's own login for this agent, as the saved-accounts list names it:
+	// a chat waiting on another account is not fixed by the CLI's login.
+	const cliAccountId = useCallback(async (agentId: AgentId): Promise<string | undefined> => {
+		const provider = hostId ? null : agentAccountProviderFor(agentId);
+		if (!provider) return undefined;
+		const accounts = queryClient.getQueryData<Awaited<ReturnType<typeof fetchAgentAccounts>>>(agentAccountsQueryKeyFor())
+			?? await fetchAgentAccounts().catch(() => undefined);
+		return accounts?.find((account) => account.provider === provider && account.device)?.id;
+	}, [hostId, queryClient]);
+
+	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, options: { clearedKeyName?: string; reasonOverride?: string } = {}) => {
+		if (!mountedRef.current) return;
+		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined, overrideKey: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
+		if (workflow.action === "connect") {
+			let connected = false;
+			for (let attempt = 0; attempt < AUTH_VERIFY_ATTEMPTS && !connected; attempt++) {
+				if (attempt) await new Promise((resolve) => window.setTimeout(resolve, AUTH_VERIFY_RETRY_MS));
+				if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+				const checked = await checkAuth(workflow.agentId, { fresh: true });
+				const readiness = queryClient.getQueryData<AgentReadiness>(readinessKey);
+				const agent = readiness?.agents.find((candidate) => candidate.id === workflow.agentId);
+				connected = checked?.agent?.authStatus === "authorized" && agent?.authentication.freshness === "fresh" && reportsAuthDiagnostic(agent, "perplexity_connected");
+			}
+			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
+				...current, phase: "finished", reason: t(connected ? "settings.harness.perplexityConnectDone" : "settings.harness.perplexityConnectUnconfirmed"),
+			} : current);
+			return;
+		}
 		const signingIn = workflow.action !== "logout";
 		const ownRow = cliLoginOnOwnRow(workflow.agentId);
 		let cliLoggedIn: boolean | undefined;
@@ -656,7 +759,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		};
 		let result = await checkAuth(workflow.agentId, { fresh: true });
 		let done = await completed(result);
-		for (let attempt = 1; attempt < AUTH_VERIFY_ATTEMPTS && !done; attempt++) {
+		for (let attempt = 1; attempt < attempts && !done; attempt++) {
 			await new Promise((resolve) => window.setTimeout(resolve, AUTH_VERIFY_RETRY_MS));
 			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
 			result = await checkAuth(workflow.agentId, { fresh: true });
@@ -675,14 +778,86 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			authWorkflowRef.current = null;
 			setAuthWorkflow(null);
 			void queryClient.invalidateQueries({ queryKey: shellKey });
+			// A chat turn that sent the user here to log in gets them back.
+			if (signingIn) useUiStore.getState().completeLoginReturn(workflow.agentId, hostId, await cliAccountId(workflow.agentId));
 			return;
 		}
+		const clearedKeyName = options.clearedKeyName;
+		const authAccount = queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents
+			.find((agent) => agent.id === workflow.agentId)?.authentication.account;
+		const activeEnvKey = authAccount?.sourceKind === "environment" ? authAccount.source?.trim() : undefined;
+		let storedKey: ProviderKey | undefined;
+		if (signingIn && result?.agent?.authStatus === "configured" && activeEnvKey) {
+			const keys = await queryClient.fetchQuery({
+				queryKey: providerKeysQueryKey(hostId),
+				queryFn: () => fetchProviderKeys(hostId),
+				staleTime: 0,
+			}).catch(() => undefined);
+			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+			// Only offer one-click removal when the probe evidenced this exact
+			// environment variable, AO holds a revision-bound copy, and no other
+			// harness shares it.
+			storedKey = keys?.find((key) =>
+				key.configured
+				&& Boolean(key.revision)
+				&& key.name === activeEnvKey
+				&& key.agents.length === 1
+				&& key.agents[0] === workflow.agentId,
+			);
+		}
+		const overrideKey = storedKey?.revision
+			? { name: storedKey.name, clearable: true, revision: storedKey.revision }
+			: clearedKeyName && result?.agent?.authStatus === "configured" && activeEnvKey === clearedKeyName
+				? { name: clearedKeyName, clearable: false }
+				: undefined;
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 			...current,
 			phase: signedOut ? "unauthorized" : "unverified",
-			reason: !signingIn ? t("settings.harness.logoutUnverified") : signedOut ? t("settings.harness.notLoggedIn") : t("settings.harness.loginUnknown"),
+			overrideKey,
+			reason: !signingIn ? t("settings.harness.logoutUnverified")
+				: signedOut ? t("settings.harness.notLoggedIn")
+					: options.reasonOverride ? options.reasonOverride
+						: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
+							: t("settings.harness.loginUnknown"),
 		} : current);
-	}, [checkAuth, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey, t]);
+	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
+	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
+		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
+		await verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS);
+	}, [verifyAuthWorkflow]);
+
+	const clearOverrideAndRecheck = useCallback(async (workflow: AuthTerminalWorkflow) => {
+		const key = workflow.overrideKey;
+		if (!mountedRef.current || !key?.clearable || !key.revision || authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+		try {
+			const result = await removeProviderKey(key.name, hostId, key.revision);
+			if (!mountedRef.current) return;
+			// Shown outside the terminal panel, so it stays even when the recheck
+			// succeeds and closes the panel.
+			if (result.withdrawFailed) setKeyWithdrawWarning(workflow.agentId);
+			await invalidateProviderKeys();
+			if (!mountedRef.current) return;
+			const current = authWorkflowRef.current;
+			if (current?.terminal.handleId !== workflow.terminal.handleId || current.phase !== "unverified") return;
+			await verifyAuthWorkflow(workflow, 1, { clearedKeyName: key.name });
+		} catch (error) {
+			if (!mountedRef.current) return;
+			if (apiErrorCode(error) === "PROVIDER_KEY_CHANGED") {
+				await invalidateProviderKeys();
+				if (!mountedRef.current) return;
+				const current = authWorkflowRef.current;
+				if (current?.terminal.handleId !== workflow.terminal.handleId || current.phase !== "unverified") return;
+				await verifyAuthWorkflow(workflow, 1, {
+					reasonOverride: error instanceof Error ? error.message : undefined,
+				});
+				return;
+			}
+			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
+				...current,
+				reason: error instanceof Error ? error.message : t("settings.harness.authFailed"),
+			} : current);
+		}
+	}, [hostId, invalidateProviderKeys, t, verifyAuthWorkflow]);
 
 	const closeAuth = useCallback(async (workflow: AuthTerminalWorkflow): Promise<boolean> => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return false;
@@ -735,16 +910,24 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return () => {
 			mountedRef.current = false;
 			const workflow = authWorkflowRef.current;
+			// Clearing ownership stops any in-flight recheck from acting after unmount.
+			authWorkflowRef.current = null;
 			if (workflow) void closeAuthTerminal(workflow.terminal.handleId, hostId).catch(() => undefined);
 		};
 	}, [hostId]);
 
+	// A job that succeeded stays verifying until readiness answers again, so
+	// Done never sits beside an installation state from before the install.
+	const displayedJob = (agentId: AgentId): InstallJob | undefined => {
+		const job = jobMap.get(agentId);
+		return job?.status === "succeeded" && confirmingInstalls.includes(agentId) ? { ...job, status: "verifying" } : job;
+	};
 	const describe = (agentId: AgentId) => describeHarness({
 		agentId,
 		t,
 		language: i18n.resolvedLanguage ?? "en",
 		plan: plans.get(agentId),
-		job: jobMap.get(agentId),
+		job: displayedJob(agentId),
 		installed: installed.has(agentId),
 		selectedMethodId: selectedMethods[agentId],
 		advisoryQuery: advisoryMap.get(agentId),
@@ -759,37 +942,79 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		authPlansFailed: authPlans.isError,
 		authState: { error: authStates[agentId]?.error ?? null, pending: Boolean(authStates[agentId]?.pending || uiLoginAgent === agentId || pendingUILogins.has(agentLoginKey(agentId, hostId))) },
 		authWorkflow: authWorkflow?.agentId === agentId ? authWorkflow : null,
+		authCheckFailed: Boolean(authCheckErrors[agentId]),
 		updatedAt: lastUpdatedAt[agentId],
 	});
 	const healthReport = (details: HarnessDetails) => healthText(details, { hostId, authCheckError: authCheckErrors[details.agentId], t });
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		const authPlan = agentAuthPlans.get(agentId);
+		const documentationOnly = authPlan?.launchMode === "documentation";
+		// Signing the computer's own login in (again) offers the custom base URL
+		// too, as adding an account does: it is the harness's, not an account's.
+		const customEndpoint = details.isInstalled ? authPlan?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
 			hostId={hostId}
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
 				agentId={agentId}
-				methods={agentAuthPlans.get(agentId)?.methods ?? []}
+				methods={authPlan?.methods ?? []}
 				hostId={hostId}
+				providerKeys={providerKeys.data}
+				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
+				onRetryProviderKeys={() => void providerKeys.refetch()}
+				onProviderKeysChanged={() => void invalidateProviderKeys()}
 				onClose={closeUILogin}
-				onTerminal={async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
-				onVerify={async () => {
+				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
+				endpoint={customEndpoint ? {
+					status: customEndpoint,
+					onChanged: async () => {
+						// A save that lands after the user opened another harness's sign-in leaves that one open.
+						if (uiLoginAgentRef.current === agentId) closeUILogin();
+						await refreshEndpoint(agentId);
+					},
+				} : undefined}
+				onVerify={async (methodId) => {
+					if (methodId.startsWith("env_")) {
+						// A saved key proves local configuration, never provider acceptance.
+						await checkAuth(agentId, { fresh: true }).catch(() => undefined);
+						return "configured";
+					}
 					for (let attempt = 0; attempt < AUTH_VERIFY_ATTEMPTS; attempt++) {
 						if (attempt) await new Promise((resolve) => window.setTimeout(resolve, AUTH_VERIFY_RETRY_MS));
 						if (!mountedRef.current || uiLoginAgentRef.current !== agentId) return false;
 						const result = await checkAuth(agentId, { fresh: true });
 						const cliLoggedIn = await refreshCliLogin(agentId);
-						if (cliLoginOnOwnRow(agentId) ? cliLoggedIn === true : result?.agent?.authStatus === "authorized") return true;
+						if (cliLoginOnOwnRow(agentId) ? cliLoggedIn === true : result?.agent?.authStatus === "authorized") {
+							// A chat turn that sent the user here to log in gets them back.
+							useUiStore.getState().completeLoginReturn(agentId, hostId, await cliAccountId(agentId));
+							return true;
+						}
+						// A saved key, or a native sign-in whose harness can only report
+						// its own credentials as present (Gemini, Hermes, MiMo Code),
+						// counts as configured, never as verified.
+						if (agentAuthPlans.get(agentId)?.methods?.some((method) => method.id === methodId && (method.secret || method.id === "native")) && result?.agent?.authStatus === "configured") return "configured";
 					}
 					return false;
 				}}
 			/> : undefined}
+			savedKeys={!details.isInstalled && !details.installationPending ? <HarnessSavedKeys
+				key={agentId}
+				agentId={agentId}
+				hostId={hostId}
+				providerKeys={providerKeys.data}
+				onProviderKeysChanged={() => void invalidateProviderKeys()}
+			/> : undefined}
 			authWorkflowActive={Boolean(authWorkflow) || uiLoginAgent !== null}
+			signedIn={signedInAgent === agentId}
+			keyWarning={keyWithdrawWarning === agentId ? t("settings.apiKeys.removedWithdrawFailed") : undefined}
 			copied={copiedAgent === agentId}
 			diagnosticsExpanded={expandedDiagnostics[agentId] === true}
 			onToggleDiagnostics={() => setExpandedDiagnostics((current) => ({ ...current, [agentId]: !current[agentId] }))}
+			updateError={currentNoticeError(agentId)}
 			onCopyDiagnostics={(job) => void copyDiagnostics(agentId, job)}
 			onInstall={(methodId) => void startAgentOperation(agentId, methodId, "install")}
 			onSelectMethod={(methodId) => setSelectedMethods((current) => ({ ...current, [agentId]: methodId }))}
@@ -797,6 +1022,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			onUpdate={() => requestUpdate(agentId)}
 			onViewSessions={(waiting) => setInUseSessions({ agentId, inUse: waiting })}
 			onLogin={() => void startAuth(agentId)}
+			onConnect={() => setConnectRequest(agentId)}
 			onLogout={() => setLogoutRequest(agentId)}
 			onVerify={() => void verifyInstall(agentId)}
 			onCloseAuth={() => { if (rowAuthWorkflow) void closeAuth(rowAuthWorkflow); }}
@@ -804,9 +1030,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (!rowAuthWorkflow) return;
 				void closeAuth(rowAuthWorkflow).then((closed) => {
 					if (!closed) return;
-					if (rowAuthWorkflow.action === "logout") setLogoutRequest(agentId); else void startAuth(agentId);
+					if (rowAuthWorkflow.action === "logout") setLogoutRequest(agentId); else if (rowAuthWorkflow.action === "connect") setConnectRequest(agentId); else void startAuth(agentId);
 				});
 			}}
+			onClearOverrideAndRecheck={rowAuthWorkflow ? () => clearOverrideAndRecheck(rowAuthWorkflow) : undefined}
+			onRecheckAuth={rowAuthWorkflow ? () => verifyAuthWorkflow(rowAuthWorkflow, 1, rowAuthWorkflow.overrideKey && !rowAuthWorkflow.overrideKey.clearable ? { clearedKeyName: rowAuthWorkflow.overrideKey.name } : undefined) : undefined}
 			onTerminalState={(state) => {
 				if (rowAuthWorkflow && state === "exited" && authWorkflowRef.current?.phase === "running") void finishAuth(rowAuthWorkflow);
 			}}
@@ -816,6 +1044,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const selectedDetails = selectedAgentId ? describe(selectedAgentId) : null;
 	// Import reads this computer's chat files, so other hosts have no Import tab.
 	const importable = !hostId && selectedDetails !== null && IMPORTABLE_AGENTS.has(selectedDetails.agentId);
+	// Abilities are settings of this computer's Claude Code chats, so other hosts have no Abilities tab.
+	const hasAbilities = !hostId && selectedDetails?.agentId === "claude-code";
+	// Codex plugins are managed through this computer's own Codex install.
+	const hasPlugins = !hostId && selectedDetails?.agentId === "codex" && Boolean(selectedDetails?.isInstalled);
+	const hasOwnServers = developerMode && Boolean(selectedDetails?.isInstalled) &&(selectedDetails?.agentId === "claude-code" || selectedDetails?.agentId === "codex");
 	const detailsOpen = Boolean(selectedDetails);
 	// The list and the open page each scroll on their own, so the layout always
 	// fills the Settings body and the body itself never scrolls. Its scrolling is
@@ -830,15 +1063,19 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return () => body.removeEventListener("scroll", toTop);
 	}, []);
 
+	useAncestorsUntilFlag(layoutRef, ".settings-thin-scrollbar", "data-harness-detail-ancestor", true);
+
 	return (
 		<>
 			{installers.error || authPlans.error || agents.error || jobs.error ? (
 				<div className="flex items-center gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-					<TriangleAlert className="size-4" aria-hidden="true" />
+					<TriangleAlert className="size-icon-md" aria-hidden="true" />
 					{jobs.error instanceof Error ? jobs.error.message : t("settings.harness.loadFailed")}
 				</div>
 			) : null}
 
+			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
+			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<div ref={layoutRef} data-harness-detail="" className={cn("relative flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden", split && "grid-rows-[minmax(0,1fr)]", split && "grid grid-cols-[minmax(14rem,16rem)_minmax(0,1fr)] items-stretch overflow-clip rounded-xl border border-border bg-(--color-bg-primary)")}>
 				{split || !selectedDetails ? (
 					<div className={cn("flex w-full flex-col", split
@@ -846,6 +1083,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 						: "relative min-h-0 flex-1 harness-list-scrollbar divide-y divide-border overflow-y-auto overscroll-contain rounded-lg border border-border")}>
 						{rows.map((agentId) => {
 							const details = describe(agentId);
+							const localUpdate = details.isInstalled && details.updateAvailable;
 							const selected = split && selectedAgentId === agentId;
 							const statusId = `harness-list-status-${agentId}`;
 							return <Pressable key={agentId}
@@ -865,19 +1103,20 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							>
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
-								{/* Not-installed harnesses stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled && "opacity-45 grayscale")} decorative provider={agentId} />
-								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
+								{/* Harnesses not installed, or built in and never set up, stay in place but recede. */}
+								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale")} decorative provider={agentId} />
+								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !details.isUnusedBuiltIn) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
-								{details.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-4 animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.progressLabel}</span></span>
-									: details.authBusy ? <LoaderCircle className="size-4 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-									: details.isInstalled && details.updateAvailable ? <CircleArrowUp
-										className="size-4 shrink-0 text-settings-muted"
+								{details.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.progressLabel}</span></span>
+									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+									: details.perplexityNotConnected ? <HarnessStatusDot tone="error" />
+									: localUpdate ? <CircleArrowUp
+										className="size-icon-md shrink-0 text-settings-muted"
 										aria-label={t("settings.harness.versionAvailable", { version: versionLabel(details.advisory!.latestVersion!) })}
 										role="img"
 									/>
 									: details.listTone === "error" ? <HarnessStatusDot tone="error" /> : null}
-								{split ? null : <ChevronRight className="size-4 shrink-0 text-settings-muted" aria-hidden="true" />}
+								{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
 							</Pressable>;
 						})}
 						{rows.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}
@@ -896,17 +1135,20 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							</Button>
 						</div>}
 						<div
-							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-200", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
+							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-moderate", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
 						>
 							<AgentAvatar className="size-7 shrink-0" decorative provider={selectedDetails.agentId} />
 							{/* Pane title: one step above row labels (15px), below the page heading. */}
 							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId)}</span>
 						</div>
-						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={detailTab === "import" && !importable ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
+						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={(detailTab === "import" && !importable) || (detailTab === "connectors" && !hasOwnServers) || (detailTab === "abilities" && !hasAbilities) || (detailTab === "plugins" && !hasPlugins) ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
 							<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedDetails.agentId) })}>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="account">{t("settings.harness.tabAccount")}</TabsTrigger>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="models">{t("settings.harness.tabModels")}</TabsTrigger>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="health">{t("settings.harness.tabHealth")}</TabsTrigger>
+								{hasAbilities ? <TabsTrigger className={HARNESS_TAB_CLASS} value="abilities">{t("settings.harness.tabAbilities")}</TabsTrigger> : null}
+								{hasPlugins ? <TabsTrigger className={HARNESS_TAB_CLASS} value="plugins">{t("settings.harness.tabPlugins")}</TabsTrigger> : null}
+								{hasOwnServers ? <TabsTrigger className={HARNESS_TAB_CLASS} value="connectors">{t("settings.harness.tabConnectors")}</TabsTrigger> : null}
 								{importable ? <TabsTrigger className={HARNESS_TAB_CLASS} value="import">{t("settings.harness.tabImport")}</TabsTrigger> : null}
 							</TabsList>
 							<TabsContent value="account" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">{accountTab(selectedDetails)}</TabsContent>
@@ -917,6 +1159,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 									installed={selectedDetails.isInstalled}
 									needsLogin={needsAuthentication(selectedDetails.agentId)}
 									onOpenAccount={() => setDetailTab("account")}
+									customEndpoint={selectedDetails.isInstalled ? agentAuthPlans.get(selectedDetails.agentId)?.customEndpoint : undefined}
 								/>
 							</TabsContent>
 							<TabsContent value="health" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
@@ -935,6 +1178,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 									})()}
 								/>
 							</TabsContent>
+							{hasAbilities ? <TabsContent value="abilities" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
+								<HarnessAbilitiesTab />
+							</TabsContent> : null}
+							{hasPlugins ? <TabsContent value="plugins" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
+								<HarnessPluginsTab />
+							</TabsContent> : null}
+							{hasOwnServers ? <TabsContent value="connectors" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
+								<HarnessConnectorsPanel agentId={selectedDetails.agentId} hostId={hostId} />
+							</TabsContent> : null}
 							{importable ? <TabsContent value="import" className="min-h-0 min-w-0 overflow-hidden pt-4 data-[state=active]:flex data-[state=active]:flex-col">
 								<SessionImportPanel harness={selectedDetails.agentId} />
 							</TabsContent> : null}
@@ -954,6 +1206,21 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				error={logoutRequest ? authStates[logoutRequest]?.error : null}
 				onConfirm={() => { if (logoutRequest) void startAuth(logoutRequest, "logout").then((started) => { if (started) setLogoutRequest(null); }); }}
 				onOpenChange={(open) => { if (!open && !authStartPendingRef.current) setLogoutRequest(null); }}
+			/>
+			<ConfirmDialog
+				open={connectRequest !== null}
+				title={hostId ? t("settings.harness.perplexityConnectTitleRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectTitle")}
+				description={<div className="space-y-2">
+					<p>{hostId ? t("settings.harness.perplexityConnectAccessRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectAccess")}</p>
+					<p>{t("settings.harness.perplexityConnectBackground")}</p>
+				</div>}
+				confirmLabel={t("settings.harness.perplexityConnect")}
+				initialFocus="cancel"
+				busy={connectRequest ? authStates[connectRequest]?.pending : false}
+				confirmDisabled={!connectRequest || Boolean(authWorkflow) || pendingAgentIds.has(connectRequest) || isActiveInstallJob(jobMap.get(connectRequest))}
+				error={connectRequest ? authStates[connectRequest]?.error : null}
+				onConfirm={() => { if (connectRequest) void startAuth(connectRequest, "connect").then((started) => { if (started) setConnectRequest(null); }); }}
+				onOpenChange={(open) => { if (!open && !authStartPendingRef.current) setConnectRequest(null); }}
 			/>
 			<HarnessSessionsDialog
 				agentId={inUseSessions?.agentId ?? null}

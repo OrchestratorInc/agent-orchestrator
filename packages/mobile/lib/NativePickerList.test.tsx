@@ -42,8 +42,8 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 vi.mock("react-native", async () => {
 	const { createElement } = await import("react");
 	// Draws every row, with the header, empty state and footer around them.
-	function FlatList(props: { data: unknown[]; renderItem(info: { item: unknown }): ReactElement; ListHeaderComponent?: ReactElement; ListEmptyComponent?: ReactElement; ListFooterComponent?: ReactElement }) {
-		return createElement("FlatList", props, props.ListHeaderComponent, ...props.data.map((item) => props.renderItem({ item })), props.data.length ? null : props.ListEmptyComponent, props.ListFooterComponent);
+	function FlatList(props: { data: unknown[]; renderItem(info: { item: unknown; index: number }): ReactElement; ListHeaderComponent?: ReactElement; ListEmptyComponent?: ReactElement; ListFooterComponent?: ReactElement }) {
+		return createElement("FlatList", props, props.ListHeaderComponent, ...props.data.map((item, index) => props.renderItem({ item, index })), props.data.length ? null : props.ListEmptyComponent, props.ListFooterComponent);
 	}
 	return {
 		FlatList,
@@ -62,7 +62,16 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
-import { NativePickerList, type PickerOption } from "./NativePickerList";
+vi.mock("./haptics", () => ({ haptics: { select() {} } }));
+vi.mock("./ui", () => ({ SheetHeader: "SheetHeader" }));
+vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./chat/ComposerSearchField", () => ({ ComposerSearchField: "ComposerSearchField" }));
+
+import { ModelPickerSheet } from "./ModelPickerSheet";
+import { NativePickerList, pickerSections, type PickerOption } from "./NativePickerList";
+
+import { cloudModelCatalog } from "./cloud/spawnSource";
+import { availableSpawnModel, defaultRowModelToSend, menuModels, modelOverride, modelVariantAtEffort, variantEffortModel } from "./spawnModel";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -137,7 +146,9 @@ describe("iOS picker list", () => {
 		expect(onSelect).toHaveBeenCalledExactlyOnceWith("codex");
 		expect(rows[2].props.onPress).toBeUndefined();
 		expect(rows[2].props.modifiers).toEqual([{ disabled: true }]);
-		expect(rows[2].props.supportingText).toBe("Needs install");
+		// Every detail at footnote size; a plain one in the secondary label colour.
+		expect(rows[2].props.supportingText.props.children).toBe("Needs install");
+		expect(rows[2].props.supportingText.props.modifiers).toEqual([{ font: { textStyle: "footnote" } }, { foregroundStyle: { type: "color", color: "secondaryLabel" } }]);
 	});
 
 	it("refreshes when the Form is pulled down", async () => {
@@ -148,4 +159,85 @@ describe("iOS picker list", () => {
 		await refresh();
 		expect(onRefresh).toHaveBeenCalledOnce();
 	});
+});
+
+describe("picker sections", () => {
+	const grouped: PickerOption[] = [
+		{ id: "all", title: "All changes", section: "Working tree" },
+		{ id: "staged", title: "Staged", section: "Working tree" },
+		{ id: "commits", title: "All commits", section: "Commits" },
+		{ id: "c1", title: "Fix", section: "Commits" },
+	];
+
+	it("groups consecutive options that share a title", () => {
+		expect(pickerSections(grouped).map((section) => [section.title, section.options.map((option) => option.id)])).toEqual([
+			["Working tree", ["all", "staged"]],
+			["Commits", ["commits", "c1"]],
+		]);
+		expect(pickerSections(options)).toEqual([{ title: undefined, options }]);
+	});
+
+	it("titles each group as a Form section on iOS", () => {
+		platform.OS = "ios";
+		render({ options: grouped, selected: "all" });
+		expect(byType("FieldGroupSection").map((section) => section.props.title)).toEqual(["Working tree", "Commits"]);
+	});
+
+	it("heads each group on Android with a title its first row carries", () => {
+		render({ options: grouped, selected: "all" });
+		const headers = renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "header");
+		expect(headers.map((node) => node.props.children)).toEqual(["Working tree", "Commits"]);
+	});
+});
+
+it("keeps the chosen effort and shows why locked Cloud models cannot be picked", () => {
+	const reason = "Needs Google AI Pro or Ultra";
+	const selected = "gemini-4-hydrogen-low";
+	const catalog = cloudModelCatalog("agy", {
+		models: [{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: selected, displayName: "Gemini 4 Hydrogen (Low)", default: false },
+			{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false }],
+		unavailableModels: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: reason },
+			{ id: "gemini-4-neon-low", displayName: "Gemini 4 Neon (Low)", default: false, description: reason },
+			{ id: "gemini-4-carbon-high", displayName: "Gemini 4 Carbon (High)", default: false, description: reason }],
+	});
+	const menu = menuModels(catalog.models, "", Infinity, "agy");
+	expect(menu.models.map((model) => model.label)).toEqual(["Gemini 4 Carbon", "Gemini 4 Neon"]);
+	const locked = menu.models.find((model) => model.unavailableReason)!;
+	for (const os of ["ios", "android"]) {
+		platform.OS = os;
+		const onSelect = vi.fn();
+		act(() => { renderer = create(<ModelPickerSheet catalog={catalog} selected={selected} onSelect={onSelect} onClose={() => {}} onRefresh={async () => {}} />); });
+		if (os === "ios") {
+			const row = byType("ListItem").find((node) => node.props.children === locked.label)!;
+			expect(row.props.supportingText.props.children).toBe(reason);
+			expect(row.props.onPress).toBeUndefined();
+		} else {
+			expect(byType("ComposeText").some((node) => node.props.children === reason)).toBe(true);
+			byType("Surface")[0].props.onClick();
+		}
+		act(() => renderer!.root.findByType(NativePickerList).props.onSelect(locked.id));
+		expect(onSelect).not.toHaveBeenCalled();
+		if (os === "ios") {
+			const row = byType("ListItem").find((node) => node.props.children === "Gemini 4 Hydrogen")!;
+			expect(row.props.trailing?.props.name).toBe("checkmark");
+			act(() => row.props.onPress());
+		} else {
+			const row = byType("ComposeListItem").find((node) => node.props.modifiers[0].selectable?.selected);
+			expect(row).toBeDefined();
+			act(() => row!.props.modifiers[0].selectable.handler());
+		}
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith(selected);
+		act(() => renderer?.unmount());
+		renderer = undefined;
+	}
+	for (const model of catalog.models.filter((model) => model.unavailableReason)) {
+		const available = availableSpawnModel(model.id, catalog.models);
+		const fallback = defaultRowModelToSend({ catalog, projectPin: available });
+		expect(modelOverride(available, true, fallback)).toBe("gemini-4-hydrogen-high");
+		expect(modelOverride(available, false, fallback)).toBe("gemini-4-hydrogen-high");
+		expect(modelVariantAtEffort(catalog.models, model.id, "high")).toBeUndefined();
+		expect(variantEffortModel("agy", catalog.models, model.id)).toBeUndefined();
+	}
+	expect(modelVariantAtEffort(catalog.models, "gemini-4-carbon-low", "high")).toBe("gemini-4-carbon-low");
 });

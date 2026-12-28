@@ -1,15 +1,17 @@
-import { isSettingsPageOpen } from "../hooks/useAppShortcut";
-import { motion, Reorder, useDragControls, useMotionValue } from "motion/react";
+import { isSettingsPageOpen, onDedicatedShortcut } from "../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
+import { motion } from "motion/react";
 import {
+	createContext,
 	useCallback,
+	useContext,
 	useEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 	type PointerEvent,
 	type ReactNode,
-	type WheelEvent as ReactWheelEvent,
+	type RefObject,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -31,7 +33,7 @@ import { handleTerminalTabListKeyDown } from "../lib/terminal-tabs";
 import { cn } from "../lib/utils";
 import { sidebarOccupiesLayout, useUiStore, type Theme } from "../stores/ui-store";
 import type { TerminalTarget } from "../types/terminal";
-import { isOrchestratorSession, sessionIsActive, type WorkspaceSession } from "../types/workspace";
+import { canArchiveWorkerSession, isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
 import { ShellTerminalTab } from "./ShellTerminalTab";
 import { TerminalTabFrame, terminalTabRenameInputClassName } from "./TerminalTabFrame";
@@ -39,9 +41,11 @@ import { TerminalPane } from "./TerminalPane";
 import { SessionTopbarPortal } from "./SessionTopbarPortal";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { beginPaneTabDrag } from "../lib/pane-drag";
+import { startTabReorder } from "@aoagents/product-ui";
 import { SESSION_TAB_KEY } from "../lib/pane-split";
 import { useSplitCloseFocused, useSplitHiddenTabKeys } from "./split-pane-context";
 import { TabContextMenu, TabMenuSpecContext, type TabMenuSpec } from "./TabContextMenu";
+import { SessionOwnerCrumb } from "./SessionOwnerCrumb";
 
 type CenterPaneProps = {
 	session?: WorkspaceSession;
@@ -66,8 +70,6 @@ type CenterPaneProps = {
 	topbarActions?: ReactNode;
 	/** Agent-session actions (interface switch, handoff) on the primary session tab. */
 	sessionTabAction?: ReactNode;
-	/** Keep the primary tab's action showing while an interface switch runs. */
-	sessionTabActionPinned?: boolean;
 	/** Pinned beside the tab strip, before the workspace topbar actions. */
 	tabStripAction?: ReactNode;
 	workspaceTabs?: CenterPaneWorkspaceTab[];
@@ -101,8 +103,6 @@ type AuxiliaryTab =
 	| { key: string; kind: "shell"; terminal: ShellTerminal }
 	| { key: string; kind: "workspace"; tab: CenterPaneWorkspaceTab };
 
-const WHEEL_ZOOM_THRESHOLD = 80;
-const WHEEL_ZOOM_RESET_MS = 250;
 const isMac = isMacPlatform();
 const isLinux = isLinuxPlatform();
 
@@ -126,93 +126,47 @@ export function SessionTabSlot({ children }: { children: ReactNode }) {
 	);
 }
 
-// A reorderable strip tab. It stays inside its group, so it never covers the
-// pinned session tab or the toolbar, and keeps its hover look while dragged.
-// Pulled out of the strip vertically, it hands over to the split-pane drag.
+const TabStripContext = createContext<RefObject<{ onReorder: (next: string[]) => void }> | null>(null);
+
+export function WorkspaceTabGroup({ children, onReorder }: { children: ReactNode; onReorder: (next: string[]) => void }) {
+	const stripRef = useRef({ onReorder });
+	stripRef.current = { onReorder };
+	return (
+		<TabStripContext.Provider value={stripRef}>
+			<div className="flex items-stretch self-stretch" data-tab-dock-items="">
+				{children}
+			</div>
+		</TabStripContext.Provider>
+	);
+}
+
+// A reorderable strip tab; pulled out of the strip it hands over to the split-pane drag.
 export function DraggableWorkspaceTab({ children, value }: { children: ReactNode; value: string }) {
-	const dragControls = useDragControls();
+	const strip = useContext(TabStripContext);
 	const itemRef = useRef<HTMLDivElement>(null);
-	const x = useMotionValue(0);
+	const cancelReorderRef = useRef<(() => void) | null>(null);
 	const [dragging, setDragging] = useState(false);
-	const dragRef = useRef<{ pointerX: number; grabOffset: number; scroller: HTMLElement | null } | null>(null);
+	useEffect(() => () => cancelReorderRef.current?.(), []);
 	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
-		if ((event.target as HTMLElement).closest(PANE_DRAG_IGNORE)) return;
-		dragControls.start(event);
+		// A middle-click closes the tab and a right-click opens its menu; neither drags.
+		if (event.button !== 0 || (event.target as HTMLElement).closest(PANE_DRAG_IGNORE)) return;
 		const item = itemRef.current;
-		if (item) beginPaneTabDrag(event, value, item, settleInSlot);
+		if (!item) return;
+		cancelReorderRef.current?.();
+		cancelReorderRef.current = strip ? startTabReorder(event, item, strip, setDragging) : null;
+		beginPaneTabDrag(event, value, item, () => cancelReorderRef.current?.());
 	};
-	// While dragging, the tab's x is derived from the pointer and the group's
-	// current box, not from framer's pointer delta: Reorder's edge auto-scroll
-	// and each reorder move the layout, and framer only catches x up a frame
-	// later. Recomputing on every write, scroll and commit keeps the tab under
-	// the pointer and inside the group, so it never covers the session tab.
-	const followPointer = useCallback(() => {
-		const drag = dragRef.current;
-		const item = itemRef.current;
-		const group = item?.parentElement;
-		if (!drag || !item || !group) return;
-		const offset = item.offsetLeft - group.offsetLeft;
-		const layoutLeft = group.getBoundingClientRect().left + offset;
-		const max = group.offsetWidth - item.offsetWidth - offset;
-		const next = Math.min(max, Math.max(-offset, drag.pointerX - drag.grabOffset - layoutLeft));
-		if (Math.abs(x.get() - next) > 0.01) x.set(next);
-	}, [x]);
-	useEffect(() => x.on("change", followPointer), [x, followPointer]);
-	// Lifting the tab out into a split hands its motion to the drag ghost. The
-	// tab goes straight back to its slot: letting the reorder drag animate home
-	// while followPointer still tracked the pointer could strand it a few
-	// pixels off, leaving a gap in the strip.
-	const settleInSlot = useCallback(() => {
-		dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
-		dragRef.current = null;
-		dragControls.cancel();
-		x.stop();
-		x.set(0);
-		setDragging(false);
-	}, [dragControls, followPointer, x]);
-	// A tab removed mid-drag gets no onDragEnd; drop its scroll listener anyway.
-	useEffect(() => () => dragRef.current?.scroller?.removeEventListener("scroll", followPointer), [followPointer]);
-	useLayoutEffect(followPointer);
 
 	return (
-		<Reorder.Item
-			as="div"
-			// The opaque background keeps a dragged tab from showing the tabs it passes over.
-			className="flex shrink-0 self-stretch touch-pan-y bg-background"
+		<div
+			className={cn("flex shrink-0 self-stretch touch-pan-y bg-background", dragging && "opacity-60")}
 			data-dragging={dragging || undefined}
 			data-terminal-tab-key={value}
-			drag="x"
-			dragControls={dragControls}
-			dragListener={false}
-			onDrag={(event) => {
-				if (!dragRef.current) return;
-				dragRef.current.pointerX = (event as globalThis.PointerEvent).clientX;
-				followPointer();
-			}}
-			onDragEnd={() => {
-				dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
-				dragRef.current = null;
-				setDragging(false);
-			}}
-			onDragStart={(event) => {
-				const item = itemRef.current;
-				if (!item) return;
-				const pointerX = (event as globalThis.PointerEvent).clientX;
-				const scroller = item.closest<HTMLElement>("[data-tab-scroll-region]");
-				dragRef.current = { pointerX, grabOffset: pointerX - item.getBoundingClientRect().left, scroller };
-				scroller?.addEventListener("scroll", followPointer);
-				setDragging(true);
-			}}
 			onPointerDown={startDrag}
 			ref={itemRef}
-			style={{ x }}
-			// Reorder needs layout measurement, but tabs should snap into place
-			// when a sibling opens or closes rather than slide.
-			transition={{ layout: { duration: 0 } }}
-			value={value}
 		>
 			{children}
-		</Reorder.Item>
+		</div>
 	);
 }
 
@@ -236,7 +190,6 @@ export function CenterPane({
 	onRenameShellTerminal,
 	topbarActions,
 	sessionTabAction,
-	sessionTabActionPinned = false,
 	tabStripAction,
 	workspaceTabs,
 	workspaceTabActions,
@@ -250,9 +203,8 @@ export function CenterPane({
 }: CenterPaneProps) {
 	const { t } = useTranslation();
 	const paneRef = useRef<HTMLDivElement | null>(null);
+	const headingRef = useRef<HTMLHeadingElement>(null);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
-	const wheelZoomRemainderRef = useRef(0);
-	const lastWheelZoomAtRef = useRef(0);
 	const [fontSize, setFontSize] = useState(initialTerminalFontSize);
 	const [isFullscreen, setIsFullscreen] = useState(false);
 	const [terminalBounds, setTerminalBounds] = useState({ leftInset: 0, rightInset: 0, width: 0 });
@@ -291,7 +243,6 @@ export function CenterPane({
 		[reviewerChat, reviewerTerminal, shellTerminals, splitHiddenTabKeys, workspaceTabs],
 	);
 	const availableAuxiliaryKeys = useMemo(() => auxiliaryTabs.map((tab) => tab.key), [auxiliaryTabs]);
-	const stripShellHandleIds = useMemo(() => shellTerminals.map((terminal) => terminal.handleId), [shellTerminals]);
 	const orderedAuxiliaryTabs = useMemo(() => {
 		const preferred = auxiliaryTabOrder ?? (sessionId ? (tabOrderBySession[sessionId] ?? []) : []);
 		const byKey = new Map(auxiliaryTabs.map((tab) => [tab.key, tab]));
@@ -304,10 +255,13 @@ export function CenterPane({
 		return [...ordered, ...byKey.values()];
 	}, [auxiliaryTabOrder, auxiliaryTabs, sessionId, tabOrderBySession]);
 	const tabOverflowWatch = `${sessionId ?? ""}|${availableAuxiliaryKeys.join("|")}`;
+	// Set below, once the active tab is known: a narrower strip (the inspector
+	// opening) must not leave the selected tab clipped past its edge.
+	const revealActiveTabRef = useRef<(behavior: ScrollBehavior) => void>(() => undefined);
 	const {
 		scrollRef: tabsOverflowRef,
 		scrollToEnd: scrollTabsToEnd,
-	} = useTabScrollEdges([isFullscreen, tabOverflowWatch]);
+	} = useTabScrollEdges([isFullscreen, tabOverflowWatch], { onResize: () => revealActiveTabRef.current("auto") });
 	const previousTabCountRef = useRef(availableAuxiliaryKeys.length);
 	const target = terminalTarget ?? { kind: "worker" };
 	const activeWorkspaceTab = workspaceActiveTabKey
@@ -406,6 +360,13 @@ export function CenterPane({
 	}, [auxiliaryTabOrder, availableAuxiliaryKeys, onAuxiliaryTabOrderChange, sessionId]);
 
 	useEffect(() => {
+		const frame = requestAnimationFrame(() => {
+			if (document.activeElement === document.body) headingRef.current?.focus();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [session?.id]);
+
+	useEffect(() => {
 		const handleFullscreenChange = () => setIsFullscreen(document.fullscreenElement === paneRef.current);
 		document.addEventListener("fullscreenchange", handleFullscreenChange);
 		return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
@@ -413,7 +374,9 @@ export function CenterPane({
 
 	useEffect(
 		() =>
-			aoBridge.app.onCloseShellTerminalShortcut(() => {
+			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
+				// Working in the right sidebar, the shortcut closes its tab instead.
+				if (tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (target.kind === "shell") onCloseShellTerminal?.(target.handleId);
@@ -422,25 +385,36 @@ export function CenterPane({
 	);
 
 	useEffect(() => {
-		const disposePrevious = aoBridge.app.onPreviousTabShortcut(() => !isSettingsPageOpen() && selectAdjacentTab(-1));
-		const disposeNext = aoBridge.app.onNextTabShortcut(() => !isSettingsPageOpen() && selectAdjacentTab(1));
+		const disposePrevious = onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), () => {
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(-1);
+		});
+		const disposeNext = onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), () => {
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(1);
+		});
 		return () => {
 			disposePrevious();
 			disposeNext();
 		};
 	}, [selectAdjacentTab]);
 
+	const inspectorScoped = useTabShortcutsTargetInspector();
 	useEffect(() => {
+		// The right sidebar decides while the person works in it.
+		if (inspectorScoped) return;
 		aoBridge.app.setCloseShellTerminalShortcutEnabled(
 			Boolean(closeFocusedSplitPane) || Boolean(activeWorkspaceTab?.onClose) || (target.kind === "shell" && Boolean(onCloseShellTerminal)),
 		);
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
-	}, [activeWorkspaceTab, closeFocusedSplitPane, target.kind, onCloseShellTerminal]);
+	}, [activeWorkspaceTab, closeFocusedSplitPane, inspectorScoped, target.kind, onCloseShellTerminal]);
 
+	// A session switch brings its own tabs; only a tab added within the session scrolls to the end.
+	const lastCountSessionRef = useRef(sessionId);
 	useEffect(() => {
-		if (availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();
+		const sessionChanged = lastCountSessionRef.current !== sessionId;
+		lastCountSessionRef.current = sessionId;
+		if (!sessionChanged && availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();
 		previousTabCountRef.current = availableAuxiliaryKeys.length;
-	}, [availableAuxiliaryKeys.length, scrollTabsToEnd]);
+	}, [availableAuxiliaryKeys.length, scrollTabsToEnd, sessionId]);
 
 	const activeAuxiliaryTabKey =
 		reviewerChatSelected && reviewerChat
@@ -455,9 +429,8 @@ export function CenterPane({
 	// Reveal the active tab only when the selection or tab set changes. Keyed on
 	// strings, not the tab objects, which are rebuilt on every render and would
 	// otherwise yank a manually scrolled strip back to the active tab.
-	useEffect(() => {
-		const activeKey = activeAuxiliaryTabKey;
-		if (!activeKey) return;
+	const revealActiveTab = useCallback((behavior: ScrollBehavior) => {
+		const activeKey = activeAuxiliaryTabKey ?? SESSION_TAB_KEY;
 		const scrollRegion = tabsOverflowRef.current;
 		if (!scrollRegion) return;
 		const activeTab = Array.from(
@@ -470,8 +443,19 @@ export function CenterPane({
 		if (tabRect.left < scrollRect.left) nextScrollLeft -= scrollRect.left - tabRect.left;
 		if (tabRect.right > scrollRect.right) nextScrollLeft += tabRect.right - scrollRect.right;
 		if (nextScrollLeft === scrollRegion.scrollLeft) return;
-		scrollRegion.scrollTo({ behavior: "smooth", left: Math.max(0, nextScrollLeft) });
-	}, [activeAuxiliaryTabKey, auxiliaryTabSet]);
+		scrollRegion.scrollTo({ behavior, left: Math.max(0, nextScrollLeft) });
+	}, [activeAuxiliaryTabKey, tabsOverflowRef]);
+	revealActiveTabRef.current = revealActiveTab;
+	// Animate only a selection change within the same tab set. A session switch
+	// (new tab set) must land on the active tab instantly, not scroll the strip.
+	const lastRevealedTabSetRef = useRef<string | null>(null);
+	useEffect(() => {
+		const tabSetId = `${sessionId ?? ""}|${auxiliaryTabSet}`;
+		const sameTabSet = lastRevealedTabSetRef.current === tabSetId;
+		lastRevealedTabSetRef.current = tabSetId;
+		revealActiveTab(sameTabSet ? "smooth" : "auto");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the selection, session and tab set only (see above)
+	}, [activeAuxiliaryTabKey, auxiliaryTabSet, sessionId]);
 
 	useEffect(() => {
 		const pane = paneRef.current;
@@ -522,31 +506,10 @@ export function CenterPane({
 		}
 	}, []);
 
-	const handleWheelZoom = useCallback(
-		(event: ReactWheelEvent<HTMLDivElement>) => {
-			if (!event.ctrlKey && !event.metaKey) return;
-			event.preventDefault();
-			event.stopPropagation();
-
-			if (event.timeStamp - lastWheelZoomAtRef.current > WHEEL_ZOOM_RESET_MS) {
-				wheelZoomRemainderRef.current = 0;
-			}
-			lastWheelZoomAtRef.current = event.timeStamp;
-			wheelZoomRemainderRef.current += event.deltaY;
-
-			const steps = Math.floor(Math.abs(wheelZoomRemainderRef.current) / WHEEL_ZOOM_THRESHOLD);
-			if (steps === 0) return;
-
-			const direction = wheelZoomRemainderRef.current > 0 ? -1 : 1;
-			updateFontSize(direction * steps);
-			wheelZoomRemainderRef.current -= Math.sign(wheelZoomRemainderRef.current) * steps * WHEEL_ZOOM_THRESHOLD;
-		},
-		[updateFontSize],
-	);
-
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(!isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
+			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={isFullscreen}
 			actions={topbarActions}
 			clearanceClassName={cn(
@@ -561,6 +524,7 @@ export function CenterPane({
 					<div
 							aria-label={t("terminal.tabsAria")}
 							className="flex h-full min-w-0 items-stretch"
+							data-tab-dock-strip="center"
 							onKeyDown={handleTerminalTabListKeyDown}
 							ref={tabListRef}
 							role="tablist"
@@ -586,19 +550,12 @@ export function CenterPane({
 												onRenamed={refreshWorkspaces}
 												session={session}
 												tabAction={sessionTabAction}
-												tabActionPinned={sessionTabActionPinned}
 											/>
 										) : (
 											<SessionPaneTab isActive={target.kind === "worker"} label={sessionTabLabel} />
 										)}
 									</SessionTabSlot>
-									<Reorder.Group
-										as="div"
-										axis="x"
-										className="flex items-stretch self-stretch"
-										onReorder={reorderAuxiliaryTabs}
-										values={orderedAuxiliaryTabs.map((tab) => tab.key)}
-									>
+									<WorkspaceTabGroup onReorder={reorderAuxiliaryTabs}>
 										{orderedAuxiliaryTabs.map((tab) => (
 											<DraggableWorkspaceTab key={tab.key} value={tab.key}>
 												{tab.kind === "reviewer" || tab.kind === "reviewer-chat" ? (
@@ -633,7 +590,7 @@ export function CenterPane({
 														}
 														onSelect={() => onSelectShellTerminal?.(tab.terminal.handleId)}
 														shell={tab.terminal}
-														stripShellHandleIds={stripShellHandleIds}
+														stripShells={shellTerminals}
 													/>
 												) : (
 													tab.tab.menu ? (
@@ -644,7 +601,7 @@ export function CenterPane({
 												)}
 											</DraggableWorkspaceTab>
 										))}
-									</Reorder.Group>
+									</WorkspaceTabGroup>
 									{workspaceTabActions}
 								</div>
 							</motion.div>
@@ -658,9 +615,9 @@ export function CenterPane({
 		<div
 			ref={paneRef}
 			className="terminal-pane-frame flex h-full min-h-0 min-w-flex-min flex-col"
-			onWheelCapture={handleWheelZoom}
 		>
 			{isFullscreen ? terminalTopbar : <SessionTopbarPortal>{terminalTopbar}</SessionTopbarPortal>}
+			<h1 className="sr-only" data-terminal-focus-handoff="true" ref={headingRef} tabIndex={-1}>{sessionTabLabel}</h1>
 			<div
 				aria-label={t("terminal.panelAria", { title: activeTerminalLabel })}
 				className="relative min-h-0 flex-1"
@@ -702,12 +659,14 @@ export function CenterPane({
 }
 
 // The interface switch arrives as a shared topbar control (28px button, or a
-// 28px status with a cancel button). In the tab's icon slot it is resized to
-// match the close and menu controls: a 16px box, 13px glyph, 28px hit area.
+// 28px status with a cancel button). In the slot after the tab's title it is
+// resized to match the close and menu controls: a 16px box, 13px glyph, 28px
+// hit area. Like them it is a pure ghost: the quiet button's hover pill
+// (its ::before) loses its fill, and ::before stays as the hit area.
 const sessionTabActionClassName = cn(
-	"grid place-items-center [&_svg]:size-icon-sm",
-	"[&_[data-interface-switch]]:relative [&_[data-interface-switch]]:size-icon-base [&_[data-interface-switch]]:rounded-sm [&_[data-interface-switch]]:after:absolute [&_[data-interface-switch]]:after:-inset-1.5 [&_[data-interface-switch]]:after:content-['']",
-	"[&_[role=status]]:size-icon-base [&_[role=status]_button]:rounded-sm [&_[role=status]_button]:before:absolute [&_[role=status]_button]:before:-inset-1.5 [&_[role=status]_button]:before:content-['']",
+	"grid place-items-center [&_svg]:size-icon-sm [&_button]:before:bg-transparent!",
+	"[&_[data-interface-switch]]:relative [&_[data-interface-switch]]:size-icon-md [&_[data-interface-switch]]:rounded-sm [&_[data-interface-switch]]:after:absolute [&_[data-interface-switch]]:after:-inset-1.5 [&_[data-interface-switch]]:after:content-['']",
+	"[&_[role=status]]:size-icon-md [&_[role=status]_button]:rounded-sm [&_[role=status]_button]:before:absolute [&_[role=status]_button]:before:-inset-1.5 [&_[role=status]_button]:before:content-['']",
 );
 
 type SessionPaneTabProps = {
@@ -718,14 +677,10 @@ type SessionPaneTabProps = {
 	session?: WorkspaceSession;
 	/** The agent shown without a session; its mark is the icon and its name joins the label. */
 	provider?: string;
-	/** Off where the agent's name is enough (the chat tab): the name still joins the label. */
-	providerIcon?: boolean;
 	icon?: ReactNode;
 	title?: string;
-	/** Session-scoped controls (interface switch, handoff) in the tab's icon slot. */
+	/** The control after the tab's title: the session's ⋮ menu, or a running interface switch's status. */
 	tabAction?: ReactNode;
-	/** Keep the action showing at rest, e.g. while an interface switch runs. */
-	tabActionPinned?: boolean;
 	/** Give a tab with no session (a reviewer) the strip's right-click menu. */
 	tabMenu?: boolean;
 	/** The tab's strip key, for split actions in its menu. */
@@ -741,11 +696,9 @@ export function SessionPaneTab({
 	onRenamed,
 	session,
 	provider = session?.provider,
-	providerIcon = true,
 	icon,
 	title,
 	tabAction,
-	tabActionPinned = false,
 	tabMenu = false,
 	tabKey = SESSION_TAB_KEY,
 }: SessionPaneTabProps) {
@@ -753,7 +706,7 @@ export function SessionPaneTab({
 	const { ref, isTruncated } = useTruncatedText<HTMLButtonElement>(label);
 	const activityLabel = session ? getAgentActivityView(session.activity, t).label : undefined;
 	const providerLabel = provider ? agentLabel(provider) : undefined;
-	const tabIcon = provider && providerIcon ? <AgentAvatar className="size-icon-sm!" decorative provider={provider} /> : icon;
+	const tabIcon = provider ? <AgentAvatar className="size-icon-sm!" decorative provider={provider} /> : icon;
 	// A session object supplies the tab presentation; refresh wiring explicitly
 	// opts the owning surface into rename so shared preview/cloud tabs cannot
 	// persist a title without updating their query cache. The project
@@ -764,6 +717,7 @@ export function SessionPaneTab({
 		<input
 			aria-label={t("shell.renameSession", { title: renameSession.title })}
 			autoFocus
+			data-field="inline"
 			className={terminalTabRenameInputClassName}
 			maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
 			onBlur={() => void rename.commit()}
@@ -783,8 +737,11 @@ export function SessionPaneTab({
 	) : undefined;
 	const tabFrame = (
 		<TerminalTabFrame
-			action={!rename.isEditing && tabAction ? <span className={sessionTabActionClassName} data-testid="session-tab-action">{tabAction}</span> : undefined}
-			actionPinned={tabActionPinned}
+			// Renaming hides the ⋮ but keeps its slot (the frame's rule), so the tab keeps its width.
+			action={tabAction ? <span className={sessionTabActionClassName} data-testid="session-tab-action">{tabAction}</span> : undefined}
+			// The session tab's ⋮ always shows, in its own room after the title.
+			actionInline
+			wide={session ? "session" : undefined}
 			active={isActive}
 			buttonProps={{
 				"aria-current": isActive,
@@ -822,14 +779,14 @@ export function SessionPaneTab({
 	);
 	if (rename.isEditing || (!session && !tabMenu)) return tabFrame;
 	// Archive only where the ⇧⌘A confirmation is mounted (SessionTopbarActions):
-	// an active local or remote worker. The orchestrator goes with its project.
+	// an active local, remote, or Cloud worker. The orchestrator goes with its project.
 	const menu: TabMenuSpec = session
 		? {
 				kind: "session",
 				tabKey,
 				session,
 				onRename: renameSession ? rename.begin : undefined,
-				canArchive: !isOrchestratorSession(session) && !session.cloud && sessionIsActive(session),
+				canArchive: canArchiveWorkerSession(session),
 			}
 		: { kind: "plain", tabKey };
 	// The ⋮ button in the action slot opens this same spec.

@@ -2,13 +2,14 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 )
 
 // UpdateStatus describes observed version availability, not whether AO knows
@@ -122,10 +123,10 @@ func (s *Service) UpdateAdvisory(ctx context.Context, target Target, refresh boo
 
 func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bool) (UpdateAdvisory, error) {
 	if !IsAgentTarget(target) {
-		return UpdateAdvisory{}, fmt.Errorf("systeminstall: unknown harness %q", target)
+		return UpdateAdvisory{}, errors.Errorf("systeminstall: unknown harness %q", target)
 	}
 	if err := ctx.Err(); err != nil {
-		return UpdateAdvisory{}, err
+		return UpdateAdvisory{}, errors.WithStack(err)
 	}
 	now := time.Now().UTC()
 	if s.updateChecksDisabled {
@@ -163,7 +164,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 	case <-call.done:
 		return call.advisory, call.err
 	case <-ctx.Done():
-		return UpdateAdvisory{}, ctx.Err()
+		return UpdateAdvisory{}, errors.WithStack(ctx.Err())
 	}
 }
 
@@ -233,12 +234,17 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		advisory.probeFailed = true
 		return advisory, nil //nolint:nilerr // An unverified binary cannot establish update availability.
 	}
-	layout := packageLayout(verified.ResolvedPath)
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok {
+		advisory.Reason = UpdateReasonOwnershipUnconfirmed
+		return advisory, nil
+	}
+	layout := packageLayout(installed)
 	sources := advisoryPackageSources(plans, recordedMethod, layout)
 	// The binary's package-manager root decides the source, so harnesses the
 	// user installed outside AO are covered as well as AO-installed ones.
 	var source Plan
-	managedCopy := s.isManagedPath(verified.ResolvedPath)
+	managedCopy := s.isManagedPath(installed)
 	managedOfficial := false
 	if record, ok := s.readManagedRecord(target); ok && managedCopy {
 		// AO's versioned install has no package-manager receipt to read; its
@@ -257,14 +263,14 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		if source.Package != "" {
 			break
 		}
-		owned, err := s.ownsInstallation(ctx, verified.ResolvedPath, candidate.Method, packageWithoutLatest(candidate.Package), candidate.PackageCask)
+		owned, err := s.ownsInstallation(ctx, installed, candidate.Method, packageWithoutLatest(candidate.Package), candidate.PackageCask)
 		if err == nil && owned {
 			source = candidate
 			break
 		}
 	}
 	if plannerReady && !managedCopy {
-		s.refreshDerivedOwner(ctx, planner, target, verified.ResolvedPath, &source)
+		s.refreshDerivedOwner(ctx, planner, target, installed, &source)
 	}
 	if source.Package == "" && s.officialVersion == nil {
 		if layout != "" {
@@ -284,11 +290,11 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		advisory.MaintenanceMethod = source.Method
 		advisory.maintenanceCask = source.PackageCask
 		advisory.maintenancePackage = source.Package
-	} else if managedOfficial || verified.ResolvedPath != "" && vendorLayout(target, layout) && s.officialManagedUpdate(plans) {
+	} else if managedOfficial || installed != "" && vendorLayout(target, layout) && s.officialManagedUpdate(plans) {
 		// The update installs a release of AO's own, so it needs neither the
 		// harness's own update command nor the user's copy in a known place.
 		advisory.MaintenanceMethod = "official-installer"
-	} else if home, _ := os.UserHomeDir(); vendorMaintainable(s.goos, target, verified.ResolvedPath, home) {
+	} else if home, _ := os.UserHomeDir(); vendorMaintainable(s.goos, target, installed, home) {
 		advisory.MaintenanceMethod = "official-installer"
 	}
 	var latest string
@@ -299,7 +305,11 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		// No package manager provably owns the binary, so compare against the
 		// vendor's own release channel, unless the binary sits in another
 		// tool's layout whose channel may differ from the vendor's.
-		official, ok := officialSourceFor(target, s.goos, runtime.GOARCH)
+		feed := target
+		if target == TargetGrok && current.core[0] == 2 {
+			feed = grokUnifiedFeed
+		}
+		official, ok := officialSourceFor(feed, s.goos, runtime.GOARCH)
 		if !ok {
 			return advisory, nil
 		}
@@ -308,7 +318,7 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 			return advisory, nil
 		}
 		advisory.Source = officialReleaseSource
-		latest, err = s.officialVersion(ctx, target)
+		latest, err = s.officialVersion(ctx, feed)
 	}
 	if err != nil {
 		if errors.Is(err, errLatestUnparseable) {
@@ -452,7 +462,11 @@ func identifyBinary(path string) binaryIdentity {
 		return binaryIdentity{}
 	}
 	identity := binaryIdentity{path: path}
-	resolved, err := filepath.EvalSymlinks(path)
+	installed, ok := installedCLI(path)
+	if !ok {
+		return identity
+	}
+	resolved, err := fspath.Resolved(installed)
 	if err != nil {
 		return identity
 	}

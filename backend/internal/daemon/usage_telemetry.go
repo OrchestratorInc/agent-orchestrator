@@ -29,11 +29,20 @@ type usageTelemetryFlusher struct {
 	archive    chan struct{}
 }
 
+// currentOrchestratorMode is the saved V1/V2 mode, or "" when settings cannot be read.
+func (f *usageTelemetryFlusher) currentOrchestratorMode(ctx context.Context) string {
+	settings, err := f.store.GetAppSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return string(settings.OrchestratorMode.WithDefault())
+}
+
 func startUsageTelemetry(ctx context.Context, store *sqlite.Store, sink ports.EventSink, identity ports.TelemetryIdentityStore, milestones ports.InstallMilestones, log *slog.Logger) *usageTelemetryFlusher {
 	f := &usageTelemetryFlusher{store: store, sink: sink, identity: identity, milestones: milestones, log: log, archive: make(chan struct{}, 1)}
 	go func() {
 		f.flush(ctx, false)
-		minute := time.NewTicker(time.Minute)
+		minute := time.NewTimer(time.Minute + 23*time.Second)
 		full := time.NewTicker(usageFlushInterval)
 		defer minute.Stop()
 		defer full.Stop()
@@ -42,6 +51,7 @@ func startUsageTelemetry(ctx context.Context, store *sqlite.Store, sink ports.Ev
 			case <-ctx.Done():
 				return
 			case <-minute.C:
+				minute.Reset(time.Minute)
 				f.flush(ctx, true)
 			case <-full.C:
 				f.flush(ctx, false)
@@ -70,6 +80,9 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 		if err := f.store.DiscardPendingWorkerPRUsage(ctx); err != nil {
 			f.log.Warn("discard usage prs", "error", err)
 		}
+		if err := f.store.DiscardUsageBrowserTools(ctx); err != nil {
+			f.log.Warn("discard usage browser tools", "error", err)
+		}
 		return
 	}
 	if f.identity.ExportSuppressed() {
@@ -79,6 +92,7 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 	if installID == "" {
 		return
 	}
+	orchestratorMode := f.currentOrchestratorMode(ctx)
 	for {
 		batches, err := f.store.DrainUsageMessages(ctx, 1000, terminatedOnly, installID)
 		if err != nil {
@@ -89,32 +103,69 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 			if f.identity.ExportSuppressed() {
 				return
 			}
+			payload := map[string]any{
+				"project_telemetry_id": b.ProjectTelemetryID,
+				"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
+				// count keeps its first meaning (direct human Chat
+				// messages); the rest add the other human sends and split
+				// all of them by client.
+				"count":         b.Count,
+				"steer_count":   b.SteerCount,
+				"send_count":    b.SendCount,
+				"desktop_count": b.DesktopCount,
+				"mobile_count":  b.MobileCount,
+				"cli_count":     b.CLICount,
+				"kind":          telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
+				"harness":       b.Harness,
+			}
+			if orchestratorMode != "" && domain.SessionKind(b.Kind) == domain.KindOrchestrator {
+				payload["orchestrator_mode"] = orchestratorMode
+			}
 			f.sink.Emit(ctx, ports.TelemetryEvent{
 				Name: "ao.usage.messages_sent", Source: "daemon", OccurredAt: time.Now().UTC(),
-				Level: ports.TelemetryLevelInfo,
-				Payload: map[string]any{
-					"project_telemetry_id": b.ProjectTelemetryID,
-					"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
-					// count keeps its first meaning (direct human Chat
-					// messages); the rest add the other human sends and split
-					// all of them by client.
-					"count":         b.Count,
-					"steer_count":   b.SteerCount,
-					"send_count":    b.SendCount,
-					"desktop_count": b.DesktopCount,
-					"mobile_count":  b.MobileCount,
-					"cli_count":     b.CLICount,
-					"kind":          telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
-					"harness":       b.Harness,
-				},
+				Level: ports.TelemetryLevelInfo, Payload: payload,
 			})
 		}
 		if len(batches) < 1000 {
 			break
 		}
 	}
+	f.flushBrowserTools(ctx, terminatedOnly, installID)
 	if !terminatedOnly {
 		f.flushPRs(ctx, installID)
+	}
+}
+
+// flushBrowserTools sends one ao.usage.browser_tool_switch per session and
+// browser tool family the agent used. Families come from a fixed list.
+func (f *usageTelemetryFlusher) flushBrowserTools(ctx context.Context, terminatedOnly bool, installID string) {
+	for {
+		batches, err := f.store.DrainUsageBrowserTools(ctx, 1000, terminatedOnly, installID)
+		if err != nil {
+			f.log.Warn("drain usage browser tools", "error", err)
+			return
+		}
+		for _, b := range batches {
+			if f.identity.ExportSuppressed() {
+				return
+			}
+			f.sink.Emit(ctx, ports.TelemetryEvent{
+				Name: "ao.usage.browser_tool_switch", Source: "daemon", OccurredAt: time.Now().UTC(),
+				Level: ports.TelemetryLevelInfo,
+				Payload: map[string]any{
+					"project_telemetry_id": b.ProjectTelemetryID,
+					"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
+					"kind":                 telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
+					"harness":              b.Harness,
+					"family":               b.Family,
+					"count":                b.Count,
+					"after_ao_browser":     b.AfterAOBrowser,
+				},
+			})
+		}
+		if len(batches) < 1000 {
+			break
+		}
 	}
 }
 

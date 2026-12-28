@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudAttachment } from "../../lib/cloud-attachments";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudAttachmentReference, type CloudAttachment } from "../../lib/cloud-attachments";
+import { rememberSentAttachments, resetSentAttachmentPreviewsForTest } from "../../lib/sent-attachment-previews";
 import { useUiStore } from "../../stores/ui-store";
 import { CloudAttachmentSourceProvider, CloudMessageAttachments } from "./CloudMessageAttachments";
 
@@ -28,7 +29,7 @@ vi.mock("../PdfPreview", () => ({
 
 const source = { baseUrl: "https://cp.example.com", orgId: "org-1", sessionId: "session-1" };
 const attachment = (overrides: Partial<CloudAttachment>): CloudAttachment => ({
-	id: "a1", fileName: "notes.txt", contentType: "text/plain; charset=utf-8", size: 2048, ...overrides,
+	id: "a1", fileName: "bundle.zip", contentType: "application/zip", size: 2048, ...overrides,
 });
 
 function renderAttachments(attachments: CloudAttachment[] | undefined, withSource = true) {
@@ -74,17 +75,34 @@ describe("CloudMessageAttachments", () => {
 		expect(Array.from(await load())).toEqual([37, 80, 68, 70]);
 	});
 
+	it("loads a pasted file from the Cloud session only when opened and keeps the original bytes for Save", async () => {
+		const original = "first\r\n\r\n  last\n";
+		const file = attachment({ fileName: "notes.txt", contentType: "text/plain; charset=utf-8", size: original.length });
+		mocks.fetchCloudAttachment.mockResolvedValue(new Blob([original], { type: file.contentType }));
+		renderAttachments([file]);
+		expect(mocks.fetchCloudAttachment).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Open notes.txt" }));
+		const viewer = await screen.findByRole("dialog", { name: "notes.txt" });
+		await within(viewer).findByRole("button", { name: "Copy text" });
+		expect(viewer.querySelector("pre")?.textContent).toBe(original);
+		fireEvent.click(within(viewer).getByRole("button", { name: "Save file" }));
+		await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+		const saved = mocks.save.mock.calls[0]![0] as { name: string; bytes: Uint8Array };
+		expect(saved.name).toBe(file.fileName);
+		expect(new TextDecoder().decode(saved.bytes)).toBe(original);
+	});
+
 	it("lists any other file with its size, and saves it when chosen", async () => {
 		mocks.fetchCloudAttachment.mockResolvedValue(new Blob(["hello"], { type: "text/plain" }));
 		renderAttachments([attachment({})]);
-		const chip = screen.getByRole("button", { name: /notes\.txt/ });
-		expect(within(chip).getByText("TXT")).toBeInTheDocument();
+		const chip = screen.getByRole("button", { name: /bundle\.zip/ });
+		expect(within(chip).getByText("ZIP")).toBeInTheDocument();
 		expect(chip).toHaveTextContent("2.0 KB");
-		expect(chip).toHaveAttribute("title", "Save notes.txt");
+		expect(chip).toHaveAttribute("title", "Save bundle.zip");
 		fireEvent.click(chip);
 		await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
 		const saved = mocks.save.mock.calls[0]![0] as { name: string; bytes: Uint8Array };
-		expect(saved.name).toBe("notes.txt");
+		expect(saved.name).toBe("bundle.zip");
 		expect(new TextDecoder().decode(saved.bytes)).toBe("hello");
 	});
 
@@ -100,7 +118,7 @@ describe("CloudMessageAttachments", () => {
 		useUiStore.setState({ showGlobalToast });
 		mocks.fetchCloudAttachment.mockRejectedValue(new Error("This session was deleted. Restore it to continue."));
 		renderAttachments([attachment({ size: 3 * 1024 * 1024 })]);
-		const chip = screen.getByRole("button", { name: /notes\.txt/ });
+		const chip = screen.getByRole("button", { name: /bundle\.zip/ });
 		expect(chip).toHaveTextContent("3.0 MB");
 		fireEvent.click(chip);
 		await waitFor(() => expect(showGlobalToast).toHaveBeenCalledWith("Couldn't save the file", "This session was deleted. Restore it to continue.", "error"));
@@ -109,6 +127,49 @@ describe("CloudMessageAttachments", () => {
 
 	it("cannot save a file without a session to read it from", () => {
 		renderAttachments([attachment({})], false);
-		expect(screen.getByRole("button", { name: /notes\.txt/ })).toBeDisabled();
+		expect(screen.getByRole("button", { name: /bundle\.zip/ })).toBeDisabled();
+	});
+});
+
+describe("CloudMessageAttachments with a just-sent local copy", () => {
+	const originalCreate = URL.createObjectURL;
+	const originalRevoke = URL.revokeObjectURL;
+
+	beforeEach(() => {
+		URL.createObjectURL = vi.fn(() => "blob:app/sent");
+		URL.revokeObjectURL = vi.fn();
+	});
+
+	afterEach(() => {
+		resetSentAttachmentPreviewsForTest();
+		URL.createObjectURL = originalCreate;
+		URL.revokeObjectURL = originalRevoke;
+		vi.unstubAllGlobals();
+	});
+
+	it("reads an image from the control plane once its local copy fails", async () => {
+		const image = attachment({ id: "img", fileName: "shot.png", contentType: "image/png" });
+		rememberSentAttachments([{ path: cloudAttachmentReference(image), mimeType: "image/png", bytes: 4, file: new Blob(["png"]) }]);
+		mocks.fetchCloudAttachment.mockResolvedValue(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }));
+		renderAttachments([image]);
+		expect(screen.getByRole("img", { name: "shot.png" })).toHaveAttribute("src", "blob:app/sent");
+		expect(mocks.fetchCloudAttachment).not.toHaveBeenCalled();
+
+		fireEvent.error(screen.getByRole("img", { name: "shot.png" }));
+		await waitFor(() => expect(screen.getByRole("img", { name: "shot.png" })).toHaveAttribute("src", "data:image/png;base64,iVBORw=="));
+	});
+
+	it("reads a PDF from the control plane when its local copy cannot be fetched", async () => {
+		const pdf = attachment({ id: "doc", fileName: "spec.pdf", contentType: "application/pdf" });
+		rememberSentAttachments([{ path: cloudAttachmentReference(pdf), mimeType: "application/pdf", bytes: 4, file: new Blob(["%PDF"]) }]);
+		vi.stubGlobal("fetch", vi.fn(async () => {
+			throw new TypeError("Failed to fetch");
+		}));
+		mocks.fetchCloudAttachment.mockResolvedValue(new Blob([new Uint8Array([37, 80, 68, 70])], { type: "application/pdf" }));
+		renderAttachments([pdf]);
+
+		const { load } = mocks.pdfPreview.mock.calls[0]![0] as { load: () => Promise<Uint8Array> };
+		await expect(load()).resolves.toEqual(new Uint8Array([37, 80, 68, 70]));
+		expect(mocks.fetchCloudAttachment).toHaveBeenCalledWith(source.baseUrl, source.orgId, source.sessionId, expect.objectContaining({ id: "doc" }));
 	});
 });

@@ -3,8 +3,11 @@ package mobilebridge
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -19,7 +22,14 @@ type TailscaleRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 // execTailscale is the production TailscaleRunner.
 func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
-	return aoprocess.CommandContext(ctx, "tailscale", args...).Output()
+	out, err := aoprocess.CommandContext(ctx, "tailscale", args...).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
+			err = errors.New(msg)
+		}
+	}
+	return out, err
 }
 
 // TailscaleInfo is what the local daemon can tell us about this node.
@@ -29,12 +39,26 @@ type TailscaleInfo struct {
 	// CertsEnabled reports whether the tailnet can issue HTTPS certificates,
 	// which `tailscale serve --https` requires.
 	CertsEnabled bool
+	Problem      string
+}
+
+// Blocker is the first missing prerequisite for Tailscale HTTPS, in the order
+// a user fixes them, or "" when the node can serve.
+func (i TailscaleInfo) Blocker() string {
+	switch {
+	case i.Problem != "":
+		return i.Problem
+	case i.Name == "":
+		return "not_installed"
+	case !i.CertsEnabled:
+		return "no_certs"
+	}
+	return ""
 }
 
 // QueryTailscale reports this node's MagicDNS name and certificate
-// availability. Every failure — missing binary, non-zero exit, malformed
-// output — yields the zero value; callers treat an empty Name as
-// "secure pairing unavailable" rather than as an error to surface.
+// availability. Failures never surface as errors: Blocker names what is
+// missing, and an empty Name always means Tailscale HTTPS is unavailable.
 func QueryTailscale(ctx context.Context) TailscaleInfo {
 	return queryTailscale(ctx, execTailscale)
 }
@@ -43,19 +67,30 @@ func queryTailscale(ctx context.Context, run TailscaleRunner) TailscaleInfo {
 	ctx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	defer cancel()
 	out, err := run(ctx, "status", "--json")
-	if err != nil {
+	if errors.Is(err, exec.ErrNotFound) {
 		return TailscaleInfo{}
+	}
+	if err != nil {
+		return TailscaleInfo{Problem: "not_running"}
 	}
 	var parsed struct {
-		Self        *struct{ DNSName string } `json:"Self"`
-		CertDomains []string                  `json:"CertDomains"`
+		BackendState   string
+		Self           *struct{ DNSName string }
+		CurrentTailnet *struct{ MagicDNSEnabled bool }
+		CertDomains    []string
 	}
-	if err := json.Unmarshal(out, &parsed); err != nil || parsed.Self == nil {
+	if err := json.Unmarshal(out, &parsed); err != nil {
 		return TailscaleInfo{}
 	}
-	name := strings.TrimSuffix(parsed.Self.DNSName, ".")
-	if name == "" {
-		return TailscaleInfo{}
+	if parsed.BackendState != "" && parsed.BackendState != "Running" {
+		return TailscaleInfo{Problem: "not_running"}
+	}
+	name := ""
+	if parsed.Self != nil {
+		name = strings.TrimSuffix(parsed.Self.DNSName, ".")
+	}
+	if name == "" || (parsed.CurrentTailnet != nil && !parsed.CurrentTailnet.MagicDNSEnabled) {
+		return TailscaleInfo{Problem: "no_magicdns"}
 	}
 	return TailscaleInfo{Name: name, CertsEnabled: len(parsed.CertDomains) > 0}
 }

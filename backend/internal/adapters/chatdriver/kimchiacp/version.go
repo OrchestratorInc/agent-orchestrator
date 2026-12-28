@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -23,16 +24,16 @@ var semverPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
 func versionProbe(ctx context.Context, bin string) error {
 	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("read Kimchi version: %w", err)
+		return errors.Errorf("read Kimchi version: %w", err)
 	}
 	installed, ok := parseSemver(string(output))
 	if !ok {
-		return fmt.Errorf("unrecognized Kimchi version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized Kimchi version %q (Orchestrator requires %s or newer)",
 			strings.TrimSpace(string(output)), minimumKimchiVersion)
 	}
 	minimum, _ := parseSemver(minimumKimchiVersion)
 	if installed.less(minimum) {
-		return fmt.Errorf("kimchi %s is older than Orchestrator's tested minimum %s",
+		return errors.Errorf("kimchi %s is older than Orchestrator's tested minimum %s",
 			installed, minimumKimchiVersion)
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -19,6 +20,7 @@ func testPlugin() *Plugin {
 }
 
 func TestLaunchAndRestore(t *testing.T) {
+	clearOpenHandsLLMEnv(t)
 	p := testPlugin()
 	ctx := context.Background()
 	cmd, err := p.GetLaunchCommand(ctx, ports.LaunchConfig{Prompt: "-fix this", NativeSessionID: "ignored", Permissions: ports.PermissionModeBypassPermissions})
@@ -74,7 +76,17 @@ func TestModelOverride(t *testing.T) {
 	}
 }
 
+func TestProviderKeyEnablesOpenHandsEnvironmentOverride(t *testing.T) {
+	t.Setenv("LLM_API_KEY", "test-secret")
+	cmd, err := testPlugin().GetLaunchCommand(t.Context(), ports.LaunchConfig{})
+	want := []string{"openhands", "--override-with-envs"}
+	if err != nil || !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("launch = %q, %v; want %q", cmd, err, want)
+	}
+}
+
 func TestPermissions(t *testing.T) {
+	clearOpenHandsLLMEnv(t)
 	for _, tc := range []struct {
 		mode ports.PermissionMode
 		want string
@@ -373,4 +385,94 @@ func TestSettingsPathHonorsPersistenceDir(t *testing.T) {
 	if got, want := settingsPath(), filepath.Join(dir, "agent_settings.json"); got != want {
 		t.Fatalf("settingsPath = %q, want %q", got, want)
 	}
+	if got, want := cloudAPIKeyPath(), filepath.Join(dir, "cloud", "api_key.txt"); got != want {
+		t.Fatalf("cloudAPIKeyPath = %q, want %q", got, want)
+	}
+}
+
+func TestCloudAPIKeyAuthStatus(t *testing.T) {
+	dir := t.TempDir()
+	write := func(content string) string {
+		path := filepath.Join(t.TempDir(), "api_key.txt")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		want ports.AgentAuthStatus
+	}{
+		{"missing", filepath.Join(dir, "missing.txt"), ports.AgentAuthStatusUnauthorized},
+		{"blank", write("  \n\t "), ports.AgentAuthStatusUnauthorized},
+		{"token", write("oh-cloud-token\n"), ports.AgentAuthStatusConfigured},
+		{"no path", "", ports.AgentAuthStatusUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := cloudAPIKeyAuthStatus(tc.path)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthStatusRecognizesCloudAPIKey(t *testing.T) {
+	clearOpenHandsLLMEnv(t)
+	dir := t.TempDir()
+	t.Setenv("OPENHANDS_PERSISTENCE_DIR", dir)
+
+	status, err := testPlugin().AuthStatus(t.Context())
+	if err != nil || status != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("without cloud token: status = %q, err = %v; want unauthorized", status, err)
+	}
+
+	cloudDir := filepath.Join(dir, "cloud")
+	if err := os.MkdirAll(cloudDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cloudDir, "api_key.txt"), []byte("oh-cloud-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err = testPlugin().AuthStatus(t.Context())
+	if err != nil || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("with cloud token: status = %q, err = %v; want configured", status, err)
+	}
+}
+
+// The flag follows the key the session will see, not the daemon's: a project
+// key enables it, and a project that blanks the key keeps the saved settings.
+func TestOpenHandsEnvironmentOverrideFollowsTheSessionEnvironment(t *testing.T) {
+	clearOpenHandsLLMEnv(t)
+	cmd, err := testPlugin().GetLaunchCommand(t.Context(), ports.LaunchConfig{Env: map[string]string{"LLM_API_KEY": "project-key"}})
+	if want := []string{"openhands", "--override-with-envs"}; err != nil || !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("launch with a project key = %q, %v; want %q", cmd, err, want)
+	}
+	t.Setenv("LLM_API_KEY", "daemon-key")
+	cmd, ok, err := testPlugin().GetRestoreCommand(t.Context(), ports.RestoreConfig{
+		Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "id"}},
+		Env:     map[string]string{"LLM_API_KEY": ""},
+	})
+	if want := []string{"openhands", "--resume", "id"}; err != nil || !ok || !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("restore with the key blanked = %q, %v, %v; want %q", cmd, ok, err, want)
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	workspace := t.TempDir()
+	path := hooksPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace})
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatalf("JSON cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/openhands")
 }

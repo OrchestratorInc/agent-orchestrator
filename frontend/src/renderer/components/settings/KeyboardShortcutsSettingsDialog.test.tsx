@@ -6,6 +6,8 @@ import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { KeyboardShortcutsSettingsDialog } from "./KeyboardShortcutsSettingsDialog";
 
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
+
 const persistBindings = vi.fn(async (overrides: KeybindingOverrides) => overrides);
 const setRecording = vi.fn(async () => undefined);
 
@@ -24,6 +26,24 @@ describe("KeyboardShortcutsSettingsDialog", () => {
 		window.ao!.keybindings.set = persistBindings;
 		window.ao!.keybindings.setRecording = setRecording;
 		useKeybindingsStore.setState({ overrides: {}, loaded: true });
+	});
+	it("edits the selection shortcut, detects its conflicts, and restores the default", async () => {
+		const user = userEvent.setup();
+		renderDialog();
+		await user.click(screen.getByRole("button", { name: "Change Add selection to chat" }));
+		await waitFor(() => expect(setRecording).toHaveBeenCalledWith(true));
+		fireEvent.keyDown(window, { key: "j", code: "KeyJ", ctrlKey: true, shiftKey: true, altKey: true });
+		await waitFor(() => expect(persistBindings).toHaveBeenCalledWith({
+			"add-selection-to-chat": [{ key: "j", code: "KeyJ", ctrl: true, meta: false, shift: true, alt: true }],
+		}));
+		await user.click(screen.getByRole("button", { name: "More options for Add selection to chat" }));
+		await user.click(screen.getByRole("button", { name: "Reset Add selection to chat" }));
+		await waitFor(() => expect(useKeybindingsStore.getState().overrides).toEqual({}));
+		await user.click(screen.getByRole("button", { name: "Change New session" }));
+		fireEvent.keyDown(window, { key: "l", code: "KeyL", ctrlKey: true });
+		expect(await screen.findByRole("dialog", { name: "Shortcut already in use" })).toHaveTextContent("Add selection to chat");
+		await user.click(screen.getByRole("button", { name: "Reassign" }));
+		await waitFor(() => expect(useKeybindingsStore.getState().overrides["add-selection-to-chat"]).toEqual([]));
 	});
 
 	it("records an application-owned chord and makes Undo keyboard-accessible in the dialog", async () => {

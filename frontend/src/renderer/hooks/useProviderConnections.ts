@@ -12,14 +12,18 @@ import { useCloudCp } from "./useCloudCp";
 
 export const providerConnectionsQueryKey = ["cloud-provider-connections"] as const;
 
-export function useProviderConnections() {
-	const { client, ready } = useCloudCp();
+export const providerConnectionsKey = (baseUrl: string, userId: string) =>
+	[...providerConnectionsQueryKey, baseUrl, userId] as const;
+
+export function useProviderConnections(enabled = true) {
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
-		queryKey: providerConnectionsQueryKey,
-		enabled: ready,
+		queryKey: providerConnectionsKey(baseUrl, userId),
+		enabled: ready && enabled,
 		staleTime: 60_000,
-		queryFn: async (): Promise<CloudCpProviderConnection[]> =>
-			(await client.listUserProviderConnections()).providerConnections,
+		refetchOnReconnect: "always",
+		queryFn: async ({ signal }): Promise<CloudCpProviderConnection[]> =>
+			(await client.listUserProviderConnections({ signal })).providerConnections,
 	});
 }
 

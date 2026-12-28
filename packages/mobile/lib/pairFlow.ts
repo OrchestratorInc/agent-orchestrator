@@ -1,12 +1,13 @@
 import { configForEndpoint } from "./connect";
 import type { ServerConfig } from "./config";
+import { isPairingSecret, type PairDeviceResult } from "./deviceToken";
 import type { Endpoint } from "./endpoints";
-import type { Host } from "./hosts";
+import type { Host, HostMetadata, HostNaming } from "./hosts";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
 import { isLegacyPairingCode, parsePairingCode } from "./pairingCode";
 import type { RaceOutcome } from "./race";
 
-type SavedHost = Pick<Host, "id" | "name" | "appearance">;
+type SavedHost = Pick<Host, "id" | "name" | "appearance" | "accountLabel" | "nameUnsentTo">;
 
 export type PairSuccess = {
 	ok: true;
@@ -40,12 +41,14 @@ export type PairDeps = {
 	race: (endpoints: Endpoint[], expectedHostId: string) => Promise<RaceOutcome>;
 	/** Proves the winning endpoint actually serves us, with our credential. */
 	verify: (config: ServerConfig) => Promise<void>;
+	pair?: (config: ServerConfig) => Promise<PairDeviceResult>;
+	release?: (config: ServerConfig) => Promise<void>;
 	/** New pairings are not persisted until the user confirms a readable name.
 	 * The icon is offered alongside it, starting from the machine's default. */
 	chooseName: (suggested: string, appearance: MachineAppearance, hostId: string) => Promise<MachineNameChoice | null>;
 	/** The saved pairing for a machine, if this phone has one. */
 	findHost: (id: string) => Promise<SavedHost | null>;
-	saveHost: (host: Host) => Promise<void>;
+	saveHost: (host: Host, naming?: (saved: HostMetadata | undefined) => HostNaming) => Promise<void>;
 	setActiveHost: (id: string) => Promise<void>;
 };
 
@@ -55,6 +58,8 @@ export type PairOptions = {
 	/** The saved pairing the user chose to reconnect. A code for any other
 	 * machine still pairs, as that machine, and leaves this one untouched. */
 	repairHost?: SavedHost;
+	/** The account signed in when pairing started: a typed name is sent to it only. */
+	accountId?: string;
 };
 
 /**
@@ -79,7 +84,21 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 	const outcome = await deps.race(offer.endpoints, offer.hostId);
 	if (!outcome.ok) return { ok: false, reason: outcome.reason };
 
-	const config = configForEndpoint(outcome.endpoint, offer.token, offer.hostId || outcome.hostId);
+	// The race has confirmed the machine, so the secret may be sent now.
+	let token = offer.token;
+	let fallbackToken: string | undefined;
+	let issued = false;
+	let config = configForEndpoint(outcome.endpoint, token, offer.hostId || outcome.hostId);
+	if (deps.pair && isPairingSecret(token)) {
+		const paired = await deps.pair(config);
+		if (paired.kind === "unauthorized") return { ok: false, reason: "verify-failed", endpoint: outcome.endpoint, status: 401 };
+		if (paired.kind === "paired") {
+			issued = true;
+			if (paired.credential === "password") fallbackToken = token;
+			token = paired.token;
+			config = configForEndpoint(outcome.endpoint, token, offer.hostId || outcome.hostId);
+		}
+	}
 	try {
 		await deps.verify(config);
 	} catch (error) {
@@ -99,16 +118,25 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 	// the machine is saved under the id it reported (#7346).
 	const repair = options.repairHost;
 	const repairing = repair !== undefined && repair.id === hostId;
-	const saved = repairing ? repair : hostId ? await deps.findHost(hostId) : null;
+	// Read again: a sync may have renamed the machine since the reconnect screen opened.
+	const saved = (hostId ? await deps.findHost(hostId) : null) ?? (repairing ? repair : null);
 	let name = saved?.name.trim() ?? "";
 	let appearance = saved?.appearance;
+	let accountLabel = saved?.accountLabel;
+	let nameUnsentTo = saved?.nameUnsentTo;
+	const nameSaved = name !== "";
 	if (!name) {
 		const suggested = offer.name || outcome.endpoint.host;
 		const chosen = await deps.chooseName(suggested, appearance ?? machineAppearance({ id: hostId, name: suggested }), hostId);
+		name = chosen?.name.trim() ?? "";
+		if (!name && issued) await deps.release?.(config);
 		if (chosen === null) return { ok: false, reason: "cancelled" };
-		name = chosen.name.trim();
 		if (!name) return { ok: false, reason: "name-required" };
 		appearance = chosen.appearance;
+		const renamed = name !== suggested.trim().slice(0, 48).trim();
+		// Kept as offered, the name gives way to one the account already has.
+		accountLabel = renamed ? undefined : name;
+		nameUnsentTo = renamed ? options.accountId : undefined;
 	}
 
 	const host: Host = {
@@ -118,12 +146,21 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 		id: hostId,
 		name,
 		...(appearance ? { appearance } : {}),
+		...(accountLabel ? { accountLabel } : {}),
+		...(nameUnsentTo ? { nameUnsentTo } : {}),
 		platform: offer.platform,
 		endpoints: offer.endpoints,
-		token: offer.token,
+		token,
+		...(fallbackToken ? { fallbackToken } : {}),
 		lastConnected: Date.now(),
 	};
-	await deps.saveHost(host);
+	// A sync may rename the saved machine, or send its name, after the read above.
+	await (nameSaved && hostId
+		? deps.saveHost(host, (now) => {
+			const { name, accountLabel, nameUnsentTo } = now ?? host;
+			return { name, accountLabel, nameUnsentTo };
+		})
+		: deps.saveHost(host));
 	await deps.setActiveHost(host.id);
 
 	return {

@@ -30,8 +30,8 @@ func TestDeleteSessionRemovesFilesAndVersionsAndKeepsAnEmptyDir(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("artifact dir entries = %v, want empty", entries)
 	}
-	if vs := h.versions("report.html"); len(vs) != 0 {
-		t.Fatalf("versions after delete = %+v, want none", vs)
+	if vs := h.versions("report.html"); len(vs) != 0 || h.row("report.html").ID != "" {
+		t.Fatalf("after delete: row = %+v, versions = %+v, want none", h.row("report.html"), vs)
 	}
 	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
 		t.Fatalf("trash entries = %v, want the moved dir removed", trash)
@@ -82,7 +82,7 @@ func TestDeleteSessionEmptiesLeftoverTrash(t *testing.T) {
 	}
 }
 
-func TestDeleteVersionsRemovesOnePathAndKeepsSharedBlobs(t *testing.T) {
+func TestDeleteArtifactRemovesOnePathAndKeepsSharedBlobs(t *testing.T) {
 	h := newHarness(t)
 	h.write("report.html", "<h1>v1</h1>")
 	h.write("copy.html", "<h1>v1</h1>")
@@ -100,7 +100,7 @@ func TestDeleteVersionsRemovesOnePathAndKeepsSharedBlobs(t *testing.T) {
 	if err := os.Remove(filepath.Join(h.dir, "report.html")); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cap.DeleteVersions(h.ctx, h.sess, "report.html"); err != nil {
+	if err := h.cap.DeleteArtifact(h.ctx, h.sess, "report.html"); err != nil {
 		t.Fatal(err)
 	}
 

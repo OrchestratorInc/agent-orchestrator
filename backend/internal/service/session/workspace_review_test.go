@@ -162,8 +162,13 @@ func TestWorkspaceFileRevisionRepresentsAbsentUntrackedBeforeSide(t *testing.T) 
 
 func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "notes.txt", "top\n\nold\n\nbottom\n")
+	runGit(t, repo, "add", "notes.txt")
+	runGit(t, repo, "commit", "-m", "add notes")
+	runGit(t, repo, "config", "diff.suppressBlankEmpty", "true")
 	writeWorkspaceFile(t, repo, "README.md", "goodbye\n")
 	writeWorkspaceFile(t, repo, "src/app.go", "package main\n\nfunc main() {}\n")
+	writeWorkspaceFile(t, repo, "notes.txt", "top\n\nnew\n\nbottom\n")
 	svc := workspaceReviewService(t, repo)
 	files, err := svc.ListWorkspaceFiles(context.Background(), "ao-1")
 	if err != nil {
@@ -171,20 +176,47 @@ func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 	}
 
 	got, err := svc.GetWorkspaceDiffs(context.Background(), "ao-1", WorkspaceDiffInput{
-		Scope: WorkspaceDiffCombined, Paths: []string{"README.md", "src/app.go"}, ContextLines: 3,
+		Scope: WorkspaceDiffCombined, Paths: []string{"README.md", "src/app.go", "notes.txt"}, ContextLines: 3,
 		IgnoreWhitespace: true, WorkspaceVersion: files.WorkspaceVersion,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Groups) != 1 || len(got.Groups[0].IncludedPaths) != 2 {
+	if len(got.Groups) != 1 || len(got.Groups[0].IncludedPaths) != 3 {
 		t.Fatalf("groups = %#v", got.Groups)
 	}
-	if !strings.Contains(got.Groups[0].Patch, "README.md") || !strings.Contains(got.Groups[0].Patch, "src/app.go") {
-		t.Fatalf("patch did not contain both files:\n%s", got.Groups[0].Patch)
+	if !strings.Contains(got.Groups[0].Patch, "README.md") || !strings.Contains(got.Groups[0].Patch, "src/app.go") || !strings.Contains(got.Groups[0].Patch, "notes.txt") {
+		t.Fatalf("patch did not contain all files:\n%s", got.Groups[0].Patch)
 	}
 	if got.WorkspaceVersion != files.WorkspaceVersion {
 		t.Fatalf("workspace version = %q, want %q", got.WorkspaceVersion, files.WorkspaceVersion)
+	}
+
+	detail, err := svc.GetWorkspaceFile(context.Background(), "ao-1", "notes.txt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, patch := range map[string]string{
+		"individual": detail.Diff,
+		"batched":    got.Groups[0].Patch,
+	} {
+		if !strings.Contains(patch, "\n \n-old\n+new\n \n") {
+			t.Fatalf("%s patch lost single-space blank context lines:\n%s", name, patch)
+		}
+		inHunk := false
+		for _, line := range strings.Split(strings.TrimSuffix(patch, "\n"), "\n") {
+			if strings.HasPrefix(line, "diff --git ") {
+				inHunk = false
+				continue
+			}
+			if strings.HasPrefix(line, "@@ ") {
+				inHunk = true
+				continue
+			}
+			if inHunk && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") && !strings.HasPrefix(line, `\`) {
+				t.Fatalf("%s patch has invalid hunk line %q:\n%s", name, line, patch)
+			}
+		}
 	}
 }
 
@@ -334,6 +366,27 @@ func TestSearchWorkspaceFilesReturnsPaginatedPathMatches(t *testing.T) {
 	}
 	if len(second.Results) != 1 || second.Results[0].Path == first.Results[0].Path || second.NextCursor != "" {
 		t.Fatalf("second page = %#v", second)
+	}
+}
+
+func TestSearchWorkspaceFilesIgnoresLeadingDotSlash(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "src/app.ts", "a\n")
+	svc := workspaceReviewService(t, repo)
+
+	for _, query := range []string{"./src/app.ts", `.\app.ts`} {
+		got, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", query, "", 10)
+		if err != nil {
+			t.Fatalf("%q: %v", query, err)
+		}
+		if len(got.Results) != 1 || got.Results[0].Path != "src/app.ts" {
+			t.Fatalf("%q results = %#v", query, got.Results)
+		}
+	}
+	_, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", " ./ ", "", 10)
+	var apiError *apierr.Error
+	if !errors.As(err, &apiError) || apiError.Code != "WORKSPACE_SEARCH_QUERY_REQUIRED" {
+		t.Fatalf("error = %#v, want WORKSPACE_SEARCH_QUERY_REQUIRED", err)
 	}
 }
 
@@ -635,6 +688,69 @@ func TestUncommittedRevisionSides(t *testing.T) {
 	}
 }
 
+func TestScopedRevisionSidesShowSubmodulePointers(t *testing.T) {
+	sub := newWorkspaceRepo(t)
+	oldLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "staged")
+	stagedLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "checked out")
+	worktreeLink := gitHead(t, sub)
+
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "sub")
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "deps/sub")
+	link := func(id string) { runGit(t, repo, "update-index", "--cacheinfo", "160000,"+id+",sub") }
+	link(oldLink)
+	runGit(t, repo, "commit", "-m", "submodule")
+	link(stagedLink)
+
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := &Service{store: st}
+	pointer := func(id string) string { return "Subproject commit " + id + "\n" }
+	assertSides := func(scope WorkspaceDiffScope, before, after string) {
+		t.Helper()
+		for side, want := range map[WorkspaceFileBlobSide]string{WorkspaceBlobBefore: before, WorkspaceBlobAfter: after} {
+			got, err := svc.GetWorkspaceFileRevision(context.Background(), "ao-1", "sub", scope, side, "", "")
+			if err != nil || !got.Exists || got.Content != want {
+				t.Fatalf("%s %s = %#v, %v; want %q", scope, side, got, err, want)
+			}
+		}
+	}
+
+	assertSides(WorkspaceDiffStaged, pointer(oldLink), pointer(stagedLink))
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(worktreeLink))
+
+	runGit(t, filepath.Join(repo, "deps", "sub"), "checkout", "--quiet", oldLink)
+	if got, err := svc.GetWorkspaceFileRevision(context.Background(), "ao-1", "deps", WorkspaceDiffUnstaged, WorkspaceBlobAfter, "", ""); err == nil {
+		t.Fatalf("a directory holding a submodule read as %#v, want an error", got)
+	}
+
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	if _, _, _, _, err := readWorktreeRevision(stopped, repo, "sub"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an interrupted pointer read = %v, want context.Canceled rather than a directory error", err)
+	}
+	for _, spec := range []string{"HEAD:sub", ":sub"} {
+		if _, _, _, _, err := readGitRevision(stopped, repo, spec); !errors.Is(err, context.Canceled) {
+			t.Fatalf("an interrupted read of %s = %v, want context.Canceled rather than an absent side", spec, err)
+		}
+	}
+
+	runGit(t, repo, "config", "diff.ignoreSubmodules", "all")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	runGit(t, repo, "config", "--unset", "diff.ignoreSubmodules")
+
+	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "untracked.txt", "new\n")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "README.md", "edited\n")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), "Subproject commit "+worktreeLink+"-dirty\n")
+
+	runGit(t, repo, "submodule", "deinit", "--force", "sub")
+	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(stagedLink))
+}
+
 func TestWorkspaceProjectManifestListsUncommittedPerRepository(t *testing.T) {
 	root := newWorkspaceRepo(t)
 	rootBase := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
@@ -691,4 +807,87 @@ func TestWorkspaceProjectManifestListsUncommittedPerRepository(t *testing.T) {
 	if !strings.Contains(patches["alpha"], "+alpha workspace test") || !strings.Contains(patches["beta"], "+func Added() {}") {
 		t.Fatalf("uncommitted workspace project patches = %#v", patches)
 	}
+}
+
+// The mobile Files screen reads a worktree scope's file from GetWorkspaceDiffs
+// and GetWorkspaceFileRevision. Each scope must answer with its own sides even
+// when base, HEAD, the index and the worktree all differ.
+func TestScopedReadsKeepToTheirScopeWhenBaseHeadIndexAndWorktreeDiffer(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "switch", "-c", "ao/scoped-reads")
+	writeWorkspaceFile(t, repo, "README.md", "committed\n")
+	writeWorkspaceFile(t, repo, "lib.txt", "a\nb\nc\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "branch change")
+	// README.md: base "hello", HEAD "committed", worktree adds an uncommitted line.
+	writeWorkspaceFile(t, repo, "README.md", "committed\nuncommitted edit\n")
+	// src/app.go: a staged edit whose worktree bytes are back at the base, so the
+	// combined base → worktree diff is empty while Staged is not.
+	writeWorkspaceFile(t, repo, "src/app.go", "package main\n// staged\n")
+	runGit(t, repo, "add", "src/app.go")
+	writeWorkspaceFile(t, repo, "src/app.go", "package main\n")
+	// lib.txt: a staged line at the end, and an unstaged line inserted above it,
+	// so the index and the worktree number the staged line differently.
+	writeWorkspaceFile(t, repo, "lib.txt", "a\nb\nc\nstaged\n")
+	runGit(t, repo, "add", "lib.txt")
+	writeWorkspaceFile(t, repo, "lib.txt", "inserted\na\nb\nc\nstaged\n")
+	store := newFakeStore()
+	store.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{Branch: "ao/scoped-reads", WorkspacePath: repo, DiffBaseSHA: base, DiffBaseRef: "main"}}
+	svc := &Service{store: store}
+	ctx := context.Background()
+
+	patch := func(scope WorkspaceDiffScope, path string) string {
+		t.Helper()
+		got, err := svc.GetWorkspaceDiffs(ctx, "ao-1", WorkspaceDiffInput{Scope: scope, Paths: []string{path}, ContextLines: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for _, group := range got.Groups {
+			out.WriteString(group.Patch)
+		}
+		return out.String()
+	}
+	after := func(scope WorkspaceDiffScope, path string) string {
+		t.Helper()
+		got, err := svc.GetWorkspaceFileRevision(ctx, "ao-1", path, scope, WorkspaceBlobAfter, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Content
+	}
+
+	t.Run("all commits stop at HEAD", func(t *testing.T) {
+		if got := patch(WorkspaceDiffCommitted, "README.md"); !strings.Contains(got, "+committed") || strings.Contains(got, "uncommitted edit") {
+			t.Fatalf("committed patch = %q, want the commit and not the uncommitted edit", got)
+		}
+		if got := after(WorkspaceDiffCommitted, "README.md"); got != "committed\n" {
+			t.Fatalf("committed after = %q, want HEAD's bytes", got)
+		}
+	})
+
+	t.Run("staged shows an edit the combined diff cannot", func(t *testing.T) {
+		if got := patch(WorkspaceDiffCombined, "src/app.go"); strings.Contains(got, "// staged") {
+			t.Fatalf("combined patch = %q, want no staged line", got)
+		}
+		if got := patch(WorkspaceDiffStaged, "src/app.go"); !strings.Contains(got, "+// staged") {
+			t.Fatalf("staged patch = %q, want the staged line", got)
+		}
+		if got := after(WorkspaceDiffStaged, "src/app.go"); got != "package main\n// staged\n" {
+			t.Fatalf("staged after = %q, want the index's bytes", got)
+		}
+	})
+
+	t.Run("staged lines are numbered by the index, not the worktree", func(t *testing.T) {
+		if got := patch(WorkspaceDiffStaged, "lib.txt"); !strings.Contains(got, "@@ -1,3 +1,4 @@") || strings.Contains(got, "inserted") {
+			t.Fatalf("staged patch = %q, want the index's numbering without the unstaged line", got)
+		}
+		if got := after(WorkspaceDiffStaged, "lib.txt"); got != "a\nb\nc\nstaged\n" {
+			t.Fatalf("staged after = %q, want the index's bytes", got)
+		}
+		if got := after(WorkspaceDiffUnstaged, "lib.txt"); !strings.HasPrefix(got, "inserted\n") {
+			t.Fatalf("unstaged after = %q, want the worktree's bytes", got)
+		}
+	})
 }

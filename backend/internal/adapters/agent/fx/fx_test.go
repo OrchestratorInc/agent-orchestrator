@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -38,6 +39,7 @@ func TestGetConfigSpecExposesOptionalFreeFormModel(t *testing.T) {
 }
 
 func TestGetLaunchCommandMapsEnvironmentOverrides(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	tests := []struct {
 		name        string
 		model       string
@@ -108,6 +110,7 @@ func TestContinuationCapabilitiesUseProviderAssignedNativeSessionID(t *testing.T
 }
 
 func TestNativeSessionConfigDirUsesInvocationHome(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	provider, ok := any(New()).(ports.AgentNativeSessionConfigProvider)
 	if !ok {
 		t.Fatal("fx must expose the native session state root")
@@ -147,6 +150,7 @@ Implement a task.`
 }
 
 func TestGetRestoreCommandUsesNativeSessionIDAndOverrides(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	plugin := &Plugin{resolvedBinary: "fx"}
 	got, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Config:      ports.AgentConfig{Model: "openai/gpt-5"},
@@ -234,6 +238,7 @@ func TestAdapterMethodsHonorCanceledContext(t *testing.T) {
 }
 
 func TestRestorePreservesCatalogProviderSelection(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	got, ok, err := (&Plugin{resolvedBinary: "fx"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Config:  ports.AgentConfig{Model: "fx:codex:openai/shared"},
 		Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-session"}},
@@ -242,4 +247,9 @@ func TestRestorePreservesCatalogProviderSelection(t *testing.T) {
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restore = %v, %v, %v; want %v", got, ok, err, want)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, err := (&Plugin{}).LocateTranscript(context.Background(), ports.NativeSessionRef{NativeSessionID: "../escape", ConfigDir: t.TempDir()})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/fx")
 }

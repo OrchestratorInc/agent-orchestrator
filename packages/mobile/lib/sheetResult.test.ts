@@ -51,6 +51,11 @@ describe("route builders", () => {
 		expect(fn).toHaveBeenCalledWith("codex");
 	});
 
+	it("keeps an empty agent restriction so the sheet lists none", () => {
+		expect(agentSheetRoute({ selected: "", allowed: [], onSelect: vi.fn() }).params).toMatchObject({ allowed: "" });
+		expect(agentSheetRoute({ selected: "", onSelect: vi.fn() }).params).not.toHaveProperty("allowed");
+	});
+
 	it("builds a project-scoped model route and reports the selection", () => {
 		const fn = vi.fn();
 		const route = modelSheetRoute({ agentId: "codex", projectId: "p1", selected: "gpt-5", onSelect: fn });
@@ -67,6 +72,12 @@ describe("route builders", () => {
 		expect(route.params.hostId).toBe("h_dev");
 		takeSheetResult<void>(route.params.resultKey)?.();
 		expect(fn).toHaveBeenCalled();
+	});
+
+	// The page reports the pairing itself, so it needs to know it is onboarding.
+	it("carries onboarding to the connect page only when it is", () => {
+		expect(connectRoute(vi.fn(), undefined, true).params).toMatchObject({ from: "onboarding" });
+		expect(connectRoute(vi.fn(), "h_dev").params).not.toHaveProperty("from");
 	});
 
 	it("builds the machine-name route and reports a nullable choice", () => {

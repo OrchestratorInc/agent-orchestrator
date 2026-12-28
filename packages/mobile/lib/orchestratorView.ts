@@ -22,7 +22,9 @@ export type OrchestratorState = "missing" | "stopped" | "running";
  */
 export function orchestratorState(link: OrchestratorLink | null | undefined): OrchestratorState {
 	if (!link?.id) return "missing";
-	if (link.hasRuntime === false || link.isTerminal === true) return "stopped";
+	if (link.isTerminal === true) return "stopped";
+	// Cloud clears "working" when a sandbox stops, so one at work without its link is starting, waking or reconnecting.
+	if (link.hasRuntime === false && link.status !== "working" && link.status !== "needs_input") return "stopped";
 	return "running";
 }
 
