@@ -1286,6 +1286,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	useEffect(() => {
 		if (switchNoticeShown) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchNoticeShown, switchError]);
+	const { resetSwitchAndContinueError } = commands;
 	const composerNotice = useMemo(
 		() => (
 			<>
@@ -1310,7 +1311,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 							switchDismiss.current = event.detail > 0
 								? { time: event.timeStamp, x: event.clientX, y: event.clientY }
 								: null;
-							commands.resetSwitchAndContinueError();
+							resetSwitchAndContinueError();
 						}}
 					/>
 				) : switchError ? (
@@ -1342,7 +1343,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			queuedTurnCount,
 			commands.switchAndContinuePending,
 			commands.switchAndContinueError,
-			commands.resetSwitchAndContinueError,
+			resetSwitchAndContinueError,
 			pendingInteractionBlocked,
 			handleSwitchAndContinue,
 			handleCancelPendingSwitch,
