@@ -164,7 +164,11 @@ func (c *AgentsController) writeModels(w http.ResponseWriter, r *http.Request, r
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, catalog)
+	if refresh {
+		envelope.WriteJSON(w, http.StatusOK, catalog)
+		return
+	}
+	writeJSONWithETag(w, r, catalog)
 }
 
 func (c *AgentsController) list(w http.ResponseWriter, r *http.Request) {

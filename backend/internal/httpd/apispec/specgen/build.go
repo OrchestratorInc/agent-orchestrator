@@ -4371,6 +4371,7 @@ func agentOperations() []operation {
 			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AgentModelsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
