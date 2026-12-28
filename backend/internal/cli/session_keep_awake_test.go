@@ -12,6 +12,10 @@ func TestSessionKeepAwakeOnCloud(t *testing.T) {
 	f := newCloudFake(t)
 	noDeadline := false
 	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if path == "/orgs/org_team/sessions/s1" && r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"session":{"id":"s1","projectId":"p1","keepAwakeUntil":"2026-12-05T14:00:00Z"}}`)
+			return true
+		}
 		if path != "/orgs/org_team/sessions/s1/keep-awake" {
 			return false
 		}
@@ -35,8 +39,19 @@ func TestSessionKeepAwakeOnCloud(t *testing.T) {
 		t.Fatalf("--off = %q, %v", out, err)
 	}
 	noDeadline = true
-	if out, err := f.run(t, "session", "keep-awake", "s1"); err == nil || strings.Contains(out, "pauses when idle") {
+	f.me = cloudTwoOrgsMe
+	if out, err := f.run(t, "session", "keep-awake", "s1", "--org", "acme", "--for", "90m"); err == nil || strings.Contains(out, "pauses when idle") ||
+		!strings.Contains(err.Error(), "ao session get s1 --host cloud --org org_team") || !strings.Contains(err.Error(), "--for 90m") {
 		t.Fatalf("a start answered without a deadline: %q %v", out, err)
+	}
+	out, err = f.run(t, "session", "get", "s1", "--org", "org_team")
+	if err != nil || !strings.Contains(out, "kept awake until: 2026-12-05T14:00:00Z") {
+		t.Fatalf("get = %q, %v", out, err)
+	}
+	out, err = f.run(t, "session", "get", "s1", "--org", "org_team", "--json")
+	var got sessionResponse
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.Session.KeepAwakeUntil != "2026-12-05T14:00:00Z" {
+		t.Fatalf("get --json = %q, %v", out, err)
 	}
 	noDeadline = false
 	for _, args := range [][]string{{"--for", "2m"}, {"--for", "25h"}, {"--for", "90s"}, {"--off", "--for", "1h"}} {

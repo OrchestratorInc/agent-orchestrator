@@ -74,7 +74,7 @@ func (c *commandContext) keepSessionAwake(ctx context.Context, cmd *cobra.Comman
 			return err
 		}
 		if res.KeepAwakeUntil == "" {
-			return fmt.Errorf("AO Cloud did not say until when session %s is kept awake; run `ao session keep-awake %s --host cloud` again", id, id)
+			return fmt.Errorf("AO Cloud did not confirm the keep-awake deadline. Check %s before deciding whether to set a new hold with --for %dm", c.sessionGetCommand(id), body["minutes"])
 		}
 	}
 	if res.SessionID == "" {

@@ -128,6 +128,8 @@ ao session get <id> [flags]
 `branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
 `review`, `mergeability`). This is where to find a worker's PR URL.
 
+With `--host cloud`, a reported idle-pause hold appears as `kept awake until` or `session.keepAwakeUntil` in JSON. If a keep-awake request was interrupted, first run `ao session get <id> --host cloud --org <org>`. Setting a hold again replaces the deadline and starts the duration from now.
+
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
 
 Without `--transcript`, a worker's newest report shows as `latest report:`, with its outputs, and as `latestReport` with `--json`. The report is left out when it cannot be read, for example from a host that does not serve reports, so a missing `latest report:` does not prove the worker never reported.
