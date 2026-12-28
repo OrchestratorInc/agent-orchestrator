@@ -3,6 +3,7 @@
 // fields, and the agent step that creates the project.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -424,7 +425,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 
 export type CloudGitHubAppConnection = ReturnType<typeof useCloudGitHubAppConnection>;
 
-function githubInstallHint(t: ReturnType<typeof useTranslation>["t"], upstreamOffered: boolean) {
+function githubInstallHint(t: TFunction, upstreamOffered: boolean) {
 	return upstreamOffered
 		? t("createProject.githubCompleteInBrowserUpstream", { defaultValue: "Install the app on your repositories in the browser. GitHub may then ask to let AO open pull requests on the repositories your forks came from. Return here when it's done." })
 		: t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." });
