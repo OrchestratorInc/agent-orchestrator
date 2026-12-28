@@ -7849,6 +7849,7 @@
 	"cloudDesktop.downloadScreenshot": "下载截图",
 	"cloudDesktop.takeControl": "接管控制",
 	"cloudDesktop.giveBack": "交还控制",
+	"cloudDesktop.controlWarning": "你在这里输入的内容，包括密码，都能被智能体及其程序读取。如果需要登录，请使用测试账号。",
 	"cloudDesktop.startDesktop": "启动桌面",
 	"cloudDesktop.retry": "重试",
 	"cloudDesktop.idleTitle": "隔离的云桌面",

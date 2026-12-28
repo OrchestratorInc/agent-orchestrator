@@ -7847,6 +7847,7 @@
 	"cloudDesktop.downloadScreenshot": "Ekran görüntüsünü indir",
 	"cloudDesktop.takeControl": "Kontrolü al",
 	"cloudDesktop.giveBack": "Geri ver",
+	"cloudDesktop.controlWarning": "Ajan ve programları burada yazdıklarını, parolalar dahil, okuyabilir. Oturum açman gerekiyorsa bir test hesabı kullan.",
 	"cloudDesktop.startDesktop": "Masaüstünü başlat",
 	"cloudDesktop.retry": "Yeniden dene",
 	"cloudDesktop.idleTitle": "Yalıtılmış Bulut Masaüstü",

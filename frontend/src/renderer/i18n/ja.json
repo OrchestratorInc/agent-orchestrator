@@ -7867,6 +7867,7 @@
 	"cloudDesktop.downloadScreenshot": "スクリーンショットをダウンロード",
 	"cloudDesktop.takeControl": "操作を引き継ぐ",
 	"cloudDesktop.giveBack": "操作を戻す",
+	"cloudDesktop.controlWarning": "ここに入力した内容は、パスワードも含めてエージェントとそのプログラムが読み取れます。サインインが必要なときは、テスト用のアカウントを使ってください。",
 	"cloudDesktop.startDesktop": "デスクトップを起動",
 	"cloudDesktop.retry": "再試行",
 	"cloudDesktop.idleTitle": "分離されたクラウドデスクトップ",

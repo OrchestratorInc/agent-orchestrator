@@ -7867,6 +7867,7 @@
 	"cloudDesktop.downloadScreenshot": "Screenshot herunterladen",
 	"cloudDesktop.takeControl": "Steuerung übernehmen",
 	"cloudDesktop.giveBack": "Zurückgeben",
+	"cloudDesktop.controlWarning": "Der Agent und seine Programme können mitlesen, was du hier eingibst, auch Passwörter. Wenn du dich anmelden musst, nimm ein Testkonto.",
 	"cloudDesktop.startDesktop": "Desktop starten",
 	"cloudDesktop.retry": "Erneut versuchen",
 	"cloudDesktop.idleTitle": "Isolierter Cloud-Desktop",

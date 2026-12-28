@@ -7847,6 +7847,7 @@
 	"cloudDesktop.downloadScreenshot": "Download screenshot",
 	"cloudDesktop.takeControl": "Take control",
 	"cloudDesktop.giveBack": "Give back",
+	"cloudDesktop.controlWarning": "The agent and its programs can read what you type here, including passwords. If you need to sign in, use a test account.",
 	"cloudDesktop.startDesktop": "Start desktop",
 	"cloudDesktop.retry": "Retry",
 	"cloudDesktop.idleTitle": "Isolated Cloud Desktop",
