@@ -165,7 +165,7 @@ func TestSessionFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokenSpawn, err := http.NewRequest("POST", d.baseURL+"/sessions", strings.NewReader(string(tokenBody)))
+	tokenSpawn, err := http.NewRequest(http.MethodPost, d.baseURL+"/sessions", strings.NewReader(string(tokenBody)))
 	if err != nil {
 		t.Fatal(err)
 	}
