@@ -145,6 +145,15 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 		};
 	}, [boxLayer, picked, selection, shown, zoomController]);
 	useDismissShown(cardRef, Boolean(shown));
+	const written = useRef(false);
+	const pick = (anchor: ArtifactCommentAnchor) => {
+		if (picked && written.current) {
+			cardRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
+			return;
+		}
+		written.current = false;
+		setPicked(anchor);
+	};
 	const close = () => setPicked(null);
 	const atAnchors = (anchorKeys: readonly string[]) => comments.filter((item) => item.place.kind === "media" && anchorKeys.includes(artifactCommentAnchorKey(item.place.anchor)));
 	const box = picked || shown ? (
@@ -169,6 +178,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 						close();
 					}}
 					onClose={close}
+					onDraft={(text) => { written.current = Boolean(text.trim()); }}
 					onSendInChat={(text) => {
 						addAt({ kind: "media", anchor: picked }, text, "send");
 						close();
@@ -193,7 +203,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 					return true;
 				} : undefined}
 				// Only in comment mode does a click or drag open a new comment.
-				onPick={picking && !noFeedback ? setPicked : undefined}
+				onPick={picking && !noFeedback ? pick : undefined}
 				// A pin standing for more threads opens each in turn, then closes.
 				onSelect={(anchorKey, anchorKeys = [anchorKey]) => {
 					const here = atAnchors(anchorKeys);

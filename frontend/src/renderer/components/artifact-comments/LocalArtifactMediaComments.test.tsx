@@ -39,10 +39,10 @@ function stubSizes() {
 	});
 }
 
-const click = () => {
+const click = (clientX = 100) => {
 	const overlay = screen.getByTestId("artifact-comments-media-overlay");
-	fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 150 });
-	fireEvent.pointerUp(overlay, { button: 0, clientX: 100, clientY: 150 });
+	fireEvent.pointerDown(overlay, { button: 0, clientX, clientY: 150 });
+	fireEvent.pointerUp(overlay, { button: 0, clientX, clientY: 150 });
 };
 
 beforeEach(() => {
@@ -77,6 +77,19 @@ describe("LocalArtifactMediaComments", () => {
 		// Claimed, so full screen around it stays open.
 		expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
+	});
+
+	it("keeps a written comment where it is when another spot is clicked", async () => {
+		render(<TooltipProvider><View /></TooltipProvider>);
+		fireEvent.load(screen.getByRole("img"));
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		click(300);
+		expect(screen.getByRole("textbox")).toHaveValue("Crop this");
+		await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+		const [thread] = useArtifactCommentsStore.getState().pending[KEY]!.threads!;
+		expect(thread).toMatchObject({ comments: [{ body: "Crop this" }], place: { anchor: { region: { x: 0.25 } } } });
 	});
 
 	it("adds no note on a point of the image without a comment", async () => {
