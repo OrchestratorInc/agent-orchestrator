@@ -30274,6 +30274,12 @@ components:
           type: string
         deleteArtifacts:
           type: boolean
+        expectedGeneration:
+          description: Archive only if the session still has this generation and is
+            not pinned; otherwise 409 SESSION_CHANGED_SINCE_CHECK.
+          type:
+          - "null"
+          - integer
       type: object
     ControllersListKeptArtifactsResponse:
       properties:
@@ -31014,6 +31020,11 @@ components:
           type: string
         effort:
           type: string
+        generation:
+          description: Bumped each time the session is restored. Pass it as expectedGeneration
+            to a kill so a stale check cannot archive a restored session.
+          format: int64
+          type: integer
         harness:
           type: string
         hibernatedAt:
@@ -31250,6 +31261,7 @@ components:
       - status
       - kanbanColumn
       - displayStatus
+      - generation
       - unread
       - lastEventAt
       - prs

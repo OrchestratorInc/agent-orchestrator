@@ -127,6 +127,7 @@ ao session get <id> [flags]
 `--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
 `branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
 `review`, `mergeability`). This is where to find a worker's PR URL.
+On your computer it also has `isPinned`, present only when the user pinned the session, and `generation`, which goes up each time the session is restored. Pass that `generation` to `ao session kill --if-generation` so an archive you decided on can't stop a session restored since. Orchestrator Cloud shows neither, and `generation` reads `0` there.
 
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
 
@@ -265,6 +266,7 @@ ao session kill <id> [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `-p, --project string` | Project id to scope the lookup | - |
+| `--if-generation N` | Kill only if the session still has this `generation` from `ao session get --json` and is not pinned. Otherwise it fails with `SESSION_CHANGED_SINCE_CHECK` and the session keeps running. On your computer only | - |
 
 **Examples:**
 

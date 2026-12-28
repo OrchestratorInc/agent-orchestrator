@@ -25,31 +25,39 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 	}
 }
 
-func TestPromptArchivesFinishedWorkersOnlyWhereItCanSeeTheUsersChoice(t *testing.T) {
+func TestPromptArchivesOnRequestEverywhereAndOnItsOwnOnlyWhereItCanSeeTheUsersChoice(t *testing.T) {
 	in := PromptInput{Name: "Ada", ID: "orch-1", Repo: "github.com/acme/app", Branch: "main", Path: "/workspace"}
 	local := SystemPrompt(in)
+	in.Host = Cloud
+	cloud := SystemPrompt(in)
+	for name, prompt := range map[string]string{"local": local, "cloud": cloud} {
+		for _, want := range []string{
+			"When the user asks you to archive workers, archive each one they mean with `ao session kill <id>`. Ask first about one still working or with an open PR, unless they clearly included it.",
+			"stop its current turn, or archive it (read commands/session.md first).",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s prompt is missing %q", name, want)
+			}
+		}
+		if words := len(strings.Fields(prompt)); words > 3200 {
+			t.Errorf("%s prompt has %d words, over the 3200-word cap", name, words)
+		}
+	}
 	for _, want := range []string{
-		"Archive each worker you started with `ao session kill <id>` once its work is done: its PRs were closed without merging, or its result",
-		"check with `ao session get <id> --json` that it is still idle and not pinned and every PR in it is closed.",
-		"Never archive a worker whose PR is still open, in review or in CI, one the user is talking to directly, or a task the user started.",
-		"Leave a worker with a merged PR to Orchestrator: it archives it unless the user chose to keep it.",
+		"Also archive, on your own, each worker you started once its work is done: its PRs were closed without merging, or its result",
+		"Never do this for a worker that is pinned, has a PR still open, in review or in CI, is talking to the user directly, or is a task the user started.",
+		"it must be idle and unpinned with every PR closed. Then run `ao session kill <id> --if-generation <its generation>`, and leave the worker if that is refused.",
+		"Orchestrator archives a worker whose PR merged unless the user chose to keep it",
 		"answer a blocked one, archive a finished one.",
 	} {
 		if !strings.Contains(local, want) {
 			t.Errorf("local prompt is missing %q", want)
 		}
 	}
-	if strings.Contains(local, "not a reason to kill") {
+	if strings.Contains(local, "kill it for being done") || strings.Contains(local, "not a reason to kill") {
 		t.Error("local prompt still says being done is not a reason to kill a worker")
 	}
-	in.Host = Cloud
-	cloud := SystemPrompt(in)
-	if !strings.Contains(cloud, "Being done is not a reason to kill it.") || strings.Contains(cloud, "Archive each worker") || strings.Contains(cloud, "archive a finished one") {
-		t.Error("cloud prompt archives finished workers, but AO Cloud does not show the orchestrator a worker's pin or Archive on merge switch")
-	}
-	for name, prompt := range map[string]string{"local": local, "cloud": cloud} {
-		if words := len(strings.Fields(prompt)); words > 3200 {
-			t.Errorf("%s prompt has %d words, over the 3200-word cap", name, words)
-		}
+	if !strings.Contains(cloud, "Don't kill it for being done.") || strings.Contains(cloud, "on your own, each worker") || strings.Contains(cloud, "archive a finished one") {
+		t.Error("cloud prompt archives finished workers on its own, but AO Cloud does not show the orchestrator a worker's pin or Archive on merge switch")
 	}
 }

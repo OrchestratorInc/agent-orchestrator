@@ -1653,6 +1653,9 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
 	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
+	if errors.Is(err, sessionmanager.ErrSessionChangedSinceCheck) {
+		return result, toAPIError(err)
+	}
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)
@@ -2594,6 +2597,8 @@ func mapSessionError(err error) error {
 			"The agent is already exiting", nil)
 	case errors.Is(err, sessionmanager.ErrOperationInProgress):
 		return apierr.Conflict("SESSION_OPERATION_IN_PROGRESS", "Another operation is already running on this session", nil)
+	case errors.Is(err, sessionmanager.ErrSessionChangedSinceCheck):
+		return apierr.Conflict("SESSION_CHANGED_SINCE_CHECK", "The session was restored or pinned since that generation was read, so it was not archived", nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress):
 		return apierr.Conflict("INTERFACE_TRANSITION_IN_PROGRESS",
 			"This session is already switching interfaces", nil)

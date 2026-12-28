@@ -492,7 +492,7 @@ func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
 				`{"state":"done","note":"theme picker works","createdAt":"2026-12-20T10:00:00Z","outputs":[{"kind":"pr_created","reference":"https://example.test/pr/1"}]}]}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"idle","isPinned":true,"prs":[]}}`)
+		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"idle","isPinned":true,"generation":3,"prs":[]}}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
@@ -504,7 +504,7 @@ func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
 	}
 	out, _, err = executeCLI(t, deps, "session", "get", "demo-1", "--json")
 	var got sessionDetailsResponse
-	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.LatestReport == nil || got.LatestReport.State != "done" || !got.Session.IsPinned {
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.LatestReport == nil || got.LatestReport.State != "done" || !got.Session.IsPinned || got.Session.Generation != 3 {
 		t.Fatalf("latest report JSON: err=%v\n%s", err, out)
 	}
 }
@@ -1513,8 +1513,14 @@ func TestSessionKill_SendsCallerSession(t *testing.T) {
 	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "kill", "demo-1"); err != nil {
 		t.Fatalf("session kill failed: %v\nstderr=%s", err, errOut)
 	}
-	if body["callerSessionId"] != "orchestrator-1" {
-		t.Fatalf("kill body = %v, want callerSessionId orchestrator-1", body)
+	if _, has := body["expectedGeneration"]; body["callerSessionId"] != "orchestrator-1" || has {
+		t.Fatalf("kill body = %v, want callerSessionId orchestrator-1 and no expectedGeneration", body)
+	}
+	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "kill", "demo-1", "--if-generation", "0"); err != nil {
+		t.Fatalf("session kill --if-generation failed: %v\nstderr=%s", err, errOut)
+	}
+	if got, has := body["expectedGeneration"]; !has || got != float64(0) {
+		t.Fatalf("kill body = %v, want expectedGeneration 0", body)
 	}
 }
 

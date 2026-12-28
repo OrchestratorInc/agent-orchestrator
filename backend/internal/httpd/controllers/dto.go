@@ -691,6 +691,7 @@ type SessionView struct {
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
 	TerminalGeneration string `json:"terminalGeneration,omitempty"`
+	Generation         int64  `json:"generation" description:"Bumped each time the session is restored. Pass it as expectedGeneration to a kill so a stale check cannot archive a restored session."`
 	// PreviewURL is the browser preview target the desktop app opens for this
 	// session, set via POST /sessions/{sessionId}/preview. Empty (omitted) when
 	// no preview has been requested. Pulled from the json:"-" domain Metadata.
@@ -1654,7 +1655,8 @@ type KillSessionRequest struct {
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.
-	CallerSessionID domain.SessionID `json:"callerSessionId,omitempty"`
+	CallerSessionID    domain.SessionID `json:"callerSessionId,omitempty"`
+	ExpectedGeneration *int64           `json:"expectedGeneration,omitempty" description:"Archive only if the session still has this generation and is not pinned; otherwise 409 SESSION_CHANGED_SINCE_CHECK."`
 }
 
 // KillSessionResponse is the body of POST /api/v1/sessions/{sessionId}/kill.

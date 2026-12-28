@@ -609,6 +609,9 @@ func (l *fakeLCM) ReleaseLaunch(id domain.SessionID, launchID string) {
 func (l *fakeLCM) MarkSpawned(_ context.Context, id domain.SessionID, metadata domain.SessionMetadata) error {
 	l.completed++
 	rec := l.store.sessions[id]
+	if rec.IsTerminated {
+		rec.CleanupGeneration++
+	}
 	rec.IsTerminated = false
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}
 	rec.FirstSignalAt = time.Now()
@@ -4881,6 +4884,47 @@ func TestKillCleanupScriptFailurePreservesWorkspaceForRetry(t *testing.T) {
 // carries a large ignored tree used to run past that: the request context was
 // cancelled mid-Kill, so the agent was already stopped while the row still read
 // as alive, and the caller got a 500 for a session that was half gone.
+func TestRequestKillWithAStaleGenerationLeavesARestoredSessionRunning(t *testing.T) {
+	m, st, rt, _ := newManager()
+	spawned, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeTUI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := spawned.ID
+	archived := st.sessions[id]
+	archived.IsTerminated = true
+	archived.Activity.State = domain.ActivityExited
+	archived.Metadata.AgentSessionID = "native-1"
+	st.sessions[id] = archived
+	checked := archived.CleanupGeneration
+	if _, err := m.RestoreWithMode(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	restored := st.sessions[id]
+	if restored.IsTerminated || restored.CleanupGeneration == checked {
+		t.Fatalf("restore left terminated=%v generation=%d", restored.IsTerminated, restored.CleanupGeneration)
+	}
+	destroyed := rt.destroyed
+
+	_, err = m.RequestKill(WithKillGeneration(ctx, checked), id)
+	if !errors.Is(err, ErrSessionChangedSinceCheck) || st.sessions[id].IsTerminated || rt.destroyed != destroyed {
+		t.Fatalf("stale kill: err=%v terminated=%v destroyed=%d, want the restored session left running", err, st.sessions[id].IsTerminated, rt.destroyed-destroyed)
+	}
+
+	pinned := st.sessions[id]
+	pinned.IsPinned = true
+	st.sessions[id] = pinned
+	if _, err := m.RequestKill(WithKillGeneration(ctx, restored.CleanupGeneration), id); !errors.Is(err, ErrSessionChangedSinceCheck) || st.sessions[id].IsTerminated {
+		t.Fatalf("kill of a pinned session: err=%v, want it refused", err)
+	}
+
+	pinned.IsPinned = false
+	st.sessions[id] = pinned
+	if _, err := m.RequestKill(WithKillGeneration(ctx, restored.CleanupGeneration), id); err != nil || !st.sessions[id].IsTerminated {
+		t.Fatalf("kill with the current generation: err=%v terminated=%v", err, st.sessions[id].IsTerminated)
+	}
+}
+
 func TestKill_CompletesTeardownAfterCallerContextIsCancelled(t *testing.T) {
 	m, st, rt, ws := newManager()
 	st.sessions["mer-1"] = mkLive("mer-1")

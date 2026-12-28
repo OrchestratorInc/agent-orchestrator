@@ -29,6 +29,8 @@ type sessionOptions struct {
 	transcript string
 	before     string
 	fieldCap   string
+
+	expectedGeneration *int64
 }
 
 type sessionListOptions struct {
@@ -87,6 +89,7 @@ type sessionDTO struct {
 	Activity      sessionActivity      `json:"activity"`
 	IsTerminated  bool                 `json:"isTerminated"`
 	IsPinned      bool                 `json:"isPinned,omitempty"`
+	Generation    int64                `json:"generation"`
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 	Status        string               `json:"status"`
@@ -179,7 +182,8 @@ type deleteSessionResponse struct {
 // killSessionRequest names the AO session running the command, so the session
 // that spawned the killed one shows the termination only when it asked for it.
 type killSessionRequest struct {
-	CallerSessionID string `json:"callerSessionId,omitempty"`
+	CallerSessionID    string `json:"callerSessionId,omitempty"`
+	ExpectedGeneration *int64 `json:"expectedGeneration,omitempty"`
 }
 
 type killSessionResponse struct {
@@ -382,6 +386,7 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 
 func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
+	var generation int64
 	cmd := &cobra.Command{
 		Use:   "kill <id>",
 		Short: "Terminate a session",
@@ -391,10 +396,14 @@ func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if cmd.Flags().Changed("if-generation") {
+				opts.expectedGeneration = &generation
+			}
 			return ctx.killSession(cmd.Context(), cmd, id, opts)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().Int64Var(&generation, "if-generation", 0, "Kill only if the session still has this generation (from session get --json) and is not pinned")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
@@ -1037,7 +1046,7 @@ func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id
 		}
 	}
 	var res killSessionResponse
-	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID"))}
+	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), ExpectedGeneration: opts.expectedGeneration}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
 		return err
 	}

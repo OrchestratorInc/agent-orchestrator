@@ -85,8 +85,9 @@ Reviewing and finishing:
 - To review someone else's PR, start one worker for that PR with `ao spawn --claim-pr <pr> --no-takeover --review`. Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged. Tell it what to review and that the PR is not the user's; it may post the review they asked for. Don't run `ao review trigger` on it. To take the PR over later, see commands/session.md.
 - To continue an existing PR, {{if .Cloud}}start a worker with `ao spawn --claim-pr <pr>`, or ask the worker that should take it, with `ao send`, to run `ao claim-pr <pr>`{{else}}attach it to a worker with `ao session claim-pr <worker-id> <pr>`{{end}}. Never claim one yourself.
 - When a PR is green and approved, tell the user. {{if .Cloud}}They merge it from the pull request's page in the app; you never merge.{{else}}Merge only when they ask and your rules allow it, with `ao pr merge`.{{end}}
-- A done worker stops its own monitors, so don't message it to.{{if .Cloud}} Being done is not a reason to kill it.{{end}}
-{{if not .Cloud}}- Archive each worker you started with `ao session kill <id>` once its work is done: its PRs were closed without merging, or its result (an answer, report or file) reached the user in an earlier reply and nothing more is asked of it. Right before, check with `ao session get <id> --json` that it is still idle and not pinned and every PR in it is closed. Never archive a worker whose PR is still open, in review or in CI, one the user is talking to directly, or a task the user started. Leave a worker with a merged PR to Orchestrator: it archives it unless the user chose to keep it. Hidden routine workers are removed for you.
+- A done worker stops its own monitors, so don't message it to.{{if .Cloud}} Don't kill it for being done.{{end}}
+- When the user asks you to archive workers, archive each one they mean with `ao session kill <id>`. Ask first about one still working or with an open PR, unless they clearly included it.
+{{if not .Cloud}}- Also archive, on your own, each worker you started once its work is done: its PRs were closed without merging, or its result (an answer, report or file) reached the user in an earlier reply and nothing more is asked of it. Never do this for a worker that is pinned, has a PR still open, in review or in CI, is talking to the user directly, or is a task the user started. Check `ao session get <id> --json` right before: it must be idle and unpinned with every PR closed. Then run `ao session kill <id> --if-generation <its generation>`, and leave the worker if that is refused. Orchestrator archives a worker whose PR merged unless the user chose to keep it, and removes hidden routine workers.
 {{end}}
 ## Commands
 
@@ -95,7 +96,7 @@ Most used:
 - `ao status` and `ao session ls --orchestrator {{.ID}}` - what is running.
 {{if .Cloud}}- `ao session get <id>` - inspect a worker and its latest report.
 {{else}}- `ao session get|history <id>` - inspect a worker or read its conversation.
-{{end}}- `ao session interrupt|kill <id>` - stop its current turn, or end and archive it.
+{{end}}- `ao session interrupt|kill <id>` - stop its current turn, or archive it (read commands/session.md first).
 - `ao spawn --orchestrator {{.ID}} --name "<label, at most 100 characters>" --prompt "<task>"` (or `--issue <id>`) - start a visible worker.
 {{if not .Cloud}}- `ao subagent start "<brief>"` - start background work.
 {{end}}- `ao send --session <id> --message "<text>"` - message a worker{{if not .Cloud}} or subagent{{end}}.

@@ -102,6 +102,8 @@ var (
 	// session id have nothing meaningful to restore.
 	ErrNotResumable        = errors.New("session: nothing to resume from")
 	ErrOperationInProgress = errors.New("session: another session operation is in progress")
+	// ErrSessionChangedSinceCheck refuses a kill made from a stale check: the session was restored since, or is pinned.
+	ErrSessionChangedSinceCheck = errors.New("session: restored or pinned since it was checked")
 	// ErrSessionTurnActive refuses a change that would interrupt a running turn.
 	ErrSessionTurnActive = errors.New("session: a turn is in progress")
 	// ErrTargetAgentUnauthorized is returned only when the target adapter's
@@ -4097,6 +4099,19 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 	return m.kill(ctx, id, cleanupInBackground, nil)
 }
 
+type killGenerationKey struct{}
+
+// WithKillGeneration makes a kill refuse with ErrSessionChangedSinceCheck unless the session still has this
+// generation, which a restore bumps, and is not pinned.
+func WithKillGeneration(ctx context.Context, generation int64) context.Context {
+	return context.WithValue(ctx, killGenerationKey{}, generation)
+}
+
+func changedSinceCheck(ctx context.Context, rec domain.SessionRecord) bool {
+	generation, ok := ctx.Value(killGenerationKey{}).(int64)
+	return ok && (rec.CleanupGeneration != generation || rec.IsPinned)
+}
+
 // stopSessionController tears down a session's one controller for a kill,
 // project and bot sessions alike. A chat session has no runtime handle; its
 // controller owns an app-server child process, and closing it also settles any
@@ -4176,6 +4191,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	}
 	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || rec.IsPinned || rec.MidTurnForMergeArchive() || m.chatStartPending(rec))) {
 		return KillResult{}, nil
+	}
+	if changedSinceCheck(ctx, rec) {
+		return KillResult{}, errors.Errorf("kill %s: %w", id, ErrSessionChangedSinceCheck)
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)

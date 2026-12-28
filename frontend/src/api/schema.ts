@@ -10192,6 +10192,8 @@ export interface components {
         ControllersKillSessionRequest: {
             callerSessionId?: string;
             deleteArtifacts?: boolean;
+            /** @description Archive only if the session still has this generation and is not pinned; otherwise 409 SESSION_CHANGED_SINCE_CHECK. */
+            expectedGeneration?: null | number;
         };
         ControllersListKeptArtifactsResponse: {
             sets: components["schemas"]["ControllersKeptArtifactsView"][];
@@ -10528,6 +10530,11 @@ export interface components {
             /** @enum {string} */
             displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
             effort?: string;
+            /**
+             * Format: int64
+             * @description Bumped each time the session is restored. Pass it as expectedGeneration to a kill so a stale check cannot archive a restored session.
+             */
+            generation: number;
             harness?: string;
             /** Format: date-time */
             hibernatedAt?: null | string;

@@ -2704,7 +2704,11 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	result, err := c.Svc.RequestKill(sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID), sessionID(r))
+	ctx := sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID)
+	if in.ExpectedGeneration != nil {
+		ctx = sessionmanager.WithKillGeneration(ctx, *in.ExpectedGeneration)
+	}
+	result, err := c.Svc.RequestKill(ctx, sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -3762,6 +3766,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 		URL:                sessionLinkURL(hostID, s.ProjectID, s.ID),
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
+		Generation:         s.CleanupGeneration,
 		PreviewURL:         s.Metadata.PreviewURL,
 		PreviewRevision:    s.Metadata.PreviewRevision,
 		Model:              s.Metadata.Model,
