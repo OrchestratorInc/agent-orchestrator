@@ -58,6 +58,7 @@ var projectAdminRoutes = map[string]string{
 // permission defaults, the orchestrator mode, machine access and agent tokens.
 // In Orchestrator V2 only the user changes them.
 var userSettingRoutes = map[string]string{
+	"PATCH /api/v1/settings/background-ci":                "changing Background CI",
 	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's default permission mode",
 	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
 	"PATCH /api/v1/settings/computer-use":                 "changing computer use",

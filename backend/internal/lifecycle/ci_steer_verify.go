@@ -1,0 +1,493 @@
+package lifecycle
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+)
+
+const (
+	ciSteerTrackMax       = 1024
+	ciSteerTrackTTL       = 24 * time.Hour
+	ciSteerGitReadTimeout = 2 * time.Second
+)
+
+type ciCheckRef struct {
+	name       string
+	commitHash string
+	url        string
+}
+
+func ciCheckRefsFromObservations(checks []ports.PRCheckObservation) []ciCheckRef {
+	if len(checks) == 0 {
+		return nil
+	}
+	out := make([]ciCheckRef, 0, len(checks))
+	for _, ch := range checks {
+		out = append(out, ciCheckRef{
+			name:       ch.Name,
+			commitHash: ch.CommitHash,
+			url:        ch.URL,
+		})
+	}
+	return out
+}
+
+type steeredCICandidate struct {
+	clientID string
+	prURL    string
+	key      string
+	sig      string
+	msg      string
+	checks   []ciCheckRef
+}
+
+type steeredCISnapshot struct {
+	prURL        string
+	key          string
+	sig          string
+	msg          string
+	checks       []ciCheckRef
+	sourceBranch string
+	preRemoteSHA string
+	steeredAt    time.Time
+}
+
+type ciSteerState struct {
+	mu        sync.Mutex
+	pending   map[string]steeredCISnapshot
+	retried   map[string]time.Time
+	inFlight  map[string]bool
+	remoteSHA func(ctx context.Context, workspacePath, sourceBranch string) string
+}
+
+func (m *Manager) readRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) string {
+	m.ciSteer.mu.Lock()
+	fn := m.ciSteer.remoteSHA
+	m.ciSteer.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, workspacePath, sourceBranch)
+	}
+	return gitRemoteSHA(ctx, workspacePath, sourceBranch)
+}
+
+func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.SessionRecord, candidates []steeredCICandidate) {
+	if len(candidates) == 0 {
+		return
+	}
+	now := m.clock()
+	workspace := rec.Metadata.WorkspacePath
+	snaps := make([]struct {
+		id   string
+		snap steeredCISnapshot
+	}, 0, len(candidates))
+
+	for _, c := range candidates {
+		if c.clientID == "" || c.prURL == "" {
+			continue
+		}
+		var sourceBranch string
+		if pr, ok, err := m.store.GetPR(ctx, c.prURL); err == nil && ok {
+			sourceBranch = pr.SourceBranch
+		}
+		preSHA := m.readRemoteSHA(ctx, workspace, sourceBranch)
+		if preSHA == "" {
+			continue
+		}
+		snaps = append(snaps, struct {
+			id   string
+			snap steeredCISnapshot
+		}{
+			id: c.clientID,
+			snap: steeredCISnapshot{
+				prURL:        c.prURL,
+				key:          c.key,
+				sig:          c.sig,
+				msg:          c.msg,
+				checks:       append([]ciCheckRef(nil), c.checks...),
+				sourceBranch: sourceBranch,
+				preRemoteSHA: preSHA,
+				steeredAt:    now,
+			},
+		})
+	}
+	if len(snaps) == 0 {
+		return
+	}
+
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	if m.ciSteer.pending == nil {
+		m.ciSteer.pending = map[string]steeredCISnapshot{}
+	}
+	if len(m.ciSteer.pending) >= ciSteerTrackMax {
+		for id, old := range m.ciSteer.pending {
+			if now.Sub(old.steeredAt) > ciSteerTrackTTL {
+				delete(m.ciSteer.pending, id)
+			}
+		}
+	}
+	for _, s := range snaps {
+		if len(m.ciSteer.pending) >= ciSteerTrackMax {
+			break
+		}
+		m.ciSteer.pending[s.id] = s.snap
+	}
+}
+
+func (m *Manager) dropPreSteerCISnapshots(candidates []steeredCICandidate) {
+	if len(candidates) == 0 {
+		return
+	}
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	for _, c := range candidates {
+		delete(m.ciSteer.pending, c.clientID)
+	}
+}
+
+func (m *Manager) forgetPreSteerCISnapshot(clientMessageID string) {
+	if clientMessageID == "" {
+		return
+	}
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	delete(m.ciSteer.pending, clientMessageID)
+}
+
+func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionID, candidates []steeredCICandidate) {
+	for _, c := range candidates {
+		if c.clientID == "" {
+			continue
+		}
+		m.ciSteer.mu.Lock()
+		_, covered := m.ciSteer.pending[c.clientID]
+		m.ciSteer.mu.Unlock()
+		if !covered {
+			_ = m.QueuedNudgeDropped(ctx, id, c.clientID)
+		}
+	}
+}
+
+func (m *Manager) takeSteeredCISnapshots(clientMessageIDs []string) []struct {
+	id   string
+	snap steeredCISnapshot
+} {
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	out := make([]struct {
+		id   string
+		snap steeredCISnapshot
+	}, 0, len(clientMessageIDs))
+	for _, id := range clientMessageIDs {
+		snap, ok := m.ciSteer.pending[id]
+		if !ok {
+			continue
+		}
+		delete(m.ciSteer.pending, id)
+		out = append(out, struct {
+			id   string
+			snap steeredCISnapshot
+		}{id: id, snap: snap})
+	}
+	return out
+}
+
+func ciSteerRetryKey(key, sigTag string) string {
+	return key + "\x00" + sigTag
+}
+
+func (m *Manager) reserveCISteerFallback(key, sigTag string) bool {
+	retryKey := ciSteerRetryKey(key, sigTag)
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	if _, done := m.ciSteer.retried[retryKey]; done {
+		return false
+	}
+	if m.ciSteer.inFlight[retryKey] {
+		return false
+	}
+	if m.ciSteer.inFlight == nil {
+		m.ciSteer.inFlight = map[string]bool{}
+	}
+	m.ciSteer.inFlight[retryKey] = true
+	return true
+}
+
+func (m *Manager) releaseCISteerFallback(key, sigTag string) {
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	delete(m.ciSteer.inFlight, ciSteerRetryKey(key, sigTag))
+}
+
+func (m *Manager) commitCISteerFallback(key, sigTag string) {
+	now := m.clock()
+	retryKey := ciSteerRetryKey(key, sigTag)
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	delete(m.ciSteer.inFlight, retryKey)
+	if m.ciSteer.retried == nil {
+		m.ciSteer.retried = map[string]time.Time{}
+	}
+	if len(m.ciSteer.retried) >= ciSteerTrackMax {
+		for k, ts := range m.ciSteer.retried {
+			if now.Sub(ts) > ciSteerTrackTTL {
+				delete(m.ciSteer.retried, k)
+			}
+		}
+	}
+	if len(m.ciSteer.retried) >= ciSteerTrackMax {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, ts := range m.ciSteer.retried {
+			if oldestKey == "" || ts.Before(oldestTime) {
+				oldestKey, oldestTime = k, ts
+			}
+		}
+		if oldestKey != "" {
+			delete(m.ciSteer.retried, oldestKey)
+		}
+	}
+	m.ciSteer.retried[retryKey] = now
+}
+
+type ciCheckStore interface {
+	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
+}
+
+func ciSnapshotMatchesChecks(snapChecks []ciCheckRef, prHeadSHA string, checks []domain.PullRequestCheck) bool {
+	headSHA := prHeadSHA
+	if headSHA == "" {
+		for _, sc := range snapChecks {
+			if sc.commitHash != "" {
+				headSHA = sc.commitHash
+				break
+			}
+		}
+	}
+	headChecks := make([]domain.PullRequestCheck, 0, len(checks))
+	for _, ch := range checks {
+		if headSHA != "" && ch.CommitHash != "" && ch.CommitHash != headSHA {
+			continue
+		}
+		headChecks = append(headChecks, ch)
+	}
+	if len(headChecks) == 0 {
+		return true
+	}
+	failed := make([]domain.PullRequestCheck, 0, len(headChecks))
+	for _, ch := range headChecks {
+		if ch.Status == domain.PRCheckFailed {
+			failed = append(failed, ch)
+		}
+	}
+	if len(failed) == 0 {
+		return false
+	}
+	if len(snapChecks) == 0 {
+		return true
+	}
+	byName := make(map[string][]ciCheckRef, len(snapChecks))
+	for _, sc := range snapChecks {
+		byName[sc.name] = append(byName[sc.name], sc)
+	}
+	for name, group := range byName {
+		matched := false
+		for _, ch := range failed {
+			if ch.Name != name {
+				continue
+			}
+			for _, sc := range group {
+				if ch.URL != sc.url {
+					continue
+				}
+				if sc.commitHash != "" && ch.CommitHash != "" && ch.CommitHash != sc.commitHash {
+					continue
+				}
+				matched = true
+				break
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) ciSnapshotSupersededBySeen(ctx context.Context, prURL, key, sig string) (bool, error) {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if prURL != "" && !m.react.loaded[prURL] {
+		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
+			return false, err
+		}
+		m.react.loaded[prURL] = true
+	}
+	seen, ok := m.react.seen[key]
+	return ok && seen != sig, nil
+}
+
+// VerifySteeredCI checks after a steered turn finishes whether a push landed; if CI is still failing and nothing was pushed, it sends one follow-up turn.
+func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clientMessageIDs []string) {
+	if m.guard == nil || len(clientMessageIDs) == 0 {
+		return
+	}
+	snaps := m.takeSteeredCISnapshots(clientMessageIDs)
+	if len(snaps) == 0 {
+		return
+	}
+
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		for _, item := range snaps {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+		}
+		return
+	}
+	if !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		return
+	}
+	if rec.Activity.State.NeedsInput() {
+		for _, item := range snaps {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+		}
+		return
+	}
+	workspace := rec.Metadata.WorkspacePath
+	chat := m.batchChat()
+
+	for _, item := range snaps {
+		snap := item.snap
+		if snap.preRemoteSHA == "" {
+			continue
+		}
+		stale, _, err := m.QueuedNudgeStale(ctx, id, item.id)
+		if err != nil {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		if stale {
+			continue
+		}
+		pr, found, prErr := m.store.GetPR(ctx, snap.prURL)
+		if prErr != nil {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		if !found || !pr.AutoInjectCI {
+			continue
+		}
+		superseded, seenErr := m.ciSnapshotSupersededBySeen(ctx, snap.prURL, snap.key, snap.sig)
+		if seenErr != nil {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		if superseded {
+			continue
+		}
+		if checkStore, ok := m.store.(ciCheckStore); ok {
+			checks, checkErr := checkStore.ListChecks(ctx, snap.prURL)
+			if checkErr != nil {
+				_ = m.QueuedNudgeDropped(ctx, id, item.id)
+				continue
+			}
+			if !ciSnapshotMatchesChecks(snap.checks, pr.HeadSHA, checks) {
+				continue
+			}
+		}
+		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)
+		if currentSHA == "" || currentSHA != snap.preRemoteSHA {
+			continue
+		}
+		sigTag := nudgeSigTag(snap.sig)
+		if !m.reserveCISteerFallback(snap.key, sigTag) {
+			continue
+		}
+
+		followUp := "Follow-up: the CI failure sent during your previous turn was not pushed and CI is still failing.\n\n" + snap.msg
+		followUpID := sendOnceNudgeClientID(snap.key, snap.sig)
+		sendCtx := ports.WithClientMessageID(ctx, followUpID)
+		parked := chat != nil && chat.HasComposerDraft(id)
+		if parked {
+			sendCtx = ports.WithParked(sendCtx)
+		}
+		outcome, sendErr := m.guard.Nudge(sendCtx, id, followUp)
+		if sendErr != nil || outcome != sessionguard.Sent {
+			m.releaseCISteerFallback(snap.key, sigTag)
+			if sendErr != nil {
+				slog.Default().WarnContext(ctx, "lifecycle: send post-steer CI follow-up", "session", id, "pr", snap.prURL, "err", sendErr)
+			}
+			// Re-arm dedup so the next PR observation retries once the session unblocks.
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		m.commitCISteerFallback(snap.key, sigTag)
+		if parked {
+			m.forget(id, nil, nil, true, false)
+		}
+	}
+}
+
+func validGitBranchName(branch string) bool {
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
+		return false
+	}
+	for _, r := range branch {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func gitRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) string {
+	if strings.TrimSpace(workspacePath) == "" {
+		return ""
+	}
+	gitCtx, cancel := context.WithTimeout(ctx, ciSteerGitReadTimeout)
+	defer cancel()
+
+	branch := strings.TrimSpace(sourceBranch)
+	// Prefer the checked-out branch's configured upstream (works for forks and non-origin remotes).
+	if headOut, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--abbrev-ref", "HEAD").Output(); err == nil {
+		headBranch := strings.TrimSpace(string(headOut))
+		if branch == "" || headBranch == branch {
+			if out, upErr := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "@{u}").Output(); upErr == nil {
+				if sha := strings.TrimSpace(string(out)); sha != "" {
+					return sha
+				}
+			}
+		}
+	}
+	if validGitBranchName(branch) {
+		// Fall back to origin/<branch> only when no separate push remote is configured for the branch.
+		if remoteOut, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "config", "--get", "branch."+branch+".remote").Output(); err == nil {
+			remote := strings.TrimSpace(string(remoteOut))
+			if remote != "" && remote != "origin" {
+				if out, refErr := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "refs/remotes/"+remote+"/"+branch).Output(); refErr == nil {
+					if sha := strings.TrimSpace(string(out)); sha != "" {
+						return sha
+					}
+				}
+				return ""
+			}
+		}
+		if out, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+branch).Output(); err == nil {
+			if sha := strings.TrimSpace(string(out)); sha != "" {
+				return sha
+			}
+		}
+	}
+	return ""
+}

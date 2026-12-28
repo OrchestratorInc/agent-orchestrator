@@ -4658,3 +4658,107 @@ func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
 		}
 	})
 }
+
+type subscribedFakeStore struct {
+	*fakeStore
+	subs map[string][]domain.PRSubscription
+}
+
+func (s *subscribedFakeStore) HasActivePRSubscriptionsForPR(_ context.Context, prURL string) (bool, error) {
+	return len(s.subs[prURL]) > 0, nil
+}
+
+func (s *subscribedFakeStore) ListActiveSubscribedPRURLs(_ context.Context) ([]string, error) {
+	var out []string
+	for prURL, subs := range s.subs {
+		if len(subs) > 0 {
+			out = append(out, prURL)
+		}
+	}
+	return out, nil
+}
+
+func (s *subscribedFakeStore) ListActivePRSubscriptionsByPR(_ context.Context, prURL string) ([]domain.PRSubscription, error) {
+	return append([]domain.PRSubscription(nil), s.subs[prURL]...), nil
+}
+
+func (s *subscribedFakeStore) GetPR(_ context.Context, prURL string) (domain.PullRequest, bool, error) {
+	for _, list := range s.prs {
+		for _, pr := range list {
+			if pr.URL == prURL || pr.HTMLURL == prURL {
+				return pr, true, nil
+			}
+		}
+	}
+	return domain.PullRequest{}, false, nil
+}
+
+func TestPRSubscriptionsDiscoverTerminatedOwnerAndBoundGracePolls(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	parentURL := "https://github.com/o/r/pull/100"
+	parentPR := domain.PullRequest{
+		URL:          parentURL,
+		HTMLURL:      parentURL,
+		SessionID:    "parent",
+		Number:       100,
+		Provider:     "github",
+		Host:         "github.com",
+		Repo:         "o/r",
+		SourceBranch: "feat/parent",
+		TargetBranch: "main",
+		HeadSHA:      "sha-parent",
+		CI:           domain.CIUnknown,
+	}
+	base := &fakeStore{
+		sessions: []domain.SessionRecord{
+			{ID: "parent", ProjectID: "p", IsTerminated: true, Metadata: domain.SessionMetadata{Branch: "feat/parent"}},
+			{ID: "child", ProjectID: "p", Metadata: domain.SessionMetadata{Branch: "feat/child"}},
+		},
+		projects: map[string]domain.ProjectRecord{
+			"p": {ID: "p", RepoOriginURL: "https://github.com/o/r.git"},
+		},
+		prs: map[domain.SessionID][]domain.PullRequest{
+			"parent": {parentPR},
+		},
+	}
+	st := &subscribedFakeStore{
+		fakeStore: base,
+		subs: map[string][]domain.PRSubscription{
+			parentURL: {{
+				ID:        "sub_1",
+				SessionID: "child",
+				PRURL:     parentURL,
+				PRNumber:  100,
+				Events:    []domain.PRSubscriptionEvent{domain.PREventCIPassed},
+				Status:    domain.PRSubscriptionActive,
+			}},
+		},
+	}
+	obs := New(&fakeProvider{}, st, &fakeLifecycle{}, Config{Clock: func() time.Time { return now }, Tick: time.Hour, Logger: quietSlog(), CacheMax: 128})
+
+	subjects, _, err := obs.discoverSubjects(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := keyForTrackedPR(parentPR, testRepo)
+	subj := subjects[key]
+	if subj == nil || subj.session.ID != "parent" {
+		t.Fatalf("expected terminated owner's subscribed PR to stay discovered under parent, got %#v", subj)
+	}
+	if obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR) {
+		t.Fatal("ci_passed on CIUnknown must not force unconditional refetches")
+	}
+
+	st.subs[parentURL] = []domain.PRSubscription{{
+		ID:        "sub_2",
+		Baseline:  domain.PRSubscriptionBaseline{NoChecksAt: now, NoChecksHead: parentPR.HeadSHA},
+		SessionID: "child",
+		PRURL:     parentURL,
+		PRNumber:  100,
+		Events:    []domain.PRSubscriptionEvent{domain.PREventCIFinished},
+		Status:    domain.PRSubscriptionActive,
+	}}
+	if !obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR) {
+		t.Fatal("ci_finished on CIUnknown should promote during the no-checks grace window")
+	}
+}

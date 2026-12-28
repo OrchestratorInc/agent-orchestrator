@@ -32,7 +32,10 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
-import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
+import { labelForHost } from "../../lib/host-clients";
+import { cloudHostOrg, LOCAL_HOST } from "../../lib/hosts";
+import { useSettings, useUpdateBackgroundCI, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -606,6 +609,7 @@ export function GeneralSettingsSection({
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
+				{developerMode && <BackgroundCIRows />}
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
@@ -779,6 +783,36 @@ function CanvasRow() {
 			}
 		>
 			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
+		</SettingsRow>
+	);
+}
+
+function BackgroundCIRows() {
+	const hosts = useConnectedHosts().filter((id) => id !== LOCAL_HOST && cloudHostOrg(id) === undefined);
+	return (
+		<>
+			<BackgroundCIRow />
+			{hosts.map((id) => <BackgroundCIRow key={id} hostId={id} />)}
+		</>
+	);
+}
+
+function BackgroundCIRow({ hostId }: { hostId?: string }) {
+	const { t } = useTranslation();
+	const { settings } = useSettings(hostId);
+	const { update, saving, error } = useUpdateBackgroundCI(hostId);
+	if (settings?.backgroundCi === undefined) return null;
+	const label = hostId ? t("settings.backgroundCiHost", { host: labelForHost(hostId) ?? hostId }) : t("settings.backgroundCi");
+	return (
+		<SettingsRow
+			label={label}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.backgroundCiSaveFailed") : t("settings.backgroundCiHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={label} checked={settings.backgroundCi} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }

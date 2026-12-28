@@ -273,7 +273,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (any, error) {
 	caller := s.cfg.callerSession()
 	path := r.path
-	for _, name := range []string{"sessionId", "requestId", "automationId", "agent"} {
+	for _, name := range []string{"sessionId", "requestId", "automationId", "agent", "subscriptionId"} {
 		placeholder := "{" + name + "}"
 		if !strings.Contains(path, placeholder) {
 			continue
@@ -488,6 +488,11 @@ func ownSession(t catalogTool) catalogTool {
 	return t
 }
 
+func alwaysLoaded(t catalogTool) catalogTool {
+	t.alwaysLoad = true
+	return t
+}
+
 func otherSession(t catalogTool) catalogTool {
 	t.notSelf = true
 	return t
@@ -643,7 +648,7 @@ var catalog = []catalogTool{
 		required: []string{"sessionId"},
 		call:     callPendingList,
 	},
-	routed("pr_status", "Get a session's pull requests", "Returns the pull requests a session owns, with state, CI and review.", false,
+	routed("pr_status", "Get a session's pull requests", "Returns the pull requests a session owns, with state, CI and review. Orchestrator already polls these in the background; use pr_watch to wake up on CI, review, or merge events instead of polling.", false,
 		map[string]any{"sessionId": sessionProp}, nil,
 		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/pr", pick: func(m map[string]any) any {
 			return map[string]any{"prs": each(m["prs"], func(pr map[string]any) map[string]any {
@@ -772,11 +777,45 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/move-request",
 			pick: func(map[string]any) any { return map[string]any{"state": "proposed"} }})),
 	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
+		"Once attached, Orchestrator watches its CI checks, reviews, comments and mergeability in the background; call pr_watch to wake up on specific events and end your turn instead of polling. "+
 		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
 		map[string]any{"pr": stringProp("Pull request number or URL.")}, []string{"pr"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/claim",
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
 			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
+	alwaysLoaded(ownSession(routed("pr_watch", "Watch a pull request for events",
+		"Subscribes this session to Orchestrator's background PR watcher for one or more events, then returns immediately. "+
+			"Do not poll, sleep, or run gh pr checks --watch: call this and end your turn, and Orchestrator will wake you when the event occurs. "+
+			"Prefer ci_finished when waiting on CI so you wake on pass, fail, or no checks. "+
+			"Events: ci_finished, ci_passed, ci_failed, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed.", true,
+		map[string]any{
+			"events": map[string]any{
+				"type":     "array",
+				"minItems": 1,
+				"items": map[string]any{
+					"type": "string",
+					"enum": []string{
+						"ci_passed", "ci_failed", "ci_finished",
+						"approved", "changes_requested", "review_comment",
+						"merge_conflict", "ready_to_merge", "new_commits",
+						"merged", "closed",
+					},
+				},
+				"description": "One or more PR events that should wake this session.",
+			},
+			"pr":      stringProp("Pull request number or URL. Defaults to this session's only open PR."),
+			"note":    stringProp("Short reminder of what to do when woken (e.g. \"Report green CI to the user\" or \"Merge once green\")."),
+			"headSha": stringProp("Commit SHA to wait for on CI/readiness events. Auto-detected from the pushed branch when omitted."),
+		}, []string{"events"},
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/subscriptions"}))),
+	ownSession(routed("pr_watch_list", "List pull request event watches",
+		"Lists this session's PR event subscriptions on Orchestrator's background watcher.", false,
+		map[string]any{"all": map[string]any{"type": "boolean", "description": "Include fired and canceled watches."}}, nil,
+		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/pr/subscriptions", query: []string{"all"}})),
+	ownSession(routed("pr_watch_cancel", "Cancel a pull request event watch",
+		"Cancels an active PR event subscription for this session.", true,
+		map[string]any{"subscriptionId": stringProp("Subscription id from pr_watch or pr_watch_list.")}, []string{"subscriptionId"},
+		routeTool{method: http.MethodDelete, path: "sessions/{sessionId}/pr/subscriptions/{subscriptionId}"})),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
 		map[string]any{
 			"sessionId": sessionProp,

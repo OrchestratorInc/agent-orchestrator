@@ -52,16 +52,40 @@ and resolve the threads you fixed. With several PRs, look at every failure and
 comment first, then order the work by blockers, stack order, failing scope, and
 user priority.
 
-After opening or updating your own PR, finish the claim and any requested work,
-report the link and what you know about checks, then end the turn. This also
-applies after a fix. Orchestrator already tracks GitHub PR checks and reviews.
-When enabled, CI failures, merge conflicts and actionable review feedback reach
-idle owners. Passing checks and approvals do not normally wake them. Do not
-poll after ordinary pushes. When the task requires a result, wait and recheck
-in the foreground at intervals until the result is known for the latest head.
-Scheduled PR owners must confirm passing CI on the latest push before reporting
-done. Start a separate watcher like `gh pr checks --watch` only if the user
-explicitly requests one.
+## Watching PR events (do not poll)
+
+Orchestrator's background PR watcher already polls every tracked PR/MR for CI
+checks, reviews, comments, mergeability, and merge/close state. Do not poll CI
+or reviews in a loop, sleep between checks, or run `gh pr checks --watch`
+unless the user explicitly requests a manual watcher.
+
+- For ordinary pushes where nothing is waiting on a specific PR event: finish
+  the claim, report the link and what you know about checks, then end your turn.
+  When enabled, Orchestrator automatically wakes idle owners on CI failures,
+  merge conflicts, and actionable review feedback.
+- Whenever your task requires a PR event — such as passing CI, CI finishing,
+  approval, ready to merge, new commits, review comments, or a PR merging or
+  closing (including scheduled PR owners confirming green CI before reporting
+  done, or merges with prerequisites) — subscribe to Orchestrator's background
+  watcher and end your turn immediately:
+
+```sh
+ao pr watch --on ci_finished --note "Report CI outcome to the user"
+ao pr watch --on ci_finished --pr 13494 --note "Merge if green"
+ao pr watch --on ready_to_merge
+ao pr watch ls
+ao pr watch cancel <subscription-id>
+```
+
+Prefer `ci_finished` over `ci_passed` when waiting on CI so you also wake on
+failures (even when auto-fix CI is off) and on repos with no checks configured.
+
+In Chat sessions, call the `pr_watch` tool (`pr_watch_list` / `pr_watch_cancel`
+to inspect or cancel). Omit `pr` when this session owns one open PR. Supported
+events: `ci_passed`, `ci_failed`, `ci_finished`, `approved`,
+`changes_requested`, `review_comment`, `merge_conflict`, `ready_to_merge`,
+`new_commits`, `merged`, `closed`. Orchestrator wakes this session automatically
+when a subscribed event occurs, carrying the current PR state and your `note`.
 
 ## Admin merge
 

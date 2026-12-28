@@ -27,12 +27,14 @@ type fakeStore struct {
 	sessions   map[domain.SessionID]domain.SessionRecord
 	projects   map[string]domain.ProjectRecord
 	prs        map[domain.SessionID][]domain.PullRequest
+	checks     map[string][]domain.PullRequestCheck
 	reviews    map[string][]domain.PullRequestReview
 	comments   map[string][]domain.PullRequestComment
 	prPolicies map[string]bool
 	signatures map[string]string
 
 	listPRsErr        error
+	listChecksErr     error
 	listReviewsErr    error
 	signatureWriteErr error
 	signatureWrites   int
@@ -47,6 +49,7 @@ func newFakeStore() *fakeStore {
 		sessions:   map[domain.SessionID]domain.SessionRecord{},
 		projects:   map[string]domain.ProjectRecord{},
 		prs:        map[domain.SessionID][]domain.PullRequest{},
+		checks:     map[string][]domain.PullRequestCheck{},
 		reviews:    map[string][]domain.PullRequestReview{},
 		comments:   map[string][]domain.PullRequestComment{},
 		prPolicies: map[string]bool{},
@@ -109,6 +112,13 @@ func (f *fakeStore) ListPRReviews(_ context.Context, prURL string) ([]domain.Pul
 		return nil, f.listReviewsErr
 	}
 	return append([]domain.PullRequestReview(nil), f.reviews[prURL]...), nil
+}
+
+func (f *fakeStore) ListChecks(_ context.Context, prURL string) ([]domain.PullRequestCheck, error) {
+	if f.listChecksErr != nil {
+		return nil, f.listChecksErr
+	}
+	return append([]domain.PullRequestCheck(nil), f.checks[prURL]...), nil
 }
 
 func (f *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {

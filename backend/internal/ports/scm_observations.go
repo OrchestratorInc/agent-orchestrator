@@ -246,6 +246,8 @@ type SCMPRObservation struct {
 
 // SCMCIObservation carries aggregate CI state plus failing-check details.
 type SCMCIObservation struct {
+	Finished string
+	NoChecks bool
 	// Summary is AO's normalized aggregate CI state: unknown, pending, passing, or failing.
 	Summary string
 	// HeadSHA is the commit SHA that the check data applies to.

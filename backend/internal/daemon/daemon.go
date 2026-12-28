@@ -709,6 +709,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// merged/closed PR does not reach the agent as stale feedback (#9596).
 	// A dropped nudge never reached the agent, so its dedup is re-armed.
 	chatSvc.SetQueuedDeliveryCheck(lcStack.LCM.QueuedNudgeStale, lcStack.LCM.QueuedNudgeDropped)
+	chatSvc.SetCISteerTurnEndedHook(lcStack.LCM.VerifySteeredCI)
 
 	if err := chatSvc.InitializeSideChats(ctx); err != nil {
 		log.Warn("side chat initialization failed", "error", err)
@@ -1046,6 +1047,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
+	sessionSvc.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
+	lcStack.LCM.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
 	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
@@ -1085,6 +1088,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// PR feedback goes to an agent per session: PRs checked within this window
 	// go together, and Chat feedback parks in the queue for the user's message.
 	lcStack.LCM.SetBatchWindow(2 * time.Second)
+	lcStack.LCM.SetCISteerWindow(12 * time.Second)
 	lcStack.LCM.SetChatQueue(chatSvc)
 	chatSvc.SetDraftClearedHook(lcStack.LCM.KickFeedback)
 	// Lifecycle reactions deliberately do not hold Session Manager's input

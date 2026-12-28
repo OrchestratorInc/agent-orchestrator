@@ -22,6 +22,7 @@ type SettingsService interface {
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetBackgroundCI(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCommitAttribution(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -62,6 +63,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
 	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
+	r.Patch("/settings/background-ci", c.setBackgroundCI)
 	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
 	r.Patch("/settings/orchestrator-notifications", c.setOrchestratorNotifications)
 	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
@@ -176,6 +178,28 @@ func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot, err := c.Svc.SetCanvas(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setBackgroundCI(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/background-ci")
+		return
+	}
+	var req UpdateBackgroundCIRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"BACKGROUND_CI_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetBackgroundCI(r.Context(), *req.Enabled)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -524,6 +548,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
+		BackgroundCI:           snapshot.BackgroundCI,
 		NotificationsRevamp:    snapshot.NotificationsRevamp,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		OrchestratorNotifications: OrchestratorNotificationSettings{

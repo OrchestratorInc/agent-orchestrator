@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -78,7 +79,13 @@ func sigTagFromClientID(clientMessageID string) (string, bool) {
 // with another signature was sent for the same key since, that one stands.
 // Review-comment nudges are left alone: their Chat delivery is read back by a
 // deterministic id, which already treats a cancelled message as settled.
-func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, clientMessageID string) error {
+func (m *Manager) QueuedNudgeDropped(ctx context.Context, id domain.SessionID, clientMessageID string) error {
+	if store, ok := m.store.(prSubscriptionStore); ok && strings.HasSuffix(clientMessageID, ".watch") {
+		if err := store.SettlePRSubscriptionDelivery(ctx, id, clientMessageID, time.Time{}); err != nil {
+			return err
+		}
+	}
+	m.forgetPreSteerCISnapshot(clientMessageID)
 	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
 	if !ok {
 		return nil
@@ -148,7 +155,7 @@ func parseNudgeKey(key string) (nudgeTarget, bool) {
 	switch kind {
 	case "ci", "merge-conflict":
 		return nudgeTarget{kind: kind, prURL: rest}, true
-	case "review", "comment":
+	case "review", "comment", "sub":
 		i := strings.LastIndex(rest, ":")
 		if i <= 0 {
 			return nudgeTarget{}, false
@@ -171,6 +178,11 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 	if !ok {
 		return false, "", nil
 	}
+	if strings.HasSuffix(clientMessageID, ".watch") {
+		if stale, err := m.subscriptionDeliveryStale(ctx, id, clientMessageID); stale || err != nil || target.kind == "sub" {
+			return stale, "PR watch canceled, replaced or superseded", err
+		}
+	}
 	pr, found, err := m.store.GetPR(ctx, target.prURL)
 	if err != nil {
 		return false, "", errors.Errorf("load %s to revalidate a queued nudge: %w", target.prURL, err)
@@ -188,7 +200,7 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 	}
 	switch target.kind {
 	case "ci":
-		if pr.CI != domain.CIFailing {
+		if !pr.AutoInjectCI || pr.CI != domain.CIFailing {
 			return true, "CI on the PR is no longer failing", nil
 		}
 	case "merge-conflict":

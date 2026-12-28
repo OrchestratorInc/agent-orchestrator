@@ -232,7 +232,10 @@ func (m *Manager) feedbackDelivered(ctx context.Context, rec domain.SessionRecor
 // ChatTurnsDispatched is told the client message ids of the messages a Chat
 // session just handed to its agent, and reports the SCM feedback among them.
 // It must not block the Chat controller, so the report runs in the background.
-func (m *Manager) ChatTurnsDispatched(_ domain.SessionID, clientMessageIDs []string) {
+func (m *Manager) ChatTurnsDispatched(sessionID domain.SessionID, clientMessageIDs []string) {
+	for _, clientID := range clientMessageIDs {
+		m.ackSubscription(context.Background(), sessionID, clientID)
+	}
 	if m.delivery == nil {
 		return
 	}

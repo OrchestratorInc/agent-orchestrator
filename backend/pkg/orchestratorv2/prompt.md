@@ -75,7 +75,7 @@ Starting work:
 - If you have folders (`ao folder list`), start each worker in the fitting one with `--folder`, or none. New folders only when asked.
 {{end}}
 While it runs:
-- Let workers go idle after PR/MR pushes. Orchestrator tracks GitHub checks and reviews. Only add or delegate PR watches explicitly requested by users or objectives. Use `ao follow-up watch` for worker dependencies.
+- Let workers go idle after PR/MR pushes. Orchestrator watches tracked PR checks and reviews in the background; workers subscribe with `pr_watch` (`ao pr watch`) when they need a wake on a PR event. Only add `ao follow-up watch --pr` watches explicitly requested by users or objectives. Use `ao follow-up watch` for worker dependencies.
 - Talk to workers only with `ao send`, never through their terminals. Answer a blocked worker from what you know; ask the user only when you can't.
 - Send CI failures and requested changes to the worker that owns the PR.
 - If a worker is stuck, use `ao session interrupt`, wait until it reads idle, then send clearer instructions. If it stays active, `ao session kill` it before starting a replacement, or ask the user before leaving it running (commands/session.md).

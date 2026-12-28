@@ -96,7 +96,10 @@ type pendingNudge struct {
 	// re-checked against the provider right before sending.
 	threadID string
 	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
-	fb feedbackFacts
+	fb       feedbackFacts
+	ciChecks []ciCheckRef
+	watches  []domain.PRSubscription
+	clientID string
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -126,21 +129,29 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		delete(m.teardownAdmitted, id)
 		m.mu.Unlock()
 	}
+	ident := prIdentity(o)
+	ownerSubNudges, otherSubNudges, subErr := m.collectPRSubscriptionNudges(ctx, id, o, scm)
+	otherSubErr := m.dispatchOtherPRSubscriptionNudges(ctx, o.URL, ident, otherSubNudges)
 	// A PR reaching a terminal state (merged or closed) no longer ends the
 	// session on its own: a session may own several PRs. Terminate only when no
 	// open PR remains and at least one of them merged. The observer persists the
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
+		if len(ownerSubNudges) > 0 {
+			if err := m.queueFeedback(ctx, id, o.URL, ident, ownerSubNudges); err != nil {
+				return errors.Join(err, subErr, otherSubErr)
+			}
+		}
 		rec, ok, err := m.store.GetSession(ctx, id)
 		if err != nil || !ok {
-			return err
+			return errors.Join(err, subErr, otherSubErr)
 		}
 		retry, err := m.archiveMerged(ctx, id, rec.ControllerOwner())
 		if retry {
 			m.scheduleDeferredMerge(ctx, id, rec.ControllerOwner())
 		}
-		return err
+		return errors.Join(err, subErr, otherSubErr)
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -166,7 +177,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// return once the non-delivery re-arm above has run.
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
 		m.setHeldFeedback(o.URL, false, heldObservation{})
-		return rearmErr
+		return errors.Join(rearmErr, subErr, otherSubErr)
 	}
 	// cannotNudge's remaining condition, needs-input, defers CI-failure and
 	// review-feedback nudges until the agent is active again: both are
@@ -189,8 +200,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// failure suppressed review feedback on the same PR. Each nudge self-dedups
 	// via sendOnce; a send error short-circuits, and nudges already sent have
 	// persisted their own dedup signature so the next poll retries only the rest.
-	ident := prIdentity(o)
 	var nudges []pendingNudge
+	nudges = append(nudges, ownerSubNudges...)
 	var ciPolicyErr, discussionErr error
 	var discussionHeld bool
 	// The observation facts every SCM feedback nudge carries to its send.
@@ -239,7 +250,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 						msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 					}
 					nudges = append(nudges, pendingNudge{key: "ci:" + o.URL, sig: ciFailureSignature(checks), msg: msg, maxAttempts: 0,
-						fb: base.with(deliverytelemetry.FeedbackCIFailed, latestCheckCompletion(checks))})
+						fb:       base.with(deliverytelemetry.FeedbackCIFailed, latestCheckCompletion(checks)),
+						ciChecks: ciCheckRefsFromObservations(checks)})
 				}
 			}
 		}
@@ -399,9 +411,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		return discussionErr
 	}
 	if blockedCheckErr != nil {
-		return blockedCheckErr
+		return errors.Join(blockedCheckErr, subErr, otherSubErr)
 	}
-	return rearmErr
+	return errors.Join(rearmErr, subErr, otherSubErr)
 }
 
 // dropResolvedThreads re-reads the PR's review threads from the provider when
@@ -1271,14 +1283,16 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// before delivering it. Other SCM feedback carries its own id. Either id
 	// also lets a Chat session report when its agent picked the message up;
 	// a terminal session delivers at once and ignores it.
-	var clientID string
-	if _, ok := parseNudgeKey(key); ok {
-		clientID = sendOnceNudgeClientID(key, sig)
-	} else if fb.kind != "" {
-		clientID = scmFeedbackClientID()
-	}
-	if clientID != "" {
-		ctx = ports.WithClientMessageID(ctx, clientID)
+	clientID := ports.ClientMessageIDFromContext(ctx)
+	if clientID == "" {
+		if _, ok := parseNudgeKey(key); ok {
+			clientID = sendOnceNudgeClientID(key, sig)
+		} else if fb.kind != "" {
+			clientID = scmFeedbackClientID()
+		}
+		if clientID != "" {
+			ctx = ports.WithClientMessageID(ctx, clientID)
+		}
 	}
 	feedbackRec, reportFeedback := m.feedbackSession(ctx, id, clientID, fb)
 	// The guard re-reads the session immediately before pasting: the caller's
