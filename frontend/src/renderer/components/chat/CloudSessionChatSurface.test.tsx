@@ -18,7 +18,7 @@ import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetr
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import { withCloudSends } from "../../lib/cloud-sent-messages";
+import { recordCloudSend, withCloudSends } from "../../lib/cloud-sent-messages";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
 import { orchestratorTellText } from "../../types/conversation";
@@ -5538,19 +5538,21 @@ describe("CloudSessionChatSurface", () => {
 			expect(toSnapshot({ ...session, isTerminated: true, runtimeConnected: true, cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } }, queuedOnly).turns[0].state).toBe("queued");
 		});
 
-		it("returns an unclaimed orchestrator send to the queue even without another event", async () => {
+		it.each([-60_000, 60_000])("times the claim wait locally with %i ms of server skew", async (skew) => {
 			vi.useFakeTimers({ shouldAdvanceTime: true });
 			try {
-				const events = [{ ...queuedOnly[0], createdAt: new Date().toISOString() }];
+				const events = [{ ...queuedOnly[0], createdAt: new Date(Date.now() + skew).toISOString() }];
 				cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 1 });
 				cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
 				cloudMocks.chatProps.mockClear();
 				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				recordCloudSend(client, "org-1", session.id, { clientMessageId: "mine", kind: "message", turnId: "turn-q", sequence: 1, payload: { text: "Continue" }, createdAt: new Date().toISOString() });
 				render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...starting, kind: "orchestrator" }} /></QueryClientProvider>);
 				const turn = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns[0];
-				await waitFor(() => expect(turn()).toMatchObject({ state: "running", unclaimed: true }));
+				await waitFor(() => expect(turn()).toMatchObject({ state: "running", unclaimed: true, requestedAt: events[0].createdAt }));
 				await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
 				expect(turn()).toMatchObject({ id: "turn-q", state: "queued" });
+				expect(cloudMocks.chatProps.mock.lastCall?.[0].onCancelQueuedTurn).toBeUndefined();
 			} finally {
 				vi.useRealTimers();
 			}
@@ -6170,7 +6172,7 @@ AssertionError: expected refusal telemetry to match
 		expect(page.controller.state).toBe("ready");
 		if (type === "chat.activity") expect(page.items).toMatchObject([{ summary: "Ready" }]);
 		const sent = { ...late, sequence: 51, type: "chat.user_message", payload: { turnId: "new", text: "Next" }, createdAt: "2026-09-23T00:20:00Z" };
-		const next = toSnapshot(chat, [late, sent], undefined, { partial: true });
+		const next = toSnapshot(chat, [late, sent], undefined, { partial: true, sentIds: new Map([["new", "mine"]]), recentSends: new Map([["mine", sent.createdAt]]) });
 		expect(next.turns.filter((turn) => turn.state === "running").map((turn) => turn.id)).toEqual(["new"]);
 		const started = { ...sent, sequence: 52, type: "chat.turn_started" };
 		const done = { ...sent, sequence: 53, type: "chat.turn_completed" };
@@ -6182,8 +6184,8 @@ AssertionError: expected refusal telemetry to match
 		const sent = { sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { turnId: "first", text: "First" }, createdAt: session.updatedAt };
 		const started = { ...sent, sequence: 2, type: "chat.turn_started" };
 		const next = { ...sent, sequence: 3, payload: { turnId: "next", text: "Next" }, createdAt: "2026-09-23T00:20:00Z" };
-		const now = Date.parse(next.createdAt);
-		const states = (events: CloudCpClientEvent[]) => toSnapshot(chat, events, undefined, { now }).turns.map((turn) => turn.state);
+		const local = { sentIds: new Map([["next", "mine"]]), recentSends: new Map([["mine", next.createdAt]]) };
+		const states = (events: CloudCpClientEvent[]) => toSnapshot(chat, events, undefined, local).turns.map((turn) => turn.state);
 		expect(states([sent, next])).toEqual(["queued", "queued"]);
 		expect(states([sent, started, next])).toEqual(["running", "queued"]);
 		expect(states([next])).toEqual(["running"]);

@@ -1103,8 +1103,8 @@ export function toSnapshot(
 		sentIds,
 		wakingTurnIds,
 		now,
-		claimNow = now,
-	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlySet<string>; now?: number; claimNow?: number } = {},
+		recentSends,
+	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlySet<string>; now?: number; recentSends?: ReadonlyMap<string, string> } = {},
 ): ConversationSnapshot {
 	const snapshot = projectCloudConversation(
 		{
@@ -1221,8 +1221,8 @@ export function toSnapshot(
 	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
 	const next = snapshot.turns.find((turn) => turn.state === "queued");
 	if (next && !heldLimit && !snapshot.turns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
-		const claimOverdue = isOrchestratorSession(session) && claimNow !== undefined && claimNow >= Date.parse(next.requestedAt) + CHAT_EVENTS_SAFETY_POLL_MS;
-		if (!claimOverdue && (workerComing || wakingTurnIds?.has(next.id))) {
+		const sentAt = recentSends?.get(sentIds?.get(next.id) ?? "");
+		if ((!isOrchestratorSession(session) || sentAt) && (workerComing || wakingTurnIds?.has(next.id))) {
 			next.state = "running";
 			next.unclaimed = true;
 			// Its working time starts once a Setup it waited on ended, not when
@@ -1230,7 +1230,8 @@ export function toSnapshot(
 			const setupEnd = groupScriptRuns(events, { sessionEnded: cloudSessionScriptsEnded(session.cloud) })
 				.filter((run) => run.phase === "setup" && run.status !== "running")
 				.at(-1)?.lastEventAt;
-			if (setupEnd && Date.parse(setupEnd) > Date.parse(next.requestedAt)) next.startedAt = setupEnd;
+			if (sentAt) next.startedAt = sentAt;
+			else if (setupEnd && Date.parse(setupEnd) > Date.parse(next.requestedAt)) next.startedAt = setupEnd;
 		}
 	}
 	for (const turn of snapshot.turns) if (turn.state !== "running") delete turn.agentPending;
@@ -2386,7 +2387,7 @@ export function CloudSessionChatSurface({
 		(message: ConversationMessage) => Boolean(message.turnId && (directsEveryTurn || ownTurns.has(message.turnId))),
 		[directsEveryTurn, ownTurns],
 	);
-	const cancelQueuedOffered = !readOnly && session.isTerminated !== true;
+	const cancelQueuedOffered = !readOnly && session.isTerminated !== true && (queuedDeleteOffered || !isOrchestratorSession(session));
 	const deletingTurnId = cancelQueued.isPending ? cancelQueued.variables : undefined;
 	const cancelQueuedAsync = cancelQueued.mutateAsync;
 	const pendingSteerDelete = useMemo(() => cancelQueuedOffered ? {
@@ -2447,6 +2448,14 @@ export function CloudSessionChatSurface({
 	const caughtUp = activation.id === session.id && activation.caughtUp;
 	const steerNow = caughtUp ? queueClock : undefined;
 	const steerHistoryRead = caughtUp && historySettled && !history?.recentUnread;
+	const recentSends = useMemo(() => {
+		if (!isOrchestratorSession(session)) return undefined;
+		const recent = new Map<string, string>();
+		for (const send of sends) {
+			if (send.kind === "message" && !send.unanswered && Date.parse(send.createdAt) + CHAT_EVENTS_SAFETY_POLL_MS > queueClock) recent.set(send.clientMessageId, send.createdAt);
+		}
+		return recent;
+	}, [session, sends, queueClock]);
 	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, queueClock), [log.events, queueClock]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const cloudSwitch = useCloudAgentSwitch(session);
@@ -2485,7 +2494,7 @@ export function CloudSessionChatSurface({
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
 		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(log.events, activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
-			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, claimNow: queueClock,
+			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, recentSends,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
@@ -2494,7 +2503,7 @@ export function CloudSessionChatSurface({
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow, queueClock]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow, recentSends]);
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	const shownSnapshot = useMemo(
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
@@ -2602,7 +2611,7 @@ export function CloudSessionChatSurface({
 	// message shown as running that no worker has taken yet (unclaimed) is still
 	// queued on the control plane, and cancelling it would withdraw it.
 	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
-	const awaitingClaimSince = activeTurn?.unclaimed && isOrchestratorSession(session) ? activeTurn.requestedAt : undefined;
+	const awaitingClaimSince = activeTurn?.unclaimed && isOrchestratorSession(session) ? activeTurn.startedAt : undefined;
 	useEffect(() => {
 		const claimDeadline = awaitingClaimSince ? Date.parse(awaitingClaimSince) + CHAT_EVENTS_SAFETY_POLL_MS : undefined;
 		const deadline = Math.min(steerDeadline ?? Infinity, claimDeadline || Infinity);
@@ -3679,7 +3688,7 @@ export function CloudSessionChatSurface({
 			onEditQueuedTurn={queuedEditOffered ? (turnId, text) => editQueued.mutateAsync({ turnId, text }) : undefined}
 			canEditQueuedMessage={canEditQueuedMessage}
 			editQueuedTurnPendingTurnId={editQueued.isPending ? editQueued.variables?.turnId : undefined}
-			onCancelQueuedTurn={readOnly || session.isTerminated === true ? undefined : (turnId) => cancelQueued.mutateAsync(turnId)}
+			onCancelQueuedTurn={cancelQueuedOffered ? cancelQueuedAsync : undefined}
 			canCancelQueuedMessage={canCancelQueuedMessage}
 			cancelQueuedTurnPendingTurnId={cancelQueued.isPending ? cancelQueued.variables : undefined}
 			excerptsEnabled
