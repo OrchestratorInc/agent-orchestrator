@@ -1076,7 +1076,7 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 								{["", ...machines].map((id) => (
 									<DropdownMenuRadioItem key={id} value={id} onSelect={(event) => event.preventDefault()}>
 										{machineName(id)}
-										{hostStatus(id) ? <DropdownMenuShortcut className="ps-4">{hostStatus(id)}</DropdownMenuShortcut> : null}
+										{hostStatus(id) ? <DropdownMenuShortcut>{hostStatus(id)}</DropdownMenuShortcut> : null}
 									</DropdownMenuRadioItem>
 								))}
 							</DropdownMenuRadioGroup>
