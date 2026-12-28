@@ -163,10 +163,13 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 			s.autoResumeMu.Unlock()
 			// Nothing is running to drain these messages on completion.
 			if cancelled {
+				if _, err := s.store.NextQueuedTurn(ctx, conversation.ID); errors.Is(err, domain.ErrNoQueuedTurn) {
+					return nil
+				}
 				// Keep the registry stable until the wake is on the source
 				// or its replacement. A failed switch can restore either one.
 				s.mu.RLock()
-				if c := s.controllers[id]; c != nil && c.conversation.ID == conversation.ID && c.Settings().Model != source.Model {
+				if c := s.controllers[id]; c != nil && c.conversation.ID == conversation.ID {
 					c.triggerDrain()
 				}
 				s.mu.RUnlock()

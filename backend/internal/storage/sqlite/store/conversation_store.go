@@ -3172,13 +3172,26 @@ func (s *Store) ConversationQueueHold(ctx context.Context, conversationID string
 	return conversationQueueHold(ctx, s.conversationReader(ctx), conversationID, now)
 }
 
+func queueHoldSource(ctx context.Context, q *gen.Queries, conversationID string) (gen.ConversationTurn, error) {
+	held, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
+	if err != nil || held.UsageLimitAutoResume != 0 {
+		return held, err
+	}
+	// A replacement model's event can reserve a retry without owning the original hold.
+	latest, err := q.SelectLatestAutoResumeConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && latest.UsageLimitAutoResume == 0) {
+		return held, nil
+	}
+	return latest, err
+}
+
 func conversationQueueHold(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (domain.ConversationTurn, bool, error) {
 	if resuming, err := q.ConversationAwaitsMoveResume(ctx, conversationID); err != nil {
 		return domain.ConversationTurn{}, false, errors.Errorf("read pending resume of %s: %w", conversationID, err)
 	} else if resuming {
 		return domain.ConversationTurn{}, true, nil
 	}
-	row, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
+	row, err := queueHoldSource(ctx, q, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ConversationTurn{}, false, nil
 	}
@@ -4676,7 +4689,7 @@ func (s *Store) CancelTurnAutoResume(ctx context.Context, conversationID, turnID
 		return false, err
 	}
 	defer s.writeMu.Unlock()
-	held, err := s.qw.SelectConversationQueueHoldTurn(ctx, conversationID)
+	held, err := queueHoldSource(ctx, s.qw, conversationID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, errors.Errorf("read held retry: %w", err)
 	}

@@ -3288,6 +3288,12 @@ func TestModelSwitchKeepsTheHoldForAnotherNameOfTheSameModel(t *testing.T) {
 }
 
 func TestModelSwitchBackStillWaitsForTheOriginalLimit(t *testing.T) {
+	t.Run("replacement completes", func(t *testing.T) { checkSwitchBackAfterSuccess(t, false) })
+	t.Run("replacement retry completes", func(t *testing.T) { checkSwitchBackAfterSuccess(t, true) })
+}
+
+func checkSwitchBackAfterSuccess(t *testing.T, retryEvent bool) {
+	t.Helper()
 	h := newHarness(t)
 	ctx := t.Context()
 	pick := func(model string) {
@@ -3301,18 +3307,55 @@ func TestModelSwitchBackStillWaitsForTheOriginalLimit(t *testing.T) {
 	pick("original")
 	failUsageLimitedTurn(t, h, timedUsageLimit)
 	pick("replacement")
-	if _, err := h.svc.RelayChatTurn(ctx, testSession, "carry on"); err != nil {
-		t.Fatal(err)
+	var turnID, providerID string
+	if retryEvent {
+		event := failUsageLimitedEvent(t, h, "check CI", timedUsageLimit)
+		retry, err := h.svc.RetryTurn(ctx, testSession, event.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turnID, providerID = retry.ID, retry.ProviderTurnID
+	} else {
+		var err error
+		turnID, err = h.svc.RelayChatTurn(ctx, testSession, "carry on")
+		if err != nil {
+			t.Fatal(err)
+		}
+		providerID = "provider-turn-2"
 	}
-	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerID, TurnState: domain.TurnStateCompleted})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["carry on"] == domain.TurnStateCompleted
+		turn, ok := turnByID(s, turnID)
+		return ok && turn.State == domain.TurnStateCompleted
 	})
 	pick("original")
 	if _, err := h.svc.RelayChatTurn(ctx, testSession, "before reset"); err != nil {
 		t.Fatal(err)
 	}
 	assertTurnStaysQueued(t, h, "before reset")
+}
+
+func TestModelSwitchPreservesRetryOfReplacementEvent(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	event := failUsageLimitedEvent(t, h, "check CI", timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, event.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "waiting"); err != nil {
+		t.Fatal(err)
+	}
+	assertTurnStaysQueued(t, h, "waiting")
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, event.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if sent := awaitSentTexts(h.conv, 3); !slices.Equal(sent, []string{"finish this task", "check CI", "waiting"}) {
+		t.Fatalf("after cancelling the retry, got %q", sent)
+	}
 }
 
 func TestModelSwitchKeepsUndeliveredMessagesThroughControllerRecovery(t *testing.T) {
