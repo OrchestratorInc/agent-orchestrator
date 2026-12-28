@@ -32,6 +32,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
+import { applyOptimisticPins, applyOptimisticWorkspacePins } from "./optimistic-session-pins";
 import { applyOptimisticProjectRemovals, isOptimisticallyRemovedProject, optimisticProjectRemovalsVersion, subscribeOptimisticProjectRemovals } from "./optimistic-project-removals";
 import { renameReadStarted, useOptimisticRenamesVersion } from "./optimistic-renames";
 import {
@@ -367,7 +368,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 				? (window as unknown as { __aoFakeAgent?: FakeAgentSeam }).__aoFakeAgent
 				: undefined;
 		const snapshot = applyOptimisticProjectRemovals(fake ? fake.snapshot() : previewSample === "v2" ? mockV2Workspaces : mockWorkspaces);
-		return applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt);
+		return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt));
 	}
 	if (!hasTrustedApiBaseUrl()) {
 		throw new DaemonNotReadyError();
@@ -413,7 +414,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		standalone.sessions.length > 0 ? placeStandaloneWorkspaceLast([...projects, standalone]) : projects,
 	);
 	// Pending optimistic kills must survive CDC/refetch while the daemon kill is in flight.
-	return applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt);
+	return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt));
 }
 
 async function fetchRemoteProjects(hostId: string) {
@@ -456,7 +457,7 @@ async function fetchRemoteSessions(hostId: string) {
 			inlineUrl: undefined,
 		})),
 	}));
-	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
+	return applyOptimisticPins(applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt), hostId);
 }
 
 function toRemoteWorkspaces(
@@ -546,7 +547,7 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 	// project list is still loading must not lose to the session list read first.
 	const readStartedAt = renameReadStarted();
 	const [projects, sessions] = await Promise.all([fetchRemoteProjects(hostId), fetchRemoteSessions(hostId)]);
-	return applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt);
+	return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt));
 }
 
 queryClient.setQueryDefaults(["remote-workspaces"], {
@@ -1123,6 +1124,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare {
 	const source = (item: CloudCpSharedProject): WorkspaceShareSource => ({
 		byName: item.sharedByName || undefined,
+		byAvatarUrl: item.sharedByAvatarUrl || undefined,
 		viaTeamName: item.viaTeamName || undefined,
 		grantId: item.grant.id,
 		...(item.source ? { source: item.source } : {}),
@@ -1135,6 +1137,7 @@ export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare 
 	const first = whole ?? items[0]!;
 	return {
 		byName: first.sharedByName || undefined,
+		byAvatarUrl: first.sharedByAvatarUrl || undefined,
 		viaTeamName: first.viaTeamName || undefined,
 		...(whole ? { wholeProject: source(whole) } : {}),
 		sessions,

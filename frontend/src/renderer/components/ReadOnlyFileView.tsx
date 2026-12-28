@@ -231,7 +231,7 @@ export function ReadOnlyFileView({
 		};
 		// Selecting lines whose box is open keeps it, and what is written in it: begin would close it.
 		const key = fileAnnotationKey(target);
-		if (!annotation.targets.some((open) => fileAnnotationKey(open) === key)) annotation.begin(target);
+		if (!annotation.targets.some((open) => fileAnnotationKey(open) === key && !open.restored)) annotation.begin(target);
 		return true;
 	}
 	const beginLineAnnotation = (line: number) => {
