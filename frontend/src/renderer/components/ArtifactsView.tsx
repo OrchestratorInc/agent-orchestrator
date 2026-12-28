@@ -1246,7 +1246,7 @@ function CreateArtifactMenu({
 			)}
 			<DropdownMenuContent align={align} className="min-w-56">
 				{/* Says why Scratchpad and local projects are disabled while cloud ones are not. */}
-				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : localLoading ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{t("dictation.loading")}</DropdownMenuLabel> : null}
+				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : localLoading ? <DropdownMenuLabel className="max-w-64">{t("dictation.loading")}</DropdownMenuLabel> : null}
 				<DropdownMenuItem disabled={localBlocked || localLoading} onSelect={() => void create()}>
 					<File aria-hidden="true" className="size-icon-sm" />
 					{t("standalone.workspaceName")}
