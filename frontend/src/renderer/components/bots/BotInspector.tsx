@@ -53,7 +53,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	hostId?: string;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
-	/** The setup questions are open: no panel toggle and no overview card. */
+	/** The setup questions are open or the bot is starting: no overview card. */
 	setupActive: boolean;
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;

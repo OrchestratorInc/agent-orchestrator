@@ -19,7 +19,7 @@ export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, cursorSignedIn = false, now }: { accounts: readonly AgentAccount[]; cursorSignedIn?: boolean; now: Date }) {
+export function UsageLimits({ accounts, cursorSignedIn = false, now, illustration = true }: { accounts: readonly AgentAccount[]; cursorSignedIn?: boolean; now: Date; illustration?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
@@ -27,10 +27,11 @@ export function UsageLimits({ accounts, cursorSignedIn = false, now }: { account
 	if (providers.length === 0 && !cursorSignedIn) {
 		return (
 			<EmptyState
-				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>}
-				className="py-16"
-				description={t("usage.limits.emptyBody")}
+				className="flex-1 justify-center pb-empty-offset-y"
+				scene={illustration ? "usage" : undefined}
 				title={t("usage.limits.empty")}
+				description={t("usage.limits.emptyBody")}
+				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>}
 			/>
 		);
 	}

@@ -216,7 +216,7 @@ export async function updateRemote(path: string, url: string, changes: RemoteCha
 		const saved = await readStoredRemotes(path);
 		const existing = saved.remotes;
 		const current = existing.find((candidate) => candidate.url === url);
-		if (!current) throw new AoError("SAVED_REMOTE_NOT_FOUND", `no saved host for ${url}`);
+		if (!current) throw new AoError("SAVED_REMOTE_NOT_FOUND", "no saved host for this address");
 		const updated = applyRemoteChanges(unseal(current, currentCipher()), changes);
 		// Re-pointing a host MOVES its entry: the row keeps its place, and any other
 		// row already sitting on the new url is absorbed rather than left as a twin.

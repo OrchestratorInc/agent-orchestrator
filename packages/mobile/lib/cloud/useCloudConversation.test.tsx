@@ -511,6 +511,26 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(false);
 	});
 
+	it.each([
+		["a member", "bob", false, true],
+		["its creator", "alice", false, false],
+		["an organization owner or admin", "bob", true, false],
+	])("lets only those who manage the session set it before its live state arrives: %s", async (_, viewerUserId, managesOrg, locked) => {
+		const session = { ...SESSION, createdByUserId: "alice", currentModel: "opus" } as CloudSession;
+		const client = Object.assign(withSettings(), { getSession: vi.fn(async () => ({ session })) });
+		storage.getItem = async () => JSON.stringify({ model: "own-pick" });
+		function Reader() {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: session, active: true, viewerUserId, managesOrg });
+			return null;
+		}
+		act(() => { renderer = create(<Reader />); });
+		await settle();
+		expect(chat.settingsLocked).toBe(locked);
+		expect(chat.settings.model).toBe(locked ? undefined : "own-pick");
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		expect(chat.settings.model).toBe(locked ? undefined : "sonnet");
+	});
+
 	// A session's effort may be "default", which a message can't carry: the server refused the turn.
 	it("sends no \"default\" effort from the owner's settings", async () => {
 		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));

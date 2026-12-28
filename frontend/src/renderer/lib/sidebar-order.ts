@@ -100,17 +100,27 @@ export function orderGroupSessions(
  * A project's sessions in the order its list shows them: pinned sessions outside
  * folders, then its folders, then the rest. Each part keeps the incoming order.
  * Folder keys without a listed session (archived, deleted, offline) are skipped.
+ * With `pinnedFolder`, every pinned session goes in `pinned`, filed or not, for the list's Pinned folder.
  */
 export function arrangeProjectSessions<T extends { key: string; session: WorkspaceSession }, F extends { sessionKeys: readonly string[] }>(
 	entries: readonly T[],
 	folders: readonly F[],
+	pinnedFolder = false,
 ): { pinned: T[]; folders: { folder: F; entries: T[] }[]; rest: T[] } {
 	const grouped = folders.map((folder) => ({ folder, entries: [] as T[] }));
 	const folderOf = new Map(grouped.flatMap((group) => group.folder.sessionKeys.map((key) => [key, group] as const)));
 	const pinned: T[] = [];
 	const rest: T[] = [];
-	for (const entry of entries) (folderOf.get(entry.key)?.entries ?? (isPinnedWorker(entry.session) ? pinned : rest)).push(entry);
+	for (const entry of entries) {
+		const isPinned = isPinnedWorker(entry.session);
+		((pinnedFolder && isPinned ? undefined : folderOf.get(entry.key)?.entries) ?? (isPinned ? pinned : rest)).push(entry);
+	}
 	return { pinned, folders: grouped, rest };
+}
+
+/** The id the sidebar keeps a list's Pinned folder's fold under. It is not a folder the daemon keeps. */
+export function pinnedFolderId(scopeKey: string): string {
+	return `@pinned:${scopeKey}`;
 }
 
 /**

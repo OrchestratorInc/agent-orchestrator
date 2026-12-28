@@ -41,11 +41,12 @@ export const CLOUD_LIMITS_STALE_AFTER_MS = 60 * 60_000;
  * the Limits view shows this computer's logins: one row per limit window with
  * how much is used and when it resets. Without such accounts it says how to add one.
  */
-export function CloudUsageLimits({ accounts, limits, now, className }: {
+export function CloudUsageLimits({ accounts, limits, now, className, illustration = true }: {
 	accounts: readonly CloudCpAgentAccount[];
 	limits: readonly CloudCpAgentAccountLimits[];
 	now: Date;
 	className?: string;
+	illustration?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
 	const readings = useMemo(() => new Map(limits.map((reading) => [reading.accountId, reading])), [limits]);
@@ -59,7 +60,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 	// Only subscription logins have plan limits: API keys don't.
 	if (groups.length === 0 && cursorAccounts.length === 0) {
 		return (
-			<EmptyState className={cn("py-16", className)} data-usage-cloud-limits="" description={t("usage.cloudLimits.empty.body")} title={t("usage.cloudLimits.empty.title")} />
+			<EmptyState className={cn("flex-1 justify-center pb-empty-offset-y", className)} data-usage-cloud-limits="" scene={illustration ? "usage" : undefined} title={t("usage.cloudLimits.empty.title")} description={t("usage.cloudLimits.empty.body")} />
 		);
 	}
 
