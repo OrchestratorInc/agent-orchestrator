@@ -708,7 +708,11 @@ func TestUILoginHelper(t *testing.T) {
 	}
 	switch mode {
 	case "claude-code":
-		fmt.Println("If the browser didn't open, use https://platform.claude.com/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback")
+		link := "https://platform.claude.com/oauth/authorize?T-redacted"
+		if os.Getenv("CLAUDE_CODE_FULL_SIGN_IN_LINK") == "1" {
+			link = "https://platform.claude.com/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
+		}
+		fmt.Println("If the browser didn't open, use " + link)
 		fmt.Print("Paste code here if prompted > ")
 		code, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil || code != "one-time-code#state\n" {
@@ -1123,6 +1127,7 @@ func TestClaudeFallbackURLsFromNativeCLIOutput(t *testing.T) {
 }
 
 func TestUILoginClaudeCodeUsesOpenStdinAndClearsPrompts(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_FULL_SIGN_IN_LINK", "0")
 	svc := loginTestService(t, "claude-code")
 	svc.executables = executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil })
 	started, err := svc.StartLogin(t.Context(), "claude-code", "console", "")

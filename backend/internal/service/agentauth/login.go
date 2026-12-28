@@ -458,6 +458,10 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	// AO's copy of a key that would override this sign-in stays out of it. An
 	// account login also points the CLI at the account's own folder.
 	overrides := loginEnvironment(agentID)
+	if agentID == "claude-code" {
+		// Claude Code 2.1.330+ prints a short link without the code=true that loginOutput requires.
+		overrides["CLAUDE_CODE_FULL_SIGN_IN_LINK"] = "1"
+	}
 	for key, value := range opts.AccountEnv {
 		overrides[key] = value
 	}
