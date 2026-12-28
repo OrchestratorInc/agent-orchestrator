@@ -155,7 +155,8 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	if saved, ok, err := SavedKeyConfig(cfg.Env); err != nil {
 		return err
-	} else if ok {
+	} else if ok && oauthAuthStatus(target) == ports.AgentAuthStatusUnauthorized {
+		// A sign-in made inside the session lives only in this private profile.
 		data = saved
 	}
 	var config map[string]any

@@ -90,3 +90,30 @@ func TestSavedKeyIsUsedOnlyWithoutACredentialOfTheUsersOwn(t *testing.T) {
 		})
 	}
 }
+
+func TestSavedKeyKeepsASignInMadeInsideTheSession(t *testing.T) {
+	clearAuthCredentialEnv(t)
+	source, data := t.TempDir(), t.TempDir()
+	launch := func() string {
+		t.Helper()
+		if err := New().GetAgentHooks(t.Context(), ports.WorkspaceHookConfig{
+			DataDir: data, SessionID: "saved-1", Env: map[string]string{"MINIMAX_DATA_DIR": source, savedKeyEnv: "test-secret"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		profile, _ := profilePath(data, "saved-1")
+		raw, err := os.ReadFile(filepath.Join(profile, "config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if raw := launch(); !strings.Contains(raw, "${MINIMAX_API_KEY}") {
+		t.Fatalf("saved key is not used:\n%s", raw)
+	}
+	profile, _ := profilePath(data, "saved-1")
+	writeRefreshFixture(t, filepath.Join(profile, "auth", "prod", "en", "mcode-public", "auth-state.json"), `{"status":"authenticated"}`)
+	if raw := launch(); strings.Contains(raw, "MINIMAX_API_KEY") {
+		t.Fatalf("saved key overrides the session's own sign-in:\n%s", raw)
+	}
+}
