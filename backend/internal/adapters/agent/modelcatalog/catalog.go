@@ -175,7 +175,6 @@ var commandSpecs = map[string]commandSpec{
 	"kiro":        {args: []string{"chat", "--list-models", "--format", "json"}, parser: parseJSONModels, signIn: kiroSignIn},
 	"omp":         {args: []string{"models", "--json"}, parser: parseJSONModels},
 	"codewhale":   {args: []string{"models", "--json"}, parser: parseJSONModels},
-	"copilot":     {args: []string{"help", "config"}, parser: parseCopilotConfigModels},
 	"droid":       {args: []string{"exec", "--help"}, parser: parseDroidHelpModels},
 	"crush":       {args: []string{"models"}, parser: parseProviderIDLines},
 	"fx":          {args: []string{"models", "--json"}, parser: parseFXModels},
@@ -433,6 +432,11 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	if list := d.ACPOptions[request.AgentID]; list != nil && !openCode {
 		catalog, err := discoverACPOptionCatalog(ctx, request, list)
 		if err == nil {
+			if request.AgentID == "copilot" {
+				// session/new names a current model that ignores the user's
+				// settings.json (github/copilot-cli#5363).
+				catalog.Models = markListedDefault(catalog.Models, configuredDefaultModel(request.AgentID, request.WorkingDir, request.Env))
+			}
 			return catalog, nil
 		}
 		// A harness that also keeps configured provider selections (Cline) may be
@@ -980,9 +984,9 @@ func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
-	// and Muse.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
+	// configuration catalog for Cline, Copilot, DeepSeek Harness, Devin, Docker
+	// Agent, and Muse.
+	case "claude-code", "codex", "copilot", "deepseek-harness", "devin", "docker-agent", "muse":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1167,6 +1171,9 @@ var catalogSchemaVersions = map[string]string{
 	// Catalogs cached before Muse discovery used `muse acp` hold the old
 	// hardcoded list.
 	"muse": "acp-model-options-v1",
+	// Catalogs cached before Copilot discovery used `copilot --acp` hold every
+	// model the CLI knows, not the ones the account can use.
+	"copilot": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1254,6 +1261,10 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	if agentID == "muse" {
 		// `muse acp` lists the signed-in account's models.
 		return "auth=" + museAuthFingerprint(env)
+	}
+	if agentID == "copilot" {
+		// `copilot --acp` lists the signed-in account's models.
+		return "auth=" + copilotAuthFingerprint(env) + ";default=" + configuredDefaultModel(agentID, workingDir, env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the
@@ -1543,33 +1554,6 @@ func parseGrokModels(output []byte) ([]ports.AgentModelInfo, error) {
 
 func parseCursorModels(output []byte) ([]ports.AgentModelInfo, error) {
 	return parseSectionModels(string(output), "Available models", "Tip:")
-}
-
-func parseCopilotConfigModels(output []byte) ([]ports.AgentModelInfo, error) {
-	text := ansiPattern.ReplaceAllString(string(output), "")
-	inModels := false
-	var models []ports.AgentModelInfo
-	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !inModels {
-			if strings.HasPrefix(line, "`model`:") {
-				inModels = true
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "`contextTier`:") {
-			break
-		}
-		if !strings.HasPrefix(line, "-") {
-			continue
-		}
-		id := strings.TrimSpace(strings.TrimPrefix(line, "-"))
-		id = strings.Trim(id, "`\"'")
-		if looksLikeModelID(id) {
-			models = append(models, ports.AgentModelInfo{ID: id, Label: id})
-		}
-	}
-	return normalize(models), nil
 }
 
 func parseDroidHelpModels(output []byte) ([]ports.AgentModelInfo, error) {

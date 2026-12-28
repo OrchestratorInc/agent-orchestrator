@@ -268,13 +268,16 @@ func osErrorCause(err error) string {
 
 // agentStartCause names why a terminal agent or Chat controller did not start:
 // not_logged_in, killed, binary_missing, disk_full, permission, path_too_long,
-// invalid_settings,
+// invalid_settings, option_unavailable,
 // a cause the chat adapter attached itself (agent_error: the agent answered
 // the start with an error; host_failed: AO's chat host process did not come
 // up), exited, no_response, incompatible or other.
 func agentStartCause(err error) string {
 	if errors.Is(err, ports.ErrChatAuthRequired) {
 		return "not_logged_in"
+	}
+	if errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		return "option_unavailable"
 	}
 	text := strings.ToLower(err.Error())
 	switch {

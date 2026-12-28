@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -171,6 +172,23 @@ func applyConfiguredDefault(models []ports.AgentModelInfo, configured string) []
 		}
 	}
 	return append(models, ports.AgentModelInfo{ID: configured, Label: configured, IsDefault: true})
+}
+
+// markListedDefault makes the configured model the only default when the catalog
+// lists it. Unlike applyConfiguredDefault it never adds a model, for catalogs
+// that name exactly what a session accepts.
+func markListedDefault(models []ports.AgentModelInfo, configured string) []ports.AgentModelInfo {
+	configured = strings.TrimSpace(configured)
+	listed := slices.IndexFunc(models, func(item ports.AgentModelInfo) bool {
+		return strings.EqualFold(item.ID, configured)
+	})
+	if listed < 0 {
+		return models
+	}
+	for i := range models {
+		models[i].IsDefault = i == listed
+	}
+	return normalize(models)
 }
 
 // isConcreteModel mirrors the renderer's rule: "default" is a placeholder, not

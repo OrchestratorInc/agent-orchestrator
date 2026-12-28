@@ -770,6 +770,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					Env:     request.Env,
 				}, request.WorkingDir, log)
 			},
+			// `copilot help config` lists every model the CLI knows, whatever the
+			// account can use; session/new lists what a chat accepts.
+			"copilot": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return chatdriveracp.DiscoverConfigOptionsWithoutHistory(listCtx, chatdriveracp.Launch{
+					Command: request.Binary,
+					Args:    []string{"--acp", "--no-auto-update"},
+					Env:     request.Env,
+				}, request.WorkingDir, nil, log)
+			},
 			"hermes": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return chatdriveracp.DiscoverConfigOptionsForHarness(listCtx, chatdriveracp.Launch{
 					Command: request.Binary,

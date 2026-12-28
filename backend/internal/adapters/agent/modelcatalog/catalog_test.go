@@ -763,7 +763,6 @@ func TestOMPAndHelpBackedAgentsUseDocumentedDiscoveryCommands(t *testing.T) {
 	}{
 		{agent: "omp", want: []string{"models", "--json"}},
 		{agent: "codewhale", want: []string{"models", "--json"}},
-		{agent: "copilot", want: []string{"help", "config"}},
 		{agent: "droid", want: []string{"exec", "--help"}},
 		{agent: "crush", want: []string{"models"}},
 		{agent: "fx", want: []string{"models", "--json"}},
@@ -888,6 +887,75 @@ func TestMuseDiscoveryUsesACPModelOptions(t *testing.T) {
 	}
 	if got.CustomModelEntry != ports.CustomModelEntryDirect || !got.AllowCustom {
 		t.Fatalf("customModelEntry = %q, allowCustom = %v; want direct entry kept for models the account does not list", got.CustomModelEntry, got.AllowCustom)
+	}
+}
+
+func TestCopilotDiscoveryOffersOnlyWhatTheSessionOffers(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"COPILOT_HOME": home, "COPILOT_MODEL": ""}
+	discover := func(options ...ports.ChatConfigOption) (ports.AgentModelCatalog, error) {
+		return Discoverer{ACPOptions: map[string]ACPOptionListFunc{"copilot": func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			return options, nil
+		}}}.Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "copilot", Binary: "/missing/copilot", WorkingDir: t.TempDir(), Env: env})
+	}
+	allowAll := ports.ChatConfigOption{ID: "allow_all", Category: "permissions", Type: ports.ChatConfigOptionSelect}
+	model := ports.ChatConfigOption{
+		ID: "model", Category: "model", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "claude-sonnet-5.5"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "auto", Name: "Auto"}, {Value: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5"}},
+	}
+
+	if got, err := discover(allowAll); err == nil || len(got.Models) != 0 {
+		t.Fatalf("session without a model option: models = %#v, err = %v; want no models and an error", got.Models, err)
+	}
+
+	for _, tc := range []struct{ configured, wantDefault string }{
+		{"", "claude-sonnet-5.5"},
+		{"auto", "auto"},
+		{"claude-opus-5.5", "claude-sonnet-5.5"},
+	} {
+		settings, err := json.Marshal(map[string]string{"model": tc.configured})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "settings.json"), settings, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := discover(allowAll, model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Models) != 2 || got.Models[0].ID != tc.wantDefault || !got.Models[0].IsDefault || got.Models[1].IsDefault {
+			t.Fatalf("configured %q: models = %#v, want the two offered models with default %q", tc.configured, got.Models, tc.wantDefault)
+		}
+	}
+}
+
+func TestCatalogFingerprintTracksTheCopilotLogin(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"COPILOT_HOME": home}
+	for _, name := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL", "COPILOT_MODEL"} {
+		t.Setenv(name, "")
+	}
+	workDir := t.TempDir()
+	fingerprint := func(config string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return CatalogFingerprint(context.Background(), "copilot", "", workDir, env)
+	}
+	first := fingerprint("// managed\n" + `{"lastLoggedInUser":{"login":"a"},"loggedInUsers":[{"login":"a"},{"login":"b"}]}`)
+	if got := fingerprint(`{"lastLoggedInUser":{"login":"a"},"loggedInUsers":[{"login":"a"},{"login":"b"}],"firstLaunchAt":"x"}`); got != first {
+		t.Fatal("an unrelated Copilot config change invalidated the catalog")
+	}
+	second := fingerprint(`{"lastLoggedInUser":{"login":"b"},"loggedInUsers":[{"login":"a"},{"login":"b"}]}`)
+	if second == first {
+		t.Fatal("switching Copilot accounts did not change the catalog fingerprint")
+	}
+	env["GH_TOKEN"] = "token"
+	if got := CatalogFingerprint(context.Background(), "copilot", "", workDir, env); got == second {
+		t.Fatal("setting GH_TOKEN did not change the catalog fingerprint")
 	}
 }
 
@@ -1650,17 +1718,6 @@ func TestParseOMPModelsUsesSelectorAsLaunchID(t *testing.T) {
 	}
 }
 
-func TestParseCopilotConfigModels(t *testing.T) {
-	got, err := parseCopilotConfigModels([]byte("`model`: AI model to use.\n  - \"claude-fable-5\"\n  - \"gpt-5.6-sol\"\n`contextTier`: context tier.\n  - ignored\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{{ID: "claude-fable-5", Label: "claude-fable-5"}, {ID: "gpt-5.6-sol", Label: "gpt-5.6-sol"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("models = %#v, want %#v", got, want)
-	}
-}
-
 func TestParseDroidHelpModels(t *testing.T) {
 	got, err := parseDroidHelpModels([]byte("Available Models:\n  auto                    Auto Model\n  claude-opus-5           Opus 5 (default)\n  gpt-5.6-sol             GPT-5.6 Sol\n\nTool Controls:\n  --list-tools            List tools\n"))
 	if err != nil {
@@ -1949,7 +2006,7 @@ func TestTauCatalogFingerprintTracksProjectHome(t *testing.T) {
 // survive instead.
 func TestACPOnlyHarnessReportsDiscoveryFailure(t *testing.T) {
 	boom := errors.New("workspace path must be absolute")
-	for _, agentID := range []string{"deepseek-harness", "devin", "muse"} {
+	for _, agentID := range []string{"copilot", "deepseek-harness", "devin", "muse"} {
 		t.Run(agentID, func(t *testing.T) {
 			discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{
 				agentID: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {

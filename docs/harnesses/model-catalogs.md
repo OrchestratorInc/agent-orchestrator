@@ -16,6 +16,10 @@ and the broader provider sources already supported by each harness:
 - FX: Gateway, Codex, Grok and declared custom connection models.
 - Muse Code: the account's model choices from `muse acp` session/new, run
   with `--no-session-log` so the probe is not saved in the user's history.
+- GitHub Copilot: the account's model choices from `copilot --acp`
+  session/new. When that session offers no model choice, the picker offers
+  only the default; `copilot help config` is not used, because it lists every
+  model the CLI knows.
 
 Claude models come from the configured provider. Failed discovery retains the
 last cached catalog for matching discovery inputs; no hardcoded Claude list is

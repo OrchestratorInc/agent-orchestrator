@@ -98,6 +98,7 @@ func TestClassifySpawnFailureNamesTheUnderlyingCause(t *testing.T) {
 		{"agent exited during start", agent(peerDisconnected), "agent_start", "exited"},
 		{"agent disk full", agent(errors.New("write /d/x: no space left on device")), "agent_start", "disk_full"},
 		{"incompatible agent", agent(fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, errors.New("unsupported protocol"))), "agent_start", "incompatible"},
+		{"agent does not offer the chosen model", agent(fmt.Errorf("configure ACP session: %w: model \"m\"", ports.ErrChatConfigOptionInvalid)), "agent_start", "option_unavailable"},
 		{"unrecognised agent error", agent(errors.New("something odd")), "agent_start", "other"},
 
 		{"agent not installed before any step", ports.ErrAgentBinaryNotFound, "other", "binary_missing"},

@@ -952,9 +952,10 @@ New (`historical: false`) PR outcomes add:
     background chat host process did not start or could not be reached),
     `exited` (the agent process exited or disconnected while starting),
     `no_response` (the agent did not answer in time), `incompatible` (the
-    agent's version does not speak the protocol AO expects) and
+    agent's version does not speak the protocol AO expects),
     `invalid_settings` (Claude Code skipped an invalid settings file, and
-    the adapter refused to start without it).
+    the adapter refused to start without it) and `option_unavailable` (the
+    chat session does not offer a chosen setting, such as the model).
 - `mode` is `chat` or `terminal` (absent when the start failed before a mode
   was chosen), `async` is whether the start went on in the background after
   the request was answered, and `model` is a fixed Claude family alias
