@@ -468,11 +468,14 @@ describe("a Cloud chat", () => {
 	const bar = (backgroundTasks?: CloudCpBackgroundTask[]) => (
 		<CloudBackgroundTasks client={client} orgId="org" sessionId="s" live={{ type: "session.live", backgroundTasks } as CloudCpSessionLive} />
 	);
-	beforeEach(() => { stopBackgroundTask.mockResolvedValue({ ok: true }); });
+	beforeEach(() => {
+		stopBackgroundTask.mockResolvedValue({ ok: true });
+		useUiStore.setState({ inspectorSessions: {} });
+	});
 
 	it("draws what the local chat draws for the same tasks", async () => {
 		const tasks = [cloudTask("a", "npm run dev"), cloudTask("b", "Watcher", { state: "failed", endedAt: ago(11 * 60_000), stoppable: false })];
-		const local = render(<ComposerBackgroundTasks sessionId="s" reading={readingOf(tasks)} />);
+		const local = render(<ComposerBackgroundTasks sessionId="s" reading={readingOf(tasks)} onOpenTask={() => {}} />);
 		const cloud = render(bar(tasks));
 		const markup = (container: HTMLElement) => container.innerHTML.replace(/aria-controls="[^"]*"| id="[^"]*"/g, "");
 		expect(markup(cloud.container)).toBe(markup(local.container));
@@ -490,6 +493,15 @@ describe("a Cloud chat", () => {
 		expect(screen.getByText("Watcher")).toBeVisible();
 		rerender(bar());
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("opens a task in the side panel's tab, which lists every task of the stream", async () => {
+		render(bar([cloudTask("a", "Watcher"), cloudTask("b", "Server")]));
+		await userEvent.click(screen.getByRole("button", { name: /2 running/ }));
+		await userEvent.click(screen.getByRole("button", { name: /^Server/ }));
+		const panel = useUiStore.getState().inspectorSessions.s;
+		expect(panel).toMatchObject({ isOpen: true, view: "task", activeTaskTab: "b" });
+		expect(panel?.taskTabs?.map((tab) => tab.task.id)).toEqual(["a", "b"]);
 	});
 
 	it("stops through the control plane, never the local daemon", async () => {
@@ -527,6 +539,6 @@ describe("a Cloud chat", () => {
 	it("offers no stop to someone who may not stop it", () => {
 		render(bar([cloudTask("a", "Watcher", { stoppable: false })]));
 		expect(screen.getByText("Watcher")).toBeVisible();
-		expect(screen.queryByRole("button")).toBeNull();
+		expect(screen.queryByRole("button", { name: /Stop/ })).toBeNull();
 	});
 });

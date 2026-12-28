@@ -72,6 +72,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
+import { useCloudTaskStop } from "./chat/CloudBackgroundTasks";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
@@ -371,14 +372,16 @@ export const SessionInspector = memo(function SessionInspector({
 	const tasksReading = tasksQuery.data;
 	// A failed refresh keeps the last reading: still shown, but marked stale.
 	const tasksStale = tasksQuery.isError && tasksReading !== undefined;
+	const cloudTasks = Boolean(session?.cloud);
 	useEffect(() => {
-		if (!uiKey) return;
+		// A Cloud chat lists its own tasks, from its live stream.
+		if (!uiKey || cloudTasks) return;
 		// An ended session sends no more readings, and an unavailable one means its
 		// agent isn't reporting: a task still shown as live would offer a Stop that
 		// can't land. Mark it ended; a reading that lists it again restores it.
 		if (!tasksWatchable || tasksReading?.availability === "unavailable") useUiStore.getState().syncTaskTabs(uiKey, []);
 		else if (tasksReading) useUiStore.getState().syncTaskTabs(uiKey, tasksReading.tasks);
-	}, [tasksReading, tasksWatchable, uiKey]);
+	}, [cloudTasks, tasksReading, tasksWatchable, uiKey]);
 	useEffect(() => {
 		setTabMenuOpen(false);
 	}, [setTabMenuOpen, uiSessionId]);
@@ -640,7 +643,8 @@ export const SessionInspector = memo(function SessionInspector({
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
 	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
-	const { ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
+	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
+	const stopCloudTask = useCloudTaskStop(cloudClient, session?.cloud?.orgId, session?.id ?? "");
 	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
 	const cloudDesktopOn = useCloudDesktopStats(
 		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
@@ -1373,7 +1377,7 @@ export const SessionInspector = memo(function SessionInspector({
 				tabStripRef={modularTabScrollRef}
 				tabs={tabs}
 				taskView={session && taskTabs?.length ? (
-					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
+					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} stopTask={session.cloud ? stopCloudTask : undefined} tasks={taskTabs} uiKey={uiKey} />
 				) : undefined}
 				toolbar={toolbar}
 			/>

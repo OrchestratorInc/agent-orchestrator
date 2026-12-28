@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
  * chat ran, running ones first, and one task's output at a time behind a header
  * that leads back to the list.
  */
-export function BackgroundTasksPanel({ sessionId, hostId, uiKey, tasks, openTask, isVisible, stale = false }: {
+export function BackgroundTasksPanel({ sessionId, hostId, uiKey, tasks, openTask, isVisible, stale = false, stopTask }: {
 	sessionId: string;
 	hostId?: string;
 	/** The session's side-panel key, where the open task is kept. */
@@ -29,6 +29,8 @@ export function BackgroundTasksPanel({ sessionId, hostId, uiKey, tasks, openTask
 	isVisible: boolean;
 	/** The last reading failed to refresh: its rows stay readable, but Stop and live output wait for the next one. */
 	stale?: boolean;
+	/** Stops a task where the daemon does not run the session (AO Cloud), which reports no output yet. */
+	stopTask?: (taskId: string) => Promise<unknown>;
 }) {
 	// The list and a task replace each other, so focus would leave with them.
 	// Opening a row moves it to Back, and Back returns it to the row it left.
@@ -63,6 +65,7 @@ export function BackgroundTasksPanel({ sessionId, hostId, uiKey, tasks, openTask
 					hostId={hostId}
 					sessionId={sessionId}
 					stale={stale}
+					stopTask={stopTask}
 					tab={openTask}
 				/>
 			) : (
@@ -201,13 +204,14 @@ function TaskState({ entry }: { entry: BackgroundTaskTab }) {
  * how it stands, the command it runs and its latest output. A task that just
  * failed or left the reading can still be read here.
  */
-export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack, autoFocusBack = false, stale = false }: {
+export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack, autoFocusBack = false, stale = false, stopTask }: {
 	sessionId: string;
 	hostId?: string;
 	tab: BackgroundTaskTab;
 	isVisible: boolean;
 	/** The reading failed to refresh: Stop and live output wait until the provider answers again. */
 	stale?: boolean;
+	stopTask?: (taskId: string) => Promise<unknown>;
 	onBack: () => void;
 	/** Opened from the list: focus starts on Back, where the reader's row was. */
 	autoFocusBack?: boolean;
@@ -217,17 +221,17 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 	const live = !ended && isLive(task);
 	const name = backgroundTaskName(task, t);
 	const now = useNow(live ? [task] : []);
-	const { stopping, failed, stop } = useTaskStops(sessionId, live ? task.id : "", hostId);
-	const output = useBackgroundTaskOutput(sessionId, task.id, task.runId, { enabled: isVisible, live: live && isVisible && !stale, over: !live, hostId });
+	const { stopping, failed, stop } = useTaskStops(sessionId, live ? task.id : "", hostId, stopTask);
+	const output = useBackgroundTaskOutput(sessionId, task.id, task.runId, { enabled: isVisible && !stopTask, live: live && isVisible && !stale, over: !live, hostId });
 	// Output the chat no longer reports on a task that is over stays as last read (`lastRead`).
 	const shown = output.data?.availability === "ready" ? output.data : undefined;
 	// The last lines land after the task ends: read once more when it does.
 	const { refetch } = output;
 	const wasLive = useRef(live);
 	useEffect(() => {
-		if (wasLive.current && !live && isVisible) void refetch();
+		if (wasLive.current && !live && isVisible && !stopTask) void refetch();
 		wasLive.current = live;
-	}, [isVisible, live, refetch]);
+	}, [isVisible, live, refetch, stopTask]);
 	const backButton = useRef<HTMLButtonElement>(null);
 	// Focus moved here for the reader opens no tooltip, which would cover the
 	// side panel's tabs; hovering, or focusing it again, still does.
@@ -346,7 +350,7 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 							<TailedOutput key={task.id} label={t("backgroundTasks.output.label")} text={shown.output} truncated={Boolean(shown.truncated)} />
 						)}
 					</>
-				) : output.data?.availability === "unavailable" ? (
+				) : stopTask || output.data?.availability === "unavailable" ? (
 					<p className="px-3 py-2.5 text-xs text-muted-foreground">
 						{ended ? t("backgroundTasks.output.endedUnavailable") : t("backgroundTasks.output.unavailable")}
 					</p>
