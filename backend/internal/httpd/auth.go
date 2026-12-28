@@ -25,6 +25,7 @@ type authState struct {
 	agents  *access.Registry
 	// passwordOff makes the listener refuse the pairing password.
 	passwordOff atomic.Bool
+	viewOnly    atomic.Bool
 }
 type authHashes struct {
 	current string
@@ -356,6 +357,13 @@ func authenticatedLANBearer(r *http.Request) bool {
 	return authenticated
 }
 
+func viewOnlyAllows(r *http.Request) bool {
+	if _, upgrade := r.Header["Upgrade"]; upgrade {
+		return r.URL.Path == lanTunnelPath || r.URL.Path == terminalMuxPath
+	}
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+}
+
 func authMiddleware(state *authState, lock *lockout, connected *mobileConnectReporter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -389,6 +397,14 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					lock.reset(src)
 					connected.report(remoteSrc)
 					maybeSetPreviewAuthCookie(w, r, tok)
+				}
+				if state.viewOnly.Load() && credential.Kind != requestscope.CredentialAgent && credential.Kind != requestscope.CredentialPairingCode {
+					if !viewOnlyAllows(r) {
+						envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "VIEW_ONLY",
+							"this computer gives your devices view only access; change it in its Settings to send, start or stop anything", nil)
+						return
+					}
+					credential.ViewOnly = true
 				}
 				ctx := requestscope.WithCredential(r.Context(), credential)
 				if bearerToken(r) != "" {

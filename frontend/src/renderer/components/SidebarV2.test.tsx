@@ -1113,17 +1113,17 @@ describe("Sessions and orchestrators", () => {
 		cleanup();
 		renderSidebar({
 			workspaces: [botProject("Project One"), adhoc],
-			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline" }],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline", unreachable: true, cantReach: true }],
 			remoteWorkspaces: [mac],
 		});
 		const box = screen.getByRole("group", { name: "Box B" });
 		expect(box.querySelector('[data-orchestrator-row="proj-mac"]')).not.toBeNull();
-		expect(within(box).getByText("Offline")).toBeInTheDocument();
+		expect(within(box).getByText("Can't reach this host")).toBeInTheDocument();
 		expect(within(box).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
 		cleanup();
 		renderSidebar({
 			workspaces: [botProject("Project One"), adhoc],
-			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline", unreachable: true }],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline", unreachable: true, wasConnected: true }],
 			remoteWorkspaces: [mac],
 		});
 		const unreachable = screen.getByRole("group", { name: "Box B" });
@@ -1132,7 +1132,7 @@ describe("Sessions and orchestrators", () => {
 		cleanup();
 		renderSidebar({
 			workspaces: [botProject("Project One"), adhoc],
-			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: true }],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: "silent" }],
 			remoteWorkspaces: [mac],
 		});
 		const missed = screen.getByRole("group", { name: "Box B" });
