@@ -267,6 +267,37 @@ func TestDeleteExpiredKeepsSessionsWithOnlyUnlistedFiles(t *testing.T) {
 	}
 }
 
+// Saved versions stay with a session until the files an interrupted archive set
+// aside are recovered, and only with that session.
+func TestDeleteExpiredKeepsSessionsWithPendingFiles(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	interrupted := f.archivedSession(t, "Interrupted")
+	partly := f.archivedSession(t, "Partly", "left.md")
+	other := f.archivedSession(t, "Other")
+	for _, name := range []string{string(interrupted) + "-1798453259050724936", string(partly) + "-1798453259050724936", string(other) + "-2-1798453259050724936"} {
+		if err := os.MkdirAll(filepath.Join(f.dataDir, sessionartifacts.PendingDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
+
+	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
+		t.Fatalf("DeleteExpired: %v", err)
+	}
+	for _, id := range []domain.SessionID{interrupted, partly} {
+		if _, found, _ := f.store.GetSession(ctx, id); !found {
+			t.Errorf("session %s with pending files was deleted", id)
+		}
+		if _, err := os.Stat(filepath.Join(sessionartifacts.Dir(f.dataDir, id), sessionartifacts.VersionsDir, "blobs", "ab", "abc")); err != nil {
+			t.Errorf("saved version of %s gone: %v", id, err)
+		}
+	}
+	if _, found, _ := f.store.GetSession(ctx, other); found {
+		t.Error("session without pending files was not deleted")
+	}
+}
+
 // A removed project's sessions keep their rows, which no project lists, so
 // their artifacts are listed as kept, with no project.
 func TestListKeptArtifactsIncludesRemovedProjectSessions(t *testing.T) {
