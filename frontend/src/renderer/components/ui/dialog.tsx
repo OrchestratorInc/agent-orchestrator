@@ -54,8 +54,12 @@ const DIALOG_SURFACE = {
 
 export type DialogSurface = keyof typeof DIALOG_SURFACE;
 
+export const settingsDialogContentClass =
+	"flex max-h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(var(--size-settings-dialog),calc(100vw-var(--space-8)))] max-w-none flex-col gap-0 overflow-hidden p-0";
+
 const DIALOG_SIZE = {
 	default: "",
+	settings: settingsDialogContentClass,
 	artifact: "h-[min(52rem,calc(100svh_-_var(--size-toolbar)_-_var(--size-toolbar)_-_var(--space-8)))] max-h-none w-[min(72rem,calc(100vw-var(--space-8)))] max-w-none gap-0 overflow-hidden p-0",
 } as const;
 
@@ -150,9 +154,6 @@ export {
 // share the same spacing and typography. Every value resolves to a design
 // token; no raw pixel values here.
 // Size and layout only: the frame itself is DialogContent's.
-export const settingsDialogContentClass =
-	"flex max-h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(var(--size-settings-dialog),calc(100vw-var(--space-8)))] max-w-none flex-col gap-0 overflow-hidden p-0";
-
 export const settingsDialogHeaderClass =
 	"dialog-section-header flex shrink-0 flex-col gap-1 border-b border-(--color-border-settings-dialog-header) p-(--size-modal-padding)";
 
