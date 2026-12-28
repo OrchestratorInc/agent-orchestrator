@@ -3401,6 +3401,7 @@
 	"restoreUnavailable.sessionBody": "Esta sessão não tem uma sessão de agente ou prompt salvos para retomar.",
 	"restoreUnavailable.contentExpired": "Esta sessão passou do período de retenção de dados, então o conteúdo dela está sendo excluído. Ela não pode ser restaurada.",
 	"restoreUnavailable.movedAway": "Esta sessão foi movida para outro computador e continua lá. Para usar o Orchestrator Cloud de novo, mova-a a partir daquele computador.",
+	"restoreUnavailable.orchestratorRunning": "Encerre o orquestrador em execução deste projeto para restaurar este chat.",
 	"restoreUnavailable.createFailed": "Falha ao criar o orchestrator",
 	"restoreUnavailable.close": "Fechar",
 	"restoreUnavailable.checkingProject": "Verificando projeto…",

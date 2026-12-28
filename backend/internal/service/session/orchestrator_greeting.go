@@ -113,6 +113,10 @@ func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.P
 		return
 	}
 	home := newestSession(existing)
+	if s.movingToChat(ctx, home.ID) != nil {
+		// Its history is still coming over; the open page greets it once that is done.
+		return
+	}
 	conversation, err := marker.ConversationForSession(ctx, home.ID)
 	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
 		return

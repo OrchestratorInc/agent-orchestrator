@@ -3371,6 +3371,7 @@
 	"restoreUnavailable.sessionBody": "此会话没有可供恢复的已保存代理会话或提示。",
 	"restoreUnavailable.contentExpired": "此会话已超过数据保留期限，其内容正在移除，无法恢复。",
 	"restoreUnavailable.movedAway": "此会话已移动到另一台电脑并在那里继续。要再次使用 Orchestrator Cloud，请从那台电脑移动它。",
+	"restoreUnavailable.orchestratorRunning": "结束此项目正在运行的编排器，即可恢复此聊天。",
 	"restoreUnavailable.createFailed": "创建编排器失败",
 	"restoreUnavailable.close": "关闭",
 	"restoreUnavailable.checkingProject": "正在检查项目…",

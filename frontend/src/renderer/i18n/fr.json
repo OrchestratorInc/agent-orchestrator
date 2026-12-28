@@ -3401,6 +3401,7 @@
 	"restoreUnavailable.sessionBody": "Cette session n'a aucune session d'agent ni prompt enregistré à partir desquels reprendre.",
 	"restoreUnavailable.contentExpired": "Cette session a dépassé sa durée de conservation des données : son contenu est en cours de suppression. Elle ne peut pas être restaurée.",
 	"restoreUnavailable.movedAway": "Cette session a été déplacée vers un autre ordinateur et y continue. Pour utiliser de nouveau Orchestrator Cloud, déplacez-la depuis cet ordinateur.",
+	"restoreUnavailable.orchestratorRunning": "Arrêtez l'orchestrateur en cours de ce projet pour restaurer ce chat.",
 	"restoreUnavailable.createFailed": "Échec de la création de l'orchestrateur",
 	"restoreUnavailable.close": "Fermer",
 	"restoreUnavailable.checkingProject": "Vérification du projet…",

@@ -3910,6 +3910,7 @@
 	"restoreUnavailable.sessionBody": "Bu oturumun sürdürülecek kayıtlı aracı oturumu veya istemi yok.",
 	"restoreUnavailable.contentExpired": "Bu oturum veri saklama süresini aştığı için içeriği kaldırılıyor. Geri yüklenemez.",
 	"restoreUnavailable.movedAway": "Bu oturum başka bir bilgisayara taşındı ve orada devam ediyor. Orchestrator Cloud'u yeniden kullanmak için oturumu o bilgisayardan taşıyın.",
+	"restoreUnavailable.orchestratorRunning": "Bu sohbeti geri yüklemek için bu projenin çalışan orkestratörünü sonlandırın.",
 	"restoreUnavailable.createFailed": "Düzenleyici oluşturulamadı",
 	"restoreUnavailable.close": "Kapat",
 	"restoreUnavailable.checkingProject": "Proje denetleniyor…",

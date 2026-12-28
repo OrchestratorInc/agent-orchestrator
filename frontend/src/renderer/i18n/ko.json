@@ -3323,6 +3323,7 @@
 	"restoreUnavailable.sessionBody": "이 세션에는 재개할 저장된 에이전트 세션이나 프롬프트가 없습니다.",
 	"restoreUnavailable.contentExpired": "이 세션은 데이터 보존 기간이 지나 내용이 삭제되는 중이므로 복원할 수 없습니다.",
 	"restoreUnavailable.movedAway": "이 세션은 다른 컴퓨터로 이동해 그곳에서 계속됩니다. Orchestrator Cloud를 다시 사용하려면 그 컴퓨터에서 이동하세요.",
+	"restoreUnavailable.orchestratorRunning": "이 채팅을 복원하려면 이 프로젝트에서 실행 중인 오케스트레이터를 종료하세요.",
 	"restoreUnavailable.createFailed": "오케스트레이터 생성 실패",
 	"restoreUnavailable.close": "닫기",
 	"restoreUnavailable.checkingProject": "프로젝트 확인 중…",

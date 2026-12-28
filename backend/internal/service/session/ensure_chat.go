@@ -281,6 +281,17 @@ func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1M
 	}
 }
 
+// movingToChat is the session's unfinished switch from its terminal, if any. The session's mode changes before the
+// switch brings its history over, so its chat still looks empty until this is nil.
+func (s *Service) movingToChat(ctx context.Context, id domain.SessionID) *domain.SessionInterfaceTransition {
+	status, err := s.InterfaceTransitionStatus(ctx, id)
+	if err != nil || status.Transition == nil || !status.Transition.Active() || status.Transition.Phase == domain.SessionInterfaceTransitionRecovery ||
+		status.Transition.SourceMode != domain.SessionModeTUI || status.Transition.TargetMode != domain.SessionModeChat {
+		return nil
+	}
+	return status.Transition
+}
+
 func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
@@ -307,6 +318,9 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	home := newestSession(existing)
 	if domain.NormalizeSessionMode(home.Mode) == domain.SessionModeChat {
+		if transition := s.movingToChat(ctx, home.ID); transition != nil {
+			return EnsureChatResult{State: EnsureChatSwitching, Session: &home, Transition: transition}, nil
+		}
 		return EnsureChatResult{State: EnsureChatReady, Session: &home}, nil
 	}
 	status, err := s.InterfaceTransitionStatus(ctx, home.ID)

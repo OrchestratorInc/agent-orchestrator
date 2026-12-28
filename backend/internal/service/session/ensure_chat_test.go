@@ -125,6 +125,10 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 		{name: "chat orchestrator is ready", seed: func(st *fakeStore) {
 			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
 		}, want: EnsureChatReady},
+		{name: "a chat whose terminal history is still coming over is not ready", seed: func(st *fakeStore) {
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+		}, status: sessionmanager.InterfaceTransitionStatus{Transition: &domain.SessionInterfaceTransition{SourceMode: domain.SessionModeTUI,
+			TargetMode: domain.SessionModeChat, Phase: domain.SessionInterfaceTransitionActivating}}, want: EnsureChatSwitching},
 		{name: "terminal orchestrator is switched", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{Supported: true}, want: EnsureChatSwitching, wantStart: true},
 		{name: "a second caller joins the running switch", seed: terminal,
 			status: sessionmanager.InterfaceTransitionStatus{Supported: true, Transition: &domain.SessionInterfaceTransition{Phase: domain.SessionInterfaceTransitionDraining}},

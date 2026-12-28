@@ -3323,6 +3323,7 @@
 	"restoreUnavailable.sessionBody": "Diese Sitzung hat keine gespeicherte Agent-Sitzung und keinen Prompt zum Fortsetzen.",
 	"restoreUnavailable.contentExpired": "Diese Sitzung hat ihre Aufbewahrungsfrist überschritten, daher wird ihr Inhalt entfernt. Sie kann nicht wiederhergestellt werden.",
 	"restoreUnavailable.movedAway": "Diese Sitzung wurde auf einen anderen Computer verschoben und läuft dort weiter. Um wieder die Orchestrator Cloud zu nutzen, verschiebe sie von diesem Computer aus.",
+	"restoreUnavailable.orchestratorRunning": "Beende den laufenden Orchestrator dieses Projekts, um diesen Chat wiederherzustellen.",
 	"restoreUnavailable.createFailed": "Orchestrator-Agent konnte nicht erstellt werden",
 	"restoreUnavailable.close": "Schließen",
 	"restoreUnavailable.checkingProject": "Projekt wird geprüft…",

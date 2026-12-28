@@ -4497,6 +4497,14 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	return mergePagesList([live, older]);
 }
 
+const TERMINAL_DELIVERY = /^\s*<ao-(session|report)-delivery id="[^"]*">\n([\s\S]*)\n<\/ao-\1-delivery>\s*$/;
+
+/** A terminal's agent records what Orchestrator sent it inside a delivery tag; Chat shows such a message as it shows its own deliveries. */
+function terminalDelivery(wire: WireMessage): Pick<ConversationMessage, "origin" | "text"> | undefined {
+	const text = wire.role === "user" && wire.origin === "human" ? TERMINAL_DELIVERY.exec(wire.text)?.[2] : undefined;
+	return text === undefined ? undefined : { origin: "automation", text };
+}
+
 function toMessage(wire: WireMessage): ConversationMessage {
 	return {
 		kind: "message",
@@ -4529,6 +4537,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
+		...terminalDelivery(wire),
 	};
 }
 

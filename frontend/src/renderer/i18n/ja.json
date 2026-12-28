@@ -3323,6 +3323,7 @@
 	"restoreUnavailable.sessionBody": "このセッションには再開できる保存済みエージェントセッションまたはプロンプトがありません。",
 	"restoreUnavailable.contentExpired": "このセッションはデータ保持期間を過ぎているため、内容を削除しています。復元できません。",
 	"restoreUnavailable.movedAway": "このセッションは別のコンピューターに移動し、そこで続いています。Orchestrator Cloud を再び使うには、そのコンピューターから移動してください。",
+	"restoreUnavailable.orchestratorRunning": "このチャットを復元するには、このプロジェクトで実行中のオーケストレーターを終了してください。",
 	"restoreUnavailable.createFailed": "オーケストレーターの作成に失敗しました",
 	"restoreUnavailable.close": "閉じる",
 	"restoreUnavailable.checkingProject": "プロジェクトを確認中…",

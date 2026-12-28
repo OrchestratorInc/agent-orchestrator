@@ -4000,6 +4000,7 @@
 	"restoreUnavailable.sessionBody": "This session has no saved agent session or prompt to resume from.",
 	"restoreUnavailable.contentExpired": "This session is past its data retention period, so its content is being removed. It can't be restored.",
 	"restoreUnavailable.movedAway": "This session moved to another computer and continues there. To use Orchestrator Cloud again, move it from that computer.",
+	"restoreUnavailable.orchestratorRunning": "End this project's running orchestrator to restore this chat.",
 	"restoreUnavailable.createFailed": "Failed to create orchestrator",
 	"restoreUnavailable.close": "Close",
 	"restoreUnavailable.checkingProject": "Checking project…",

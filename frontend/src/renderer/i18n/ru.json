@@ -3995,6 +3995,7 @@
 	"restoreUnavailable.sessionBody": "В этой сессии нет сохранённой сессии агента или промпта для возобновления.",
 	"restoreUnavailable.contentExpired": "Срок хранения данных этой сессии истёк, поэтому её содержимое удаляется. Восстановить её нельзя.",
 	"restoreUnavailable.movedAway": "Эта сессия перенесена на другой компьютер и продолжается там. Чтобы снова использовать Orchestrator Cloud, перенесите её с того компьютера.",
+	"restoreUnavailable.orchestratorRunning": "Завершите работающий оркестратор этого проекта, чтобы восстановить этот чат.",
 	"restoreUnavailable.createFailed": "Не удалось создать оркестратор",
 	"restoreUnavailable.close": "Закрыть",
 	"restoreUnavailable.checkingProject": "Проверка проекта…",
