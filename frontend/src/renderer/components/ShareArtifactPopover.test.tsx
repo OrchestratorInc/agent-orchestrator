@@ -1114,6 +1114,28 @@ describe("ShareArtifactButton states", () => {
 			expect(publishSpy).not.toHaveBeenCalled();
 		});
 
+		it("says Published, not a failed publish, when the file can't be read either", async () => {
+			const { inspectSpy, listSpy } = stub({ ...inspection, shareId: SHARE_ID }, links);
+			inspectSpy.mockRejectedValue(new Error("host offline"));
+			listSpy.mockRejectedValue(new Error("offline"));
+			renderPublished();
+			await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+			expect(await screen.findByText("Couldn't load who this link is shared with.")).toBeTruthy();
+			expect(screen.queryByText(/Publishing failed/)).toBeNull();
+		});
+
+		it("still offers Publish after a list read succeeds and the link is gone", async () => {
+			mocks.baseUrl = "https://recovers.test";
+			const { listSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
+			listSpy.mockRejectedValueOnce(new Error("offline"));
+			vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(null);
+			const view = renderPublished();
+			await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+			expect(await screen.findByRole("button", { name: "Copy link" })).toBeTruthy();
+			view.rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ShareArtifactButton file={localFile} name="report.html" /></TooltipProvider></QueryClientProvider>);
+			expect(screen.getByRole("button", { name: /: report\.html$/ })).toBeTruthy();
+		});
+
 		it("stays on the page when Orchestrator Cloud can't be reached at all", async () => {
 			mocks.baseUrl = "https://unreachable.test";
 			const { listSpy } = stub({ ...inspection, shareId: SHARE_ID }, links);

@@ -90,7 +90,7 @@ type Phase =
 		republish?: { inspection: CloudShareInspection; links: CloudShareLinks };
 	}
 	| { kind: "unpublished" }
-	/** unread: the link list could not be read, so nothing was published or changed. */
+	/** unread: the file or the link list could not be read on opening, so nothing was published or changed. */
 	| { kind: "error"; message: string; unread?: boolean };
 
 const COPIED_MS = 2_000;
@@ -183,6 +183,9 @@ function useShareAvailability(): boolean | null | undefined {
 			cancelled = true;
 		};
 	}, [baseUrl]);
+	useEffect(() => subscribeShareLinks(() => {
+		if (shareAvailability.get(baseUrl)) setAvailable(true);
+	}), [baseUrl]);
 	return available;
 }
 
@@ -249,6 +252,8 @@ function readShareLinks(scope: ShareScope): Promise<CloudShareLinks> {
 				if (shareLinksReads.get(key) === read && (!cached || cached.revision <= revision)) {
 					shareLinksCache.set(cacheKey, { links, revision, at: Date.now() });
 				}
+				// A list that answered proves the links are served, whatever an earlier check met.
+				shareAvailability.set(scope.baseUrl, true);
 				for (const listener of shareLinksListeners) listener();
 				return links;
 			})
@@ -943,12 +948,7 @@ function SharePanel({
 		const cached = freshShareLinks(scope);
 		const openedRevision = shareLinksRevision;
 		const openedActions = actions.current;
-		let unread = false;
-		const listed = cached ?? readShareLinks(scope).catch((error: unknown) => {
-			unread = true;
-			throw error;
-		});
-		Promise.all([aoBridge.cloudShare.inspect({ ...file, baseUrl }), listed])
+		Promise.all([aoBridge.cloudShare.inspect({ ...file, baseUrl }), cached ?? readShareLinks(scope)])
 			.then(([inspection, links]) => {
 				if (cancelled) return;
 				decide(inspection, links, publishNow);
@@ -965,7 +965,7 @@ function SharePanel({
 					.catch(() => undefined);
 			})
 			.catch((error: unknown) => {
-				if (!cancelled) setPhase({ kind: "error", message: errorMessage(error), unread });
+				if (!cancelled) setPhase({ kind: "error", message: errorMessage(error), unread: true });
 			});
 		return () => {
 			cancelled = true;

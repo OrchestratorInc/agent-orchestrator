@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SessionArtifact } from "../types/workspace";
 import { useTranslation } from "react-i18next";
 import {
@@ -8,6 +8,7 @@ import {
 	withKeptArtifacts,
 	withShareAccess,
 } from "../lib/artifacts";
+import { moveOpenedToArtifactIds } from "../lib/opened-artifacts";
 import { useShellMaybe } from "../lib/shell-context";
 import { useHostShareLinks, useReconciledShareLinks } from "../components/ShareArtifactPopover";
 import { useCloudOffering } from "./useCloudOffering";
@@ -59,6 +60,11 @@ export function useAllArtifacts({ enabled = true }: {
 		const shared = sharedArtifactGroup(sharedWithMe, sharedGroupName);
 		return shared ? [...own, shared] : own;
 	}, [workspaces, remoteWorkspaces, orchestratorTitle, kept, noProjectName, hostShareLinks, shareAccess, sharedWithMe, sharedGroupName]);
+	// Counts the times saved opens moved to artifact IDs, for a surface that read them before.
+	const [openedMoves, setOpenedMoves] = useState(0);
+	useEffect(() => {
+		if (enabled && moveOpenedToArtifactIds(groups.flatMap((group) => group.rows))) setOpenedMoves((count) => count + 1);
+	}, [enabled, groups]);
 	// Every session file, not only deliverables: path-kept notes are matched against all of them.
 	const sessionFiles = useMemo(() => {
 		const files = new Map<string, readonly SessionArtifact[]>();
@@ -69,5 +75,5 @@ export function useAllArtifacts({ enabled = true }: {
 	}, [workspaces, remoteWorkspaces]);
 	// A source still on its first read: its artifacts are not in the groups yet.
 	const pending = enabled && (workspaceQuery.isLoading || keptQuery.isLoading || sharedQuery.isLoading || remote.pendingHostIds.length > 0);
-	return { groups, pending, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles };
+	return { groups, pending, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles, openedMoves };
 }

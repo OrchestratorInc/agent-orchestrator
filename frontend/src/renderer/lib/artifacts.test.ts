@@ -494,6 +494,15 @@ describe("saved pins and opens", () => {
 		expect(pinsByArtifactId(unlisted, [row("plan.md")])).toBe(unlisted);
 	});
 
+	it("gives a pin to the file renamed from its path fewest renames ago, whatever the order, and to neither on a tie", () => {
+		const pin = [artifactKey(row("plan.md"))];
+		const earlier = row("a.md", "a1", ["plan.md", "middle.md"]);
+		const latest = row("b.md", "b1", ["plan.md"]);
+		expect(pinsByArtifactId(pin, [earlier, latest])).toEqual([savedArtifactKey(latest)]);
+		expect(pinsByArtifactId(pin, [latest, earlier])).toEqual([savedArtifactKey(latest)]);
+		expect(pinsByArtifactId(pin, [latest, row("c.md", "c1", ["plan.md"])])).toBe(pin);
+	});
+
 	it("reads an open saved by path or by ID", () => {
 		const file = row("plan.md", "a1");
 		expect(artifactOpenedAt(file, new Map([[artifactKey(file), 1]]))).toBe(1);

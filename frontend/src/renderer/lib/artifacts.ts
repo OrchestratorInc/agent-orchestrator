@@ -22,7 +22,7 @@ export type ArtifactRow = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
 	path: string;
-	/** Paths the file had before it was renamed, newest first, from its session's artifact list. */
+	/** Paths the file had before it was renamed, latest last, from its session's artifact list. */
 	previousPaths?: readonly string[];
 	name: string;
 	kind: ArtifactKind;
@@ -176,20 +176,44 @@ export function artifactOpenedAt(artifact: Parameters<typeof savedArtifactKey>[0
 	return opened.get(savedArtifactKey(artifact)) ?? opened.get(artifactKey(artifact));
 }
 
+/** Whether a saved key names an artifact by its path; quotes inside a path are escaped, so it cannot look like an ID's. */
+export function isPathKey(key: string): boolean {
+	return !key.includes(',"",');
+}
+
 /**
- * Pins saved by path, moved to the ID of the artifact now at that path, or of
- * the one renamed from it when nothing is there. A pin whose artifact is not
- * listed stays as saved. Returns `pins` itself when nothing moved.
+ * The ID key for each path key: the artifact's now at that path, or else the
+ * one renamed away from it the fewest renames ago (as artifactAtPath). Two
+ * renamed equally long ago cannot be told apart, so the path is left out.
  */
-export function pinsByArtifactId(pins: readonly string[], rows: readonly ArtifactRow[]): readonly string[] {
-	if (pins.length === 0) return pins;
+export function savedKeysByPath(rows: readonly ArtifactRow[]): ReadonlyMap<string, string> {
 	const byPath = new Map(rows.map((row) => [artifactKey(row), savedArtifactKey(row)]));
+	const renamed = new Map<string, { key: string | undefined; renames: number }>();
 	for (const row of rows) {
-		for (const path of row.id ? row.previousPaths ?? [] : []) {
-			const key = artifactKey({ ...row, path });
-			if (!byPath.has(key)) byPath.set(key, savedArtifactKey(row));
+		const previous = row.id ? row.previousPaths ?? [] : [];
+		for (const path of new Set(previous)) {
+			const from = artifactKey({ ...row, path });
+			if (byPath.has(from)) continue;
+			const renames = previous.length - 1 - previous.lastIndexOf(path);
+			const best = renamed.get(from);
+			if (!best || renames < best.renames) renamed.set(from, { key: savedArtifactKey(row), renames });
+			else if (renames === best.renames && best.key !== savedArtifactKey(row)) best.key = undefined;
 		}
 	}
+	for (const [from, { key }] of renamed) {
+		if (key) byPath.set(from, key);
+	}
+	return byPath;
+}
+
+/**
+ * Pins saved by path, moved to their artifact's ID (savedKeysByPath). A pin
+ * with no such artifact listed stays as saved. Returns `pins` itself when
+ * nothing moved.
+ */
+export function pinsByArtifactId(pins: readonly string[], rows: readonly ArtifactRow[]): readonly string[] {
+	if (!pins.some(isPathKey)) return pins;
+	const byPath = savedKeysByPath(rows);
 	const moved = [...new Set(pins.map((pin) => byPath.get(pin) ?? pin))];
 	return moved.length === pins.length && moved.every((pin, index) => pin === pins[index]) ? pins : moved;
 }
