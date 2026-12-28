@@ -91,6 +91,8 @@ func TestGatewayHermesLaunchWithModelIsUntitledAndRestorable(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT, started_at REAL);
 CREATE TABLE state_meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT);
+INSERT INTO messages(session_id) VALUES('mine');
 INSERT INTO sessions VALUES('damaged', NULL, 0), ('damaged env', NULL, 0), ('other', 'Same folder', 1), ('mine', 'Auto title', 2), ('later', NULL, 3);
 INSERT INTO state_meta VALUES
 ('gateway.local_policy.v1:damaged', '{'),
@@ -113,6 +115,14 @@ INSERT INTO state_meta VALUES
 	}
 	if _, _, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{Config: cfg.Config, DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}}); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("restore of a conversation deleted in Hermes = %v, want not found", err)
+	}
+
+	if _, err := New().GetLaunchCommand(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	restore, ok, err = New().GetRestoreCommand(t.Context(), ports.RestoreConfig{Config: cfg.Config, DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}})
+	if err != nil || !ok || !slices.Equal(restore, launch) {
+		t.Fatalf("restore of a session Hermes pruned before its first message = %v ok=%v err=%v, want %v", restore, ok, err, launch)
 	}
 }
 

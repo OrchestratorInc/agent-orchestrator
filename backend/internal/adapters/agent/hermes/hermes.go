@@ -884,6 +884,10 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 		if create {
 			cmd = append(cmd, "--create-if-missing")
 		}
+	} else if cfg.Prompt == "" {
+		if err := os.WriteFile(unusedLaunchPath(cfg.DataDir, cfg.SessionID), []byte(conversation), 0o600); err != nil {
+			return nil, err
+		}
 	}
 	cmd = append(cmd, overrides...)
 	return append(cmd, permissionArgs(cfg.Permissions)...), nil
@@ -914,6 +918,16 @@ func newSessionTitle(data, id string) (string, error) {
 		return "", err
 	}
 	return title, nil
+}
+
+// unusedLaunchPath names the untitled launch that has had no message yet: Hermes deletes such a session on exit.
+func unusedLaunchPath(data, id string) string {
+	return filepath.Join(sessionDir(data, id), "unused-launch")
+}
+
+func launchUnused(data, id, title string) bool {
+	b, err := os.ReadFile(unusedLaunchPath(data, id))
+	return err == nil && string(b) == title
 }
 
 // launchMarkerEnv travels in the NODE_* client environment Hermes freezes with each session it creates.
@@ -1654,6 +1668,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, errors.Errorf("hermes: Orchestrator native session title unavailable: %w", err)
 	}
 	nativeID, err := p.titledSessionID(ctx, cfg.DataDir, cfg.Session.ID, title)
+	if errors.Is(err, errNativeConversationNotFound) && launchUnused(cfg.DataDir, cfg.Session.ID, title) {
+		cmd, err := p.GetLaunchCommand(ctx, launch)
+		return cmd, err == nil, err
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -1665,6 +1683,8 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	return cmd, true, nil
 }
+
+var errNativeConversationNotFound = errors.New("native conversation not found")
 
 // markedSessions spares rereading every session's stored policy on each activity check.
 var markedSessions sync.Map
@@ -1713,7 +1733,7 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 		nativeID, err = markedSessionID(ctx, db, title)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
+		return "", errors.Errorf("hermes: %w: %q; it may have been renamed or deleted in Hermes", errNativeConversationNotFound, title)
 	}
 	if err != nil {
 		var coded interface{ Code() int }
@@ -1721,6 +1741,12 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 			return "", errors.Errorf("hermes: native state database needs WAL recovery; resume Hermes natively once, then retry restore: %w", err)
 		}
 		return "", errors.Errorf("hermes: native state database unavailable: %w", err)
+	}
+	if launchUnused(data, id, title) {
+		var used bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?)", nativeID).Scan(&used); err == nil && used {
+			_ = os.Remove(unusedLaunchPath(data, id))
+		}
 	}
 	return nativeID, nil
 }
