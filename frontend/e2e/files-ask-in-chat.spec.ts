@@ -428,6 +428,7 @@ test.describe("Add to chat from highlighted code", () => {
 		await openChatSession(page);
 		await selectText(page, row(page, REVIEW, 8), row(page, REVIEW, 9));
 		await expect(askButton(page)).toBeVisible();
+		await expect(askButton(page).getByRole("button", { name: "Add to chat" })).toBeEnabled();
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
 	});
