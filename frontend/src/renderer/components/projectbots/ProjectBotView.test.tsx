@@ -175,16 +175,19 @@ describe("ProjectBotView", () => {
 		const unopened = (extra: object = {}) => ({ id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false }, ...extra });
 		const history = { id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false };
 
-		it("asks what it works toward with its name and look kept, and saves only the objective picked", async () => {
+		it("offers its name and look, without an objective, and saves only what changed", async () => {
 			state.workspace = unopened();
 			show();
 			expect(ensureEnabled).toHaveBeenLastCalledWith(false);
 			expect(setBot).not.toHaveBeenCalled();
-			await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+			expect(screen.queryByRole("radio", { name: /PR Reviewer/ })).not.toBeInTheDocument();
+			expect(screen.queryByRole("textbox", { name: "Objective" })).not.toBeInTheDocument();
+			const name = screen.getByRole("textbox", { name: "Name" });
+			expect(name).toHaveValue("Ops");
+			await userEvent.clear(name);
+			await userEvent.type(name, "Release");
 			await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-			expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Ops");
-			await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-			expect(setBot.mock.calls.map(([body]) => body)).toEqual([{ setUp: true, objective: "Keep my PR review queue clear and tell me which reviews need me.", objectiveTemplate: "pr-reviewer" }]);
+			expect(setBot.mock.calls.map(([body]) => body)).toEqual([{ setUp: true, name: "Release" }]);
 		});
 
 		it("skips with nothing but the set-up mark, and does not ask again", async () => {

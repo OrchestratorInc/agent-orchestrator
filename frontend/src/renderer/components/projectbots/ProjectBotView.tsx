@@ -64,8 +64,8 @@ function usePageShown(): boolean {
 }
 
 /**
- * The first time a project opens in V2, its owner is asked what its orchestrator
- * should work toward; an answer or Skip marks it set up, so it is asked once.
+ * The first time a project opens in V2, its owner is offered its orchestrator's
+ * name and look; an answer or Skip marks it set up, so it is asked once.
  * Anyone else's is marked set up with nothing asked.
  */
 function useFirstOpenSetup(workspace: WorkspaceSummary | undefined, bot: OrchestratorIdentityView | undefined, projectId: string, target: OrchestratorTarget) {
@@ -89,7 +89,7 @@ function useFirstOpenSetup(workspace: WorkspaceSummary | undefined, bot: Orchest
 	}, [silent, key, mutate]);
 	return {
 		asking: needed && own && !skippedHere,
-		// One that never ran waits for the answer, so it starts on its objective instead of restarting for it.
+		// One that never ran waits for the answer, so it starts under its name instead of restarting for it.
 		holdsStart: needed && own && !(skippedHere && skipped.failed) && !workspace?.sessions.some(isOrchestratorSession),
 		skip: () => {
 			setSkipped({ key, failed: false });

@@ -91,21 +91,11 @@ function useProjectWrite<TInput>(target: OrchestratorTarget, projectId: string, 
 	});
 }
 
-/** The ready objective to send to Cloud. An older control plane refuses the field. The cached offering, or a read already in flight, may be stale, so read it now. */
-async function cloudObjectiveTemplate(client: ReturnType<typeof useCloudCp>["client"], orgId: string, objectiveTemplate: string | null | undefined) {
-	if (!objectiveTemplate) return {};
-	const me = await client.me();
-	return resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE) ? { objectiveTemplate } : {};
-}
-
 /** Edits the orchestrator's identity: any of name, color, objective and set-up state. */
 export function useSetOrchestratorIdentity(projectId: string, target: OrchestratorTarget = {}) {
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
 	return useProjectWrite(target, projectId, async (body: components["schemas"]["SetOrchestratorIdentityInput"]) => {
-		if (target.cloudOrgId) {
-			const { objectiveTemplate, ...rest } = body;
-			return client.setOrchestratorIdentity(target.cloudOrgId, projectId, { ...rest, ...(await cloudObjectiveTemplate(client, target.cloudOrgId, objectiveTemplate)) });
-		}
+		if (target.cloudOrgId) return client.setOrchestratorIdentity(target.cloudOrgId, projectId, body);
 		const { data, error } = await clientForSessionHost(target.hostId).PATCH("/api/v1/projects/{id}/identity", { params: { path: { id: projectId } }, body });
 		if (error) throw error;
 		return data;
@@ -258,7 +248,12 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	return useMutation({
 		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
-			const template = objective ? await cloudObjectiveTemplate(client, orgId, objectiveTemplate) : {};
+			let template = {};
+			if (objective && objectiveTemplate) {
+				// An older control plane refuses the field. The cached offering, or a read already in flight, may be stale, so read it now.
+				const me = await client.me();
+				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
+			}
 			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}), ...(agent ? { config: { orchestrator: orchestratorRoleConfig(agent, true) } } : {}) });
 			return project.id;
 		},
