@@ -3803,8 +3803,6 @@
 	"settings.pointerCursorHint": "悬停在按钮、标签页和列表行上时显示手型光标，而非桌面默认箭头。",
 	"settings.notificationsRevamp": "通知改版",
 	"settings.notificationsRevampHint": "实验性功能。试用改版后的通知：侧边栏底部的铃铛与更简洁的行、通知到达时的应用内弹窗，以及打开会话后自动标为已读的通知。",
-	"settings.projectInstructions": "项目指令",
-	"settings.projectInstructionsHint": "在项目设置中显示“指令”页面，用于编辑工作者和编排器规则。",
 	"settings.chromeAgents.label": "在我的 Chrome 中使用智能体",
 	"settings.chromeAgents.hint": "让智能体以你的登录身份在你自己的 Chrome 中浏览。请在浏览器设置中进行设置。",
 	"settings.chromeAgents.goTo": "前往",

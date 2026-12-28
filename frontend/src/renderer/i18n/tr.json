@@ -2460,8 +2460,6 @@
 	"settings.pointerCursorHint": "Düğmelerin, sekmelerin ve satırların üzerinde masaüstü oku yerine el imleci göster.",
 	"settings.notificationsRevamp": "Yenilenen bildirimler",
 	"settings.notificationsRevampHint": "Deneysel. Yenilenen bildirimleri deneyin: kenar çubuğunun altında daha sade satırlarla zil, bildirimler geldiğinde uygulama içi açılır pencereler ve oturumunu açtığınızda okundu olarak işaretlenen bildirimler.",
-	"settings.projectInstructions": "Proje talimatları",
-	"settings.projectInstructionsHint": "Çalışan ve orchestrator kurallarını düzenlemek için Proje Ayarlarında Talimatlar sayfasını göster.",
 	"settings.chromeAgents.label": "Chrome tarayıcımda aracıları kullan",
 	"settings.chromeAgents.hint": "Aracıların kendi Chrome tarayıcınızda, sizin oturumunuzla gezinmesine izin verin. Tarayıcı ayarlarından kurun.",
 	"settings.chromeAgents.goTo": "Git",

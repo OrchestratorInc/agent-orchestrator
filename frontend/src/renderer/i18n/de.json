@@ -3753,8 +3753,6 @@
 	"settings.pointerCursorHint": "Zeigt über Schaltflächen, Tabs und Zeilen eine Zeigehand statt des Desktop-Pfeils an.",
 	"settings.notificationsRevamp": "Überarbeitete Benachrichtigungen",
 	"settings.notificationsRevampHint": "Experimentell. Die überarbeiteten Benachrichtigungen ausprobieren: die Glocke unten in der Seitenleiste mit schlichteren Zeilen, Pop-ups in der App, sobald Benachrichtigungen eintreffen, und eine Benachrichtigung gilt als gelesen, sobald du ihre Sitzung öffnest.",
-	"settings.projectInstructions": "Projektanweisungen",
-	"settings.projectInstructionsHint": "Zeigt die Seite „Anweisungen“ in den Projekteinstellungen zum Bearbeiten von Worker- und Orchestrator-Regeln.",
 	"settings.chromeAgents.label": "Agenten in meinem Chrome verwenden",
 	"settings.chromeAgents.hint": "Agenten können in deinem eigenen Chrome surfen, mit deinen Anmeldungen. Richte es in den Browser-Einstellungen ein.",
 	"settings.chromeAgents.goTo": "Öffnen",

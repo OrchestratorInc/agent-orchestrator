@@ -3849,8 +3849,6 @@
 	"settings.pointerCursorHint": "Affiche une main sur les boutons, onglets et lignes au lieu de la flèche du bureau.",
 	"settings.notificationsRevamp": "Notifications repensées",
 	"settings.notificationsRevampHint": "Expérimental. Essayez les notifications repensées : la cloche en bas de la barre latérale avec des lignes plus simples, des fenêtres contextuelles dans l'app à l'arrivée des notifications, et une notification marquée comme lue dès que vous ouvrez sa session.",
-	"settings.projectInstructions": "Instructions du projet",
-	"settings.projectInstructionsHint": "Affiche la page Instructions dans les paramètres du projet pour modifier les règles des workers et de l’orchestrateur.",
 	"settings.chromeAgents.label": "Utiliser les agents dans mon Chrome",
 	"settings.chromeAgents.hint": "Laissez les agents naviguer dans votre propre Chrome, connectés avec vos comptes. Configurez-le dans les réglages du navigateur.",
 	"settings.chromeAgents.goTo": "Ouvrir",

@@ -3753,8 +3753,6 @@
 	"settings.pointerCursorHint": "버튼, 탭, 행 위에서 데스크톱 화살표 대신 손가락 커서를 표시합니다.",
 	"settings.notificationsRevamp": "알림 개편",
 	"settings.notificationsRevampHint": "실험 기능. 개편된 알림을 사용해 보세요. 사이드바 하단의 벨과 더 간단한 행, 알림이 도착하면 앱 안에 뜨는 팝업, 세션을 열면 읽음으로 표시되는 알림이 있습니다.",
-	"settings.projectInstructions": "프로젝트 지침",
-	"settings.projectInstructionsHint": "프로젝트 설정에 지침 페이지를 표시하여 워커 및 오케스트레이터 규칙을 편집할 수 있게 합니다.",
 	"settings.chromeAgents.label": "내 Chrome에서 에이전트 사용",
 	"settings.chromeAgents.hint": "에이전트가 로그인된 상태 그대로 내 Chrome에서 브라우징할 수 있습니다. 브라우저 설정에서 설정하세요.",
 	"settings.chromeAgents.goTo": "이동",

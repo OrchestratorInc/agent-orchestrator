@@ -3849,8 +3849,6 @@
 	"settings.pointerCursorHint": "Muestra una mano al pasar sobre botones, pestañas y filas en lugar de la flecha de escritorio.",
 	"settings.notificationsRevamp": "Notificaciones renovadas",
 	"settings.notificationsRevampHint": "Experimental. Prueba las notificaciones renovadas: la campana en el pie de la barra lateral con filas más sencillas, avisos emergentes en la app cuando llegan notificaciones y una notificación marcada como leída al abrir su sesión.",
-	"settings.projectInstructions": "Instrucciones del proyecto",
-	"settings.projectInstructionsHint": "Muestra la página Instrucciones en la configuración del proyecto para editar reglas de workers y del orquestador.",
 	"settings.chromeAgents.label": "Usar agentes en mi Chrome",
 	"settings.chromeAgents.hint": "Permite que los agentes naveguen en tu propio Chrome, con tus sesiones iniciadas. Configúralo en los ajustes del navegador.",
 	"settings.chromeAgents.goTo": "Ir",
