@@ -19,6 +19,19 @@ function isUnconditionalToken(token, predicate) {
 	return variants.length === 0 && predicate(utility);
 }
 
+function isImportantToken(token) {
+	let depth = 0;
+	let start = 0;
+	for (let index = 0; index < token.length; index++) {
+		const char = token[index];
+		if (char === "[" || char === "(") depth++;
+		else if ((char === "]" || char === ")") && depth > 0) depth--;
+		else if (char === ":" && depth === 0) start = index + 1;
+	}
+	const raw = token.slice(start);
+	return raw.startsWith("!") || raw.endsWith("!");
+}
+
 function isNestedCalcUtility(utility) {
 	const match = /^rounded-\[calc\((.+)\)\]$/u.exec(utility);
 	if (!match) return false;
@@ -28,10 +41,13 @@ function isNestedCalcUtility(utility) {
 	return !ZERO_LENGTH_PATTERN.test(calcMatch[1]);
 }
 
-function isNestedRadiusUtility(utility, { allowSidebarAction = false } = {}) {
-	if (utility === "notification-row-clear") return true;
-	if (allowSidebarAction && utility === "sidebar-icon-action") return true;
+function isNestedRadiusUtility(utility) {
 	return NESTED_RADIUS_UTILITIES.has(utility) || isNestedCalcUtility(utility);
+}
+
+function isCustomConcentricClass(utility, { allowSidebarAction = false } = {}) {
+	if (utility === "notification-row-clear") return true;
+	return allowSidebarAction && utility === "sidebar-icon-action";
 }
 
 function isAllCornerRadiusUtility(utility) {
@@ -52,11 +68,74 @@ function hasCompactIconBox(tokens) {
 	return false;
 }
 
-function hasConcentricRadius(tokens, options) {
+function hasCustomConcentricClass(tokens, options) {
 	for (const token of tokens) {
-		if (isUnconditionalToken(token, (utility) => isNestedRadiusUtility(utility, options))) return true;
+		if (isUnconditionalToken(token, (utility) => isCustomConcentricClass(utility, options))) return true;
 	}
 	return false;
+}
+
+function emptyRadiusChannel() {
+	return { kind: "none", condNonNested: false };
+}
+
+function emptyCollected() {
+	return {
+		always: new Set(),
+		any: new Set(),
+		refs: new Set(),
+		normalRadius: emptyRadiusChannel(),
+		importantRadius: emptyRadiusChannel(),
+	};
+}
+
+function addTokens(target, text, unconditional) {
+	for (const token of classTokens(text)) {
+		target.any.add(token);
+		if (isUnconditionalToken(token, isAllCornerRadiusUtility)) {
+			const isNested = isUnconditionalToken(token, isNestedRadiusUtility);
+			const channel = isImportantToken(token) ? target.importantRadius : target.normalRadius;
+			if (unconditional) {
+				channel.kind = isNested ? "nested" : "non-nested";
+				channel.condNonNested = false;
+				target.always.add(token);
+			} else if (!isNested) {
+				channel.condNonNested = true;
+			}
+		} else if (unconditional) {
+			target.always.add(token);
+		}
+	}
+}
+
+function mergeRadiusChannel(targetChannel, childChannel, unconditional) {
+	if (unconditional) {
+		if (childChannel.kind !== "none") {
+			targetChannel.kind = childChannel.kind;
+			targetChannel.condNonNested = false;
+		}
+		if (childChannel.condNonNested) targetChannel.condNonNested = true;
+	} else if (childChannel.kind === "non-nested" || childChannel.condNonNested) {
+		targetChannel.condNonNested = true;
+	}
+}
+
+function mergeCollected(target, child, unconditional) {
+	for (const token of child.any) target.any.add(token);
+	for (const ref of child.refs) target.refs.add(ref);
+	if (unconditional) {
+		for (const token of child.always) target.always.add(token);
+	}
+	mergeRadiusChannel(target.normalRadius, child.normalRadius, unconditional);
+	mergeRadiusChannel(target.importantRadius, child.importantRadius, unconditional);
+}
+
+function hasEffectiveConcentricRadius(always, normalRadius, importantRadius, options) {
+	if (importantRadius.condNonNested || importantRadius.kind === "non-nested") return false;
+	if (importantRadius.kind === "nested") return true;
+	if (normalRadius.condNonNested || normalRadius.kind === "non-nested") return false;
+	if (normalRadius.kind === "nested") return true;
+	return hasCustomConcentricClass(always, options);
 }
 
 function normalizeAttrValues(value) {
@@ -67,6 +146,8 @@ function normalizeAttrValues(value) {
 export function checkRowActionClasses({
 	alwaysTokens,
 	anyTokens = alwaysTokens,
+	normalRadius = null,
+	importantRadius = null,
 	inNavRow = false,
 	isSidebar = false,
 	size = null,
@@ -80,13 +161,23 @@ export function checkRowActionClasses({
 	if (shapes.length > 0 && shapes.every((value) => value === "pill" || value === "pin")) return null;
 	const always = new Set(alwaysTokens);
 	const any = new Set(anyTokens);
+	let effectiveNormal = normalRadius;
+	let effectiveImportant = importantRadius;
+	if (!effectiveNormal || !effectiveImportant) {
+		const derived = emptyCollected();
+		addTokens(derived, [...always].join(" "), true);
+		effectiveNormal = derived.normalRadius;
+		effectiveImportant = derived.importantRadius;
+	}
 	const compactIconBox =
 		sizes.includes("icon-xs") || (sizes.includes("none") && hasCompactIconBox(any));
 	if (isSidebar && compactIconBox) {
 		return hasSidebarIconAction(always) ? null : SIDEBAR_ICON_ACTION_MESSAGE;
 	}
 	if (inNavRow) {
-		return hasConcentricRadius(always, { allowSidebarAction: isSidebar }) ? null : NAV_ROW_BUTTON_MESSAGE;
+		return hasEffectiveConcentricRadius(always, effectiveNormal, effectiveImportant, { allowSidebarAction: isSidebar })
+			? null
+			: NAV_ROW_BUTTON_MESSAGE;
 	}
 	return null;
 }
@@ -114,15 +205,29 @@ function collectPatternNames(pattern, out) {
 	}
 }
 
-function recordDeclarationInScope(declaration, scope) {
+function nearestVarScope(scope) {
+	for (let current = scope; current; current = current.parent) {
+		if (current.isVarScope) return current;
+	}
+	return scope;
+}
+
+function recordDeclarationInScope(declaration, scope, conditional = false) {
 	if (!declaration || declaration.type !== "VariableDeclaration") return;
+	const targetScope = declaration.kind === "var" ? nearestVarScope(scope) : scope;
 	for (const declarator of declaration.declarations) {
 		if (declarator.id.type === "Identifier") {
-			scope.bindings.set(declarator.id.name, declarator.init ?? null);
+			const name = declarator.id.name;
+			const nextInit = conditional ? null : (declarator.init ?? null);
+			if (declaration.kind === "var" && targetScope.bindings.has(name)) {
+				targetScope.bindings.set(name, null);
+			} else {
+				targetScope.bindings.set(name, nextInit);
+			}
 		} else {
 			const names = [];
 			collectPatternNames(declarator.id, names);
-			for (const name of names) scope.bindings.set(name, null);
+			for (const name of names) targetScope.bindings.set(name, null);
 		}
 	}
 }
@@ -190,60 +295,35 @@ function resolveStaticBoolean(node) {
 	return null;
 }
 
-function emptyCollected() {
-	return { always: new Set(), any: new Set(), refs: new Set(), hasConditionalNonNestedRadius: false, mayEmitNonNestedRadius: false };
+function isBoundaryText(text, side) {
+	if (text === "") return true;
+	return side === "start" ? /^\s/u.test(text) : /\s$/u.test(text);
 }
 
-function clearAllCornerRadiusTokens(tokenSet) {
-	for (const existing of [...tokenSet]) {
-		if (isUnconditionalToken(existing, isAllCornerRadiusUtility)) tokenSet.delete(existing);
+function isBoundaryExpr(node, side, scope, seen = new Set()) {
+	if (!node) return false;
+	const staticText = resolveStaticString(node, scope, seen);
+	if (staticText !== null) return isBoundaryText(staticText, side);
+	if (node.type === "JSXExpressionContainer") return isBoundaryExpr(node.expression, side, scope, seen);
+	if (node.type === "ConditionalExpression") {
+		return isBoundaryExpr(node.consequent, side, scope, seen) && isBoundaryExpr(node.alternate, side, scope, seen);
 	}
+	if (node.type === "Identifier") {
+		const bound = lookupBinding(scope, node.name);
+		if (!bound.found || !bound.init) return false;
+		const key = `${bound.scope.id}:${node.name}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		const ok = isBoundaryExpr(bound.init, side, bound.scope, seen);
+		seen.delete(key);
+		return ok;
+	}
+	return false;
 }
 
-function addTokens(target, text, unconditional) {
-	for (const token of classTokens(text)) {
-		target.any.add(token);
-		if (isUnconditionalToken(token, isAllCornerRadiusUtility)) {
-			const isNested = isUnconditionalToken(token, (utility) => isNestedRadiusUtility(utility, { allowSidebarAction: false }));
-			if (unconditional) {
-				clearAllCornerRadiusTokens(target.always);
-				target.always.add(token);
-				target.hasConditionalNonNestedRadius = false;
-				target.mayEmitNonNestedRadius = !isNested;
-			} else if (!isNested) {
-				clearAllCornerRadiusTokens(target.always);
-				target.hasConditionalNonNestedRadius = true;
-				target.mayEmitNonNestedRadius = true;
-			}
-		} else if (unconditional) {
-			target.always.add(token);
-		}
-	}
-}
-
-function mergeCollected(target, child, unconditional) {
-	for (const token of child.any) target.any.add(token);
-	for (const ref of child.refs) target.refs.add(ref);
-	if (unconditional) {
-		for (const token of child.always) {
-			if (isUnconditionalToken(token, isAllCornerRadiusUtility)) {
-				const isNested = isUnconditionalToken(token, (utility) => isNestedRadiusUtility(utility, { allowSidebarAction: false }));
-				clearAllCornerRadiusTokens(target.always);
-				target.hasConditionalNonNestedRadius = false;
-				target.mayEmitNonNestedRadius = !isNested;
-			}
-			target.always.add(token);
-		}
-		if (child.hasConditionalNonNestedRadius) {
-			clearAllCornerRadiusTokens(target.always);
-			target.hasConditionalNonNestedRadius = true;
-			target.mayEmitNonNestedRadius = true;
-		}
-	} else if (child.mayEmitNonNestedRadius) {
-		clearAllCornerRadiusTokens(target.always);
-		target.hasConditionalNonNestedRadius = true;
-		target.mayEmitNonNestedRadius = true;
-	}
+function partHasBoundary(part, side, scope, seen) {
+	if (part.kind === "text") return isBoundaryText(part.value, side);
+	return isBoundaryExpr(part.node, side, scope, seen);
 }
 
 function stripBoundaryText(text, trimStart, trimEnd) {
@@ -288,12 +368,9 @@ function collectPartsSequence(rawParts, scope, seen, { trimStart = false, trimEn
 		const part = merged[index];
 		const prev = index > 0 ? merged[index - 1] : null;
 		const next = index < merged.length - 1 ? merged[index + 1] : null;
-		const abutLeft =
-			(index === 0 && trimStart) ||
-			(prev !== null && (prev.kind === "expr" || (prev.value.length > 0 && !/\s$/u.test(prev.value))));
+		const abutLeft = (index === 0 && trimStart) || (prev !== null && !partHasBoundary(prev, "end", scope, seen));
 		const abutRight =
-			(index === merged.length - 1 && trimEnd) ||
-			(next !== null && (next.kind === "expr" || (next.value.length > 0 && !/^\s/u.test(next.value))));
+			(index === merged.length - 1 && trimEnd) || (next !== null && !partHasBoundary(next, "start", scope, seen));
 		if (part.kind === "text") {
 			const clean = stripBoundaryText(part.value, abutLeft, abutRight);
 			if (clean.length > 0) addTokens(result, clean, true);
@@ -314,6 +391,49 @@ function propertyKeyString(prop, scope, seen) {
 	if (!prop.computed && prop.key.type === "Literal" && typeof prop.key.value === "string") return prop.key.value;
 	if (prop.computed) return resolveStaticString(prop.key, scope, seen);
 	return null;
+}
+
+function collectArgList(items, scope, seen, { allowObject, trimStart, trimEnd }) {
+	const result = emptyCollected();
+	if (!trimStart && !trimEnd) {
+		for (const item of items) {
+			mergeCollected(result, collectClasses(item, scope, seen, { allowObject }), true);
+		}
+		return result;
+	}
+	const previews = items.map((item) => collectClasses(item, scope, seen, { allowObject }));
+	const nonEmpty = previews.map((preview) => preview.always.size > 0);
+	const firstGuaranteed = nonEmpty.indexOf(true);
+	const lastGuaranteed = nonEmpty.lastIndexOf(true);
+	const startCutoff = firstGuaranteed === -1 ? items.length - 1 : firstGuaranteed;
+	const endCutoff = lastGuaranteed === -1 ? 0 : lastGuaranteed;
+	for (let index = 0; index < items.length; index++) {
+		const argTrimStart = trimStart && index <= startCutoff;
+		const argTrimEnd = trimEnd && index >= endCutoff;
+		const child =
+			argTrimStart || argTrimEnd
+				? collectClasses(items[index], scope, seen, { allowObject, trimStart: argTrimStart, trimEnd: argTrimEnd })
+				: previews[index];
+		mergeCollected(result, child, true);
+	}
+	return result;
+}
+
+function mergeConditionalRadiusChannel(targetChannel, consequentChannel, alternateChannel) {
+	const consequentNested = consequentChannel.kind === "nested" && !consequentChannel.condNonNested;
+	const alternateNested = alternateChannel.kind === "nested" && !alternateChannel.condNonNested;
+	if (consequentNested && alternateNested) {
+		targetChannel.kind = "nested";
+	} else if (consequentChannel.kind === "non-nested" && alternateChannel.kind === "non-nested") {
+		targetChannel.kind = "non-nested";
+	} else if (
+		consequentChannel.kind === "non-nested" ||
+		consequentChannel.condNonNested ||
+		alternateChannel.kind === "non-nested" ||
+		alternateChannel.condNonNested
+	) {
+		targetChannel.condNonNested = true;
+	}
 }
 
 function collectClasses(node, scope, seen = new Set(), { allowObject = false, trimStart = false, trimEnd = false } = {}) {
@@ -369,15 +489,15 @@ function collectClasses(node, scope, seen = new Set(), { allowObject = false, tr
 		case "CallExpression":
 			if (node.callee.type === "Identifier" && (node.callee.name === "cn" || node.callee.name === "clsx" || node.callee.name === "twMerge")) {
 				const supportsObject = node.callee.name === "cn" || node.callee.name === "clsx";
-				for (const arg of node.arguments) {
-					mergeCollected(result, collectClasses(arg, scope, seen, { allowObject: supportsObject }), true);
-				}
+				mergeCollected(
+					result,
+					collectArgList(node.arguments, scope, seen, { allowObject: supportsObject, trimStart, trimEnd }),
+					true,
+				);
 			}
 			break;
 		case "ArrayExpression":
-			for (const element of node.elements) {
-				mergeCollected(result, collectClasses(element, scope, seen, { allowObject }), true);
-			}
+			mergeCollected(result, collectArgList(node.elements, scope, seen, { allowObject, trimStart, trimEnd }), true);
 			break;
 		case "ObjectExpression":
 			if (!allowObject) break;
@@ -387,7 +507,8 @@ function collectClasses(node, scope, seen = new Set(), { allowObject = false, tr
 				if (!keyText) continue;
 				const enabled = resolveStaticBoolean(prop.value);
 				if (enabled === false) continue;
-				addTokens(result, keyText, enabled === true);
+				const clean = stripBoundaryText(keyText, trimStart, trimEnd);
+				if (clean.length > 0) addTokens(result, clean, enabled === true);
 			}
 			break;
 		case "LogicalExpression":
@@ -397,18 +518,15 @@ function collectClasses(node, scope, seen = new Set(), { allowObject = false, tr
 		case "ConditionalExpression": {
 			const consequent = collectClasses(node.consequent, scope, seen, { allowObject, trimStart, trimEnd });
 			const alternate = collectClasses(node.alternate, scope, seen, { allowObject, trimStart, trimEnd });
-			mergeCollected(result, consequent, false);
-			mergeCollected(result, alternate, false);
+			for (const token of consequent.any) result.any.add(token);
+			for (const token of alternate.any) result.any.add(token);
+			for (const ref of consequent.refs) result.refs.add(ref);
+			for (const ref of alternate.refs) result.refs.add(ref);
 			for (const token of consequent.always) {
 				if (alternate.always.has(token)) result.always.add(token);
 			}
-			if (
-				!hasConcentricRadius(result.always) &&
-				hasConcentricRadius(consequent.always) &&
-				hasConcentricRadius(alternate.always)
-			) {
-				result.always.add("rounded-sm");
-			}
+			mergeConditionalRadiusChannel(result.normalRadius, consequent.normalRadius, alternate.normalRadius);
+			mergeConditionalRadiusChannel(result.importantRadius, consequent.importantRadius, alternate.importantRadius);
 			break;
 		}
 	}
@@ -421,28 +539,52 @@ function jsxAttr(openingElement, name) {
 	);
 }
 
-function collectStringValues(node, scope, out) {
-	if (!node) return false;
-	const staticText = resolveStaticString(node, scope);
-	if (staticText !== null) {
-		out.push(staticText);
-		return true;
-	}
-	if (node.type === "JSXExpressionContainer") return collectStringValues(node.expression, scope, out);
-	if (node.type === "ConditionalExpression") {
-		const leftOk = collectStringValues(node.consequent, scope, out);
-		const rightOk = collectStringValues(node.alternate, scope, out);
-		return leftOk && rightOk;
-	}
-	return false;
+function conditionKey(node, sourceCode) {
+	return sourceCode.getText(node).replace(/\s+/gu, " ").trim();
 }
 
-function stringAttrValues(openingElement, name, scope) {
+function collectAttrBranches(node, scope, sourceCode, conditions = new Map(), out = []) {
+	if (!node) {
+		out.push({ value: null, conditions });
+		return out;
+	}
+	const staticText = resolveStaticString(node, scope);
+	if (staticText !== null) {
+		out.push({ value: staticText, conditions });
+		return out;
+	}
+	if (node.type === "JSXExpressionContainer") {
+		return collectAttrBranches(node.expression, scope, sourceCode, conditions, out);
+	}
+	if (node.type === "ConditionalExpression") {
+		const key = conditionKey(node.test, sourceCode);
+		const trueConds = new Map(conditions);
+		trueConds.set(key, true);
+		const falseConds = new Map(conditions);
+		falseConds.set(key, false);
+		collectAttrBranches(node.consequent, scope, sourceCode, trueConds, out);
+		collectAttrBranches(node.alternate, scope, sourceCode, falseConds, out);
+		return out;
+	}
+	out.push({ value: null, conditions });
+	return out;
+}
+
+function attrBranches(openingElement, name, scope, sourceCode) {
 	const attr = jsxAttr(openingElement, name);
-	if (!attr?.value) return { values: [], complete: false };
-	const values = [];
-	const complete = collectStringValues(attr.value, scope, values);
-	return { values, complete };
+	if (!attr?.value) return [{ value: null, conditions: new Map() }];
+	return collectAttrBranches(attr.value, scope, sourceCode);
+}
+
+function conditionsConsistent(maps) {
+	const seen = new Map();
+	for (const conds of maps) {
+		for (const [key, expected] of conds) {
+			if (seen.has(key) && seen.get(key) !== expected) return false;
+			seen.set(key, expected);
+		}
+	}
+	return true;
 }
 
 function exprRendersNavRowHighlight(node) {
@@ -486,75 +628,115 @@ export default {
 		const isSidebarFile = SIDEBAR_FILE_PATTERN.test(context.filename ?? "");
 		let nextScopeId = 1;
 		let currentScope = null;
+		const conditionalDepthStack = [0];
 		const jsxStack = [];
 		const buttons = [];
 
-		const pushScope = () => {
-			currentScope = { id: nextScopeId++, bindings: new Map(), parent: currentScope };
+		const isConditional = () => conditionalDepthStack[conditionalDepthStack.length - 1] > 0;
+		const enterConditional = () => {
+			conditionalDepthStack[conditionalDepthStack.length - 1] += 1;
+		};
+		const exitConditional = () => {
+			conditionalDepthStack[conditionalDepthStack.length - 1] -= 1;
+		};
+		const pushScope = (isVarScope = false) => {
+			currentScope = { id: nextScopeId++, bindings: new Map(), parent: currentScope, isVarScope };
 			return currentScope;
 		};
 		const popScope = () => {
 			if (currentScope) currentScope = currentScope.parent;
 		};
 		const enterFunction = (node) => {
-			const scope = pushScope();
+			const scope = pushScope(true);
+			conditionalDepthStack.push(0);
 			const names = [];
 			for (const param of node.params) collectPatternNames(param, names);
 			for (const name of names) scope.bindings.set(name, null);
 		};
+		const exitFunction = () => {
+			conditionalDepthStack.pop();
+			popScope();
+		};
 
 		return {
 			Program(program) {
-				const scope = pushScope();
+				const scope = pushScope(true);
 				for (const statement of program.body) {
-					if (statement.type === "VariableDeclaration") recordDeclarationInScope(statement, scope);
-					else if (statement.type === "ExportNamedDeclaration") recordDeclarationInScope(statement.declaration, scope);
+					if (statement.type === "VariableDeclaration") recordDeclarationInScope(statement, scope, false);
+					else if (statement.type === "ExportNamedDeclaration") recordDeclarationInScope(statement.declaration, scope, false);
 				}
 			},
 			BlockStatement(node) {
-				const scope = pushScope();
+				const scope = pushScope(false);
+				const conditional = isConditional();
 				for (const statement of node.body) {
-					if (statement.type === "VariableDeclaration") recordDeclarationInScope(statement, scope);
+					if (statement.type === "VariableDeclaration") recordDeclarationInScope(statement, scope, conditional);
 				}
 			},
 			"BlockStatement:exit": popScope,
 			FunctionDeclaration: enterFunction,
-			"FunctionDeclaration:exit": popScope,
+			"FunctionDeclaration:exit": exitFunction,
 			FunctionExpression: enterFunction,
-			"FunctionExpression:exit": popScope,
+			"FunctionExpression:exit": exitFunction,
 			ArrowFunctionExpression: enterFunction,
-			"ArrowFunctionExpression:exit": popScope,
+			"ArrowFunctionExpression:exit": exitFunction,
+			IfStatement: enterConditional,
+			"IfStatement:exit": exitConditional,
+			WhileStatement: enterConditional,
+			"WhileStatement:exit": exitConditional,
+			DoWhileStatement: enterConditional,
+			"DoWhileStatement:exit": exitConditional,
 			ForStatement(node) {
-				const scope = pushScope();
-				if (node.init?.type === "VariableDeclaration") recordDeclarationInScope(node.init, scope);
+				enterConditional();
+				const scope = pushScope(false);
+				if (node.init?.type === "VariableDeclaration") recordDeclarationInScope(node.init, scope, true);
 			},
-			"ForStatement:exit": popScope,
+			"ForStatement:exit"() {
+				popScope();
+				exitConditional();
+			},
 			ForInStatement(node) {
-				const scope = pushScope();
-				if (node.left?.type === "VariableDeclaration") recordDeclarationInScope(node.left, scope);
+				enterConditional();
+				const scope = pushScope(false);
+				if (node.left?.type === "VariableDeclaration") recordDeclarationInScope(node.left, scope, true);
 			},
-			"ForInStatement:exit": popScope,
+			"ForInStatement:exit"() {
+				popScope();
+				exitConditional();
+			},
 			ForOfStatement(node) {
-				const scope = pushScope();
-				if (node.left?.type === "VariableDeclaration") recordDeclarationInScope(node.left, scope);
+				enterConditional();
+				const scope = pushScope(false);
+				if (node.left?.type === "VariableDeclaration") recordDeclarationInScope(node.left, scope, true);
 			},
-			"ForOfStatement:exit": popScope,
+			"ForOfStatement:exit"() {
+				popScope();
+				exitConditional();
+			},
 			CatchClause(node) {
-				const scope = pushScope();
+				enterConditional();
+				const scope = pushScope(false);
 				const names = [];
 				collectPatternNames(node.param, names);
 				for (const name of names) scope.bindings.set(name, null);
 			},
-			"CatchClause:exit": popScope,
+			"CatchClause:exit"() {
+				popScope();
+				exitConditional();
+			},
 			SwitchStatement(node) {
-				const scope = pushScope();
+				enterConditional();
+				const scope = pushScope(false);
 				for (const switchCase of node.cases) {
 					for (const statement of switchCase.consequent) {
-						if (statement.type === "VariableDeclaration") recordDeclarationInScope(statement, scope);
+						if (statement.type === "VariableDeclaration") recordDeclarationInScope(statement, scope, true);
 					}
 				}
 			},
-			"SwitchStatement:exit": popScope,
+			"SwitchStatement:exit"() {
+				popScope();
+				exitConditional();
+			},
 			JSXElement(node) {
 				const opening = node.openingElement;
 				if (opening.name.type === "JSXIdentifier" && opening.name.name === "Button") {
@@ -569,20 +751,49 @@ export default {
 				for (const { opening, scope, ancestors } of buttons) {
 					const classAttr = jsxAttr(opening, "className");
 					const collected = classAttr?.value ? collectClasses(classAttr.value, scope) : emptyCollected();
-					const telemetry = stringAttrValues(opening, "data-telemetry-id", scope);
-					const sizeAttr = stringAttrValues(opening, "size", scope);
-					const variantAttr = stringAttrValues(opening, "variant", scope);
-					const shapeAttr = stringAttrValues(opening, "shape", scope);
-					const message = checkRowActionClasses({
-						alwaysTokens: collected.always,
-						anyTokens: collected.any,
-						inNavRow: ancestors.some(({ element, scope: ancestorScope }) => isNavRowHost(element, ancestorScope)),
-						isSidebar: isSidebarFile || telemetry.values.some((id) => id.startsWith("sidebar.")),
-						size: sizeAttr.values,
-						variant: variantAttr.complete ? variantAttr.values : [],
-						shape: shapeAttr.complete ? shapeAttr.values : [],
-					});
-					if (message) context.report({ node: opening, message });
+					const telemetryBranches = attrBranches(opening, "data-telemetry-id", scope, context.sourceCode);
+					const sizeBranches = attrBranches(opening, "size", scope, context.sourceCode);
+					const variantBranches = attrBranches(opening, "variant", scope, context.sourceCode);
+					const shapeBranches = attrBranches(opening, "shape", scope, context.sourceCode);
+					const inNavRow = ancestors.some(({ element, scope: ancestorScope }) => isNavRowHost(element, ancestorScope));
+
+					let reported = null;
+					outer: for (const sizeBranch of sizeBranches) {
+						for (const variantBranch of variantBranches) {
+							for (const shapeBranch of shapeBranches) {
+								for (const telemetryBranch of telemetryBranches) {
+									if (
+										!conditionsConsistent([
+											sizeBranch.conditions,
+											variantBranch.conditions,
+											shapeBranch.conditions,
+											telemetryBranch.conditions,
+										])
+									) {
+										continue;
+									}
+									const isSidebar =
+										isSidebarFile || Boolean(telemetryBranch.value?.startsWith("sidebar."));
+									const message = checkRowActionClasses({
+										alwaysTokens: collected.always,
+										anyTokens: collected.any,
+										normalRadius: collected.normalRadius,
+										importantRadius: collected.importantRadius,
+										inNavRow,
+										isSidebar,
+										size: sizeBranch.value,
+										variant: variantBranch.value,
+										shape: shapeBranch.value,
+									});
+									if (message) {
+										reported = message;
+										break outer;
+									}
+								}
+							}
+						}
+					}
+					if (reported) context.report({ node: opening, message: reported });
 				}
 				popScope();
 			},
