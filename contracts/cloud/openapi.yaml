@@ -6456,7 +6456,23 @@ paths:
       operationId: sendMessage
       x-ao-key-level: operate
       tags: [Sessions]
+      description: >-
+        Send the session's agent a message. While it works, the message waits;
+        waiting messages run in the order they show in the chat, each with its
+        sender's access. In a session with shared composers
+        (SessionLiveState.collaboration) someone it was shared with may have 5
+        waiting; another answers 409 `WAITING_MESSAGE_LIMIT`.
       parameters:
+        - name: quotesOthers
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            The message forwards text its sender did not write, such as a pull
+            request's comment. The control plane does not take it as only the
+            sender's own words. Not for a continuation (422). A control plane
+            that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/UserTimezone"
       requestBody:
@@ -7226,6 +7242,181 @@ paths:
                 $ref: "#/components/schemas/WorkerOKResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/draft:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    put:
+      operationId: sessionPublishDraft
+      tags: [Sessions]
+      description: >-
+        Share what the caller is writing in a session with shared composers
+        (SessionLiveState.collaboration), as it is now. Everyone who has the
+        session open sees that they are typing; only people who can write may
+        read the text (sessionReadDraft). An empty text removes the draft.
+        One not refreshed for a minute is removed, and sending a message
+        removes the sender's. Viewers are refused with 403. Offered when
+        offering.features lists shared-composers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionDraftInput"
+      responses:
+        "204":
+          description: The draft was shared, or removed.
+        "404":
+          description: The caller can't open the session, or it has no shared composers.
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/drafts/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: sessionReadDraft
+      tags: [Sessions]
+      description: >-
+        What someone in the session is writing now. With after, the answer
+        waits until the draft differs from that revision, at most 20 seconds,
+        and then returns it as it is, so a client looking at a draft asks
+        again with each revision it gets. Only people who can write may read
+        drafts; viewers are refused with 403.
+      parameters:
+        - name: after
+          in: query
+          description: The revision the caller already has.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        "200":
+          description: The person's draft. Its text is empty when they have none.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft:
+                    $ref: "#/components/schemas/SessionDraft"
+        "404":
+          description: The caller can't open the session, or it has no shared composers.
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/selection:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    put:
+      operationId: sessionPublishSelection
+      tags: [Sessions]
+      description: >-
+        Show the others in the session the text the caller has selected in one
+        of its artifacts (SessionCollaborator.selection), for as long as it is
+        selected. A request without a selection clears it, as does closing the
+        session. Anyone who can open the session may. Offered when
+        offering.features lists shared-composers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                selection:
+                  $ref: "#/components/schemas/ArtifactSelection"
+      responses:
+        "204":
+          description: The selection was shared, or cleared.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/write-requests:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: sessionAskToWrite
+      tags: [Sessions]
+      description: >-
+        Ask the session's owner for write access, for someone who can only
+        view it. The owner is notified (write_access_requested) and sees the
+        request in the session. Asking again while a request is pending
+        returns that request.
+      responses:
+        "200":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteRequestAnswer"
+        "409":
+          description: >-
+            `WRITE_REQUEST_DECLINED`: the owner declined less than a day ago.
+            `ALREADY_CAN_WRITE`: the caller can write. `SESSION_TERMINATED`:
+            the session ended. `WRITE_REQUEST_UNAVAILABLE`: the session may
+            only be viewed.
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/write-requests/{requestId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/WriteRequestId"
+    post:
+      operationId: approveWriteRequest
+      tags: [Sessions]
+      description: >-
+        Let the person who asked write in that session only, with Standard
+        agent permissions. The session's creator and the organization's
+        owners and admins may; anyone else gets 403. The access is a share
+        like any other and is changed or removed as one (updateShareEntry).
+      responses:
+        "200":
+          description: The approved request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteRequestAnswer"
+        "409":
+          description: The request was already decided.
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/write-requests/{requestId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/WriteRequestId"
+    post:
+      operationId: declineWriteRequest
+      tags: [Sessions]
+      description: >-
+        Decline a request for write access. Allowed as approveWriteRequest is.
+        The person may ask again after a day.
+      responses:
+        "200":
+          description: The declined request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteRequestAnswer"
+        "409":
+          description: The request was already decided.
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/acquire:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -7739,6 +7930,12 @@ paths:
       operationId: steerTurn
       x-ao-key-level: operate
       tags: [Sessions]
+      description: >-
+        Add guidance to a running turn. It acts with that turn's permissions,
+        so someone whose share allows less than the turn may do gets 403. In a
+        session with shared composers (SessionLiveState.collaboration) it also
+        takes steer own or any there; anyone else gets 403 `STEER_NOT_ALLOWED`
+        and sends a message, which waits its turn.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -7800,7 +7997,8 @@ paths:
         (403 NOT_MESSAGE_AUTHOR otherwise). The message keeps its model and
         settings and, like every queued message, runs within the access its
         author holds when the agent starts on it; a display it recorded
-        (displayText, content) is dropped. 409 TURN_NOT_QUEUED once the agent
+        (displayText, content) is dropped. A message sent with quotesOthers or
+        quotedCommandRunId still counts as one. 409 TURN_NOT_QUEUED once the agent
         took the turn or it was stopped, and 409 SESSION_TERMINATED once the
         session ended. Offered when offering.features lists queued-edit.
       requestBody:
@@ -8034,7 +8232,8 @@ paths:
         every turn after it stay on their branch, which getChatBranches still
         lists; the new branch is shown (chat.branch_activated, then the
         edited message as chat.user_message with payload.editOfTurnId). The
-        edited message keeps the original's files and settings. The agent
+        edited message keeps the original's files and settings, and still
+        counts as one sent with quotesOthers or quotedCommandRunId. The agent
         starts a new conversation for it, given the turns before the edited
         message as a record, so it remembers what the branch shows and
         nothing after it. Only the message's author may edit it (403
@@ -8360,6 +8559,92 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSessionCommandRuns
+      tags: [Sessions]
+      description: >-
+        The commands people ran from the session's chat, newest first (at most
+        50). Everyone who can open the session sees them. Answers 404
+        not_found unless offering.features lists session.commandRuns.
+      responses:
+        "200":
+          description: The session's command runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRunList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: runSessionCommand
+      tags: [Sessions]
+      description: >-
+        Run one command on the session's computer, as the user the coding
+        agent runs as, recorded as the caller's. It is allowed where the
+        caller may type in the session's workspace terminal: not for a viewer,
+        in a read-only session, or where commands are denied. A command that
+        holds a hidden, direction-changing or control character is refused
+        with 422 COMMAND_NOT_READABLE. One that deletes, force-pushes,
+        deploys, publishes, uses sudo, or downloads and runs code needs
+        confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with
+        details.reasons. A paused computer wakes only with wake: true,
+        otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in
+        a session at once. A repeat with the same Idempotency-Key answers the
+        run it started and starts no second one. A refused request starts
+        nothing, so its key may be sent again with confirmDangerous or wake.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunSessionCommandInput"
+      responses:
+        "201":
+          description: The run, started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRun"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs/{runId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/CommandRunId"
+    get:
+      operationId: getSessionCommandRun
+      tags: [Sessions]
+      responses:
+        "200":
+          description: The run and the end of its output so far.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRun"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: stopSessionCommandRun
+      tags: [Sessions]
+      description: >-
+        Stop a running command. Whoever may run commands in the session may
+        stop one. Stopping a command that already ended changes nothing.
+      responses:
+        "200":
+          description: The run; its state becomes stopped once the command has ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRun"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/terminal-ticket:
@@ -11715,6 +12000,13 @@ components:
       schema:
         type: string
         format: uuid
+    CommandRunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     RenderId:
       name: renderId
       in: path
@@ -11747,6 +12039,14 @@ components:
       name: turnId
       in: path
       required: true
+      schema:
+        type: string
+        format: uuid
+    WriteRequestId:
+      name: requestId
+      in: path
+      required: true
+      description: The id of a request for write access (SessionCollaboration.writeRequests).
       schema:
         type: string
         format: uuid
@@ -13811,7 +14111,9 @@ components:
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
             API keys (createServiceKey), secrets when projects and people keep write-only
-            secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project
+            secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
+            when a person can run a command the agent wrote on a session's
+            computer (runSessionCommand), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -13872,6 +14174,11 @@ components:
             client sends none. orchestrator.follow-ups when
             listProjectFollowUps and cancelProjectFollowUp answer; without it a
             client lists no reminders or watches.
+            shared-composers when everyone who can write in a shared Chat
+            session writes at the same time (SessionLiveState.collaboration,
+            sessionPublishDraft, sessionReadDraft, sessionPublishSelection,
+            sessionAskToWrite); without it those operations answer 404 and
+            the composer lease applies.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -16635,7 +16942,7 @@ components:
           description: >-
             The event a watch waits for: a worker report state, a user event
             (user_replied, question_answered, user_returned) or a PR event
-            (addressed, review_requested, new_commits, ci_finished, closed).
+            (addressed, review_requested, new_commits, ci_finished, closed, needs_user).
             For a timer on the user, the event that makes it not fire.
         pr:
           type: string
@@ -18372,6 +18679,14 @@ components:
             message with mentions starts an aside (asideId on its event).
           items:
             $ref: "#/components/schemas/MentionToken"
+        quotedCommandRunId:
+          type: string
+          format: uuid
+          description: >-
+            The command run of this session (listSessionCommandRuns) whose
+            output `text` quotes. A program wrote that output, so the control
+            plane does not take the message as only the sender's own words.
+            Send it only when offering.features lists session.commandRuns.
         continuation:
           type: boolean
           description: >-
@@ -18442,8 +18757,8 @@ components:
         requestId, turnId, mode (form or url), message, and for a form the
         requested JSON schema (schema), for a url the url to open. Only accept
         carries content (a form's answers; URL consent sends none). Its
-        chat.input_resolved event carries requestId, turnId, action and the
-        accepted content.
+        chat.input_resolved event carries requestId, turnId, action, the
+        accepted content and who answered.
       oneOf:
         - type: object
           additionalProperties: false
@@ -23294,6 +23609,96 @@ components:
           type: string
           enum: [member, editor, viewer]
           description: member is an organization member; editor and viewer are share-grant roles.
+    SessionCommandRunState:
+      type: string
+      enum: [running, stopping, exited, stopped, failed]
+      description: >-
+        exited: the command ended by itself, with exitCode. stopped: someone
+        stopped it, or it ran past its time limit. failed: it could not be
+        started, or its computer went away while it ran.
+    SessionCommandRun:
+      type: object
+      additionalProperties: false
+      required: [id, sessionId, command, directory, state, output, outputTruncated, startedBy, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        sourceId:
+          type: string
+          description: What the client said the command came from (RunSessionCommandInput.sourceId).
+        command:
+          type: string
+        directory:
+          type: string
+          description: The folder it runs in.
+        state:
+          $ref: "#/components/schemas/SessionCommandRunState"
+        exitCode:
+          type: integer
+        output:
+          type: string
+          description: >-
+            The last of what it printed (at most 64 KiB), standard output and
+            errors together, without terminal control codes and with the
+            values of secrets AO gave the session hidden.
+        outputTruncated:
+          type: boolean
+          description: Whether it printed more than output holds.
+        message:
+          type: string
+          description: Why it failed or was stopped, when AO knows.
+        startedBy:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            userId:
+              type: string
+              format: uuid
+            name:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    SessionCommandRunList:
+      type: object
+      additionalProperties: false
+      required: [runs, canRun]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionCommandRun"
+        canRun:
+          type: boolean
+          description: Whether the caller may run and stop commands in this session.
+    RunSessionCommandInput:
+      type: object
+      additionalProperties: false
+      required: [command]
+      properties:
+        command:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: Shell text, exactly as the person saw and confirmed it.
+        sourceId:
+          type: string
+          maxLength: 200
+          description: The client's own name for the code block it came from, so it can show the run there again.
+        confirmDangerous:
+          type: boolean
+          description: The person confirmed the reasons of COMMAND_NEEDS_CONFIRMATION.
+        wake:
+          type: boolean
+          description: Wake the session's computer when it is paused.
     SessionLiveState:
       type: object
       additionalProperties: false
@@ -23336,6 +23741,155 @@ components:
             that does not report it.
           items:
             $ref: "#/components/schemas/SessionBackgroundTask"
+        collaboration:
+          $ref: "#/components/schemas/SessionCollaboration"
+    SessionCollaboration:
+      type: object
+      additionalProperties: false
+      description: >-
+        How people write together in this session. Present for a Chat session
+        on a control plane that lists shared-composers in offering.features:
+        everyone who can write then sends whenever they like, messages wait
+        their turn in the order they show in the chat, and nobody needs the
+        composer lease (the composer operations grant it to whoever asks).
+        Absent, and in a terminal session, the composer lease applies.
+      required: [steer, people]
+      properties:
+        steer:
+          type: string
+          enum: [none, own, any]
+          description: >-
+            Whose messages the person reading this stream may put into the
+            running turn (steerTurn, steerQueuedMessage): none; own, for
+            someone trusted; or any, for whoever manages the session.
+        people:
+          type: array
+          description: Everyone in viewers, in the same order.
+          items:
+            $ref: "#/components/schemas/SessionCollaborator"
+        writeRequest:
+          $ref: "#/components/schemas/WriteRequest"
+          description: The last request for write access of the person reading this stream, while they can only view.
+        writeRequests:
+          type: array
+          description: Pending requests for write access, oldest first, for whoever may decide them. Absent for anyone else and while there are none.
+          items:
+            $ref: "#/components/schemas/WriteRequest"
+    SessionCollaborator:
+      type: object
+      additionalProperties: false
+      required: [userId, color, canWrite, typing]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        color:
+          type: string
+          description: >-
+            The color that stands for them in this session, for as long as it
+            lasts: orange, amber, green, teal, blue, violet or pink. People in
+            a session have different ones until all are taken. Always shown
+            with a name; clients show one they do not know as neutral.
+        canWrite:
+          type: boolean
+        typing:
+          type: boolean
+          description: Whether they are writing a message right now.
+        draft:
+          type: string
+          enum: [visible, hidden]
+          description: Whether they have a draft, and whether they let others read it. Absent without one, and for anyone who can only view.
+        selection:
+          $ref: "#/components/schemas/ArtifactSelection"
+    ArtifactSelection:
+      type: object
+      additionalProperties: false
+      description: Text selected in one of the session's artifacts.
+      required: [path, quote, occurrence]
+      properties:
+        path:
+          type: string
+          maxLength: 1024
+          description: The artifact's path, as listed.
+        quote:
+          type: string
+          maxLength: 2000
+          description: The selected text, with every run of white space as one space.
+        occurrence:
+          type: integer
+          minimum: 0
+          description: Which occurrence of quote in the artifact's text it is, from 0.
+    SessionDraftInput:
+      type: object
+      additionalProperties: false
+      required: [text, cursor, typing]
+      properties:
+        text:
+          type: string
+          maxLength: 65536
+          description: The draft as others may read it. A client leaves out what was pasted and puts one U+FFFC in its place.
+        cursor:
+          type: integer
+          minimum: 0
+          description: The caret's offset into text, in UTF-16 code units.
+        typing:
+          type: boolean
+          description: Whether the caller typed in the last few seconds.
+        hidden:
+          type: boolean
+          description: Keep the text to the caller. It is then not stored, and others see only that they are typing.
+    SessionDraft:
+      type: object
+      additionalProperties: false
+      required: [userId, revision, text, cursor, hidden]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+        text:
+          type: string
+          description: Each U+FFFC stands for something the writer pasted, which stays with them until they send.
+        cursor:
+          type: integer
+        hidden:
+          type: boolean
+    WriteRequestAnswer:
+      type: object
+      additionalProperties: false
+      required: [writeRequest]
+      properties:
+        writeRequest:
+          $ref: "#/components/schemas/WriteRequest"
+    WriteRequest:
+      type: object
+      additionalProperties: false
+      description: Someone who can only view a session asking to write in it.
+      required: [id, sessionId, requestedBy, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        requestedBy:
+          $ref: "#/components/schemas/MergeRequestPerson"
+        status:
+          type: string
+          enum: [pending, approved, declined]
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        canAskAgainAt:
+          type: string
+          format: date-time
+          description: When someone whose request was declined may ask again. Present only on a declined request.
     SessionBackgroundTask:
       type: object
       additionalProperties: false
@@ -25046,6 +25600,12 @@ components:
               type: object
               description: With accept on a form, the answers given.
               additionalProperties: true
+            authorUserId:
+              type: string
+              format: uuid
+              description: >-
+                The person who answered. Absent when no person did, and on
+                answers given before this was recorded.
         createdAt:
           type: string
           format: date-time
