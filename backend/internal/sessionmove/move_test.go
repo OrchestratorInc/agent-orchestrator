@@ -1,6 +1,7 @@
 package sessionmove
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 )
 
 func TestMoveToCloudAndBack(t *testing.T) {
@@ -260,17 +263,25 @@ func TestCheckPushAccessRefusesMissingCredentials(t *testing.T) {
 	}
 }
 
-func TestCheckPushAccessGivesUpOnAnOriginThatDoesNotAnswer(t *testing.T) {
-	f := newFixture(t)
-	release := make(chan struct{})
+// quietOrigin takes a request and never answers it; gone closes once git's HTTP helper hung up.
+func quietOrigin(t *testing.T) (url string, gone <-chan struct{}) {
+	t.Helper()
+	release, ended := make(chan struct{}), make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
+			close(ended)
 		case <-release:
 		}
 	}))
-	t.Cleanup(func() { close(release); origin.Close() })
-	g(t, f.src, "remote", "set-url", "--push", "origin", origin.URL+"/acme/app.git")
+	t.Cleanup(func() { close(release); origin.CloseClientConnections(); origin.Close() })
+	return origin.URL + "/acme/app.git", ended
+}
+
+func TestCheckPushAccessGivesUpOnAnOriginThatDoesNotAnswer(t *testing.T) {
+	f := newFixture(t)
+	url, _ := quietOrigin(t)
+	g(t, f.src, "remote", "set-url", "--push", "origin", url)
 	prev := pushAccessTimeout
 	pushAccessTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { pushAccessTimeout = prev })
@@ -281,5 +292,53 @@ func TestCheckPushAccessGivesUpOnAnOriginThatDoesNotAnswer(t *testing.T) {
 	}
 	if err := CheckPushAccess(t.Context(), f.src, c); !errors.Is(err, ErrRemoteUnreachable) {
 		t.Fatalf("CheckPushAccess = %v, want ErrRemoteUnreachable", err)
+	}
+}
+
+func TestFetchAndPushEndWhenOriginGoesQuiet(t *testing.T) {
+	for name, call := range map[string]func(ctx context.Context, src string, c Capture) error{
+		"fetch": func(ctx context.Context, src string, _ Capture) error { return FetchOrigin(ctx, src) },
+		"push": func(ctx context.Context, src string, c Capture) error {
+			return PushBranch(ctx, src, c, GitHubFileLimit)
+		},
+	} {
+		for ending, tc := range map[string]struct {
+			stall, request time.Duration
+			want           error
+		}{
+			"origin stays quiet":  {stall: 500 * time.Millisecond, request: time.Minute, want: ErrRemoteStalled},
+			"the request is over": {stall: time.Minute, request: 500 * time.Millisecond, want: context.DeadlineExceeded},
+		} {
+			t.Run(name+", "+ending, func(t *testing.T) {
+				f := newFixture(t)
+				c, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src})
+				if err != nil {
+					t.Fatal(err)
+				}
+				url, gone := quietOrigin(t)
+				g(t, f.src, "remote", "set-url", "origin", url)
+				stall, settle := gitrun.StallLimit, gitrun.SettleLimit
+				gitrun.StallLimit, gitrun.SettleLimit = tc.stall, tc.stall
+				t.Cleanup(func() { gitrun.StallLimit, gitrun.SettleLimit = stall, settle })
+				ctx, cancel := context.WithTimeout(t.Context(), tc.request)
+				defer cancel()
+
+				done := make(chan error, 1)
+				go func() { done <- call(ctx, f.src, c) }()
+				select {
+				case err := <-done:
+					if !errors.Is(err, tc.want) {
+						t.Fatalf("%s = %v, want %v", name, err, tc.want)
+					}
+				case <-time.After(20 * time.Second):
+					t.Fatalf("%s is still waiting", name)
+				}
+				select {
+				case <-gone:
+				case <-time.After(10 * time.Second):
+					t.Fatal("git's helper still holds the connection")
+				}
+			})
+		}
 	}
 }

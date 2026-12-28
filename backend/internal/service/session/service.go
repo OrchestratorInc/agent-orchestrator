@@ -256,6 +256,7 @@ type Service struct {
 	projectIntake ProjectIntake
 	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
 	moveRequests        sync.Map
+	cloudMoves          cloudMoves
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider

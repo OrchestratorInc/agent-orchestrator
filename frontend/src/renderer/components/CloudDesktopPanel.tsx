@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, VolumeX, X } from "@/components/app-icons";
+import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, TriangleAlert, VolumeX, X } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
 import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
 import { DEAD_LINK_MS, DesktopKeys, desktopPoint, readDesktopFrame, RETRY_BASE_MS, RETRY_MAX_MS } from "../lib/desktop-stream";
@@ -965,6 +965,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 					</div>
 				) : null}
 			</div>
+
+			{status === "connected" && holding ? (
+				<div className="flex shrink-0 items-start gap-1.5 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning" data-testid="cloud-desktop-control-warning" role="status">
+					<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0" />
+					<span>{t("cloudDesktop.controlWarning")}</span>
+				</div>
+			) : null}
 
 			{status === "connected" && selecting && !pendingSelection ? (
 				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground" data-testid="cloud-desktop-select-hint">

@@ -11417,13 +11417,13 @@ export interface components {
                  */
                 asideId?: string;
                 fromAside?: components["schemas"]["FromAside"];
-                /** @description automation for a message AO sent, not a person: the project's orchestrator, a worker's report, or feedback from the session's pull request. Absent for a person's message. */
+                /** @description automation for a message AO sent, not a person: the project's orchestrator, a worker's report, feedback from the session's pull request, or an automation run's opening prompt. Absent for a person's message. */
                 origin?: string;
-                /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
+                /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub, or the name of the automation whose run it opened). */
                 senderLabel?: string;
                 /**
                  * Format: uuid
-                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Absent for any other sender.
+                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Without origin, on a worker's opening message only: the orchestrator whose spawn brief it is. That message stays its person's task (authorUserId), and a client draws it as the orchestrator's brief. Absent for any other sender.
                  */
                 senderSessionId?: string;
                 /**
@@ -11433,6 +11433,8 @@ export interface components {
                 senderProjectId?: string;
                 /** @description With senderSessionId, that session's name when the message was sent. */
                 senderDisplayName?: string;
+                /** @description With origin automation, what kind of message AO sent, by its prefix: orchestrator-greeting: for the note that asks a new orchestrator to open its chat, automation-run- (then the run's id) for an automation run's opening prompt. */
+                clientMessageId?: string;
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 /** @description The message continues the turn a Stop interrupted (ChatMessageInput.continuation). A client shows it as a Continued marker rather than as the person's words. */
