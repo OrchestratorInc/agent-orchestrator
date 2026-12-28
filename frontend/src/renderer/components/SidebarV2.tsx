@@ -3514,9 +3514,11 @@ function SessionListView({
 	const pinnedFolder = usePinnedFolder(folders.length > 0 ? STANDALONE_FOLDER_SCOPE.key : null);
 	const arranged = useMemo(() => arrangeProjectSessions(entries, folders, pinnedFolder !== null), [entries, folders, pinnedFolder]);
 	const sessionOf = useLatestCallback((key: string) => entries.find((entry) => entry.key === key)?.session);
+	const canFile = useLatestCallback((key: string) => entries.some((entry) => entry.key === key && isStandaloneFolderEntry(entry)));
 	const renderRow = (entry: SidebarListEntry, tree = false) => {
 		if (!isStandaloneFolderEntry(entry)) {
-			return <StaticSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} tree={tree} />;
+			const Unfiled = pinnedFolder && isPinnedWorker(entry.session) ? DraggableSessionRow : StaticSessionRow;
+			return <Unfiled active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} tree={tree} />;
 		}
 		const Row = folders.length > 0 ? DraggableSessionRow : StaticSessionRow;
 		return (
@@ -3586,7 +3588,7 @@ function SessionListView({
 						)}
 					</SessionReorderList>
 				) : pinnedFolder ? (
-					<ProjectFolderDrag folders={folders} onRootOver={onRootOver} pinnedFolderId={pinnedFolder.id} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} sessionOf={sessionOf}>{list}</ProjectFolderDrag>
+					<ProjectFolderDrag canFile={canFile} folders={folders} onRootOver={onRootOver} pinnedFolderId={pinnedFolder.id} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} sessionOf={sessionOf}>{list}</ProjectFolderDrag>
 				) : list(false, null)}
 			</div>
 		</FolderHomeContext.Provider>

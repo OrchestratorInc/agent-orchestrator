@@ -7,11 +7,13 @@ import { createFolder, deleteFolder, moveSessionToFolder, renameFolder, useProje
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
+import { apiErrorMessage } from "../lib/api-client";
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
 import { isPinnedWorker } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
@@ -366,6 +368,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal, bui
 	);
 }
 
+const fileable = () => true;
+
 /** The drop target for "no folder": everywhere in the project that is not a folder. */
 export const PROJECT_ROOT_DROP_ID = "project-root";
 export const FOLDER_HOME_DROP_ID = "project-root-home";
@@ -391,42 +395,65 @@ function ProjectRootDrop({ id, projectRef }: { id: string; projectRef: RefObject
 
 /**
  * Drags sessions between one project's folders. `children` gets whether a drag is on, and the folder that would take the drop.
- * Dropping on the Pinned folder pins a session; dragging a pinned one anywhere else unpins it.
+ * Dropping on the Pinned folder pins a session; dragging a pinned one anywhere else unpins it, then files it where it landed.
+ * A session `canFile` refuses (another computer's or a Cloud one) is only ever unpinned.
  */
-export function ProjectFolderDrag({ scope, folders, pinnedFolderId, sessionOf, projectRef, onRootOver, children }: {
+export function ProjectFolderDrag({ scope, folders, pinnedFolderId, sessionOf, canFile = fileable, projectRef, onRootOver, children }: {
 	scope: FolderScope;
 	folders: readonly ListedFolder[];
 	pinnedFolderId: string;
 	sessionOf: (sessionKey: string) => WorkspaceSession | undefined;
+	canFile?: (sessionKey: string) => boolean;
 	projectRef: RefObject<HTMLElement | null>;
 	onRootOver: (over: boolean) => void;
 	children: (dragging: boolean, dropId: string | null) => ReactNode;
 }) {
+	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const { mutate: pinSession } = usePinSession();
-	const { mutate: unpinSession } = useUnpinSession();
+	const { mutateAsync: pinSession } = usePinSession();
+	const { mutateAsync: unpinSession } = useUnpinSession();
+	const pinRequests = useRef(new Map<string, { pinned: boolean; done: Promise<unknown> }>());
 	const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
 	const [dragging, setDragging] = useState(false);
 	const [dropId, setDropId] = useState<string | null>(null);
 	const homeRef = useContext(FolderHomeContext);
 	const filedIn = (sessionKey: string) => folders.find((folder) => folder.sessionKeys.includes(sessionKey))?.id ?? PROJECT_ROOT_DROP_ID;
+	// Until a pin request and its refetch finish, the row still shows its old state, so a second drop reads the requested one.
 	const isPinned = (sessionKey: string) => {
+		const requested = pinRequests.current.get(sessionKey);
+		if (requested) return requested.pinned;
 		const session = sessionOf(sessionKey);
 		return session !== undefined && isPinnedWorker(session);
 	};
+	const setPinned = (sessionKey: string, session: WorkspaceSession, pinned: boolean) => {
+		const before = pinRequests.current.get(sessionKey)?.done ?? Promise.resolve();
+		const done = before.catch(() => undefined).then(() => (pinned ? pinSession(session) : unpinSession(session)));
+		const request = { pinned, done };
+		pinRequests.current.set(sessionKey, request);
+		void done.catch(() => undefined).then(() => {
+			if (pinRequests.current.get(sessionKey) === request) pinRequests.current.delete(sessionKey);
+		});
+		return done;
+	};
+	const failed = (error: unknown) => useUiStore.getState().showGlobalToast(t("shell.couldNotUpdateFolders"), apiErrorMessage(error), "error");
 	const target = (sessionKey: string, overId: string | undefined) => {
-		const drop = overId === FOLDER_HOME_DROP_ID ? PROJECT_ROOT_DROP_ID : overId;
+		const over = overId === FOLDER_HOME_DROP_ID ? PROJECT_ROOT_DROP_ID : overId;
+		const drop = over !== undefined && over !== pinnedFolderId && !canFile(sessionKey) ? PROJECT_ROOT_DROP_ID : over;
 		const home = isPinned(sessionKey) ? pinnedFolderId : filedIn(sessionKey);
 		return drop === undefined || drop === home ? null : drop;
 	};
 	const land = (sessionKey: string, id: string) => {
 		const session = sessionOf(sessionKey);
+		if (!session) return;
 		if (id === pinnedFolderId) {
-			if (session) pinSession(session);
+			void setPinned(sessionKey, session, true).catch(failed);
 			return;
 		}
-		if (session && isPinnedWorker(session)) unpinSession(session);
-		if (id !== filedIn(sessionKey)) void moveSessionToFolder(queryClient, scope, sessionKey, id === PROJECT_ROOT_DROP_ID ? null : id);
+		const file = () => {
+			if (canFile(sessionKey) && id !== filedIn(sessionKey)) void moveSessionToFolder(queryClient, scope, sessionKey, id === PROJECT_ROOT_DROP_ID ? null : id);
+		};
+		if (isPinned(sessionKey)) void setPinned(sessionKey, session, false).then(file, failed);
+		else file();
 	};
 	const showTarget = (id: string | null) => {
 		setDropId(id);
