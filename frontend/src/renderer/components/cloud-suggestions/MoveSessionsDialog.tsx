@@ -10,6 +10,7 @@ import { useCloudSuggestionsStore, type BatchMoveRequest } from "../../lib/cloud
 import { moveErrorText } from "../../lib/cloud-move-state";
 import type { EndedMove } from "../../hooks/useMoveCancel";
 import { cancelText, useUnfinishedMoveStore } from "../../lib/move-finish";
+import { midTurn } from "../../lib/move-runner";
 import { MoveError } from "../../lib/move-session";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -271,7 +272,7 @@ function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSessi
 	const pending = cancelled?.outcome === "retry" || cancelled?.outcome === "other-account";
 	const note = cancelled && (!pending || puttingBack) && ["checking", "ready", "unavailable"].includes(status) ? cancelText(cancelled.move, cancelled.outcome) : undefined;
 	const reason = status !== "unavailable" || pending ? undefined : access ? t("move.waitingForAccess") : move.unavailable;
-	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const working = midTurn(session);
 	const step = !move.step || move.step === "clone"
 		? t("move.moving")
 		: move.step === "project"

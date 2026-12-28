@@ -244,6 +244,47 @@ func TestInterruptedChatSessionShowsInterruptedOnTheBoard(t *testing.T) {
 	}
 }
 
+type awaitingUserStore struct {
+	*fakeStore
+	awaiting map[domain.SessionID]bool
+}
+
+func (f awaitingUserStore) ListSessionsAwaitingUser(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error) {
+	return f.awaiting, nil
+}
+
+func TestAnOpenQuestionReadsAsNeedsInputWhileTheAgentWorks(t *testing.T) {
+	st := newFakeStore()
+	want := map[domain.SessionID]domain.SessionStatus{}
+	for id, tc := range map[domain.SessionID]struct {
+		mode  domain.SessionMode
+		state domain.ActivityState
+		want  domain.SessionStatus
+	}{
+		"mer-1": {domain.SessionModeChat, domain.ActivityActive, domain.StatusNeedsInput},
+		"mer-2": {domain.SessionModeChat, domain.ActivityIdle, domain.StatusNeedsInput},
+		"mer-3": {domain.SessionModeChat, domain.ActivityExited, domain.StatusExited},
+		"mer-4": {domain.SessionModeTUI, domain.ActivityActive, domain.StatusWorking},
+	} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Mode: tc.mode, Activity: domain.Activity{State: tc.state}}
+		want[id] = tc.want
+	}
+	svc := &Service{store: awaitingUserStore{fakeStore: st, awaiting: map[domain.SessionID]bool{"mer-1": true, "mer-2": true, "mer-3": true, "mer-4": true}}}
+	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
+	if err != nil || len(list) != len(want) {
+		t.Fatalf("list = %d sessions, %v", len(list), err)
+	}
+	for _, sess := range list {
+		if sess.Status != want[sess.ID] {
+			t.Errorf("list %s = %s, want %s", sess.ID, sess.Status, want[sess.ID])
+		}
+	}
+	sess, err := svc.Get(context.Background(), "mer-1")
+	if err != nil || sess.Status != domain.StatusNeedsInput || sess.DisplayStatus != "Needs input" {
+		t.Fatalf("get = %s/%s, %v, want needs input", sess.Status, sess.DisplayStatus, err)
+	}
+}
+
 // failedTurnStore adds the optional failed-latest-turn read to the fake store.
 type failedTurnStore struct {
 	*fakeStore
