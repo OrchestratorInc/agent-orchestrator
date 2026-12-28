@@ -534,4 +534,33 @@ func TestNativeClaudeTranscriptLiteralBracketRoot(t *testing.T) {
 	if got := search(t, f.svc, "bracket root needle"); len(got.Results) != 1 {
 		t.Fatalf("results = %+v, want transcript from root containing [one]", got.Results)
 	}
+	// A non-directory primary root fails ReadDir, yet search still checks extra roots.
+	filePrimary := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(filePrimary, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f2 := newFixture(t, sessionsearch.TranscriptRoots{
+		ClaudeProjects:      filePrimary,
+		ExtraClaudeProjects: []string{extraRoot},
+	})
+	seedTUIProject(t, f2.store, "proj_wt")
+	if _, err := f2.store.CreateSession(ctx, domain.SessionRecord{
+		ID:        "sess-bracket",
+		ProjectID: "proj_wt",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Mode:      domain.SessionModeTUI,
+		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
+		Metadata:  domain.SessionMetadata{Branch: "feat/bracket", WorkspacePath: "/tmp/proj_wt"},
+		CreatedAt: testNow,
+		UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := f2.svc.IndexAll(ctx); err != nil {
+		t.Fatalf("IndexAll with unreadable primary root: %v", err)
+	}
+	if got := search(t, f2.svc, "bracket root needle"); len(got.Results) != 1 {
+		t.Fatalf("results after primary ReadDir error = %+v, want transcript from extra root", got.Results)
+	}
 }

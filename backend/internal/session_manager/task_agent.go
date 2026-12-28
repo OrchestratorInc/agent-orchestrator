@@ -248,7 +248,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 		prep.record.Metadata.ClaudeHistoryDir = rec.Metadata.ClaudeHistoryDir
 	}
 	if err := m.store.UpdateSession(ctx, rec); err != nil {
-		return err
+		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
 	// Set first, so a start that fails half way is stopped and cleared too.
 	prep.agent = want
@@ -327,6 +327,15 @@ func (m *Manager) canStartTaskAgentEarly(ctx context.Context, project domain.Pro
 // session is as it was before. The caller holds prep.agentMu.
 func (m *Manager) stopTaskAgent(ctx context.Context, prep *taskPreparation) error {
 	if prep.agent == nil {
+		if prep.record.Metadata.ClaudeHistoryDir == "" {
+			return nil
+		}
+		ctx, cancel := spawnRollbackContext(ctx)
+		defer cancel()
+		if err := m.store.ClearTaskPreparationChat(ctx, prep.record.ID); err != nil {
+			return err
+		}
+		prep.record.Metadata.ClaudeHistoryDir = ""
 		return nil
 	}
 	ctx, cancel := spawnRollbackContext(ctx)

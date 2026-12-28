@@ -2131,7 +2131,7 @@ func (s *Service) ReviewerLaunchEnvForHistory(ctx context.Context, id domain.Ses
 		history = historyDir
 	}
 	accountEnv, err := s.accountLaunchEnvForHistory(provider, account, history)
-	if prepErr := s.prepareForHistory(provider, account.Home, history); prepErr != nil {
+	if prepErr := s.prepareForHistory(provider, account.Home, history, account.APIKey()); prepErr != nil {
 		return nil, prepErr
 	}
 	return accountEnv, err
@@ -2191,10 +2191,10 @@ func (s *Service) PrepareClaudeHistory(ctx context.Context, id domain.SessionID,
 	if err != nil || account.Device() {
 		return err
 	}
-	return s.prepareForHistory(provider, account.Home, historyDir)
+	return s.prepareForHistory(provider, account.Home, historyDir, account.APIKey())
 }
 
-func (s *Service) prepareForHistory(provider ports.AgentAccountProviderCLI, home, historyDir string) error {
+func (s *Service) prepareForHistory(provider ports.AgentAccountProviderCLI, home, historyDir string, requireIsolatedConfig bool) error {
 	if home == "" {
 		return nil
 	}
@@ -2205,6 +2205,9 @@ func (s *Service) prepareForHistory(provider ports.AgentAccountProviderCLI, home
 				return err
 			}
 			if err != nil {
+				if requireIsolatedConfig {
+					return errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
+				}
 				s.log.Warn("prepare isolated account folder", "home", home, "historyDir", historyDir, "error", err)
 			}
 			return nil
@@ -2264,7 +2267,7 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if err := s.prepareForHistory(provider, account.Home, history); err != nil {
+		if err := s.prepareForHistory(provider, account.Home, history, account.APIKey()); err != nil {
 			errs = append(errs, err)
 		}
 		for key, value := range accountEnv {

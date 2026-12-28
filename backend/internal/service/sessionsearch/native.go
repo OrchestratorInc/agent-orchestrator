@@ -586,6 +586,7 @@ func (s *Service) locateClaudeTranscript(nativeID, workspacePath string) (string
 		return "", nil
 	}
 	roots := append([]string{s.roots.ClaudeProjects}, s.roots.ExtraClaudeProjects...)
+	var firstErr error
 	for _, rawRoot := range roots {
 		root := strings.TrimSpace(rawRoot)
 		if root == "" {
@@ -598,10 +599,10 @@ func (s *Service) locateClaudeTranscript(nativeID, workspacePath string) (string
 		}
 		entries, err := os.ReadDir(root)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
+			if !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+				firstErr = err
 			}
-			return "", err
+			continue
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
@@ -612,7 +613,7 @@ func (s *Service) locateClaudeTranscript(nativeID, workspacePath string) (string
 			}
 		}
 	}
-	return "", nil
+	return "", firstErr
 }
 
 func claudeTranscriptAt(root, candidate string) (string, bool) {
