@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	workercline "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -50,7 +51,9 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("cline reviewer: read system prompt: %w", err)
 	}
-	return ports.ReviewCommandSpec{Argv: []string{binary, "-s", string(systemPrompt)}, InitialMessage: inv.Prompt}, nil
+	argv := []string{binary, "-s", string(systemPrompt)}
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
+	return ports.ReviewCommandSpec{Argv: argv, InitialMessage: inv.Prompt}, nil
 }
 
 // ReviewRestoreCommand restores a recorded Cline reviewer pane by relaunching

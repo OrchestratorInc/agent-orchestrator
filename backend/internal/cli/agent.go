@@ -60,9 +60,9 @@ type ensureAgentReadinessRequest struct {
 func newAgentCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Inspect agent catalog readiness and default models",
+		Short: "Inspect agent readiness, models and default models",
 	}
-	cmd.AddCommand(newAgentListCommand(ctx), newAgentDefaultCommand(ctx))
+	cmd.AddCommand(newAgentListCommand(ctx), newAgentModelsCommand(ctx), newAgentDefaultCommand(ctx))
 	return cmd
 }
 

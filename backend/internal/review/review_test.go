@@ -2555,8 +2555,8 @@ func TestTriggerConfigOverridePreflightFailurePreservesRunningReviewer(t *testin
 	if got := store.runs[0]; got.Status != domain.ReviewRunRunning {
 		t.Fatalf("running review should remain active, got %+v", got)
 	}
-	if len(store.runs) != 2 || store.runs[1].Status != domain.ReviewRunFailed {
-		t.Fatalf("runs = %+v, want old running run plus failed replacement run", store.runs)
+	if len(store.runs) != 1 {
+		t.Fatalf("runs = %+v, want no run for a named reviewer that cannot start", store.runs)
 	}
 }
 

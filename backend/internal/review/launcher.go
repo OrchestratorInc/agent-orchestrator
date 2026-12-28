@@ -112,6 +112,9 @@ type LaunchSpec struct {
 	ReviewQueue            []ports.ReviewTask
 	ReviewIndex            int
 	InterfaceMode          domain.ReviewerInterfaceMode
+	// PriorFocus reports that this reviewer was given a focus on an earlier
+	// pass, so an unfocused one must say that focus is over.
+	PriorFocus bool
 
 	ReplaceTerminalHandleID string
 	// DeferInitialMessage starts the reviewer without dispatching its review
@@ -336,6 +339,16 @@ func (l *agentLauncher) InterfaceMode(harness domain.ReviewerHarness) domain.Rev
 		return domain.ReviewerInterfaceChat
 	}
 	return domain.ReviewerInterfaceTUI
+}
+
+// ModelFixed reports whether harness's reviewer cannot run on a chosen model.
+func (l *agentLauncher) ModelFixed(harness domain.ReviewerHarness, mode domain.ReviewerInterfaceMode) bool {
+	reviewer, ok := l.reviewers.Reviewer(harness)
+	if !ok || mode == domain.ReviewerInterfaceChat {
+		return false
+	}
+	_, fixed := reviewer.(ports.ReviewerModelFixed)
+	return fixed
 }
 
 func (l *agentLauncher) agentAuthStatus(ctx context.Context, harness domain.ReviewerHarness) (ports.AgentAuthStatus, bool, error) {

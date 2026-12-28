@@ -39,6 +39,17 @@ func TestReviewTextsIncludesMultiPRQueue(t *testing.T) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}
 	}
+
+	// A focus is added after everything else, for the run it names, and leaves
+	// the rest of the prompt and the reviewer's standing role untouched.
+	spec.ReviewQueue[1].Instructions = "Restart behavior"
+	focused, system := reviewTexts(spec)
+	if focus, ok := strings.CutPrefix(focused, prompt); !ok || !strings.Contains(focus, "Focus for run run-2 (https://github.com/o/r/pull/2):\n\n> Restart behavior") || strings.Contains(focus, "Focus for run run-1") {
+		t.Fatalf("focused prompt = %q", focus)
+	}
+	if system != reviewSystemPrompt() || strings.Contains(prompt, "focus") {
+		t.Fatal("an unfocused pass and the reviewer role must not mention a focus")
+	}
 }
 
 // The worker hears about a review only through the reviewer's inline GitHub
