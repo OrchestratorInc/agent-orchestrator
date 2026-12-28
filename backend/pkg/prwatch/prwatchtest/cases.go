@@ -111,6 +111,7 @@ func NeedsUserCases() []Case {
 	}
 }
 
+// AttachmentCase describes an attachment decision.
 type AttachmentCase struct {
 	Name        string
 	Watches     []prwatch.NeedsUserWatch
@@ -120,6 +121,7 @@ type AttachmentCase struct {
 	Want        prwatch.Attachment
 }
 
+// AttachmentCases covers instruction ownership and replacement.
 func AttachmentCases() []AttachmentCase {
 	standard := prwatch.NeedsUserInstruction
 	own := prwatch.NeedsUserWatch{ID: "own", Own: true, Open: true, Instruction: standard}
@@ -139,6 +141,7 @@ func AttachmentCases() []AttachmentCase {
 	}
 }
 
+// LifecycleCase describes a worker watch rearm decision.
 type LifecycleCase struct {
 	Name       string
 	Fixing     bool
@@ -147,6 +150,7 @@ type LifecycleCase struct {
 	Required   bool
 }
 
+// LifecycleCases covers worker watch rearming.
 func LifecycleCases() []LifecycleCase {
 	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
 	hidden := worked
@@ -160,19 +164,23 @@ func LifecycleCases() []LifecycleCase {
 	}
 }
 
+// FoldCase describes an intermediate watch folding decision.
 type FoldCase struct {
 	Name, Event                string
 	Own, Handled, Closed, Fold bool
 }
 
+// FoldCases covers intermediate watch folding.
 func FoldCases() []FoldCase {
-	var out []FoldCase
-	for _, event := range append(prwatch.NeedsUserSteps(), prwatch.PRWatchNeedsUser, prwatch.PRWatchClosed) {
+	events := append(prwatch.NeedsUserSteps(), prwatch.PRWatchNeedsUser, prwatch.PRWatchClosed)
+	out := make([]FoldCase, 0, len(events)+3)
+	for _, event := range events {
 		out = append(out, FoldCase{Name: event, Event: event, Own: true, Handled: true, Fold: event != prwatch.PRWatchNeedsUser && event != prwatch.PRWatchClosed})
 	}
 	return append(out, FoldCase{Name: "user event stays", Event: prwatch.PRWatchCIFinished, Handled: true}, FoldCase{Name: "review only stays", Event: prwatch.PRWatchCIFinished, Own: true}, FoldCase{Name: "closed stays", Event: prwatch.PRWatchCIFinished, Own: true, Handled: true, Closed: true})
 }
 
+// CapacityCase describes a worker watch identity decision.
 type CapacityCase struct {
 	Name, Event string
 	Own         bool
@@ -180,6 +188,7 @@ type CapacityCase struct {
 	Follows     bool
 }
 
+// CapacityCases covers automatic worker watch identity.
 func CapacityCases() []CapacityCase {
 	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
 	return []CapacityCase{
