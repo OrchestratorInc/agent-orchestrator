@@ -124,6 +124,32 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
+	it("keeps measured Codex zeroes and drops only the unqualified empty bucket", async () => {
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			accountId: "a-1", agent: "codex", observedAt: new Date().toISOString(), windows: [
+				{ id: "codex:Limit", label: "Limit", usedPercent: 0 },
+				{ id: "codex:Weekly", label: "Weekly", durationMinutes: 10080, usedPercent: 0 },
+			],
+		}] });
+		renderPanel();
+		expect(await screen.findByRole("progressbar", { name: "Weekly, 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.queryByText("Limit")).toBeNull();
+	});
+
+	it("keeps AGY model names and treats expired or invalid reset dates as unavailable", async () => {
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ agent: "agy", credentialType: "google_oauth" })] });
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			accountId: "a-1", agent: "agy", observedAt: new Date(Date.now() - 4 * 86_400_000).toISOString(), windows: [
+				{ id: "a", label: "Model A", usedPercent: 64, durationMinutes: 300, resetsAt: new Date(Date.now() - 1000).toISOString() },
+				{ id: "b", label: "Model B", usedPercent: 0, resetsAt: "invalid" },
+			],
+		}] });
+		renderPanel(false, "agy");
+		expect(await screen.findByText("Model A")).toBeInTheDocument();
+		expect(row("a-1")).toHaveTextContent(/4 days ago.*Model A.*Reset since this reading.*Model B.*Unknown/);
+		expect(screen.queryByRole("progressbar")).toBeNull();
+	});
+
 	it("shows no plan usage on a signed-out login, whatever its last reading", async () => {
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
 			{ accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",

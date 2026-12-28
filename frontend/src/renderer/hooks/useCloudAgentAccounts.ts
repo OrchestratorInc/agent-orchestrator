@@ -109,11 +109,12 @@ const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
 
 export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string, includeLimits = true) {
 	if (includeLimits) cancelAccountLimitsRefresh(queryClient, cloudAgentAccountLimitsQueryKey(baseUrl, userId));
+	void queryClient.invalidateQueries({ queryKey: [...cloudAgentAccountsQueryKey, "tokens", baseUrl, userId] });
 	const connections = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
 	const accounts = {
 		queryKey: cloudAgentAccountsQueryKey,
 		predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-			queryKey[2] === baseUrl && queryKey[3] === userId && (includeLimits || queryKey[1] !== "limits"),
+			queryKey[2] === baseUrl && queryKey[3] === userId && queryKey[1] !== "tokens" && (includeLimits || queryKey[1] !== "limits"),
 	};
 	if (!includeLimits) {
 		await Promise.all([
@@ -139,7 +140,7 @@ export function useCloudAccountTokens(enabled: boolean) {
 	});
 }
 
-export function useCloudAgentAccountActions(askVendor = true) {
+export function useCloudAgentAccountActions({ askVendor = true } = {}) {
 	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const refresh = () => refreshCloudAgentAccounts(queryClient, baseUrl, userId);

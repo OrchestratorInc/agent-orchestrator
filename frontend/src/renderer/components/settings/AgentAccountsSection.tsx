@@ -3,6 +3,7 @@ import { useNow } from "../../hooks/useNow";
 import { limitWindowState, reportedWindows, staleReading } from "../../lib/usage-limits";
 import { Info, RotateCcw, TriangleAlert, X } from "@/components/app-icons";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
@@ -369,21 +370,26 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 		refresh={async () => {
 			const next = await actions.refresh();
 			if (!next) return;
-			const newer = next.some((account) => account.provider === provider && account.limits?.fetchedAt &&
-				account.limits.fetchedAt !== providerAccounts.find((old) => old.id === account.id)?.limits?.fetchedAt);
+			const newer = next.some((account) => {
+				if (account.provider !== provider || !account.limits) return false;
+				const before = providerAccounts.find((old) => old.id === account.id)?.limits;
+				return !before || Date.parse(account.limits.fetchedAt) > Date.parse(before.fetchedAt);
+			});
 			return t(newer ? "usage.limits.newReading" : "usage.limits.unchanged");
 		}}
 		footer={!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		rows={rows.map((account) => {
 			const twin = cliTwinOf(account);
-			const tokens = (tokensByAccount.get(account.id) ?? 0) + (twin ? tokensByAccount.get(twin.id) ?? 0 : 0);
+			const own = tokensByAccount.get(account.id);
+			const other = twin && tokensByAccount.get(twin.id);
+			const tokens = own == null && other == null ? undefined : (own ?? 0) + (other ?? 0);
 			const deviceLogin = account.device ? cliLogin : undefined;
 			const usable = agentAccountUsable(account);
 			const replace = account.kind === "api_key" || account.kind === "setup_token";
 			const resets = account.limits?.resetCredits ?? 0;
 			const ready = signInReady(account);
 			return {
-				account, label: agentAccountLabel(account, rows, t), tokens: tokens || undefined, usable, isDefault: account.default,
+				account, label: agentAccountLabel(account, rows, t), tokens, usable, isDefault: account.default,
 				...localAccountMeta(account, t),
 				signIn: deviceLogin ? { start: deviceLogin.onSignIn, disabled: deviceLogin.disabled }
 					: !replace && !usable && !account.device ? { start: ready ? () => openSignIn(account) : undefined } : undefined,
@@ -396,29 +402,29 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 			};
 		})}
 	>
-			{/* A setting the user can change is a warning, like an account problem that needs them. */}
-			{error ? <p role="alert" className={cn("flex items-start gap-1.5 px-3 py-2.5 text-xs", needsDeveloperMode ? "text-warning" : "text-error")}>
-				{needsDeveloperMode ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
-				<span className="min-w-0">
-					{error}
-					{needsDeveloperMode ? <Tooltip>
-						<TooltipTrigger asChild>
-							<Button type="button" size="icon-xs" variant="quiet" className="ml-1 align-middle" aria-label={t("settings.agentAccounts.unsharedHelpLabel")}>
-								<Info className="size-icon-sm" aria-hidden="true" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent className="max-w-sm">{t("settings.agentAccounts.unsharedHelp")}</TooltipContent>
-					</Tooltip> : null}
-				</span>
-			</p> : null}
-			{signIn && !signInTarget ? signInPanel : null}
-			{hasTerminal(login) && !login.accountId ? loginTerminal : null}
-			{/* The CLI login does not wait on the list: a cold read can take a while, and a failed one has no row. */}
-			{cliLogin && !providerAccounts.some((account) => account.device) ? <div className="flex items-center justify-between gap-3 px-3 py-2.5">
-				<p className="truncate text-sm font-medium text-foreground">{t("settings.agentAccounts.cliLoginOf", { provider: providerNames[provider] })}</p>
-				<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
-			</div> : null}
-			{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
+		{/* A setting the user can change is a warning, like an account problem that needs them. */}
+		{error ? <p role="alert" className={cn("flex items-start gap-1.5 px-3 py-2.5 text-xs", needsDeveloperMode ? "text-warning" : "text-error")}>
+			{needsDeveloperMode ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
+			<span className="min-w-0">
+				{error}
+				{needsDeveloperMode ? <Tooltip>
+					<TooltipTrigger asChild>
+						<Button type="button" size="icon-xs" variant="quiet" className="ml-1 align-middle" aria-label={t("settings.agentAccounts.unsharedHelpLabel")}>
+							<Info className="size-icon-sm" aria-hidden="true" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent className="max-w-sm">{t("settings.agentAccounts.unsharedHelp")}</TooltipContent>
+				</Tooltip> : null}
+			</span>
+		</p> : null}
+		{signIn && !signInTarget ? signInPanel : null}
+		{hasTerminal(login) && !login.accountId ? loginTerminal : null}
+		{/* The CLI login does not wait on the list: a cold read can take a while, and a failed one has no row. */}
+		{cliLogin && !providerAccounts.some((account) => account.device) ? <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+			<p className="truncate text-sm font-medium text-foreground">{t("settings.agentAccounts.cliLoginOf", { provider: providerNames[provider] })}</p>
+			<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
+		</div> : null}
+		{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
 	</HarnessAccounts>;
 }
 
@@ -446,14 +452,14 @@ export function EndpointRow({ endpoint, agent, disabled, onEdit, summary }: { en
 	</div>;
 }
 
-function localAccountMeta(account: AgentAccount, t: import("i18next").TFunction) {
+function localAccountMeta(account: AgentAccount, t: TFunction) {
 	const kind = account.kind;
 	const plan = formatPlanName(account.plan);
 	const badge = kind === "api_key" ? t("settings.agentAccounts.apiKeyBadge")
 		: kind === "metered" ? t("settings.agentAccounts.meteredBadge")
 		: kind === "setup_token" ? t("settings.agentAccounts.setupTokenBadge")
 		: null;
-	const meta = (kind === "api_key" ? [
+	const meta = kind === "api_key" ? [
 		// An API key account bills per token and has no limits to show.
 		account.keyHint ? t("settings.agentAccounts.apiKeyEnding", { hint: account.keyHint }) : null,
 		account.loggedIn ? t("settings.agentAccounts.apiKeyBilled") : t("settings.agentAccounts.apiKeyMissing"),
@@ -466,7 +472,7 @@ function localAccountMeta(account: AgentAccount, t: import("i18next").TFunction)
 		// An API key (or a cloud provider login) in the CLI's own folder launches
 		// it but is not a subscription: no limits, and no account to move to.
 		account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("settings.agentAccounts.signedOut"),
-	]);
+	];
 	return { badge, meta };
 }
 
@@ -559,11 +565,10 @@ function formatPercentage(value: number, locale?: string): string {
 }
 
 /** A reset time: the hour today, or day and hour later; `full` is the tooltip. */
-function formatResetTime(value: string | null | undefined, locale: string): { visible: string; full: string } | null {
+function formatResetTime(value: string | null | undefined, locale: string, now: Date): { visible: string; full: string } | null {
 	if (!value) return null;
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return null;
-	const now = new Date();
 	const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
 	return {
 		visible: new Intl.DateTimeFormat(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date),
@@ -590,7 +595,7 @@ function LimitRow({ window, locale, now }: { window: LimitWindow; locale: string
 	</>;
 	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
 	const value = formatPercentage(used, locale);
-	const reset = formatResetTime(window.resetsAt, locale);
+	const reset = formatResetTime(window.resetsAt, locale, now);
 	const fill = used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : "bg-foreground/80";
 	return <>
 		<p className="wrap-anywhere text-foreground">{window.label}</p>

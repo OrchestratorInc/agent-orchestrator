@@ -89,5 +89,5 @@ export function limitWindowState(window: WindowReading, now: Date) {
 }
 
 export function reportedWindows<T extends WindowReading>(windows: readonly T[], harness: string) {
-	return windows.filter((window) => !(harness === "codex" && window.label === "Limit" && window.usedPercent === 0 && !window.durationMinutes && !window.resetsAt));
+	return windows.filter((window) => !(harness === "codex" && window.id === "codex:Limit" && window.label === "Limit" && window.usedPercent === 0 && !window.durationMinutes && !window.resetsAt));
 }

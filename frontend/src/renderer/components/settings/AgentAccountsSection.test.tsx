@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import * as hostClients from "../../lib/host-clients";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { AgentAccountsPanel, type CliLoginControls } from "./AgentAccountsSection";
@@ -263,6 +264,37 @@ it("shows an API-key CLI login as logged in without a subscription and keeps its
 	expect(row).not.toHaveTextContent("Signed out");
 	await user.click(within(row).getByRole("button", { name: "Log out" }));
 	expect(cliLogin.onLogout).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a late remote refresh and an open edit dialog off the Local row with the same id", async () => {
+	const late = Promise.withResolvers<unknown>();
+	const get = vi.fn().mockImplementation((path: string, options: { params: { query: { refresh?: boolean } } }) => {
+		if (path.endsWith("usage")) return Promise.resolve({ data: { usage: [{ accountId: device.id, inputTokens: 4000, outputTokens: 0 }] } });
+		if (options.params.query.refresh) return late.promise;
+		return Promise.resolve({ data: { accounts: [{ ...device, email: "remote@example.test" }] } });
+	});
+	const original = hostClients.clientForSessionHost;
+	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
+	try {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = (hostId?: string) => <QueryClientProvider client={client}><TooltipProvider><AgentAccountsPanel provider="claude" hostId={hostId} /></TooltipProvider></QueryClientProvider>;
+		const { rerender } = render(panel("remote"));
+		const user = userEvent.setup();
+		await screen.findByText("remote@example.test");
+		await screen.findByText(/4K tokens/);
+		await user.click(screen.getByRole("button", { name: "Edit" }));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		rerender(panel());
+		expect(screen.queryByRole("dialog")).toBeNull();
+		rerender(panel("remote"));
+		await user.click(await screen.findByRole("button", { name: "Refresh limits" }));
+		rerender(panel());
+		late.resolve({ data: { accounts: [{ ...device, email: "late@example.test" }] } });
+		expect(await screen.findByText(device.email)).toBeInTheDocument();
+		expect(screen.queryByText(/4K tokens|late@example.test|remote@example.test/)).toBeNull();
+	} finally {
+		host.mockRestore();
+	}
 });
 
 function renderWithAccounts(accounts: unknown[]) {
