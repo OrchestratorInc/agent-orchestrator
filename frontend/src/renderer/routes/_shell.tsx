@@ -1670,7 +1670,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
 	const { isLoading: sharedCloudLoading } = useSharedCloudWorkspacesQuery();
 	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
-	type LinkDelivery = { rawUrl: string; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
+	type LinkDelivery = { rawUrl: string; hostId?: string; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
 	const externalLink = useRef<LinkDelivery | null>(null);
 	const chatLink = useRef<LinkDelivery | null>(null);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
@@ -1722,8 +1722,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		chatLink.current = null;
 		externalLink.current = null;
 	}, []);
-	useEffect(() => router.subscribe("onBeforeNavigate", ({ hrefChanged }) => {
-		if (hrefChanged && chatLink.current) cancelSessionLink();
+	useEffect(() => router.subscribe("onBeforeNavigate", ({ hrefChanged, fromLocation, toLocation }) => {
+		if (!hrefChanged || (!chatLink.current && !externalLink.current)) return;
+		// Account and host resets replace the current page with Home. A user's
+		// selection, including a project change on the same page, wins instead.
+		if (toLocation.href === "/" && fromLocation && fromLocation.state.__TSR_index === toLocation.state.__TSR_index) return;
+		cancelSessionLink();
 	}), [cancelSessionLink, router]);
 	const linkScope = useRef({ cloudBaseUrl, cloudUserId, orgId: cloudOrg?.id, cloudReady });
 	useLayoutEffect(() => {
@@ -1737,8 +1741,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		) chatLink.current = null;
 		return () => {
 			if (!chatLink.current?.pending) chatLink.current = null;
-			if (externalLink.current?.projectLookup) externalLink.current = null;
-			else if (externalLink.current) externalLink.current = { rawUrl: externalLink.current.rawUrl, pending: true };
+			const external = externalLink.current;
+			if (!external) return;
+			// Drop in-flight project lookups. A result held behind Chat still
+			// needs delivery, but its old authorization cannot cross scopes.
+			externalLink.current = external.projectLookup && !external.deferred
+				? null
+				: { rawUrl: external.rawUrl, hostId: external.hostId, pending: true };
 		};
 	}, [cloudBaseUrl, cloudUserId, cloudOrg?.id, cloudReady]);
 	const handleSessionDeepLink = useCallback(
@@ -1755,7 +1764,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (source === "external") chatLink.current = null;
 			const fromChat = source === "chat";
 			const slot = fromChat ? chatLink : externalLink;
-			const delivery: LinkDelivery = { rawUrl };
+			const delivery: LinkDelivery = { rawUrl, hostId: source === "pendingExternal" ? externalLink.current?.hostId : undefined };
 			slot.current = delivery;
 			setLinkNoAccess(null);
 			if (!sessionDeepLinksReady) {
@@ -1794,7 +1803,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				const hostId = remote[0]?.entry.hostId;
 				if (hostId && !remoteHosts.some((host) => host.hostId === hostId && host.status === "connected")) return showMiss(true);
 			}
-			const workspace = local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
+			// A deferred handoff already chose its machine. Activity on another
+			// machine with the same IDs must not retarget it on a scope retry.
+			const workspace = delivery.hostId
+				? remote.find(({ entry }) => entry.hostId === delivery.hostId)?.entry
+				: local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
+			if (delivery.hostId && (!workspace || !remoteHosts.some((host) => host.hostId === delivery.hostId && host.status === "connected"))) return showMiss(true);
 			const open = (projectId: string, sessionId: string, hostId?: string) => finish(() => {
 				cancelSessionLink();
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
@@ -1832,6 +1846,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				});
 				return;
 			}
+			delivery.hostId = workspace.hostId;
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
 		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
