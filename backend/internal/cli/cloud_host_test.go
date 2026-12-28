@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type cloudFakeEvent struct {
@@ -124,7 +126,23 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := cloudFakeRequest{method: r.Method, path: path, key: r.Header.Get("Idempotency-Key")}
-	_ = json.NewDecoder(r.Body).Decode(&req.body)
+	if messagefiles.IsUpload(r) {
+		files, err := messagefiles.Open(r)
+		if err != nil || json.Unmarshal(files.Request, &req.body) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := files.Receive(r.Context(), func(f messagefiles.File, src io.Reader) error {
+			data, err := io.ReadAll(src)
+			req.body[f.Name] = string(data)
+			return err
+		}); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	} else {
+		_ = json.NewDecoder(r.Body).Decode(&req.body)
+	}
 	f.requests = append(f.requests, req)
 	if f.extra != nil && f.extra(w, r, path, req.body) {
 		return
@@ -737,6 +755,7 @@ func TestCloudTaskStartAndStatus(t *testing.T) {
 
 func TestCloudTaskStartUsesTheNewestOrchestrator(t *testing.T) {
 	f := newCloudFake(t)
+	f.sessions["o0"] = cloudSessionJSON("o0", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T09:30:00Z"})
 	f.sessions["o1"] = cloudSessionJSON("o1", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T08:00:00Z"})
 	f.sessions["o2"] = cloudSessionJSON("o2", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T09:30:00Z",
 		"activeTurn": map[string]any{"state": "provisioning"}})
@@ -775,6 +794,23 @@ func TestCloudLongRunningTurnStaysRunning(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	wantOutput(t, out, `"status": "running"`)
+}
+
+func TestCloudSendFiles(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	f.reject401 = 1
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("launch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "send", "s1", "--attach", path, "--client-message-id", "launch-notes"); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/messages")
+	if len(sent) != 1 || sent[0].body["notes.txt"] != "launch" || sent[0].key != "launch-notes" {
+		t.Fatalf("sent = %+v", sent)
+	}
 }
 
 func TestCloudSendAndWait(t *testing.T) {
@@ -844,7 +880,10 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 		t.Fatalf("restore reached Cloud: %+v", f.requests)
 	}
 	f.requests = nil
-	if _, err := f.run(t, "spawn", "--name", "w", "--project", "p1", "--skip-agent-check"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions)") {
+	if _, err := f.run(t, "agent", "default", "standalone", "--agent", "codex", "--model", "example"); err == nil || !strings.Contains(err.Error(), "not available on Orchestrator Cloud") {
+		t.Fatalf("agent default: %v", err)
+	}
+	if _, err := f.run(t, "spawn", "--name", "w", "--project", "p1", "--agent", "codex", "--account", "work", "--model", "example", "--effort", "high", "--skip-agent-check"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions)") {
 		t.Fatalf("spawn: %v", err)
 	}
 	for _, r := range f.requests {
@@ -1026,7 +1065,9 @@ func TestCloudSubagents(t *testing.T) {
 				return true
 			}
 			parent, _ := body["parentId"].(string)
-			write(map[string]any{"subagent": subagent("sa"+strconv.Itoa(len(subagents)+1), parent, "working", "")})
+			created := subagent("sa"+strconv.Itoa(len(subagents)+1), parent, "working", "")
+			created["model"], created["effort"] = body["model"], body["effort"]
+			write(map[string]any{"subagent": created})
 		case len(parts) == 3 && parts[0] == "sessions" && parts[2] == "subagents":
 			list := []map[string]any{}
 			for _, id := range slices.Sorted(maps.Keys(subagents)) {
@@ -1054,11 +1095,12 @@ func TestCloudSubagents(t *testing.T) {
 		return true
 	}
 
-	out, err := f.run(t, "subagent", "start", "Review auth", "--session", "s1", "--agent", "claude-code", "--permission", "auto", "--json")
+	out, err := f.run(t, "subagent", "start", "Review auth", "--session", "s1", "--agent", "claude-code", "--model", "opus", "--effort", "high", "--permission", "auto", "--json")
 	var started subagentResult
 	if err != nil || json.Unmarshal([]byte(out), &started) != nil || started.SessionID != "sa1" || started.ParentSessionID != "s1" {
 		t.Fatalf("start: %v %q", err, out)
 	}
+	wantOutput(t, out, `"model": "opus"`, `"effort": "high"`)
 	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/subagents"); len(sent) != 1 || sent[0].body["brief"] != "Review auth" ||
 		sent[0].body["mode"] != "trusted" || sent[0].body["agent"] != "claude-code" {
 		t.Fatalf("start request %+v", sent)
@@ -1137,5 +1179,98 @@ func TestCloudSubagents(t *testing.T) {
 		if len(f.find(want.method, want.path)) != 1 {
 			t.Fatalf("no %s %s in %+v", want.method, want.path, f.requests)
 		}
+	}
+}
+
+func TestCloudTaskRequiresAnEligibleDefaultWhenUnspecified(t *testing.T) {
+	for _, role := range []string{"worker", "orchestrator"} {
+		t.Run(role, func(t *testing.T) {
+			f := newCloudFake(t)
+			f.projects[0]["config"] = map[string]any{}
+			f.providers = `{"providerConnections":[{"provider":"codex","label":"other","validationState":"valid"},{"provider":"agy","label":"default","validationState":"valid"}]}`
+			args := []string{"task", "start", "test", "-p", "p1", "--json"}
+			if role == "worker" {
+				args = append(args, "--worker")
+			}
+			out, err := f.run(t, args...)
+			if ExitCode(err) != 1 || !strings.Contains(out, "connect a coding agent") || len(f.find(http.MethodPost, "/orgs/org_team/sessions")) != 0 {
+				t.Fatalf("implicit selection: out=%s err=%v requests=%v", out, err, f.requests)
+			}
+			f.projects[0]["config"] = map[string]any{role: map[string]any{"agent": "agy"}}
+			out, err = f.run(t, args...)
+			sent := f.find(http.MethodPost, "/orgs/org_team/sessions")
+			if err != nil || len(sent) != 1 || sent[0].body["harness"] != "agy" {
+				t.Fatalf("explicit selection: sent=%v out=%s err=%v", sent, out, err)
+			}
+		})
+	}
+}
+
+func TestCloudTaskKeepsSelectedHarness(t *testing.T) {
+	f := newCloudFake(t)
+	f.projects[0]["config"].(map[string]any)["orchestrator"] = map[string]any{"agent": "codex"}
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if r.Method == http.MethodPost && path == "/orgs/org_team/sessions" && body["harness"] == "codex" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"code":"AGENT_ACCOUNT_SIGNED_OUT","message":"connect codex"}`)
+			return true
+		}
+		return false
+	}
+	out, err := f.run(t, "task", "start", "plan", "-p", "p1", "--json")
+	if ExitCode(err) != 1 || !strings.Contains(out, "AGENT_ACCOUNT_SIGNED_OUT") || !strings.Contains(out, "connect codex") {
+		t.Fatalf("configured orchestrator: %s, %v", out, err)
+	}
+	sent := f.find(http.MethodPost, "/orgs/org_team/sessions")
+	if len(sent) != 1 || sent[0].body["harness"] != "codex" || len(f.find(http.MethodGet, "/me/providers")) != 0 {
+		t.Fatalf("substituted the connected agent: %+v", f.requests)
+	}
+}
+
+func TestCloudWorkerPinsSelectionAcrossLostReply(t *testing.T) {
+	f := newCloudFake(t)
+	first := true
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if first && r.Method == http.MethodPost && path == "/orgs/org_team/sessions" {
+			first = false
+			f.projects[0]["config"] = map[string]any{"worker": map[string]any{"agent": "codex"}}
+			_, _ = io.WriteString(w, `{"session":`)
+			return true
+		}
+		return false
+	}
+	out, err := f.run(t, "task", "start", "work", "--worker", "-p", "p1", "--json")
+	sent := f.find(http.MethodPost, "/orgs/org_team/sessions")
+	if err != nil || len(sent) != 2 || sent[0].key == "" || sent[0].key != sent[1].key || !reflect.DeepEqual(sent[0].body, sent[1].body) || len(f.find(http.MethodGet, "/orgs/org_team/projects/p1")) != 1 {
+		t.Fatalf("retry changed the selection: %+v, %s, %v", f.requests, out, err)
+	}
+	wantOutput(t, out, `"value": "claude-code"`, `"source": "project worker agent"`)
+}
+
+func TestSwitchBetweenLocalAndCloudTargets(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["demo-1"] = cloudSessionJSON("demo-1", "p1", "worker", nil)
+	srv, calls := switchCommandServer(t, 0, "")
+	writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, srv)
+	local := func() {
+		t.Helper()
+		out, _, err := executeCLIRoot(t, fakeClockDeps(), "session", "switch", "demo-1", "--model", "opus", "--json")
+		var result sessionSwitchResult
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Agent != "claude-code" {
+			t.Fatalf("local switch: %s %v", out, err)
+		}
+	}
+	local()
+	out, err := f.run(t, "session", "switch", "demo-1", "--model", "gpt-5", "--json")
+	var result sessionSwitchResult
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), "not available on Orchestrator Cloud") || json.Unmarshal([]byte(out), &result) != nil || result.Agent != "codex" || result.Outcome != "failed" {
+		t.Fatalf("cloud switch: %s %v", out, err)
+	}
+	if _, _, err := executeCLIRoot(t, fakeClockDeps(), "account", "switch", "demo-1", "work", "--host", "cloud", "--wait"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--host") {
+		t.Fatalf("cloud account switch: %v", err)
+	}
+	local()
+	if len(calls.switches) != 2 || len(f.find(http.MethodPost, "/orgs/org_team/sessions/demo-1/provider-switch")) != 0 {
+		t.Fatalf("local switches=%v, cloud calls=%v", calls.switches, f.requests)
 	}
 }

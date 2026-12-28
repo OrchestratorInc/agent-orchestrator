@@ -486,6 +486,8 @@ export interface CommandDetail {
 /** ACP form/URL elicitation projected into a durable AO activity. */
 export interface UserInputDetail {
 	inputAsync?: boolean;
+	/** The turn that asked an async question, which the question itself is not grouped with. */
+	askedInTurnId?: string;
 	inputMode?: "form" | "url";
 	message?: string;
 	schema?: {
@@ -782,6 +784,8 @@ export interface SystemEventDetail {
 	revision?: number;
 	/** steer: the user's own words, delivered into a turn already running. */
 	origin?: string;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: source session metadata for an AO automation steer. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -792,6 +796,8 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
+	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: an answer to a question, edited in the queue before it went in. */

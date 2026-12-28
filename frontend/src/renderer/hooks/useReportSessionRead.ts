@@ -6,6 +6,8 @@ import type { HostId } from "../lib/hosts";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
 
+const RETRY_MS = 10_000;
+
 function useSeen(): boolean {
 	const mainViewVisible = useMainViewVisible();
 	const [attended, setAttended] = useState(false);
@@ -29,21 +31,29 @@ function useSeen(): boolean {
 export function useReportSessionRead(session: WorkspaceSession | undefined, hostId?: string): void {
 	const seen = useSeen();
 	const sent = useRef<string | null>(null);
+	const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const [retry, setRetry] = useState(0);
 	const id = session?.id;
 	const replyAt = session && !session.cloud && session.unread === true ? session.replyAt : undefined;
+	useEffect(() => () => clearTimeout(retryTimer.current), []);
 	useEffect(() => {
 		if (!seen || !id || !replyAt) return;
 		const key = `${hostId ?? ""}\n${id}\n${replyAt}`;
 		if (sent.current === key) return;
 		sent.current = key;
-		const retryLater = () => { if (sent.current === key) sent.current = null; };
+		const retryLater = () => {
+			if (sent.current !== key) return;
+			sent.current = null;
+			clearTimeout(retryTimer.current);
+			retryTimer.current = setTimeout(() => setRetry((count) => count + 1), RETRY_MS);
+		};
 		try {
 			const client = hostId ? clientForHost(hostId as HostId) : apiClient;
 			void client
 				.POST("/api/v1/sessions/{sessionId}/read", { params: { path: { sessionId: id } }, body: { upTo: replyAt } })
 				.then((result) => { if (result.error) retryLater(); }, retryLater);
 		} catch {
-			// A remote machine that is not connected has nothing to tell.
+			retryLater();
 		}
-	}, [hostId, id, replyAt, seen]);
+	}, [hostId, id, replyAt, retry, seen]);
 }

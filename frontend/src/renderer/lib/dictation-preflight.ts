@@ -5,43 +5,6 @@ export type DictationPreflight = { ok: true } | { ok: false; message: string };
 
 const NO_MICROPHONE = "No microphone was found. Connect one and try again.";
 const NO_AUDIO_SYSTEM = "This computer has no audio system for recording.";
-const BLOCKED = "Allow microphone access for Orchestrator in your system settings, then try again.";
-
-/** Opens the chosen microphone for a moment, so a dead one is caught before recording. */
-export async function probeMicrophone(deviceId?: string): Promise<DictationPreflight> {
-	if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-		return { ok: false, message: NO_MICROPHONE };
-	}
-	let stream: MediaStream | undefined;
-	try {
-		stream = await navigator.mediaDevices.getUserMedia({
-			audio: deviceId ? { deviceId: { exact: deviceId } } : true,
-			video: false,
-		});
-		return { ok: true };
-	} catch (error) {
-		return { ok: false, message: microphoneFailure(error) };
-	} finally {
-		stream?.getTracks().forEach((track) => track.stop());
-	}
-}
-
-function microphoneFailure(error: unknown): string {
-	const name = error instanceof DOMException ? error.name : error instanceof Error ? error.name : "";
-	switch (name) {
-		case "NotFoundError":
-		case "DevicesNotFoundError":
-			return NO_MICROPHONE;
-		case "NotAllowedError":
-		case "SecurityError":
-			return BLOCKED;
-		case "NotReadableError":
-		case "TrackStartError":
-			return "The microphone is in use by another app. Close it there and try again.";
-		default:
-			return error instanceof Error && error.message ? error.message : NO_MICROPHONE;
-	}
-}
 
 /**
  * Checks the input device and the 16 kHz recording path before the first
@@ -61,8 +24,7 @@ export async function checkDictationInput(options: { context?: boolean } = {}): 
 		/* The permission prompt below is the real check when devices cannot be listed. */
 	}
 	// Linux records through WebAudio, where the audio server and the 16 kHz
-	// context are the failure points; the mic test asks for the same check
-	// everywhere.
+	// context are the failure points.
 	if (!(options.context ?? isLinuxPlatform())) return { ok: true };
 	if (typeof AudioContext === "undefined") return { ok: false, message: NO_AUDIO_SYSTEM };
 	let context: AudioContext | undefined;
