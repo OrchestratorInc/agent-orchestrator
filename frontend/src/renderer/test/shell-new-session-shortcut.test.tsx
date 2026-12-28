@@ -384,8 +384,11 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 	useSetupCheckedTelemetry: () => undefined,
 }));
 
+vi.mock("../components/CloudAccessPrompt", () => ({ CloudAccessPrompt: () => null }));
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("../components/cloud-suggestions/CloudSuggestionsHost", () => ({ CloudSuggestionsHost: () => null }));
+vi.mock("../components/MoveSessionDialog", () => ({ MoveSessionDialog: () => <div data-testid="move-session" /> }));
+vi.mock("../components/cloud-suggestions/MoveSessionsDialog", () => ({ MoveSessionsDialog: () => <div data-testid="move-sessions" /> }));
 vi.mock("../components/HarnessUpdateNotice", () => ({
 	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => {
 		shellMocks.state.harnessNoticeEnabled.push(enabled);
@@ -698,6 +701,21 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
+	});
+
+	it("keeps the move dialogs, and so a running move, while a daemon restart puts the startup loader up", async () => {
+		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
+		const view = await renderShell();
+		const dialogs = [screen.getByTestId("move-session"), screen.getByTestId("move-sessions")];
+		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
+		view.rerender(
+			<Suspense fallback={null}>
+				<ShellRoute />
+			</Suspense>,
+		);
+		expect(await screen.findByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect([screen.getByTestId("move-session"), screen.getByTestId("move-sessions")]).toEqual(dialogs);
+		for (const dialog of dialogs) expect(dialog.isConnected).toBe(true);
 	});
 
 	it("acknowledges an update restart while the startup loader is up", async () => {

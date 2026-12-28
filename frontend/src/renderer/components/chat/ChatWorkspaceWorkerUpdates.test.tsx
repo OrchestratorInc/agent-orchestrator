@@ -1665,14 +1665,29 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Done."),
 			{ ...automation("t2", 3, ask), clientMessageId: "automation-run-2" },
 			reply("t2", 4, "Done again."),
+			{ ...automation("t3", 5, ask), senderLabel: "Daily debt", clientMessageId: "automation-run-3" },
+			reply("t3", 6, "Done on Cloud."),
 		], vi.fn(), [], "worker");
 
-		const [named, older] = screen.getAllByTestId("agent-message");
+		const [named, older, cloud] = screen.getAllByTestId("agent-message");
+		expect(within(cloud!).getByRole("link", { name: "Daily debt" })).toHaveAttribute("href", "ao://automations");
 		expect(within(named!).getByRole("link", { name: "Nightly triage" })).toHaveAttribute("href", "ao://automations");
 		expect(named).toHaveTextContent(ask);
 		expect(within(older!).getByRole("link", { name: "Automation" })).toBeInTheDocument();
 		expect(named!.closest("[data-find-message-id]")?.querySelector("[data-chat-message-body]")).toHaveTextContent(ask);
 		expect(older!.closest("[data-find-message-id]")).toBeNull();
+	});
+
+	it("draws a spawn brief whose orchestrator is not listed as an unlinked orchestrator row, never as its person's", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "## Task\nFix the build"), origin: "human", authorName: "Ada", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+			reply("t1", 2, "On it."),
+		], vi.fn(), [], "worker");
+
+		const row = screen.getByTestId("agent-message");
+		expect(row).toHaveTextContent("Orchestrator");
+		expect(row).not.toHaveTextContent("Ada");
+		expect(within(row).queryByRole("link")).toBeNull();
 	});
 
 	it("leaves a named AO Cloud automation to its own row", () => {
@@ -2083,6 +2098,17 @@ describe("Orchestrator V2 chat", () => {
 			show(running("t3", [human("t3", 3, "Run the tests"), busy, { ...human("t4", 4, "What is the status?"), delivery: "queued" }], ["t4"]));
 			expect(workingRows()).toHaveLength(1);
 			expect(workingRows()[0]!.closest("[data-chat-turn]")).toBe(screen.getByText("What is the status?").closest("[data-chat-turn]"));
+		});
+
+		it("says it is working under what the turn the user's message waits behind tells them", () => {
+			const told: ConversationActivity = {
+				kind: "activity", id: "told", turnId: "t3", sequence: 60, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(6),
+				detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } },
+			};
+			const all = [wake, { ...human("t4", 4, "What is the status?"), delivery: "queued" as const }, told];
+			show(running("t3", botChatItems(all), ["t4"]), { wakeTurnIds: daemonTurnIds({ items: all, turns: [] }) });
+			expect(workingRows()).toHaveLength(1);
+			expect(screen.getByText("CI is green.").compareDocumentPosition(workingRows()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		});
 
 		it("keeps the reply's copy and undo in a turn stopped for a newer message, without a stop notice or the message's old place", () => {

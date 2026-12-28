@@ -35,6 +35,7 @@ vi.mock("./BotChatReader", () => ({
 			<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
 			{onSetUp ? <button type="button" onClick={() => onSetUp()}>chat has something to read</button> : null}
 			{onSetUp ? <button type="button" onClick={() => onSetUp(true)}>chat is up with nothing coming</button> : null}
+			{onSetUp ? <button type="button" onClick={() => onSetUp(false)}>chat has its hello</button> : null}
 			<form>
 				<button type="button" data-shortcut-target="model-picker" onKeyDown={state.pickModel}>model</button>
 				<button type="button" data-shortcut-target="dictate" onClick={state.dictate}>dictate</button>
@@ -146,6 +147,8 @@ describe("BotChatSurface", () => {
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
 		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
+		expect(screen.getByTestId("greeting")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "chat has its hello" }));
 		expect(screen.queryByTestId("greeting")).not.toBeInTheDocument();
 	});
 

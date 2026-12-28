@@ -1,6 +1,6 @@
 "use client";
 
-import { useDocsSearch } from "fumadocs-core/search/client";
+import { type SearchClient, useDocsSearch } from "fumadocs-core/search/client";
 import { oramaStaticClient } from "fumadocs-core/search/client/orama-static";
 import {
   SearchDialog,
@@ -14,7 +14,27 @@ import {
   type SharedProps,
 } from "fumadocs-ui/components/dialog/search";
 
-const client = oramaStaticClient({ from: "/api/search" });
+const orama = oramaStaticClient({ from: "/api/search" });
+
+function normalizeTitle(text: string) {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+const client: SearchClient = {
+  ...orama,
+  async search(query) {
+    const results = await orama.search(query);
+    const title = normalizeTitle(query);
+    const start = results.findIndex(
+      (item) => item.type === "page" && normalizeTitle(item.content.replace(/<\/?mark>/g, "")) === title,
+    );
+    if (start <= 0) return results;
+
+    let end = start + 1;
+    while (end < results.length && results[end].type !== "page") end++;
+    return [...results.slice(start, end), ...results.slice(0, start), ...results.slice(end)];
+  },
+};
 
 /**
  * Searches the English index whatever the interface language is. The default

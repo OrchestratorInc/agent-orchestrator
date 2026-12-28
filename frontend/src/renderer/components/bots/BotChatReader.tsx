@@ -31,8 +31,8 @@ export type BotChatReaderProps = {
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
 	setupActive: boolean;
-	hideStartup: boolean;
-	/** Called once a new orchestrator's chat has something to read, or with `quiet` once it is up with nothing coming. */
+	hideStartup: boolean | "all";
+	/** Called once a new orchestrator's loader can go (see ReportChatSetUp). */
 	onSetUp?: (quiet?: boolean) => void;
 	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
 	connectorsContainer?: HTMLDivElement | null;
