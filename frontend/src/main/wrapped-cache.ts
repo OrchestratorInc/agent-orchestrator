@@ -33,8 +33,9 @@ export function createWrappedStatsCache(options: {
 	let running: Promise<Saved> | null = null;
 
 	const load = () => loading ??= readFile(file, "utf8").then((text) => {
-		const parsed = JSON.parse(text) as Saved;
-		if (!saved && parsed.version === 1 && parsed.db === db && parsed.year === year) saved = parsed;
+		const parsed = JSON.parse(text) as Partial<Saved> | null;
+		const record = (value: unknown) => value === null || (typeof value === "object" && !Array.isArray(value));
+		if (!saved && parsed?.version === 1 && parsed.db === db && parsed.year === year && Number.isFinite(parsed.at) && record(parsed.stats) && record(parsed.tally)) saved = parsed as Saved;
 	}).catch(() => undefined);
 
 	const read = (tally: WrappedTally | null) => new Promise<WrappedSnapshot>((resolve, reject) => {
