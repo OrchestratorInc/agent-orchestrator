@@ -123,11 +123,21 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	// whose sessions run on Freestyle or boat (or are not pinned to a provider).
 	const setupSnapshots = offering.features.includes(SETUP_SNAPSHOTS_FEATURE) && (provider === "" || provider === FREESTYLE_PROVIDER || provider === BOAT_PROVIDER);
 	const save = async (steps: ScriptSteps, baseline: ScriptSteps) => {
-		// Settings merge objects but replace arrays, so only the lists are sent;
-		// an empty list clears it. Every other config key stays as stored.
+		const setupChanged = scriptsDiffer(steps.postCreate, baseline.postCreate);
+		const enableBackground = steps.setupSnapshot?.backgroundRepositories && !baseline.setupSnapshot?.backgroundRepositories;
+		if ((setupChanged && baseline.setupSnapshot) || enableBackground) {
+			const { project: latest } = await client.getProject(project.orgId, project.id);
+			const background = latest.config?.setupSnapshot?.backgroundRepositories === true;
+			const currentSetup = parseScriptSteps(latest.config?.postCreate, latest.repositoryUrl) ?? [];
+			if ((setupChanged && background !== baseline.setupSnapshot?.backgroundRepositories) ||
+				(enableBackground && scriptsDiffer(serializeScriptSteps(currentSetup), serializeScriptSteps(baseline.postCreate)))) {
+				throw new Error(t("settings.project.setupOrderChanged"));
+			}
+		}
 		const response = await client.updateProjectSettings(project.orgId, project.id, {
 			config: {
-				postCreate: serializeScriptSteps(steps.postCreate), preRemove: serializeScriptSteps(steps.preRemove ?? []),
+				...(setupChanged && { postCreate: serializeScriptSteps(steps.postCreate) }),
+				...(scriptsDiffer(steps.preRemove, baseline.preRemove) && { preRemove: serializeScriptSteps(steps.preRemove ?? []) }),
 				...(steps.setupSnapshot && { setupSnapshot: serializeSetupSnapshot(steps.setupSnapshot, baseline.setupSnapshot) }),
 			},
 		});
@@ -180,19 +190,19 @@ function setupSnapshotDraft(stored: CloudSetupSnapshot, repositoryUrl: string): 
 	};
 }
 
-/**
- * The snapshot settings to send. The optional keys are compared with baseline,
- * what the form opened with (or last saved), not a newer fetch of the project:
- * a key this form did not change is left out, so it never writes back a value
- * the control plane has since changed.
- */
-function serializeSetupSnapshot(draft: SetupSnapshotDraft, baseline: Omit<SetupSnapshotDraft, "refresh"> | undefined): NonNullable<CloudSetupSnapshot> {
+function scriptsDiffer(current: readonly unknown[] | undefined, baseline: readonly unknown[] | undefined): boolean {
+	return JSON.stringify(current ?? []) !== JSON.stringify(baseline ?? []);
+}
+
+function serializeSetupSnapshot(draft: SetupSnapshotDraft, baseline: SetupSnapshotDraft | undefined): NonNullable<CloudSetupSnapshot> {
 	const named = (rows: NamedCommandDraft[]) => rows.filter((row) => row.name.trim() && row.command.trim()).map((row) => ({ name: row.name.trim(), command: row.command }));
+	const services = named(draft.services);
+	const commands = named(draft.commands);
 	return {
-		enabled: draft.enabled,
-		refresh: serializeScriptSteps(draft.refresh),
-		services: named(draft.services),
-		commands: named(draft.commands),
+		...(draft.enabled !== (baseline?.enabled ?? true) && { enabled: draft.enabled }),
+		...(scriptsDiffer(draft.refresh, baseline?.refresh) && { refresh: serializeScriptSteps(draft.refresh) }),
+		...(scriptsDiffer(services, named(baseline?.services ?? [])) && { services }),
+		...(scriptsDiffer(commands, named(baseline?.commands ?? [])) && { commands }),
 		// The settings merge this object key by key: an unchanged interval is left
 		// as stored, and the default is sent as its value.
 		...(draft.refreshIntervalMinutes !== (baseline?.refreshIntervalMinutes ?? "") && {

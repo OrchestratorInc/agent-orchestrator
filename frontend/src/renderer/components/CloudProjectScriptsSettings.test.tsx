@@ -48,7 +48,7 @@ function renderScripts(onSaveState?: (state: { phase: string; dirty?: boolean })
 	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>, { wrapper: TooltipProvider });
 }
 
-it("edits a Cloud project's Setup and Cleanup and saves only the two lists", async () => {
+it("saves Setup without writing back unchanged Cleanup", async () => {
 	renderScripts();
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
 	expect(screen.getByText(/before the agent begins working/)).toBeInTheDocument();
@@ -65,7 +65,6 @@ it("edits a Cloud project's Setup and Cleanup and saves only the two lists", asy
 	expect(mocks.patch).toHaveBeenCalledWith("org-1", "p", {
 		config: {
 			postCreate: ["npm ci", "docker compose -p \"ao-$AO_SESSION_ID\" up -d"],
-			preRemove: ["docker compose -p \"ao-$AO_SESSION_ID\" down"],
 		},
 	});
 	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
@@ -77,7 +76,7 @@ it("clears a list by saving it empty", async () => {
 	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "" } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
-	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { postCreate: ["npm ci"], preRemove: [] } });
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { preRemove: [] } });
 });
 
 it("does not say Cleanup is skipped for a project on Freestyle or Docker, which run it", async () => {
@@ -297,7 +296,7 @@ it("keeps a repository step's time limit outside its folder wrapper", async () =
 	expect(mocks.patch.mock.calls[0][2].config.postCreate).toEqual(["# ao-timeout: 30m\n(\ncd -- '../web' || exit 1\nnpm ci --prefer-offline\n)"]);
 });
 
-it("edits a Freestyle project's setup snapshot where the control plane offers it, and saves it with the scripts", async () => {
+it("saves only edited snapshot fields where the control plane offers setup snapshots", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install --prefer-offline"], refreshIntervalMinutes: 30 } }) });
 	const { unmount } = renderScripts();
@@ -322,11 +321,7 @@ it("edits a Freestyle project's setup snapshot where the control plane offers it
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
 	expect(mocks.patch.mock.calls[0][2]).toEqual({
 		config: {
-			postCreate: ["npm ci"],
-			preRemove: ["docker compose -p \"ao-$AO_SESSION_ID\" down"],
 			setupSnapshot: {
-				enabled: true,
-				refresh: ["pnpm install --prefer-offline"],
 				services: [{ name: "db", command: "docker compose up db" }],
 				commands: [{ name: "test", command: "pnpm test" }],
 			},
@@ -337,7 +332,7 @@ it("edits a Freestyle project's setup snapshot where the control plane offers it
 it("keeps a stored rebuild interval that is not one of the offered ones until it is changed", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.features = ["setup-snapshots"];
-	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refreshIntervalMinutes: 45 } };
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refreshIntervalMinutes: 45, enabled: true, commands: [{ name: "test", command: "npm test" }] } };
 	mocks.get.mockResolvedValue({ project: project(config) });
 	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
 	renderScripts();
@@ -352,7 +347,7 @@ it("keeps a stored rebuild interval that is not one of the offered ones until it
 	await userEvent.click(await screen.findByRole("menuitem", { name: "Every 2 hours" }));
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
-	expect(mocks.patch.mock.calls[1][2].config.setupSnapshot.refreshIntervalMinutes).toBe(120);
+	expect(mocks.patch.mock.calls[1][2].config).toEqual({ setupSnapshot: { refreshIntervalMinutes: 120 } });
 });
 
 it("adds the Snapshot tab once the offering includes setup snapshots, keeping unsaved edits", async () => {
@@ -517,5 +512,19 @@ it("offers background preparation only to a multi-repository project, and sends 
 	expect(screen.getByText(/Main repository steps run before the agent starts/)).toBeInTheDocument();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
-	expect(mocks.patch.mock.calls[0][2].config.setupSnapshot).toEqual({ enabled: true, refresh: [], services: [], commands: [], backgroundRepositories: true });
+	expect(mocks.patch.mock.calls[0][2].config).toEqual({ setupSnapshot: { backgroundRepositories: true } });
+});
+
+it("keeps the Setup draft and refuses to save if another admin changed checkout order", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project(config) });
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "make -C ../api" } });
+	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { backgroundRepositories: true } }) });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(await screen.findByText(/repository checkout order changed/)).toBeInTheDocument();
+	expect(mocks.patch).not.toHaveBeenCalled();
+	expect(screen.getByLabelText("Step 1")).toHaveValue("make -C ../api");
 });

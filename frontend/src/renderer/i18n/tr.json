@@ -3042,6 +3042,7 @@
 	"settings.project.snapshotEnabledHint": "AO Cloud, Setup'ı varsayılan dalda bir kez çalıştırır ve sonucu kaydeder. Yeni oturumlar buradan kurulu olarak başlar ve Setup yerine Refresh çalıştırır. Geçerli Setup için anlık görüntü hazır olana kadar oturumlar Setup'ı eskisi gibi çalıştırır.",
 	"settings.project.snapshotBackgroundRepositories": "Diğer depoları arka planda hazırla",
 	"settings.project.snapshotBackgroundRepositoriesHint": "Ana depo alınıp kendi Setup adımları çalıştığında ajan başlar. Diğer depolar, oturum zaten çalışırken alınır ve Setup adımları çalışır. Ana deponun bir adımı başka bir depoyu kullanıyorsa bunu kapalı bırakın.",
+	"settings.project.setupOrderChanged": "Kurulum adımları veya depoların alınma sırası değişti. Düzenlemelerinizi kopyalayıp Betikler bölümünü yeniden açın ve kaydetmeden önce güncel ayarları kontrol edin.",
 	"settings.project.stepRepositoryBackgroundHint": "Ana deponun adımları ajan başlamadan önce çalışır. Diğer her deponun adımları, depo alındıktan sonra arka planda çalışır.",
 	"settings.project.snapshotStatus": "Anlık görüntü",
 	"settings.project.snapshotStatusReady": "Hazır. Yeni oturumlar bundan başlar.",

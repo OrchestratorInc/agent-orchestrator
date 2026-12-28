@@ -3119,6 +3119,7 @@
 	"settings.project.snapshotEnabledHint": "AO Cloud runs Setup once on the default branch and saves the result. New sessions start from it already set up and run Refresh instead of Setup. Until a snapshot for the current Setup is ready, sessions run Setup as before.",
 	"settings.project.snapshotBackgroundRepositories": "Prepare other repositories in the background",
 	"settings.project.snapshotBackgroundRepositoriesHint": "The agent starts once the main repository is checked out and its own Setup steps ran. The other repositories are checked out and their Setup steps run while the session already runs. Leave this off if a main repository step uses another repository.",
+	"settings.project.setupOrderChanged": "Setup steps or the repository checkout order changed. Copy your edits and reopen Scripts to review the latest settings before saving.",
 	"settings.project.stepRepositoryBackgroundHint": "Main repository steps run before the agent starts. Each other repository's steps run in the background once it is checked out.",
 	"settings.project.snapshotStatus": "Snapshot",
 	"settings.project.snapshotStatusReady": "Ready. New sessions start from it.",

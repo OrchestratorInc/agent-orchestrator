@@ -2550,6 +2550,7 @@
 	"settings.project.snapshotEnabledHint": "AO Cloud가 기본 브랜치에서 Setup을 한 번 실행하고 결과를 저장합니다. 새 세션은 이미 설정된 상태로 시작하며 Setup 대신 Refresh를 실행합니다. 현재 Setup의 스냅샷이 준비될 때까지는 세션이 이전처럼 Setup을 실행합니다.",
 	"settings.project.snapshotBackgroundRepositories": "다른 저장소를 백그라운드에서 준비",
 	"settings.project.snapshotBackgroundRepositoriesHint": "메인 저장소가 체크아웃되고 그 저장소의 Setup 단계가 실행되면 에이전트가 시작됩니다. 다른 저장소는 세션이 이미 실행되는 동안 체크아웃되고 Setup 단계가 실행됩니다. 메인 저장소 단계가 다른 저장소를 사용하면 끈 상태로 두세요.",
+	"settings.project.setupOrderChanged": "설정 단계 또는 저장소 체크아웃 순서가 변경되었습니다. 편집 내용을 복사하고 스크립트를 다시 열어 최신 설정을 확인한 후 저장하세요.",
 	"settings.project.stepRepositoryBackgroundHint": "메인 저장소 단계는 에이전트가 시작되기 전에 실행됩니다. 다른 각 저장소의 단계는 체크아웃된 뒤 백그라운드에서 실행됩니다.",
 	"settings.project.snapshotStatus": "스냅샷",
 	"settings.project.snapshotStatusReady": "준비됨. 새 세션은 여기서 시작합니다.",

@@ -2532,6 +2532,7 @@
 	"settings.project.snapshotEnabledHint": "AO Cloud 在默认分支上运行一次 Setup 并保存结果。新会话从中启动，已完成设置，并运行 Refresh 而不是 Setup。在当前 Setup 的快照就绪之前，会话仍像以前一样运行 Setup。",
 	"settings.project.snapshotBackgroundRepositories": "在后台准备其他仓库",
 	"settings.project.snapshotBackgroundRepositoriesHint": "主仓库检出并运行完它自己的 Setup 步骤后，代理即启动。其他仓库会在会话运行期间检出并运行各自的 Setup 步骤。如果主仓库的某个步骤用到了其他仓库，请保持关闭。",
+	"settings.project.setupOrderChanged": "设置步骤或仓库检出顺序已更改。请复制你的修改，重新打开“脚本”，检查最新设置后再保存。",
 	"settings.project.stepRepositoryBackgroundHint": "主仓库的步骤在代理启动前运行。其他每个仓库的步骤在其检出后于后台运行。",
 	"settings.project.snapshotStatus": "快照",
 	"settings.project.snapshotStatusReady": "已就绪。新会话将从它启动。",

@@ -2550,6 +2550,7 @@
 	"settings.project.snapshotEnabledHint": "AO Cloud がデフォルトブランチで Setup を一度実行し、その結果を保存します。新しいセッションはセットアップ済みの状態で始まり、Setup の代わりに Refresh を実行します。現在の Setup のスナップショットができるまでは、これまでどおり Setup を実行します。",
 	"settings.project.snapshotBackgroundRepositories": "ほかのリポジトリをバックグラウンドで準備する",
 	"settings.project.snapshotBackgroundRepositoriesHint": "メインリポジトリのチェックアウトと、そのリポジトリ自身の Setup ステップが終わるとエージェントが起動します。ほかのリポジトリのチェックアウトと Setup ステップは、セッションの実行中に行われます。メインリポジトリのステップがほかのリポジトリを使う場合はオフのままにしてください。",
+	"settings.project.setupOrderChanged": "セットアップ手順またはリポジトリのチェックアウト順が変更されました。編集内容をコピーし、「スクリプト」を開き直して、最新の設定を確認してから保存してください。",
 	"settings.project.stepRepositoryBackgroundHint": "メインリポジトリのステップはエージェントの起動前に実行されます。ほかの各リポジトリのステップは、チェックアウト後にバックグラウンドで実行されます。",
 	"settings.project.snapshotStatus": "スナップショット",
 	"settings.project.snapshotStatusReady": "準備完了。新しいセッションはここから開始します。",

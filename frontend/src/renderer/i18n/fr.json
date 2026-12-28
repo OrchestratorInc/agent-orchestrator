@@ -2606,6 +2606,7 @@
 	"settings.project.snapshotEnabledHint": "AO Cloud exécute Setup une fois sur la branche par défaut et enregistre le résultat. Les nouvelles sessions en partent déjà configurées et exécutent Actualiser au lieu de Setup. Tant qu'aucun snapshot du Setup actuel n'est prêt, les sessions exécutent Setup comme avant.",
 	"settings.project.snapshotBackgroundRepositories": "Préparer les autres dépôts en arrière-plan",
 	"settings.project.snapshotBackgroundRepositoriesHint": "L'agent démarre dès que le dépôt principal est extrait et que ses propres étapes de Setup ont été exécutées. Les autres dépôts sont extraits et leurs étapes de Setup s'exécutent pendant que la session tourne déjà. Laissez cette option désactivée si une étape du dépôt principal utilise un autre dépôt.",
+	"settings.project.setupOrderChanged": "Les étapes de configuration ou l’ordre de récupération des dépôts ont changé. Copiez vos modifications et rouvrez Scripts pour vérifier les paramètres actuels avant d’enregistrer.",
 	"settings.project.stepRepositoryBackgroundHint": "Les étapes du dépôt principal s'exécutent avant le démarrage de l'agent. Celles de chaque autre dépôt s'exécutent en arrière-plan une fois qu'il est extrait.",
 	"settings.project.snapshotStatus": "Snapshot",
 	"settings.project.snapshotStatusReady": "Prêt. Les nouvelles sessions démarrent à partir de celui-ci.",
