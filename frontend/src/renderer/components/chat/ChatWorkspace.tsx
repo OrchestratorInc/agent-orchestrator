@@ -5914,7 +5914,7 @@ export function Timeline({
 		const startsRoutine = (item: ConversationItem) => { const worker = spawnedWorker(item); return worker !== undefined && isRoutineWorker(worker); };
 		const drawn = !collapseEmptyTurns || !groups.some((group) => group.items.some(startsRoutine)) ? groups : groups
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
-			.filter((group) => group.live || group.items.length > 0);
+			.filter(stillDraws);
 		const every = drawn;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
 		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
@@ -5963,7 +5963,7 @@ export function Timeline({
 			if (placed.some((group) => group.items.some(repeats))) {
 				cleaned = placed
 					.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
-					.filter((group) => group.live || group.items.length > 0 || (group.outcome !== undefined && group.outcome.state !== "completed"));
+					.filter(stillDraws);
 			}
 		}
 		if (!workerUpdates) return { listed: cleaned, every };
@@ -10669,6 +10669,11 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, placed, byTurn);
+}
+
+/** A group with rows left, still running, or ending other than completed, so a failure never vanishes with its rows. */
+function stillDraws(group: TimelineGroup): boolean {
+	return Boolean(group.live) || group.items.length > 0 || (group.outcome !== undefined && group.outcome.state !== "completed");
 }
 
 /** A report queued during another turn cuts that turn where it arrived; the reply to it stays where it happened. */
