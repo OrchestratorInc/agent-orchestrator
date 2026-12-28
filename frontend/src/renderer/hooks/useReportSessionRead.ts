@@ -29,7 +29,7 @@ function useSeen(): boolean {
 	return attended && visible && mainViewVisible;
 }
 
-/** Sends each key once, and a failed one again while the chat stays in view. */
+/** Sends each key once, and a failed one again while the chat stays in view, or only on the next return to it. */
 function useSendOnce() {
 	const sent = useRef<string | null>(null);
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -38,9 +38,10 @@ function useSendOnce() {
 	const start = useCallback((key: string) => {
 		if (sent.current === key) return undefined;
 		sent.current = key;
-		return () => {
+		return (onReturn?: "onReturn") => {
 			if (sent.current !== key) return;
 			sent.current = null;
+			if (onReturn === "onReturn") return;
 			clearTimeout(timer.current);
 			timer.current = setTimeout(() => setRetry((count) => count + 1), RETRY_MS);
 		};
@@ -73,16 +74,16 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 export function useReportCloudSessionRead(session: WorkspaceSession, newest: number): void {
 	const seen = useSeen();
 	const orgId = session.cloud && !session.cloud.shared ? session.cloud.orgId : undefined;
-	const { client, ready } = useCloudCp(orgId !== undefined, { bindAccount: true });
+	const { client, ready, userId } = useCloudCp(orgId !== undefined, { bindAccount: true });
 	const { retry, start } = useSendOnce();
 	const unread = newest > (Date.parse(session.readAt ?? "") || 0);
 	useEffect(() => {
 		if (!seen || !ready || !orgId || !unread) return;
-		const retryLater = start(`${session.id}\n${newest}`);
+		const retryLater = start(`${userId}\n${session.id}\n${newest}`);
 		if (!retryLater) return;
 		client.markSessionRead(orgId, session.id, new Date(newest).toISOString()).catch((error: unknown) => {
 			// An older Cloud has no such route.
-			if (!(error instanceof CloudCpError && error.status === 404)) retryLater();
+			retryLater(error instanceof CloudCpError && error.status === 404 ? "onReturn" : undefined);
 		});
-	}, [client, newest, orgId, ready, retry, seen, session.id, start, unread]);
+	}, [client, newest, orgId, ready, retry, seen, session.id, start, unread, userId]);
 }

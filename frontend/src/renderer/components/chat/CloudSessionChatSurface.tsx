@@ -2585,9 +2585,10 @@ export function CloudSessionChatSurface({
 		if (arrival) return { ...steerable, items: [] };
 		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
 	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
+	const hidesWakes = session.kind === "orchestrator" && cloud?.orchestratorV2 === true;
 	const newestReply = useMemo(
-		() => (reportsRead && chatInFront ? Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, Boolean(itemFilter)))) : 0),
-		[chatInFront, itemFilter, reportsRead, snapshot],
+		() => (reportsRead && chatInFront ? Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, hidesWakes))) : 0),
+		[chatInFront, hidesWakes, reportsRead, snapshot],
 	);
 	useReportCloudSessionRead(session, newestReply);
 	// Read before the filter drops the prompts that mark them.

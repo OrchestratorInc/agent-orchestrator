@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
@@ -11,7 +11,7 @@ const settle = () => act(async () => { await Promise.resolve(); await Promise.re
 const { localPost, remotePost, bridge, cloud } = vi.hoisted(() => {
 	const listeners = new Set<(attended: boolean) => void>();
 	return {
-		cloud: { client: { markSessionRead: vi.fn(async (_org: string, _id: string, readAt: string) => ({ readAt })) }, ready: true },
+		cloud: { client: { markSessionRead: vi.fn(async (_org: string, _id: string, readAt: string) => ({ readAt })) }, ready: true, userId: "user-1" },
 		localPost: vi.fn(async () => ({ response: new Response(null, { status: 200 }) })),
 		remotePost: vi.fn(async () => ({ response: new Response(null, { status: 200 }) })),
 		bridge: {
@@ -189,7 +189,17 @@ describe("useReportCloudSessionRead", () => {
 		expect(cloud.client.markSessionRead).not.toHaveBeenCalled();
 	});
 
-	it("tries a failed read again, but not on a Cloud without the route", async () => {
+	it("tells Cloud again for another person who signs in with the chat open", async () => {
+		onTestFinished(() => { cloud.userId = "user-1"; });
+		const { rerender } = renderHook(() => useReportCloudSessionRead(session(), reply));
+		await settle();
+		expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(1);
+		cloud.userId = "user-2";
+		rerender();
+		expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
+	});
+
+	it("tries a failed read again, but on a Cloud without the route only when the person comes back", async () => {
 		vi.useFakeTimers();
 		try {
 			cloud.client.markSessionRead
@@ -201,6 +211,10 @@ describe("useReportCloudSessionRead", () => {
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
 			await act(() => vi.advanceTimersByTimeAsync(60_000));
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
+			act(() => bridge.set(false));
+			act(() => bridge.set(true));
+			await settle();
+			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(3);
 		} finally {
 			vi.useRealTimers();
 		}

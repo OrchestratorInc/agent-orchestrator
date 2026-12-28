@@ -6997,7 +6997,7 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 		expect(props().snapshot.items.map((item: { turnId?: string; role?: string }) => [item.turnId, item.role])).toEqual([["mine", "user"], ["wake", "assistant"]]);
 	});
 
-	it("tells Cloud the newest reply it shows is read, once its history is there and no file covers it", async () => {
+	it.each(["bot", "session"])("tells Cloud the newest reply it shows is read on a %s page, once its history is there and no file covers it", async (page) => {
 		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: `2026-11-02T00:00:0${sequence}Z`, payload });
 		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue(true);
 		onTestFinished(() => attended.mockRestore());
@@ -7009,7 +7009,7 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 		const { botChatItems } = await import("../../lib/bot-chat");
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const chat = (covered: boolean) => <QueryClientProvider client={queryClient}>
-			<CloudSessionChatSurface session={orchestrator} itemFilter={botChatItems} reportsRead workspaceFileActive={covered} />
+			<CloudSessionChatSurface session={orchestrator} itemFilter={page === "bot" ? botChatItems : undefined} reportsRead workspaceFileActive={covered} />
 		</QueryClientProvider>;
 		const { rerender } = render(chat(true));
 		await act(async () => {});
@@ -7021,7 +7021,7 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 			event(4, "chat.assistant_delta", { turnId: "wake", itemId: "b", text: "Nothing to say." }),
 			event(5, "chat.turn_completed", { turnId: "wake" }),
 		], hasMore: false, nextAfter: 5 }));
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(3));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(page === "bot" ? 3 : 4));
 		expect(cloudMocks.markSessionRead).not.toHaveBeenCalled();
 		rerender(chat(false));
 		await waitFor(() => expect(cloudMocks.markSessionRead).toHaveBeenCalledTimes(1));

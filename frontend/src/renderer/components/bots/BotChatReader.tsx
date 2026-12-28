@@ -107,7 +107,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 						<ChatPROwners.Provider value={chatPROwners}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
-							<CloudSessionChatSurface key={home.id} session={home} {...chat} reportsRead arrival={arrival} onOpenLinkInBrowser={onOpenLinkInBrowser} />
+							<CloudSessionChatSurface key={home.id} session={home} {...chat} reportsRead={hideStartup !== "all"} arrival={arrival} onOpenLinkInBrowser={onOpenLinkInBrowser} />
 						) : (
 							<SessionChatSurface
 								key={home.id}
