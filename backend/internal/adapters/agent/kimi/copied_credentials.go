@@ -93,11 +93,11 @@ func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]b
 	return toml.Marshal(target)
 }
 
-// followKimiModels gives the changed providers the models they have in the
-// user's config, none for one that is gone, and drops a default that went with
-// them. All the old models go first, since an alias can move between providers.
+// followKimiModels replaces the models of the changed providers with those in
+// the user's config, and drops a default that went with them. All the old models
+// go first, since an alias can move between providers, also to an unchanged one.
 func followKimiModels(target, user map[string]any, changed map[string]bool) {
-	models, providers := kimiTable(target, "models"), kimiTable(target, "providers")
+	models, providers, originals := kimiTable(target, "models"), kimiTable(target, "providers"), kimiTable(user, "providers")
 	owner := func(model any) string {
 		fields, _ := model.(map[string]any)
 		provider, _ := fields["provider"].(string)
@@ -105,7 +105,9 @@ func followKimiModels(target, user map[string]any, changed map[string]bool) {
 	}
 	maps.DeleteFunc(models, func(_ string, model any) bool { return changed[owner(model)] })
 	for name, model := range kimiTable(user, "models") {
-		if provider := owner(model); changed[provider] && providers[provider] != nil && models[name] == nil {
+		provider := owner(model)
+		shared := providers[provider] != nil && kimiCredentialID("providers", provider, providers[provider]) == kimiCredentialID("providers", provider, originals[provider])
+		if shared && models[name] == nil {
 			models[name] = model
 		}
 	}

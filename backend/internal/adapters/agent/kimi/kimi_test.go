@@ -908,6 +908,8 @@ func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 		{"key variable added and removed", own, []string{before + "[providers.v]\napi_key_env = \"V\"\n", other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, nil},
 		{"own sign-in kept", "\n[providers.account.oauth]\nkey = \"own\"\n[[hooks]]\ncommand = \"my-hook\"\n", []string{"[providers.account]\napi_key = \"user-key\"\n"}, map[string]string{"account": ""}, nil},
 		{"model moved to another provider", own, []string{"default_model = \"m\"\n[providers.fresh]\napi_key = \"fresh-key\"\n[models.m]\nprovider = \"fresh\"\n"}, map[string]string{"own": "ao-only-key", "fresh": "fresh-key"}, "m"},
+		{"model moved to an unchanged provider", own, []string{"default_model = \"m\"\n" + other + "[models.m]\nprovider = \"other\"\n"}, map[string]string{"own": "ao-only-key", "other": "other-key"}, "m"},
+		{"new default on an unchanged provider", own, []string{"default_model = \"fresh\"\n" + other + "[models.fresh]\nprovider = \"other\"\n"}, map[string]string{"own": "ao-only-key", "other": "other-key"}, "fresh"},
 		{"own model kept", own + "[models.x]\nprovider = \"own\"\n", []string{"[providers.q]\napi_key = \"q-key\"\n[models.x]\nprovider = \"q\"\n", ""}, kept, nil},
 		{"replaced by an account", own, []string{"default_model = \"a\"\n" + account}, map[string]string{"own": "ao-only-key", "account": ""}, "a"},
 		{"same key under another name", "\n[providers]\nown = { api_key = \"ao-only-key\" }\n[[hooks]]\ncommand = \"my-hook\"\n", []string{strings.ReplaceAll(other, "other-key", "ao-only-key"), ""}, kept, nil},
