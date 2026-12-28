@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { cloudAgentAccountName, isCloudSubscriptionAccount } from "../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, hasCloudPlanLimits } from "../../hooks/useCloudAgentAccounts";
 import { agentLabel } from "../../lib/agent-options";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimitWindow, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
 import { formatResetTime, limitWindowPace, usedPercent } from "../../lib/usage-limits";
@@ -15,9 +15,10 @@ import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 /**
  * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
  * AO Cloud reads an AGY Google login's per-model quota from Cloud Code when it is
- * signed in and on refresh, as it reads a Codex login's usage.
+ * signed in and on refresh, as it reads a Codex login's usage. A Grok login's
+ * arrives only with the Cloud session it was made in.
  */
-export const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
+export const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy", "grok"] as const;
 
 /** Whether AO Cloud reads plan usage for agent's subscription logins. */
 export function isCloudLimitAgent(agent: string): boolean {
@@ -48,7 +49,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 	const readings = useMemo(() => new Map(limits.map((reading) => [reading.accountId, reading])), [limits]);
 	const groups = useMemo(
 		() => CLOUD_LIMIT_AGENTS
-			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && isCloudSubscriptionAccount(account)) }))
+			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && hasCloudPlanLimits(account)) }))
 			.filter((group) => group.accounts.length > 0),
 		[accounts],
 	);

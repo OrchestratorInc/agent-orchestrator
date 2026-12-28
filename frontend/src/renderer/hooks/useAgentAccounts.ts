@@ -12,7 +12,7 @@ import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadines
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
 /** The providers AO can add and switch accounts for; a device-only provider only reports its own login. */
-export type ManagedAgentAccountProvider = Exclude<AgentAccountProvider, "opencode">;
+export type ManagedAgentAccountProvider = Exclude<AgentAccountProvider, "opencode" | "grok">;
 export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 /** How an account signs in: a method, its credential, and a new account's name. */
 export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAccountLoginRequest"], "provider">;
@@ -28,11 +28,11 @@ const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...sessionBi
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
 /** The harness whose CLI each account provider signs in. */
-export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode" } as const satisfies Record<AgentAccountProvider, string>;
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode", grok: "grok" } as const satisfies Record<AgentAccountProvider, string>;
 
 /** The account a harness signs in with, or null when it has none or is device-only. */
 export function agentAccountProviderFor(harness: string | undefined): ManagedAgentAccountProvider | null {
-	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider): provider is ManagedAgentAccountProvider => provider !== "opencode" && agentAccountProviderHarness[provider] === harness) ?? null;
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider): provider is ManagedAgentAccountProvider => provider !== "opencode" && provider !== "grok" && agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -76,7 +76,7 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	});
 }
 
-export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode" };
+export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode", grok: "Grok" };
 
 type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 
@@ -163,6 +163,10 @@ export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "
 		case "cli_missing": return { text: t("settings.agentAccounts.problem.cliMissing", { provider }), detail, actionable: true };
 		case "other_login": return { text: t("settings.agentAccounts.problem.otherLogin"), detail, actionable: true };
 		case "other_org": return { text: t("settings.agentAccounts.problem.otherOrg"), detail, actionable: true };
+		case "sign_in_expired": return { text: t("settings.agentAccounts.problem.signInExpired", { agent: provider }), detail, actionable: true };
+		case "no_access": return { text: t("settings.agentAccounts.problem.noAccess", { agent: provider }), detail, actionable: false };
+		case "cli_outdated": return { text: t("settings.agentAccounts.problem.cliOutdated", { agent: provider }), detail, actionable: true };
+		case "renewal_pending": return { text: t("settings.agentAccounts.problem.renewalPending", { agent: provider }), detail, actionable: false };
 		default: return { text: t("settings.agentAccounts.problem.unavailable"), detail, actionable: false };
 	}
 }
