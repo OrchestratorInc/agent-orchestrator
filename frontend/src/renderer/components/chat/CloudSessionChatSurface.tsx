@@ -1096,57 +1096,19 @@ export function toSnapshot(
 		viewerUserId,
 		{ partial, hiddenTurnIds: branches?.hiddenTurnIds, now },
 	) as unknown as ConversationSnapshot;
-	const bySequence = new Map(
-		events.filter((event) => event.type === "chat.user_message" || event.type.startsWith("session.") || event.type === "workspace.setup").map((event) => [event.sequence, event]),
-	);
-	const steeringTurns = new Set(snapshot.turns.filter((turn) => (turn as ConversationTurn & { steering?: boolean }).steering).map((turn) => turn.id));
-	snapshot.items = snapshot.items
-		.map((item): ConversationItem | undefined => {
-			if (item.kind === "message" && item.role === "user") {
-				if (item.turnId && steeringTurns.has(item.turnId)) return undefined;
-				const payload = eventPayload(bySequence.get(item.sequence)!);
-				const sentId = item.turnId ? sentIds?.get(item.turnId) : undefined;
-				if (item.origin !== "automation" && sentId) item.clientMessageId = sentId;
-				if (item.turnId?.startsWith(LOCAL_TURN_PREFIX)) {
-					item.id = item.turnId;
-					item.delivery = "sending";
-				}
-				if (editable && item.origin !== "automation" && !item.content && !item.fromAside && payload.authorUserId === viewerUserId) item.editAvailable = true;
-			}
-			if (item.kind !== "activity" || item.activityKind !== "system") return item;
-			const event = bySequence.get(item.sequence);
-			if (item.detail?.event === "session.model_unavailable" && event) return modelUnavailableActivity(event, session.provider);
-			if (event?.type === "session.effort_unavailable" || event?.type === "session.reviewer_model_unavailable") return settingUnavailableActivity(event, session.provider);
-			if (item.detail?.event === "provider_switch")
-				item.summary = appI18n.t("agentSwitch.switchedFromTo", { from: agentLabel(item.detail.sourceHarness ?? ""), to: agentLabel(item.detail.targetHarness ?? "") });
-			if (item.detail?.event === "workspace.script.run" && item.detail.scriptRun) return { ...scriptRunActivity(item.detail.scriptRun, item.createdAt), sequence: item.sequence };
-			if (item.detail?.event === "workspace.setup" && event) return projectSetupActivity(event);
-			if (item.detail?.event === "render") {
-				const render = readCloudRenderRef(item.detail, session.cloud?.orgId ?? "", session.id);
-				return render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
-			}
-			if (item.detail?.event === "steer") {
-				const queuedTurnId = typeof item.detail.queuedTurnId === "string" ? item.detail.queuedTurnId : undefined;
-				const sentId = queuedTurnId ? sentIds?.get(queuedTurnId) : undefined;
-				if (sentId) {
-					item.id = "cloud-steer-" + sentId;
-					item.detail.clientMessageId = sentId;
-				}
-				if (!item.detail.pending) delete item.detail.queuedTurnId;
-			}
-			return item;
-		})
-		.filter((item): item is ConversationItem => item !== undefined);
-	for (const turn of snapshot.turns) {
-		turn.groupKey = `turn:${turn.id}`;
-		delete (turn as ConversationTurn & { steering?: boolean }).steering;
+	let bySequence: Map<number, CloudCpClientEvent> | undefined;
+	const ownPrompts = new Set<number>();
+	if (editable) for (const event of events) {
+		if (event.type === "chat.user_message" && eventPayload(event).authorUserId === viewerUserId) ownPrompts.add(event.sequence);
 	}
-	const notice = latestPlanPauseNotice(events);
+	const planPausedTurns = new Set<string>();
+	const notice = session.cloud?.desiredState === "paused" ? latestPlanPauseNotice(events) : undefined;
 	if (session.cloud?.desiredState === "paused" && (notice || isPlanPausedReason(session.cloud.pausedReason))) {
 		const starts = new Map(events.filter((event) => event.type === "chat.turn_started").map((event) => [eventTurnID(event), event]));
 		for (const turn of snapshot.turns) {
 			const start = starts.get(turn.id);
 			if (turn.state !== "running" || !start || (notice && start.sequence > notice.sequence)) continue;
+			planPausedTurns.add(turn.id);
 			turn.state = "interrupted";
 			turn.completedAt = notice?.createdAt ?? turn.completedAt;
 			delete turn.stoppedBy;
@@ -1157,7 +1119,60 @@ export function toSnapshot(
 			if (id && (TURN_OUTCOME_EVENTS.has(event.type) || !ends.has(id))) ends.set(id, event.sequence);
 		}
 		snapshot.continueTurnId = cloudContinueTurnId(snapshot.turns, ends);
+		if (!snapshot.turns.some((turn) => turn.state === "running")) snapshot.capabilities = [];
 	}
+	const pausedSteeringTurns = new Set(planPausedTurns.size ? snapshot.items.flatMap((item) =>
+		item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "") && typeof item.detail.queuedTurnId === "string" ? [item.detail.queuedTurnId] : [],
+	) : []);
+	const steeringTurns = new Set<string>();
+	for (const turn of snapshot.turns) {
+		turn.groupKey = `turn:${turn.id}`;
+		const projected = turn as ConversationTurn & { steering?: boolean };
+		if (projected.steering && !pausedSteeringTurns.has(turn.id)) steeringTurns.add(turn.id);
+		delete projected.steering;
+	}
+	const items: ConversationItem[] = [];
+	for (const item of snapshot.items) {
+		if (item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "")) continue;
+		if (item.kind === "message" && item.role === "user") {
+			if (item.turnId && steeringTurns.has(item.turnId)) continue;
+			const sentId = item.turnId ? sentIds?.get(item.turnId) : undefined;
+			if (item.origin !== "automation" && sentId) item.clientMessageId = sentId;
+			if (item.turnId?.startsWith(LOCAL_TURN_PREFIX)) {
+				item.id = item.turnId;
+				item.delivery = "sending";
+			}
+			if (editable && item.origin !== "automation" && !item.content && !item.fromAside && ownPrompts.has(item.sequence)) item.editAvailable = true;
+		}
+		let shown: ConversationItem | undefined = item;
+		if (item.kind === "activity" && item.activityKind === "system") {
+			if (!bySequence && (item.detail?.event === "workspace.setup" || typeof item.detail?.event === "string" && item.detail.event.startsWith("session."))) {
+				bySequence = new Map();
+				for (const event of events) if (event.type.startsWith("session.") || event.type === "workspace.setup") bySequence.set(event.sequence, event);
+			}
+			const event = bySequence?.get(item.sequence);
+			if (item.detail?.event === "session.model_unavailable" && event) shown = modelUnavailableActivity(event, session.provider);
+			else if (event?.type === "session.effort_unavailable" || event?.type === "session.reviewer_model_unavailable") shown = settingUnavailableActivity(event, session.provider);
+			else if (item.detail?.event === "provider_switch")
+				item.summary = appI18n.t("agentSwitch.switchedFromTo", { from: agentLabel(item.detail.sourceHarness ?? ""), to: agentLabel(item.detail.targetHarness ?? "") });
+			else if (item.detail?.event === "workspace.script.run" && item.detail.scriptRun) shown = { ...scriptRunActivity(item.detail.scriptRun, item.createdAt), sequence: item.sequence };
+			else if (item.detail?.event === "workspace.setup" && event) shown = projectSetupActivity(event);
+			else if (item.detail?.event === "render") {
+				const render = readCloudRenderRef(item.detail, session.cloud?.orgId ?? "", session.id);
+				shown = render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
+			} else if (item.detail?.event === "steer") {
+				const queuedTurnId = typeof item.detail.queuedTurnId === "string" ? item.detail.queuedTurnId : undefined;
+				const sentId = queuedTurnId ? sentIds?.get(queuedTurnId) : undefined;
+				if (sentId) {
+					item.id = "cloud-steer-" + sentId;
+					item.detail.clientMessageId = sentId;
+				}
+				if (!item.detail.pending) delete item.detail.queuedTurnId;
+			}
+		}
+		if (shown) items.push(shown);
+	}
+	snapshot.items = items;
 	const held = session.cloud?.agentUsageLimit;
 	const heldLimit = held && snapshot.turns.some((turn) => turn.id === held.turnId && turn.state === "failed");
 	const facts = cloudSessionFacts(session);

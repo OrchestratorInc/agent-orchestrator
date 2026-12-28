@@ -101,23 +101,25 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 	}
 	const detail = item.detail;
 	if (!detail) return item;
-	if (detail.event === "steer" && detail.pending) return undefined;
-	if (detail.event === "steer") {
-		item.id = "cloud-steer-" + item.sequence;
-		const files = detail.cloudAttachments as { id: string; fileName: string; contentType: string; size: number }[] | undefined;
-		if (files?.length) detail.attachedFiles = files.map((file) => ({ id: file.id, name: file.fileName, mimeType: file.contentType, size: file.size }));
-		delete detail.senderLabel;
-		delete detail.cloudAttachments;
-		delete detail.queuedTurnId;
-		delete detail.mentions;
-		delete detail.asideId;
+	if (item.activityKind === "system") {
+		if (detail.event === "steer" && detail.pending) return undefined;
+		if (detail.event === "steer") {
+			item.id = "cloud-steer-" + item.sequence;
+			const files = detail.cloudAttachments as { id: string; fileName: string; contentType: string; size: number }[] | undefined;
+			if (files?.length) detail.attachedFiles = files.map((file) => ({ id: file.id, name: file.fileName, mimeType: file.contentType, size: file.size }));
+			delete detail.senderLabel;
+			delete detail.cloudAttachments;
+			delete detail.queuedTurnId;
+			delete detail.mentions;
+			delete detail.asideId;
+		}
+		if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
+		if (detail.event === "render") {
+			const render = readCloudRenderRef(detail, session.orgId, session.id);
+			return render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
+		}
+		if (typeof detail.event === "string" && detail.event.startsWith("session.") && detail.payload) return { ...item, ...settingNotice(detail.event, detail.payload as Payload, session) };
 	}
-	if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
-	if (detail.event === "render") {
-		const render = readCloudRenderRef(detail, session.orgId, session.id);
-		return render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
-	}
-	if (detail.event?.startsWith("session.") && detail.payload) return { ...item, ...settingNotice(detail.event, detail.payload as Payload, session) };
 	if (Array.isArray(detail.files))
 		detail.files = detail.files.flatMap((file) =>
 			typeof file === "object" && file && "path" in file ? [{ path: file.path, status: file.status, additions: file.additions, deletions: file.deletions, patch: file.patch }] : [],
@@ -138,7 +140,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		now: options.now ?? Date.now(),
 	});
 	const turns = projected.turns.filter((turn) => turn.state !== "cancelled");
+	const recovered = new Set<string>();
 	for (const turn of turns) {
+		if (turn.state === "recovered") recovered.add(turn.id);
 		delete turn.agentPending;
 		if (turn.state === "running") {
 			delete turn.completedAt;
@@ -148,6 +152,10 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const items: ConversationItem[] = [];
 	for (const item of projected.items) {
 		const shown = mobileItem(item as ConversationItem, session, events);
+		if (shown?.kind === "activity" && shown.activityKind === "approval" && shown.status === "pending" && shown.turnId && recovered.has(shown.turnId)) {
+			shown.status = "cancelled";
+			shown.revision++;
+		}
 		if (shown) items.push(shown);
 	}
 	const active = turns.some((turn) => turn.state === "running");
