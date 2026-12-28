@@ -15,6 +15,7 @@ import {
 	CODER_PROVIDER,
 	canManageBilling,
 	cloudBillingQueryKey,
+	cloudBillingSummaryKey,
 	cloudMeQueryKey,
 	offersProviderChoice,
 	resolveCloudOffering,
@@ -90,7 +91,7 @@ export function useCloudOffering(enabled = true, forOrgId?: string): UseCloudOff
 	// billing mode. It shares useCloudBilling's cache entry.
 	const needsBillingFallback = resolveCloudOffering(me.data, undefined, false, orgId)?.source === "fallback";
 	const billing = useQuery<CloudCpBillingSummary>({
-		queryKey: [...cloudBillingQueryKey, orgId],
+		queryKey: cloudBillingSummaryKey(baseUrl, userId, orgId),
 		enabled: ready && needsBillingFallback && orgId !== "",
 		queryFn: ({ signal }) => client.getBilling(orgId, { signal }),
 		staleTime: 30_000,

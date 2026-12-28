@@ -35,7 +35,8 @@ import { SettingsRow } from "../settings/SettingsRow";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Switch } from "../ui/switch";
-import { cloudBillingQueryKey, useCloudBilling } from "../../hooks/useCloudBilling";
+import { useCloudBilling } from "../../hooks/useCloudBilling";
+import { cloudBillingSummaryKey } from "../../lib/cloud-offering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
 
@@ -156,12 +157,13 @@ function useNearLimitCopy(nudge: NearLimitNudge) {
 function useContinueOnCredits(shown: ShownNudge<NearLimitNudge>) {
 	const { t } = useTranslation();
 	const billing = useCloudBilling();
-	const { client } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const [pending, setPending] = useState(false);
 	const [failed, setFailed] = useState(false);
 	if (shown.nudge.level !== "full" || !canContinueOnCredits(billing.data) || !billing.orgId) return null;
 	const orgId = billing.orgId;
+	const billingKey = cloudBillingSummaryKey(baseUrl, userId, orgId);
 	return {
 		pending,
 		error: failed ? t("nudges.continueOnCreditsFailed") : null,
@@ -171,9 +173,9 @@ function useContinueOnCredits(shown: ShownNudge<NearLimitNudge>) {
 			setFailed(false);
 			try {
 				await client.setCreditOverflow(orgId, true);
-				queryClient.setQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId], (current) =>
+				queryClient.setQueryData<CloudCpBillingSummary>(billingKey, (current) =>
 					current?.credits ? { ...current, credits: { ...current.credits, overflowEnabled: true } } : current);
-				void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey });
+				void queryClient.invalidateQueries({ queryKey: billingKey });
 			} catch {
 				setFailed(true);
 			} finally {

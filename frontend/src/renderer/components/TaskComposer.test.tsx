@@ -172,6 +172,7 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 import { TaskModelPicker } from "./TaskModelControls";
 import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { CloudCpError } from "../lib/cloud-cp";
+import { cloudBillingSummaryKey } from "../lib/cloud-offering";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
@@ -3944,7 +3945,7 @@ describe("TaskComposer Cloud model catalog", () => {
 	it("offers an owner the trial when the free hour is used, without opening Settings", async () => {
 		const queryClient = cloudFixture("codex");
 		h.cloudCanManageBilling = true;
-		queryClient.setQueryData(["cloud-billing", "org-1"], {
+		queryClient.setQueryData(cloudBillingSummaryKey(h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId), {
 			enabled: true, exempt: false, plan: "free", entitled: false,
 			plans: [{ name: "starter", id: "price_1", unitAmount: 2000, currency: "usd", interval: "month", trialDays: 7 }],
 		});
@@ -3975,14 +3976,14 @@ describe("TaskComposer Cloud model catalog", () => {
 			enabled: true, exempt: false, plan: "free", entitled: false,
 			plans: [{ name: "starter", id: "price_1", unitAmount: 2000, currency: "usd", interval: "month", ...(trialDays ? { trialDays } : {}) }],
 		});
-		queryClient.setQueryData(["cloud-billing", "org-1"], billing(7));
+		queryClient.setQueryData(cloudBillingSummaryKey(h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId), billing(7));
 		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.", { status: 402, code: "FREE_CLOUD_USED" }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await waitForTaskReady();
 		fireEvent.change(task(), { target: { value: "Refactor the billing module" } });
 		fireEvent.click(startTask());
 		expect(await screen.findByRole("button", { name: "Start 7-day trial" })).toBeInTheDocument();
-		act(() => queryClient.setQueryData(["cloud-billing", "org-1"], billing()));
+		act(() => queryClient.setQueryData(cloudBillingSummaryKey(h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId), billing()));
 		expect(await screen.findByRole("button", { name: "Choose a plan" })).toBeInTheDocument();
 	});
 

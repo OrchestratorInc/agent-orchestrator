@@ -9,6 +9,7 @@ import {
 	billingModeFromSummary,
 	cachedCloudBillingMode,
 	canManageBilling,
+	cloudBillingSummaryKey,
 	cloudMeQueryKey,
 	offeringKindFor,
 	startsInPlace,
@@ -208,7 +209,7 @@ describe("cachedCloudBillingMode", () => {
 	it("reads the /me offering, then a cached billing summary", () => {
 		const client = new QueryClient();
 		expect(cachedCloudBillingMode(client)).toBeUndefined();
-		client.setQueryData(["cloud-billing", "o1"], billing({ exempt: true }));
+		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o1"), billing({ exempt: true }));
 		expect(cachedCloudBillingMode(client)).toBe("contract");
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ billingMode: "self_serve" }) });
 		expect(cachedCloudBillingMode(client)).toBe("self_serve");

@@ -303,9 +303,10 @@ export function projectSandboxProvider(
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-/** The billing summary's query key prefix; the org id follows it. */
 export const cloudBillingQueryKey = ["cloud-billing"] as const;
-const cloudBillingQueryPrefix = cloudBillingQueryKey;
+export function cloudBillingSummaryKey(baseUrl: string, userId: string, orgId: string) {
+	return [...cloudBillingQueryKey, baseUrl, userId, orgId] as const;
+}
 
 /**
  * The billing mode from the query cache, for code outside React (the plan
@@ -318,7 +319,7 @@ export function cachedCloudBillingMode(queryClient: QueryClient): CloudCpBilling
 		const resolved = resolveCloudOffering(me);
 		if (resolved?.source === "server" && resolved.billingMode) return resolved.billingMode;
 	}
-	for (const [, summary] of queryClient.getQueriesData<CloudCpBillingSummary>({ queryKey: cloudBillingQueryPrefix })) {
+	for (const [, summary] of queryClient.getQueriesData<CloudCpBillingSummary>({ queryKey: cloudBillingQueryKey })) {
 		const mode = billingModeFromSummary(summary);
 		if (mode) return mode;
 	}

@@ -11,7 +11,8 @@ import type { TFunction } from "i18next";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ExternalLink, Info, Loader2, X } from "@/components/app-icons";
-import { cloudBillingQueryKey, useCloudBilling } from "../../hooks/useCloudBilling";
+import { useCloudBilling } from "../../hooks/useCloudBilling";
+import { cloudBillingSummaryKey } from "../../lib/cloud-offering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudDailyUsage } from "../../hooks/useCloudDailyUsage";
 import { aoBridge } from "../../lib/bridge";
@@ -92,7 +93,7 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.language;
-	const { client } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const [range, setRange] = useState<ChartRange>(7);
@@ -131,7 +132,7 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 	});
 	const reset = () => run("reset", async () => {
 		const next = await client.resetBillingUsage(orgId);
-		queryClient.setQueryData([...cloudBillingQueryKey, orgId], { ...summary, ...next, plans: summary.plans });
+		queryClient.setQueryData(cloudBillingSummaryKey(baseUrl, userId, orgId), { ...summary, ...next, plans: summary.plans });
 		setConfirmReset(false);
 	});
 	const spinner = <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />;

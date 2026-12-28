@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { cloudBillingSummaryKey } from "../../lib/cloud-offering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { aoBridge } from "../../lib/bridge";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
@@ -13,7 +14,6 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
-import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { formatMoney } from "../../lib/cloud-billing-format";
 import { usageLimitReached } from "../../lib/plan-usage";
 
@@ -37,7 +37,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 	onCheckoutOpened?: () => void;
 }) {
 	const { t } = useTranslation();
-	const { client } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const credits = summary.credits;
 	const [topUpOpen, setTopUpOpen] = useState(false);
@@ -51,18 +51,19 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 	// the limit either way, so it is offered no switch, unless one is still on.
 	const overflowShown = canChangeOverflow && (summary.entitled || credits.overflowEnabled);
 
+	const billingKey = cloudBillingSummaryKey(baseUrl, userId, orgId);
 	const setOverflow = async (enabled: boolean): Promise<boolean> => {
 		setSaving(true);
 		setError(null);
 		try {
 			await client.setCreditOverflow(orgId, enabled);
-			queryClient.setQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId], (current) =>
+			queryClient.setQueryData<CloudCpBillingSummary>(billingKey, (current) =>
 				current?.credits ? { ...current, credits: { ...current.credits, overflowEnabled: enabled } } : current);
-			void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey });
+			void queryClient.invalidateQueries({ queryKey: billingKey });
 			return true;
 		} catch (cause) {
 			setError(creditsErrorText(cause, t));
-			if (cause instanceof CloudCpError && cause.code === "CREDITS_DISABLED") void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey });
+			if (cause instanceof CloudCpError && cause.code === "CREDITS_DISABLED") void queryClient.invalidateQueries({ queryKey: billingKey });
 			return false;
 		} finally {
 			setSaving(false);
