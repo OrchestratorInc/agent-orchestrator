@@ -186,7 +186,7 @@ function isNoAccess(error: unknown): boolean {
 
 // SessionView can distinguish a Cloud project from a same-id local project
 // only when the route names a session listed solely in the Cloud project.
-function cloudRouteAmbiguous(entries: WorkspaceSummary[], projectId: string, sessionId?: string): boolean {
+function cloudSessionRouteAmbiguous(entries: WorkspaceSummary[], projectId: string, sessionId: string): boolean {
 	const projects = entries.filter((entry) => entry.id === projectId);
 	if (!projects.some((entry) => entry.kind !== CLOUD_PROJECT_KIND)) return false;
 	const matches = projects.filter((entry) => entry.sessions.some((session) => session.id === sessionId));
@@ -1731,20 +1731,24 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(projectId: string, delivery: LinkDelivery, finish: (action: () => void) => void) => {
 			const listed = workspacesRef.current.find((entry) => entry.id === projectId)
 				?? remoteWorkspacesRef.current.find((entry) => entry.id === projectId);
-			const open = (hostId?: string) => finish(() => {
+			const open = (destination: "cloud" | MachineTarget) => finish(() => {
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
-				void navigate(projectNavigateTarget(projectId, hostId));
+				// Project boards accept the same Cloud selector as the sidebar.
+				void navigate(destination !== "cloud" && destination.hostId
+					? projectNavigateTarget(projectId, destination.hostId)
+					: { to: "/projects/$projectId", params: { projectId }, search: { cloud: destination === "cloud" } });
 			});
 			const checkShare = () => confirmShare(delivery, (entry) => entry.id === projectId, (shared) => {
 				if (shared === undefined) return finish(() => useUiStore.getState().showGlobalToast(t("profile.offline")));
-				if (shared) open();
+				if (shared) open("cloud");
 				else finish(() => setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email }));
 			});
-			if (delivery.destination && delivery.destination !== "cloud") return open(delivery.destination.hostId);
+			if (delivery.destination && delivery.destination !== "cloud") return open(delivery.destination);
 			if (!delivery.destination && listed) {
-				if (chatLink.current) delivery.destination = listed.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: listed.hostId, path: listed.path };
+				const destination = listed.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: listed.hostId, path: listed.path };
+				if (chatLink.current) delivery.destination = destination;
 				if (listed.shared && chatLink.current) return checkShare();
-				return open(listed.hostId);
+				return open(destination);
 			}
 			if (cloudLookupPending) {
 				delivery.pending = true;
@@ -1759,7 +1763,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
 				if (externalLink.current !== delivery) return;
 				retainLinkedCloudProject(queryClient, cloudBaseUrl, cloudUserId, orgId, project);
-				open();
+				open("cloud");
 			}, (error: unknown) => {
 				if (externalLink.current !== delivery) return;
 				if (!isNoAccess(error)) return showMiss();
@@ -1840,7 +1844,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					const destination = delivery.destination;
 					const sessionId = "sessionId" in target ? target.sessionId : undefined;
 					const unavailable = destination === "cloud"
-						? cloudRouteAmbiguous(workspacesRef.current, target.projectId, sessionId)
+						? sessionId !== undefined && cloudSessionRouteAmbiguous(workspacesRef.current, target.projectId, sessionId)
 						: destination && !machineStillHas(destination, target.projectId, sessionId);
 					if (unavailable) {
 						const paired = destination !== "cloud" && destination?.hostId;

@@ -2393,7 +2393,7 @@ describe("shell session deep links", () => {
 		}
 	});
 
-	it.each(["project selection", "account reset", "project removal"])("handles a retried external link after %s", async (reason) => {
+	it.each(["project selection", "account reset", "project removal", "Back to reset", "Forward to reset"])("handles a retried external link after %s", async (reason) => {
 		const url = "ao://sessions/proj-cloud/chat";
 		let release!: () => void;
 		const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -2410,11 +2410,13 @@ describe("shell session deep links", () => {
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getSession).toHaveBeenLastCalledWith("org-2", "external");
 		const reset = reason === "account reset";
+		const history = reason.endsWith("to reset");
+		const index = reason === "Back to reset" ? 0 : history || reason === "project selection" ? 2 : 1;
 		const href = reason === "project selection" ? "/projects/selected" : "/";
 		for (const [event, listener] of shellMocks.router.subscribe.mock.calls) {
 			if (event === "onBeforeNavigate") listener({
 				pathChanged: true, hrefChanged: true, fromLocation: { state: { __TSR_index: 1 } },
-				toLocation: { pathname: href, href, state: { __TSR_index: href === "/" ? 1 : 2, scopeReset: reset } },
+				toLocation: { pathname: href, href, state: { __TSR_index: index, scopeReset: reset || history } },
 			});
 		}
 		await act(async () => { release(); });
@@ -2445,14 +2447,11 @@ describe("shell session deep links", () => {
 		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getProject.mock.calls).toEqual([["org-1", "proj-new"], ["org-2", "proj-new"]]);
-		if (access === "local collision") {
-			expect(shellMocks.navigate).not.toHaveBeenCalled();
-			expect(useUiStore.getState().globalToast).toBeTruthy();
-		} else if (access === "denied") {
+		if (access === "denied") {
 			expect(shellMocks.navigate).not.toHaveBeenCalled();
 			expect(await screen.findByRole("dialog", { name: "You don't have access to this project" })).toBeInTheDocument();
 		} else {
-			expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/projects/$projectId", params: { projectId: "proj-new" } });
+			expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/projects/$projectId", params: { projectId: "proj-new" }, search: { cloud: true } });
 		}
 	});
 
@@ -2641,7 +2640,7 @@ describe("shell session deep links", () => {
 			refetched && filters?.queryKey?.[0] === "cloud-shared-workspaces" ? [[["cloud-shared-workspaces", "", "test-user"], shared]] : []);
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://projects/proj-other-org");
-		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-other-org" } }));
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-other-org" }, search: { cloud: true } }));
 		expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces", "", "test-user"], exact: true }, { throwOnError: true });
 		expect(shellMocks.queryClient.getQueriesData).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["cloud-shared-workspaces", "", "test-user"], exact: true }));
 		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
@@ -2670,9 +2669,9 @@ describe("shell session deep links", () => {
 		shellMocks.state.workspaceQuery = { data: shellMocks.state.workspaces, dataUpdatedAt: 0, isError: false, isSuccess: true };
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://projects/proj-1");
-		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, search: { cloud: false } });
 		emitSessionDeepLink("ao-app://projects/proj-shared");
-		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-shared" } });
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-shared" }, search: { cloud: true } });
 	});
 
 	it("opens a Cloud project the lists do not have yet, and tells anyone it isn't shared with that they lack access", async () => {
@@ -2685,7 +2684,7 @@ describe("shell session deep links", () => {
 		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://projects/proj-new");
-		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-new" } }));
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-new" }, search: { cloud: true } }));
 		// Kept in the projects list, so its board has it before the list is read again.
 		expect(shellMocks.seedProject).toHaveBeenCalledWith(expect.anything(), "", "test-user", "org-1", { id: "proj-new" });
 		emitSessionDeepLink("ao-app://projects/proj-private");
@@ -2700,7 +2699,7 @@ describe("shell session deep links", () => {
 		await screen.findByRole("dialog", { name: "You don't have access to this project" });
 		emitSessionDeepLink("ao-app://projects/proj-1");
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, search: { cloud: false } });
 	});
 
 	it("drops a lookup that answers after the Cloud account signed out", async () => {
