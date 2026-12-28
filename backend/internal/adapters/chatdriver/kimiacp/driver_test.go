@@ -122,6 +122,10 @@ func TestSessionOptionsMapModelsButDoNotInventPermissionModes(t *testing.T) {
 			want:     []acpdriver.SessionOption{{ID: "model", Value: "kimi-code/kimi-for-coding"}},
 		},
 		{
+			name:     "saved key's model",
+			settings: ports.ChatTurnSettings{Model: kimi.EnvModelAlias},
+		},
+		{
 			name:     "accept edits",
 			settings: ports.ChatTurnSettings{Approval: ports.PermissionModeAcceptEdits},
 		},
@@ -255,10 +259,21 @@ func TestConfigureCopiesProviderAddedSinceTheLastLaunch(t *testing.T) {
 		return string(copied)
 	}
 	launch()
-	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte("[providers.moonshot]\napi_key = \"test-key\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte("default_model = \"mine\"\n[providers.moonshot]\napi_key = \"test-key\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := launch(); !strings.Contains(got, "test-key") {
 		t.Fatalf("new provider was not copied:\n%s", got)
+	}
+	env := map[string]string{"KIMI_CODE_HOME": filepath.Join(dataDir, "kimi")}
+	for _, tc := range []struct{ saved, current, want string }{
+		{"", kimi.EnvModelAlias, "mine"},
+		{kimi.EnvModelAlias, kimi.EnvModelAlias, "mine"},
+		{"picked", kimi.EnvModelAlias, ""},
+		{"", "removed", ""},
+	} {
+		if got := replaceResumedModel(acpdriver.LaunchConfig{Env: env, Model: tc.saved}, tc.current); got != tc.want {
+			t.Errorf("model for a session on %q with %q saved = %q, want %q", tc.current, tc.saved, got, tc.want)
+		}
 	}
 }

@@ -176,6 +176,9 @@ type Config struct {
 	// lets AO select by id but not by launch flag. They are set once after
 	// session/new or session/load, before the launch's turn settings.
 	LaunchSessionOptions func(LaunchConfig) []SessionOption
+	// ReplaceResumedModel names the model for a resumed session whose own model
+	// the agent no longer offers, or returns "" to leave it.
+	ReplaceResumedModel func(cfg LaunchConfig, current string) string
 	// RequireAdvertisedOptions refuses to send a config option, or a value, the
 	// session did not advertise. Set it for agents that acknowledge an unknown
 	// option without applying it, so the choice fails visibly instead.
@@ -1325,7 +1328,16 @@ func (d *Driver) resumeSession(
 		conv.discard()
 		return nil, errors.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 	}
-	if err := conv.applyRestoredSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
+	model := cfg.Model
+	if d.cfg.ReplaceResumedModel != nil {
+		current := conv.configOptionCurrent("model")
+		if offered, known := conv.configOptionOffers("model", current); known && !offered {
+			if replacement := d.cfg.ReplaceResumedModel(launchCfg, current); replacement != "" {
+				model = replacement
+			}
+		}
+	}
+	if err := conv.applyRestoredSettings(ctx, ports.ChatTurnSettings{Model: model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
 		if !errors.Is(err, ErrACPSetterUnsupported) {
 			conv.discard()
 			return nil, errors.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))

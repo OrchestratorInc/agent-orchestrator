@@ -58,6 +58,22 @@ func kimiLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 // model until a provider is configured.
 const kimiSavedKeyModel = "kimi-k3"
 
+// EnvModelAlias is the name Kimi gives a model set through KIMI_MODEL_*. A
+// session keeps it, although it exists only while those variables are set.
+const EnvModelAlias = "__kimi_env_model__"
+
+// DefaultModel is the default model in the config of a Kimi home, or "".
+func DefaultModel(home string) string {
+	var config struct {
+		DefaultModel string `toml:"default_model"`
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.toml")) //nolint:gosec // AO's own Kimi home.
+	if err != nil || toml.Unmarshal(data, &config) != nil {
+		return ""
+	}
+	return config.DefaultModel
+}
+
 // useSavedKimiAPIKey hands a launch's Kimi or Moonshot key to Kimi Code, which
 // reads only KIMI_MODEL_* without a configured provider. Kimi's own sign-in or
 // provider, and a model the user set through the environment, stay in charge.
