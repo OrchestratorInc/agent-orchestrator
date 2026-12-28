@@ -20,6 +20,12 @@ const emit = (event: DictationEvent) => {
 	for (const listener of listeners) listener(event);
 };
 
+function captureFailure(error: unknown): string {
+	if (error instanceof Error && error.name === "OverconstrainedError")
+		return "Your selected microphone isn’t connected. Connect it, or choose another in Settings → Dictation.";
+	return (error instanceof Error && error.message) || "Could not start the microphone.";
+}
+
 /** Native macOS dictation runs in the desktop app's helper; a plain browser has no bridge to it. */
 export function nativeDictationAvailable(): boolean {
 	return typeof window !== "undefined" && Boolean(window.ao);
@@ -288,9 +294,7 @@ export const dictationClient = {
 		};
 		if (finishRequested) void session.stop().catch((error) => fail(error.message));
 		else
-			void capture().catch((error: unknown) =>
-				fail(error instanceof Error ? error.message : "Could not start the microphone."),
-			);
+			void capture().catch((error: unknown) => fail(captureFailure(error)));
 	},
 	async stop() {
 		finishRequested = true;
