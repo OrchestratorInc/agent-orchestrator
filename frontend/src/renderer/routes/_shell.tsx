@@ -424,6 +424,12 @@ function shellRouteKind(pathname: string): "home" | "new" | "settings" | "" {
 	return /^\/(projects\/[^/]+\/)?settings(\/|$)/.test(path) ? "settings" : "";
 }
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		scopeReset?: boolean;
+	}
+}
+
 function ShellLayout() {
 	// Reports how many agents this install has available, once per launch.
 	useAgentInventoryTelemetry();
@@ -603,7 +609,7 @@ function ShellLayout() {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status: accountStatus, session: cloudAccount } = useCloudSession();
 	useEffect(() => {
-		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId) void navigate({ to: "/", replace: true });
+		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId) void navigate({ to: "/", replace: true, state: { scopeReset: true } });
 	}, [accountStatus, navigate, remoteHostsEnabled, routeParams.hostId]);
 	useCloudAccountSwitchReset({
 		userId: cloudAccount?.user.id ?? null,
@@ -611,7 +617,7 @@ function ShellLayout() {
 		queryClient,
 		onLocalPage: !routeParams.projectId ||
 			workspaces.some((workspace) => workspace.id === routeParams.projectId && workspace.kind !== CLOUD_PROJECT_KIND),
-		leavePage: () => void navigate({ to: "/", replace: true }),
+		leavePage: () => void navigate({ to: "/", replace: true, state: { scopeReset: true } }),
 	});
 	const linkSession = (routeParams.hostId ? remoteWorkspaces ?? [] : workspaces)
 		.flatMap((workspace) => workspace.sessions)
@@ -1670,7 +1676,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
 	const { isLoading: sharedCloudLoading } = useSharedCloudWorkspacesQuery();
 	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
-	type LinkDelivery = { rawUrl: string; hostId?: string; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
+	// An external link held behind Chat may already have chosen a machine.
+	// An absent machine still needs resolution. An empty host means this computer.
+	type LinkDelivery = { rawUrl: string; machine?: { hostId?: string }; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
 	const externalLink = useRef<LinkDelivery | null>(null);
 	const chatLink = useRef<LinkDelivery | null>(null);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
@@ -1680,9 +1688,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [cloudScopeKey]);
 	// Someone just added by the sender is told no until the shared list's next read, so read it now.
 	const sharedListHas = useCallback(async (found: (entry: WorkspaceSummary) => boolean) => {
-		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).catch(() => undefined);
-		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: [...sharedCloudWorkspacesQueryKey, cloudBaseUrl] }).some(([, data]) => data?.some(found) === true);
-	}, [cloudBaseUrl, queryClient]);
+		const queryKey = [...sharedCloudWorkspacesQueryKey, cloudBaseUrl, cloudUserId];
+		try {
+			await queryClient.refetchQueries({ queryKey, exact: true }, { throwOnError: true });
+		} catch {
+			return false;
+		}
+		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey, exact: true }).some(([, data]) => data?.some(found) === true);
+	}, [cloudBaseUrl, cloudUserId, queryClient]);
 	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
 	const handleProjectDeepLink = useCallback(
 		(projectId: string, delivery: LinkDelivery, finish: (action: () => void) => void) => {
@@ -1692,7 +1705,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 				void navigate(projectNavigateTarget(projectId, hostId));
 			});
-			if (local || remote) return open(remote?.hostId);
+			if (delivery.machine) return open(delivery.machine.hostId);
+			if (local || remote) {
+				if (chatLink.current && local?.kind !== CLOUD_PROJECT_KIND) delivery.machine = { hostId: remote?.hostId };
+				return open(remote?.hostId);
+			}
 			if (cloudLookupPending) {
 				delivery.pending = true;
 				return;
@@ -1724,9 +1741,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, []);
 	useEffect(() => router.subscribe("onBeforeNavigate", ({ hrefChanged, fromLocation, toLocation }) => {
 		if (!hrefChanged || (!chatLink.current && !externalLink.current)) return;
-		// Account and host resets replace the current page with Home. A user's
-		// selection, including a project change on the same page, wins instead.
-		if (toLocation.href === "/" && fromLocation && fromLocation.state.__TSR_index === toLocation.state.__TSR_index) return;
+		// Only the reset itself is automatic. Going back to its history entry
+		// or removing a project (also a replace to Home) is a user choice.
+		if (toLocation.state?.scopeReset && fromLocation?.state.__TSR_index === toLocation.state.__TSR_index) return;
 		cancelSessionLink();
 	}), [cancelSessionLink, router]);
 	const linkScope = useRef({ cloudBaseUrl, cloudUserId, orgId: cloudOrg?.id, cloudReady });
@@ -1747,9 +1764,17 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// needs delivery, but its old authorization cannot cross scopes.
 			externalLink.current = external.projectLookup && !external.deferred
 				? null
-				: { rawUrl: external.rawUrl, hostId: external.hostId, pending: true };
+				: { rawUrl: external.rawUrl, machine: external.machine, pending: true };
 		};
 	}, [cloudBaseUrl, cloudUserId, cloudOrg?.id, cloudReady]);
+	// Recheck the selected machine at delivery, including when a Chat refusal
+	// releases an external result without another Cloud scope change.
+	const machineStillHas = useLatestCallback((hostId: string | undefined, projectId: string, sessionId?: string) => {
+		if (hostId && !remoteHosts.some((host) => host.hostId === hostId && host.status === "connected")) return false;
+		const entries = hostId ? remoteWorkspacesRef.current : workspacesRef.current;
+		return entries.some((entry) => entry.id === projectId && entry.hostId === hostId && entry.kind !== CLOUD_PROJECT_KIND
+			&& (!sessionId || entry.sessions.some((session) => session.id === sessionId)));
+	});
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string, source: "external" | "chat" | "pendingExternal" = "external") => {
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
@@ -1764,7 +1789,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (source === "external") chatLink.current = null;
 			const fromChat = source === "chat";
 			const slot = fromChat ? chatLink : externalLink;
-			const delivery: LinkDelivery = { rawUrl, hostId: source === "pendingExternal" ? externalLink.current?.hostId : undefined };
+			const delivery: LinkDelivery = { rawUrl, machine: source === "pendingExternal" ? externalLink.current?.machine : undefined };
 			slot.current = delivery;
 			setLinkNoAccess(null);
 			if (!sessionDeepLinksReady) {
@@ -1773,12 +1798,20 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 			const finish = (action: () => void) => {
 				if (slot.current !== delivery) return;
+				const deliver = () => {
+					if (delivery.machine && !machineStillHas(delivery.machine.hostId, target.projectId, "sessionId" in target ? target.sessionId : undefined)) {
+						const message = "kind" in target ? "deepLink.projectUnavailable" : delivery.machine.hostId ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound";
+						useUiStore.getState().showGlobalToast(t(message));
+						return;
+					}
+					action();
+				};
 				if (!fromChat && chatLink.current) {
-					delivery.deferred = action;
+					delivery.deferred = deliver;
 					return;
 				}
 				slot.current = null;
-				action();
+				deliver();
 				if (fromChat && externalLink.current?.deferred) {
 					const resume = externalLink.current.deferred;
 					externalLink.current = null;
@@ -1803,12 +1836,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				const hostId = remote[0]?.entry.hostId;
 				if (hostId && !remoteHosts.some((host) => host.hostId === hostId && host.status === "connected")) return showMiss(true);
 			}
-			// A deferred handoff already chose its machine. Activity on another
-			// machine with the same IDs must not retarget it on a scope retry.
-			const workspace = delivery.hostId
-				? remote.find(({ entry }) => entry.hostId === delivery.hostId)?.entry
-				: local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
-			if (delivery.hostId && (!workspace || !remoteHosts.some((host) => host.hostId === delivery.hostId && host.status === "connected"))) return showMiss(true);
 			const open = (projectId: string, sessionId: string, hostId?: string) => finish(() => {
 				cancelSessionLink();
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
@@ -1816,6 +1843,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
 				void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
 			});
+			if (delivery.machine) return open(target.projectId, target.sessionId, delivery.machine.hostId);
+			const workspace = local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
 			if (!workspace) {
 				// A failed host query settles the gate with that host's projects
 				// holding empty session lists, so a miss on such a project is
@@ -1846,10 +1875,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				});
 				return;
 			}
-			delivery.hostId = workspace.hostId;
+			if (!fromChat && chatLink.current && workspace.kind !== CLOUD_PROJECT_KIND) delivery.machine = { hostId: workspace.hostId };
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
-		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
+		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, machineStillHas, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
 	);
 	const openSessionLinkFallback = useLatestCallback((url: string) => handleSessionDeepLink(url, "chat"));
 	const sessionLinkFallback = useMemo(() => ({ open: openSessionLinkFallback, cancel: cancelSessionLink }), [openSessionLinkFallback, cancelSessionLink]);

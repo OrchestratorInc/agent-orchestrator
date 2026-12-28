@@ -8,7 +8,7 @@ import type { WorkspaceSummary } from "../types/workspace";
 const { captureRendererEventMock, cloudState, getMock, getProjectMock, getSessionMock, hasTrustedApiBaseUrlMock, listProjectsMock, listStandaloneAgentsMock, listSessionArtifactsMock, listSessionsMock, listSharedProjectSessionsMock, listSharedProjectsMock, remoteGetMock } = vi.hoisted(
 	() => ({
 		captureRendererEventMock: vi.fn().mockResolvedValue(undefined),
-		cloudState: { ready: false, org: undefined as { id: string } | undefined },
+		cloudState: { userId: "guest-user", ready: false, org: undefined as { id: string } | undefined },
 		getMock: vi.fn(),
 		getSessionMock: vi.fn(),
 		hasTrustedApiBaseUrlMock: vi.fn(() => true),
@@ -46,7 +46,7 @@ vi.mock("./useCloudCp", () => ({
 		},
 		ready: cloudState.ready,
 		baseUrl: "https://cp.example.com",
-		userId: "guest-user",
+		userId: cloudState.userId,
 	}),
 }));
 
@@ -85,6 +85,7 @@ beforeEach(() => {
 	getMock.mockReset();
 	hasTrustedApiBaseUrlMock.mockReset().mockReturnValue(true);
 	cloudState.ready = false;
+	cloudState.userId = "guest-user";
 	cloudState.org = undefined;
 	listProjectsMock.mockReset();
 	getProjectMock.mockReset();
@@ -128,6 +129,17 @@ describe("cloud sessions shared with this person", () => {
 		expect(sessions.find((session) => session.id === "no-files")?.artifactFiles).toBeUndefined();
 		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
+	});
+
+	it("does not expose the previous user's shared sessions while the next account loads", async () => {
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("previous")] });
+		const { result, rerender } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.id).toBe("previous"));
+		cloudState.userId = "another-user";
+		listSharedProjectsMock.mockResolvedValue({ shared: [] });
+		rerender();
+		expect(result.current.data).toBeUndefined();
+		await waitFor(() => expect(result.current.data).toEqual([]));
 	});
 
 	it("remembers each session it listed as shared, for this account only", async () => {

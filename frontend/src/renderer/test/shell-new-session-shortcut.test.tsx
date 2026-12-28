@@ -121,7 +121,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		router: {
 			history: { canGoBack: vi.fn(() => true), back: vi.fn(), forward: vi.fn() },
-			subscribe: vi.fn((_event: string, _listener: (event: { pathChanged: boolean; hrefChanged: boolean; fromLocation?: { state: { __TSR_index: number } }; toLocation: { pathname: string; href: string; state?: { __TSR_index: number } } }) => void) => () => {}),
+			subscribe: vi.fn((_event: string, _listener: (event: { pathChanged: boolean; hrefChanged: boolean; fromLocation?: { state: { __TSR_index: number } }; toLocation: { pathname: string; href: string; state?: { __TSR_index: number; scopeReset?: boolean } } }) => void) => () => {}),
 		},
 		getPathForFile: vi.fn((file: File) => `/dropped/${file.name}`),
 		onOpenFolderPath: vi.fn((listener: (path: string) => void) => {
@@ -2342,7 +2342,7 @@ describe("shell session deep links", () => {
 		}
 	});
 
-	it.each(["project selection", "account reset"])("handles a retried external link after %s", async (reason) => {
+	it.each(["project selection", "account reset", "project removal"])("handles a retried external link after %s", async (reason) => {
 		const url = "ao://sessions/proj-cloud/chat";
 		let release!: () => void;
 		const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -2359,11 +2359,11 @@ describe("shell session deep links", () => {
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getSession).toHaveBeenLastCalledWith("org-2", "external");
 		const reset = reason === "account reset";
-		const href = reset ? "/" : "/projects/selected";
+		const href = reason === "project selection" ? "/projects/selected" : "/";
 		for (const [event, listener] of shellMocks.router.subscribe.mock.calls) {
 			if (event === "onBeforeNavigate") listener({
 				pathChanged: true, hrefChanged: true, fromLocation: { state: { __TSR_index: 1 } },
-				toLocation: { pathname: href, href, state: { __TSR_index: reset ? 1 : 2 } },
+				toLocation: { pathname: href, href, state: { __TSR_index: href === "/" ? 1 : 2, scopeReset: reset } },
 			});
 		}
 		await act(async () => { release(); });
@@ -2398,14 +2398,18 @@ describe("shell session deep links", () => {
 		}
 	});
 
-	it.each(["connected", "offline"])("does not retarget a deferred link when its selected host is %s", async (status) => {
+	it.each(["connected", "offline", "local removed", "project moved", "disconnect before refusal"])("keeps a deferred link on its chosen machine (%s)", async (status) => {
 		const ids = ["box-a", "box-b"];
 		const url = "ao://sessions/proj-cloud/chat";
 		useUiStore.setState({ remoteHosts: true });
 		shellMocks.state.remoteHostsState = { hosts: ids.map((hostId) => ({ hostId, status: "connected" })), listed: true, settled: true, refresh: async () => undefined };
-		setupCloudChat({ getSession: () => new Promise(() => {}) }, url);
+		let refuse!: () => void;
+		const getSession = vi.fn(() => new Promise((_resolve, reject) => {
+			refuse = () => reject(new CloudCpError("forbidden", { status: 403 }));
+		}));
+		setupCloudChat({ getSession }, url);
 		const view = await renderShellWithReadyDaemon();
-		emitSessionDeepLink("ao-app://sessions/duplicate/worker");
+		emitSessionDeepLink(status === "project moved" ? "ao-app://projects/duplicate" : "ao-app://sessions/duplicate/worker");
 		fireEvent.click(screen.getByRole("link", { name: url }));
 
 		const hosts = (latest: string) => ids.map((hostId) => ({
@@ -2414,15 +2418,23 @@ describe("shell session deep links", () => {
 		shellMocks.state.remoteLoadedProjectHostIds = ids;
 		shellMocks.state.remoteLoadedSessionHostIds = ids;
 		shellMocks.state.remoteWorkspaces = hosts("box-b");
+		if (status === "local removed") setWorkspaces([{ id: "duplicate", sessions: [{ id: "worker" }] }] as WorkspaceSummary[]);
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 		shellMocks.state.remoteWorkspaces = hosts("box-a");
-		shellMocks.state.remoteHostsState.hosts[1]!.status = status;
-		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
+		if (status === "project moved") shellMocks.state.remoteWorkspaces = hosts("box-b").slice(1);
+		if (status === "local removed") setWorkspaces(workspaces);
+		if (status === "offline" || status === "disconnect before refusal") {
+			shellMocks.state.remoteHostsState = { ...shellMocks.state.remoteHostsState, hosts: [
+				{ hostId: "box-a", status: "connected" }, { hostId: "box-b", status: "offline" },
+			] };
+		}
+		if (status !== "disconnect before refusal") shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
-		if (status === "offline") {
+		if (status === "disconnect before refusal") await act(async () => { refuse(); });
+		if (status !== "connected") {
 			expect(shellMocks.navigate).not.toHaveBeenCalled();
-			expect(useUiStore.getState().globalToast?.title).toContain("unreachable");
+			expect(useUiStore.getState().globalToast).not.toBeNull();
 			return;
 		}
 		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
@@ -2525,17 +2537,22 @@ describe("shell session deep links", () => {
 		let refetched = false;
 		shellMocks.queryClient.refetchQueries.mockImplementation(async () => { refetched = true; });
 		shellMocks.queryClient.getQueriesData.mockImplementation((filters?: { queryKey?: readonly unknown[] }) =>
-			refetched && filters?.queryKey?.[0] === "cloud-shared-workspaces" ? [[["cloud-shared-workspaces", ""], shared]] : []);
+			refetched && filters?.queryKey?.[0] === "cloud-shared-workspaces" ? [[["cloud-shared-workspaces", "", "test-user"], shared]] : []);
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://projects/proj-other-org");
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-other-org" } }));
-		expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces"] });
+		expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces", "", "test-user"], exact: true }, { throwOnError: true });
 		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenLastCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-other-org", sessionId: "sess-other-org" },
 		}));
 		expect(screen.queryByRole("dialog")).toBeNull();
+		// A failed refresh cannot confirm a previously shared session.
+		shellMocks.queryClient.refetchQueries.mockRejectedValueOnce(new Error("offline"));
+		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
+		await screen.findByRole("dialog", { name: "You don't have access to this session" });
+		expect(shellMocks.navigate).toHaveBeenCalledTimes(2);
 		emitSessionDeepLink("ao-app://projects/proj-private");
 		await screen.findByRole("dialog", { name: "You don't have access to this project" });
 	});

@@ -1227,7 +1227,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	return useQuery({
-		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl],
+		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl, userId],
 		enabled: options.enabled !== false && ready,
 		subscribed: options.subscribed,
 		retry: 1,
