@@ -460,12 +460,15 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 					return false
 				}
 				m.recordPreSteerCISnapshots(ctx, rec, ciTracked)
+				m.setCoveredSteersUnverified(ctx, ciTracked, true)
 				return m.backgroundCIEnabled(ctx)
 			})
 			if steered {
 				if steerErr != nil {
 					slog.Default().WarnContext(ctx, "lifecycle: steered CI feedback outcome uncertain; relying on post-turn verification", "session", id, "err", steerErr)
 					m.rearmUncoveredCISteers(ctx, id, ciTracked)
+				} else {
+					m.setCoveredSteersUnverified(ctx, ciTracked, false)
 				}
 				return nil
 			}
@@ -475,6 +478,7 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 		}
 	}
 	m.dropPreSteerCISnapshots(ciTracked)
+	m.setCoveredSteersUnverified(ctx, ciTracked, false)
 	if err := chat.ReleaseQueued(ctx, id); err != nil {
 		m.forget(id, nil, nil, true, conflict) // keep the release owed for the next flush
 		m.retryLater(id)

@@ -81,7 +81,10 @@ func sigTagFromClientID(clientMessageID string) (string, bool) {
 //
 // A PR watch that waited on the message is open again, so its PR is read again:
 // the change that made the message stale was observed while the watch waited.
+//
+// Chat can report a drop while it shuts down, which must not cancel the record.
 func (m *Manager) QueuedNudgeDropped(ctx context.Context, id domain.SessionID, clientMessageID string) error {
+	ctx = context.WithoutCancel(ctx)
 	released, err := m.dropQueuedNudge(ctx, id, clientMessageID)
 	if released {
 		if key, ok := domain.PRNudgeKeyFromClientID(clientMessageID); ok {

@@ -278,28 +278,41 @@ func (c *Controller) recordSteeredCITurn(providerTurnID string, clientIDs []stri
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.steeredCITurns == nil {
-		c.steeredCITurns = map[string][]string{}
+	ended := c.steeredCIEnded
+	if !ended {
+		if c.steeredCITurns == nil {
+			c.steeredCITurns = map[string][]string{}
+		}
+		c.steeredCITurns[providerTurnID] = append(c.steeredCITurns[providerTurnID], clientIDs...)
 	}
-	c.steeredCITurns[providerTurnID] = append(c.steeredCITurns[providerTurnID], clientIDs...)
+	c.mu.Unlock()
+	if ended {
+		c.dropSteeredCI(clientIDs)
+	}
 }
 
-// rearmSteeredCI gives up on turns that will never report their end, so their CI messages can be sent again.
-func (c *Controller) rearmSteeredCI(ctx context.Context) {
+// rearmSteeredCI gives up on turns that will never report their end, so their CI messages can be sent again. A steer that
+// returns later re-arms its own.
+func (c *Controller) rearmSteeredCI() {
 	c.mu.Lock()
 	turns := c.steeredCITurns
 	c.steeredCITurns = nil
+	c.steeredCIEnded = true
 	c.mu.Unlock()
+	for _, clientIDs := range turns {
+		c.dropSteeredCI(clientIDs)
+	}
+}
+
+func (c *Controller) dropSteeredCI(clientIDs []string) {
 	_, dropped := c.queuedDeliveryCheck.get()
 	if dropped == nil {
 		return
 	}
-	for _, clientIDs := range turns {
-		for _, clientID := range clientIDs {
-			if err := dropped(ctx, c.sessionID, clientID); err != nil {
-				c.log.Warn("chat: re-arm steered CI after the controller stopped", "session", c.sessionID, "clientMessageId", clientID, "error", err)
-			}
+	ctx := context.WithoutCancel(c.bgCtx)
+	for _, clientID := range clientIDs {
+		if err := dropped(ctx, c.sessionID, clientID); err != nil {
+			c.log.Warn("chat: re-arm steered CI", "session", c.sessionID, "clientMessageId", clientID, "error", err)
 		}
 	}
 }

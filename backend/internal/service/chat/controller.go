@@ -379,6 +379,7 @@ type Controller struct {
 	freshEmptyArtifacts bool
 	snapshotReady       chan struct{}
 	steeredCITurns      map[string][]string
+	steeredCIEnded      bool
 	snapshotDone        chan struct{}
 	snapshotCancel      context.CancelFunc
 	state               ports.ChatControllerState
@@ -4475,7 +4476,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	if !suppressStoppedActivity {
 		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
-	c.rearmSteeredCI(ctx)
+	c.rearmSteeredCI()
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
 	}
@@ -5390,14 +5391,8 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 						hook(c.bgCtx, sessionID, steeredCI)
 					})
 				}
-			} else if _, dropped := c.queuedDeliveryCheck.get(); dropped != nil {
-				c.bgWG.Go(func() {
-					for _, clientID := range steeredCI {
-						if err := dropped(c.bgCtx, sessionID, clientID); err != nil {
-							c.log.Warn("chat: re-arm steered CI after non-completed turn", "session", sessionID, "clientMessageId", clientID, "error", err)
-						}
-					}
-				})
+			} else {
+				c.bgWG.Go(func() { c.dropSteeredCI(steeredCI) })
 			}
 		}
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&

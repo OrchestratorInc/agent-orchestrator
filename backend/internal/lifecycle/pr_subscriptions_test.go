@@ -83,7 +83,10 @@ func (s *subscriptionFakeStore) ListPRSubscriptionDelivery(_ context.Context, de
 	return out, nil
 }
 
-func (s *subscriptionFakeStore) SettlePRSubscriptionDelivery(_ context.Context, id domain.SessionID, deliveryID string, acceptedAt time.Time) error {
+func (s *subscriptionFakeStore) SettlePRSubscriptionDelivery(ctx context.Context, id domain.SessionID, deliveryID string, acceptedAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.settleErr != nil {
 		return s.settleErr
 	}
@@ -480,7 +483,9 @@ func TestDroppedWakeReopensTheWatchAndReadsThePRAgain(t *testing.T) {
 	if stale, _, err := m.QueuedNudgeStale(ctx, "mer-1", clientID); !stale || err != nil {
 		t.Fatalf("a wake for the previous head is stale: stale=%v err=%v", stale, err)
 	}
-	if err := m.QueuedNudgeDropped(ctx, "mer-1", clientID); err != nil {
+	shutdown, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := m.QueuedNudgeDropped(shutdown, "mer-1", clientID); err != nil {
 		t.Fatal(err)
 	}
 	if st.subs["sub_a"].Status != domain.PRSubscriptionActive || len(refreshed) != 1 || refreshed[0] != watchedPR {
@@ -537,6 +542,39 @@ func TestUncertainSteerIsSentAgainAfterARestart(t *testing.T) {
 		if got := msg.sent(); len(got) != want {
 			t.Fatalf("verified=%v: sent %d messages, want %d: %q", verified, len(got), want, got)
 		}
+	}
+}
+
+func TestUncertainSteerWhoseCheckCannotFinishIsSentAgain(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	queue := &fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded}
+	m.SetChatQueue(queue)
+	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
+	remote := "c1"
+	m.ciSteer.remoteSHA = func(context.Context, string, string) string { return remote }
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	remote = ""
+	m.VerifySteeredCI(ctx, "mer-1", msg.clientIDs[:1])
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	if got := msg.sent(); len(got) != 2 {
+		t.Fatalf("an unreadable remote kept the failure suppressed: %q", got)
+	}
+}
+
+func TestVerificationThatFinishesBeforeTheSteerReturnsIsKept(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
+	remote := "c1"
+	m.ciSteer.remoteSHA = func(context.Context, string, string) string { return remote }
+	m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded, during: func(claimed []string) {
+		remote = "c2"
+		m.VerifySteeredCI(ctx, "mer-1", claimed)
+	}})
+	for range 2 {
+		st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	}
+	if got := msg.sent(); len(got) != 1 {
+		t.Fatalf("a verified steer was sent again: %q", got)
 	}
 }
 

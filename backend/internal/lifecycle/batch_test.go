@@ -470,6 +470,8 @@ type fakeSteerChatQueue struct {
 	err     error
 	calls   int
 	claimed int
+	// during runs after the claim, before the steer returns.
+	during func(claimed []string)
 }
 
 func (*fakeSteerChatQueue) CanSteerCI(context.Context, domain.SessionID) bool { return true }
@@ -487,6 +489,9 @@ func (q *fakeSteerChatQueue) SteerQueuedCI(_ context.Context, _ domain.SessionID
 	q.msg.mu.Unlock()
 	if !before(claimed) {
 		return false, nil
+	}
+	if q.during != nil {
+		q.during(claimed)
 	}
 	return true, q.err
 }

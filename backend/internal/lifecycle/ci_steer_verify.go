@@ -47,6 +47,7 @@ type steeredCICandidate struct {
 	sig      string
 	msg      string
 	checks   []ciCheckRef
+	covered  bool
 }
 
 type steeredCISnapshot struct {
@@ -145,6 +146,9 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 		}
 		m.ciSteer.pending[s.id] = s.snap
 	}
+	for i := range candidates {
+		_, candidates[i].covered = m.ciSteer.pending[candidates[i].clientID]
+	}
 }
 
 // ciStillSteerable re-reads the PR for a claimed CI nudge: only a failure that still stands on the current head is
@@ -231,24 +235,40 @@ func (m *Manager) setUnverifiedSteer(ctx context.Context, prURL, key, sig string
 	} else {
 		delete(m.react.unverified, key)
 	}
-	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+	if err := m.persistPRSignaturesLocked(context.WithoutCancel(ctx), prURL); err != nil {
 		slog.Default().WarnContext(ctx, "lifecycle: record uncertain CI steer", "pr", prURL, "err", err)
+	}
+}
+
+// setCoveredSteersUnverified marks, or clears, the steers that post-turn verification covers. The mark goes on before the
+// steer, so a verification that finishes first is never undone by it.
+func (m *Manager) setCoveredSteersUnverified(ctx context.Context, candidates []steeredCICandidate, unverified bool) {
+	for _, c := range candidates {
+		if c.covered {
+			m.setUnverifiedSteer(ctx, c.prURL, c.key, c.sig, unverified)
+		}
 	}
 }
 
 func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionID, candidates []steeredCICandidate) {
 	for _, c := range candidates {
-		if c.clientID == "" {
-			continue
-		}
-		m.ciSteer.mu.Lock()
-		_, covered := m.ciSteer.pending[c.clientID]
-		m.ciSteer.mu.Unlock()
-		if covered {
-			m.setUnverifiedSteer(ctx, c.prURL, c.key, c.sig, true)
-		} else {
+		if c.clientID != "" && !c.covered {
 			_, _ = m.dropQueuedNudge(ctx, id, c.clientID)
 		}
+	}
+}
+
+// reopenSteer settles a steer whose verification could not finish: one the agent may not have received is sent again.
+func (m *Manager) reopenSteer(ctx context.Context, id domain.SessionID, clientID string, snap steeredCISnapshot) {
+	m.react.mu.Lock()
+	uncertain := m.react.unverified[snap.key] == snap.sig
+	m.react.mu.Unlock()
+	if !uncertain {
+		m.reopenWatch(ctx, id, clientID, snap.prURL)
+		return
+	}
+	if err := m.QueuedNudgeDropped(ctx, id, clientID); err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: re-arm uncertain CI steer", "session", id, "err", err)
 	}
 }
 
@@ -443,6 +463,9 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 		return
 	}
 	if !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		for _, item := range snaps {
+			m.reopenSteer(ctx, id, item.id, item.snap)
+		}
 		return
 	}
 	if rec.Activity.State.NeedsInput() {
@@ -465,7 +488,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		if stale {
-			m.reopenWatch(ctx, id, item.id, snap.prURL)
+			m.reopenSteer(ctx, id, item.id, snap)
 			continue
 		}
 		pr, found, prErr := m.store.GetPR(ctx, snap.prURL)
@@ -474,7 +497,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		if !found || !pr.AutoInjectCI {
-			m.reopenWatch(ctx, id, item.id, snap.prURL)
+			m.reopenSteer(ctx, id, item.id, snap)
 			continue
 		}
 		superseded, seenErr := m.ciSnapshotSupersededBySeen(ctx, snap.prURL, snap.key, snap.sig)
@@ -493,13 +516,13 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 				continue
 			}
 			if !ciSnapshotMatchesChecks(snap.checks, pr.HeadSHA, checks) {
-				m.reopenWatch(ctx, id, item.id, snap.prURL)
+				m.reopenSteer(ctx, id, item.id, snap)
 				continue
 			}
 		}
 		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)
 		if currentSHA == "" {
-			m.reopenWatch(ctx, id, item.id, snap.prURL)
+			m.reopenSteer(ctx, id, item.id, snap)
 			continue
 		}
 		if currentSHA != snap.preRemoteSHA && currentSHA != snap.headSHA {
