@@ -143,6 +143,8 @@ vi.mock("@tanstack/react-router", () => ({
 		if (typeof options.enableBeforeUnload === "function") routeBlockerState.files = options as NonNullable<typeof routeBlockerState.files>;
 		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
+	// No router here: the view reads as not routed, so it takes no session panes.
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -275,6 +277,7 @@ vi.mock("../lib/api-client", () => ({
 		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path.endsWith("/move") ? Promise.resolve({ error: { code: "NO_MOVE" } })
 				: path === "/api/v1/terminal-shells" ? Promise.resolve({ data: { shells: [] }, error: undefined })
 				: path === "/api/v1/agents/readiness" ? Promise.resolve({ data: { agents: [] }, error: undefined })
 				: reviewGetMock(path, ...args)),
@@ -696,12 +699,14 @@ vi.mock("./BrowserPanel", () => ({
 }));
 vi.mock("./SessionFileExplorer", () => ({
 	SessionFileExplorer: ({
+		hostId,
 		isMaximized,
 		onOpenFile,
 		onSplitChange,
 		onToggleMaximized,
 		split,
 	}: {
+		hostId?: string;
 		isMaximized?: boolean;
 		onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void;
 		onSplitChange?: (split: boolean) => void;
@@ -709,6 +714,7 @@ vi.mock("./SessionFileExplorer", () => ({
 		split?: boolean;
 	}) => {
 		const topbarHost = useFilesTopbarHost();
+		if (hostId?.startsWith("cloud:")) return <CloudFilesMock isMaximized={isMaximized} onOpenFile={onOpenFile} onToggleMaximized={onToggleMaximized} />;
 		return <div>
 			{topbarHost ? createPortal(<input aria-label="files filter" />, topbarHost) : null}
 			<button type="button" onClick={() => onToggleMaximized?.(!isMaximized)}>
@@ -736,7 +742,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
+	SessionFileWorkspace: ({ active, annotation, annotationRange, commitSha, fileKey, hostId, onDirtyChange, onSaveReady, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -744,6 +750,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 			targets: Array<{ path: string }>;
 		};
 		active: boolean;
+		hostId?: string;
 		initialEditing?: boolean;
 		initialLine?: number;
 		initialMode?: string;
@@ -754,9 +761,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		scope?: string;
 		source?: { kind: string };
 		split: boolean;
-	}) => {
+	} & Omit<Parameters<typeof CloudFileMock>[0], "initialMode" | "path" | "scope" | "source">) => {
+		const mainViewVisible = useMainViewVisible();
+		if (hostId?.startsWith("cloud:")) return <CloudFileMock annotationRange={annotationRange} commitSha={commitSha} fileKey={fileKey} initialMode={initialMode} onDirtyChange={onDirtyChange} onSaveReady={onSaveReady} path={path} scope={scope} source={source} />;
 		return (
-			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-active={String(active)} data-main-view-visible={String(mainViewVisible)} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -767,8 +776,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 }));
 const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
 const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
-vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+function CloudFileMock({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) {
 		const tabKey = fileKey ?? path;
 		const [dirty, setDirty] = useState(false);
 		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
@@ -785,16 +793,17 @@ vi.mock("./CloudWorkspaceDiff", () => ({
 		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
 		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
 		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
-	},
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
+}
+function CloudFilesMock({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) {
+	return (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
 			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
-	),
-}));
+	);
+}
 // What the session view tells the cloud notification reader.
 vi.mock("./CloudSessionNotificationReader", () => ({
 	CloudSessionNotificationReader: ({ conversationShown = true }: { conversationShown?: boolean }) => (
@@ -867,6 +876,8 @@ vi.mock("./DeviceRevealWatcher", () => ({
 		return null;
 	},
 }));
+vi.mock("./ArtifactFileView", () => ({ ArtifactFileView: () => null }));
+vi.mock("../hooks/useArtifactFileChanges", () => ({ useArtifactFileChanges: () => undefined }));
 vi.mock("./SessionInspector", async () => {
 	const { createContext, useContext } = await import("react");
 	const { AppLink } = await import("./AppLink");
@@ -893,7 +904,7 @@ vi.mock("./SessionInspector", async () => {
 		filesView?: ReactNode;
 		isInspectorVisible?: boolean;
 		onArtifactRequestConsumed?: (key: number) => void;
-		onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
+		onOpenArtifact?: (target: { feedback?: boolean; fullscreen?: boolean; path: string }) => void;
 		onOpenFiles?: () => void;
 		onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 		onOpenReviewerChat?: (reviewId: string) => void;
@@ -931,6 +942,9 @@ vi.mock("./SessionInspector", async () => {
 				</button>
 				<button type="button" onClick={() => onOpenArtifact?.({ feedback: true, path: "report.html" })}>
 					open artifact feedback
+				</button>
+				<button type="button" onClick={() => onOpenArtifact?.({ fullscreen: true, path: "report.md" })}>
+					open artifact full screen
 				</button>
 				<button type="button" onClick={() => onViewPRThreadInDiff?.({ path: "src/menu.tsx", line: 12, threadId: "t-1", source: { kind: "snapshot", view: { prNumber: 7, sourceUrl: "https://github.com/acme/app/pull/7" }, label: "PR #7" } })}>
 					view pr thread in diff
@@ -6839,6 +6853,30 @@ describe("SessionView", () => {
 			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
 			act(() => useUiStore.getState().setInspectorView("sess-1", "artifacts"));
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(false);
+		} finally {
+			delete worker.artifactFiles;
+		}
+	});
+
+	it("leaves the panel as it was when an artifact is registered behind a full screen one", () => {
+		const worker = workerSession("sess-1");
+		worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+			const before = useUiStore.getState().inspectorSessions["sess-1"]?.view;
+			fireEvent.click(screen.getByRole("button", { name: "open artifact full screen", hidden: true }));
+			expect(screen.getByRole("dialog", { name: "report.md" })).toBeInTheDocument();
+			worker.artifactFiles = [
+				...worker.artifactFiles,
+				{ id: "a2", kind: "file", name: "new.csv", path: "new.csv", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true },
+			];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			expect(screen.queryByRole("dialog", { name: "report.md" })).not.toBeInTheDocument();
+			expect(inspectorOpen("sess-1")).toBe(false);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe(before);
 		} finally {
 			delete worker.artifactFiles;
 		}

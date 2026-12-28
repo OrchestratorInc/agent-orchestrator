@@ -46,6 +46,7 @@ describe("file chip details", () => {
 		expect(decodeTextBytes(utf16le)).toBe("Get-Date");
 		expect(decodeTextBytes(utf16be)).toBe("echo");
 		expect(decodeTextBytes(new TextEncoder().encode("\ufeffWrite-Host é"))).toBe("Write-Host é");
+		expect(() => decodeTextBytes(Uint8Array.from([0xff]), false, true)).toThrow();
 		const cutEmoji = Uint8Array.from([0xff, 0xfe, 0x61, 0x00, 0x3d, 0xd8]);
 		expect(decodeTextBytes(cutEmoji, true)).toBe("a");
 	});
@@ -134,4 +135,14 @@ describe("new chat attachment paths", () => {
 		const text = withSpawnAttachmentReferences(withAttachmentReferences(`compare ${a} ${b}`, [a, b]), [".ao/attachments/attachment-1.png"]);
 		expect(stagedAttachmentParts(text)).toEqual({ body: `compare ${a} ${b}`, attachments: [a, b, ".ao/attachments/attachment-1.png"] });
 	});
+});
+
+it("separates a quoted basename from the file path and rejects names that could be paths", () => {
+	const name = 'report "五" (name 1).txt';
+	const path = ".ao/attachments/attachment-2.txt";
+	const brief = (label: string) => `Attached files (read these files in the workspace for context):\n- ${path} (name ${JSON.stringify(label)})`;
+	expect(stagedAttachmentParts(brief(name))).toEqual({ body: "", attachments: [path], names: { [path]: name } });
+	for (const bad of ["../other", "x\\z", ".", "..", "line\nbreak"]) {
+		expect(stagedAttachmentParts(brief(bad))).toEqual({ body: brief(bad), attachments: [] });
+	}
 });

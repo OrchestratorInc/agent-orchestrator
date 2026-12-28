@@ -31,6 +31,8 @@ export type MessageRole = "user" | "assistant";
  */
 export type MessageOrigin = "human" | "automation" | "daemon" | "provider";
 
+export type SenderHost = { hostId: string; sessionId: string; projectId?: string };
+
 /**
  * `mcp_tool` and `auto_review` are deliberately not folded into their nearest
  * neighbour. An MCP call is not a `command`: it has a server, a tool name and
@@ -120,6 +122,8 @@ export interface ConversationPlan {
 	spansTurns?: boolean;
 	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
 	superseded?: boolean;
+	/** An earlier attempt of the turn left this plan and the attempt running since has sent none, so a row where that attempt ended shows it instead of the turn. */
+	earlier?: boolean;
 }
 
 export interface ConversationUsageLimit {
@@ -353,6 +357,8 @@ export interface ConversationMessage {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** A sender on another machine: that machine's host id, and its session and project there. */
+	senderHost?: SenderHost;
 	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
@@ -479,6 +485,7 @@ export interface CommandDetail {
 
 /** ACP form/URL elicitation projected into a durable AO activity. */
 export interface UserInputDetail {
+	inputAsync?: boolean;
 	inputMode?: "form" | "url";
 	message?: string;
 	schema?: {
@@ -775,10 +782,13 @@ export interface SystemEventDetail {
 	revision?: number;
 	/** steer: the user's own words, delivered into a turn already running. */
 	origin?: string;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: source session metadata for an AO automation steer. */
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	senderHost?: SenderHost;
 	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
 	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
@@ -786,6 +796,8 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
 	pending?: boolean;
 	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
@@ -822,6 +834,8 @@ export interface PlanDetail {
 	spansTurns?: boolean;
 	/** See ConversationPlan.superseded. */
 	superseded?: boolean;
+	/** See ConversationPlan.earlier. */
+	earlier?: boolean;
 }
 
 export interface UsageDetail {
@@ -873,6 +887,17 @@ export function isCompaction(item: ConversationItem): boolean {
  */
 export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
+}
+
+const INPUT_ANSWER_PREFIX = "input-answer:";
+
+/** The request id of the question a message or steer answers, when AO sent it as that answer. */
+export function answeredQuestionRequestId(item: ConversationItem): string | undefined {
+	const clientMessageId = item.kind === "message"
+		? item.role === "user" ? item.clientMessageId : undefined
+		: isSteer(item) ? item.detail?.clientMessageId : undefined;
+	if (!clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) return undefined;
+	return clientMessageId.slice(INPUT_ANSWER_PREFIX.length).replace(/^retry:\d+:/, "");
 }
 
 /** Whether a timeline item is the line where a project's orchestrator became a bot (Orchestrator V2). */
@@ -1239,13 +1264,6 @@ export function can(snapshot: ConversationSnapshot, capability: string): boolean
 	return (snapshot.capabilities ?? []).includes(capability);
 }
 
-/** Tool servers that will not answer, so the agent silently lacks their tools. */
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter(
-		(server) => server.status === "failed" || server.status === "cancelled",
-	);
-}
-
 /** Whether the provider is demanding credentials the daemon does not hold. */
 export function needsReauth(snapshot: ConversationSnapshot): boolean {
 	return snapshot.account?.authenticationState === "required" ||
@@ -1280,7 +1298,7 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 
 /** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
 export function outlivesTurn(item: ConversationActivity): boolean {
-	return Boolean(item.requestId?.startsWith("ao-ask-"));
+	return item.detail?.inputAsync === true || Boolean(item.requestId?.startsWith("ao-ask-"));
 }
 
 /**

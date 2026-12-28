@@ -241,6 +241,7 @@ export function streamingTextChanges(previous: ConversationPage, next: Conversat
 		const before = previous.items[index];
 		if (after === before) continue;
 		if (after.kind !== "message" || before.kind !== "message" || after.id !== before.id || !after.streaming || !before.streaming) return null;
+		if ((before.text.trim() === "") !== (after.text.trim() === "")) return null;
 		if (!sameJson({ ...before, text: "", revision: 0 }, { ...after, text: "", revision: 0 })) return null;
 		grown.push(after);
 	}

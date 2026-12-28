@@ -299,6 +299,10 @@ type Service struct {
 	// was not local at the last reconcile, so an idle pass rechecks it.
 	// Guarded by branchStateMu.
 	branchMissingBases map[domain.SessionID]string
+	// branchUnknownMerges holds when a session's conflict merge last could not
+	// decide, such as objects a partial clone has not fetched, so an idle pass
+	// retries it. Guarded by branchStateMu.
+	branchUnknownMerges map[domain.SessionID]time.Time
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// createdPRClaims holds the session and URL of each created PR being
@@ -1848,6 +1852,13 @@ type deliveryStateSender interface {
 func (s *Service) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if sender, ok := s.manager.(deliveryStateSender); ok {
 		state, err := sender.SendWithDeliveryState(ctx, id, message, attachment, options)
+		if errors.Is(err, domain.ErrClientMessageConflict) {
+			return "", apierr.Conflict("CHAT_MESSAGE_IDEMPOTENCY_CONFLICT", domain.ErrClientMessageConflict.Error(), nil)
+		}
+		if options.ClientMessageID != "" && errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) {
+			return "", apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED",
+				fmt.Sprintf("File delivery is uncertain. Check the receiving session before sending again. Retry only with the same files, message and --client-message-id %q.", options.ClientMessageID), nil)
+		}
 		return state, toAPIError(err)
 	}
 	if err := s.manager.SendWithOptions(ctx, id, message, attachment, options); err != nil {

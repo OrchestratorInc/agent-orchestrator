@@ -23,6 +23,8 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	files            []string
+	clientMessageID  string
 	project          string
 	standalone       bool
 	harness          string
@@ -53,6 +55,7 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
+	ClientRequestID     string `json:"clientRequestId,omitempty"`
 	ProjectID           string `json:"projectId,omitempty"`
 	IssueID             string `json:"issueId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
@@ -80,6 +83,10 @@ type spawnRequest struct {
 }
 
 type spawnedSession struct {
+	Harness        string `json:"harness,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ModelPending   bool   `json:"modelPending,omitempty"`
+	Effort         string `json:"effort,omitempty"`
 	ID             string `json:"id"`
 	URL            string `json:"url,omitempty"`
 	Status         string `json:"status"`
@@ -204,7 +211,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
-			req := spawnRequest{
+			if opts.clientMessageID != "" && len(opts.files) == 0 {
+				return usageError{errors.New("--client-message-id requires --attach")}
+			}
+			req := spawnRequest{ClientRequestID: deliveryHandle(opts.clientMessageID, opts.files),
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
 				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
@@ -231,7 +241,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				req.SenderSessionID = ""
 			}
 			var res spawnResult
-			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+			if err := ctx.postMessage(cmd.Context(), "sessions", req, &res, opts.files, req.ClientRequestID); err != nil {
 				return err
 			}
 			if strings.TrimSpace(res.Session.ID) == "" {
@@ -242,6 +252,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			res.Session = started
+			if !opts.json && namedHarness != "" && started.Harness != "" && started.Harness != namedHarness {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: session %s started on %s instead of the requested %s\n", started.ID, started.Harness, namedHarness)
+			}
 			if opts.review {
 				// A review claim turns every switch off before the claim, so the
 				// claimed PR's CI failures, merge conflicts and review comments
@@ -257,6 +270,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			var claim claimPRResponse
 			if opts.claimPR != "" {
 				if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(res.Session.ID)+"/pr/claim", claimPRRequest{PR: claimRef, AllowTakeover: !opts.noTakeover && !opts.review}, &claim); err != nil {
+					if ctx.host != "" && ctx.daemonHosted() {
+						noTakeover := ""
+						if opts.noTakeover {
+							noTakeover = " --no-takeover"
+						}
+						return fmt.Errorf("failed to claim PR %s: %w; worker %s keeps running on %s, maybe without it: claim it with `ao session claim-pr --host %s %s %s%s`, which is safe to repeat, since running this spawn again starts a second worker",
+							opts.claimPR, err, res.Session.ID, ctx.host, shellQuote(ctx.host), res.Session.ID, shellQuote(claimRef), noTakeover)
+					}
 					if killErr := ctx.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
 						return fmt.Errorf("failed to claim PR %s: %w; rollback of session %s failed: %w", opts.claimPR, err, res.Session.ID, killErr)
 					}
@@ -315,10 +336,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
+	f.StringArrayVar(&opts.files, "attach", nil, "File to send with the opening prompt (repeat for more files)")
+	f.StringVar(&opts.clientMessageID, "client-message-id", "", "Stable delivery handle for --attach")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
-	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account")
+	f.StringVar(&opts.account, "account", "", "Claude Code, Codex, Antigravity (agy) or OpenCode account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
@@ -352,6 +375,9 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sess.ID), &res); err != nil {
 			return sess, fmt.Errorf("session %s: wait for start: %w", sess.ID, err)
 		}
+		if res.Session.ID != sess.ID {
+			return sess, fmt.Errorf("could not confirm start of session %s: unexpected session id %q; check `ao session get %s`", sess.ID, res.Session.ID, sess.ID)
+		}
 		sess = res.Session
 	}
 	switch {
@@ -363,6 +389,8 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 			reason = "unknown error"
 		}
 		return sess, fmt.Errorf("session %s failed to start: %s (fix the cause, then retry with `ao session resume-agent %s`, or archive it with `ao session kill %s`)", sess.ID, reason, sess.ID, sess.ID)
+	case sess.ProvisionState != "" && sess.ProvisionState != "ready":
+		return sess, fmt.Errorf("session %s has unknown start state %q; check `ao session get %s`", sess.ID, sess.ProvisionState, sess.ID)
 	}
 	return sess, nil
 }
@@ -526,7 +554,7 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 	if err != nil {
 		var apiErr apiResponseError
 		if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "UNKNOWN_AGENT_ID" {
-			return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`", agentID)
+			return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`: %w", agentID, err)
 		}
 		return err
 	}
@@ -534,6 +562,9 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 		return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`", agentID)
 	}
 	snapshot := readiness.Agents[0]
+	if !domain.SameAgent(domain.AgentHarness(agentID), domain.AgentHarness(snapshot.ID)) {
+		return fmt.Errorf("requested readiness for %q but got %q; check `ao agent ls` before spawning", agentID, snapshot.ID)
+	}
 	if snapshot.Installation.State == "not_installed" {
 		return fmt.Errorf("agent %q needs install; install the agent CLI before spawning", agentID)
 	}

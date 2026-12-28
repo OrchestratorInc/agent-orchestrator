@@ -146,6 +146,7 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 	user_input: Keyboard,
 	ao_action: Bot,
 };
+import { opensInMainView } from "../../lib/session-panel";
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
@@ -686,6 +687,7 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 		<div
 			data-chat-activity-id={activity.id}
 			data-testid="compaction-row"
+			data-compaction-failed={failed || undefined}
 			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
@@ -940,6 +942,21 @@ export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 		default:
 			return TURN_OUTCOME_COPY.session_ended.label;
 	}
+}
+
+export type TurnEnding = {
+	state: "completed" | keyof typeof TURN_OUTCOME_COPY;
+	sentAgain?: boolean;
+	sessionEnded?: SessionEndedBy;
+	stoppedBy?: TurnStoppedBy;
+};
+
+/** How a turn stopped, for when its row is scrolled out of the page. */
+export function turnOutcomeLabel({ state, sentAgain, sessionEnded, stoppedBy }: TurnEnding): string | undefined {
+	if (state === "completed" || sentAgain) return undefined;
+	if (state === "interrupted" && sessionEnded) return sessionEndedLabel(sessionEnded);
+	if (state === "interrupted" && stoppedBy) return turnStoppedLabel(stoppedBy);
+	return TURN_OUTCOME_COPY[state].label;
 }
 
 const ACP_ERROR_PREFIX = /^ACP(?:\s+[^:\n]+)?:\s*/;
@@ -1960,7 +1977,7 @@ export function HumanMessage({
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
-	const { body, attachments } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
 	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
 		fileReference: excerpt.fileReference, id: excerpt.annotationId ?? excerpt.fileReference?.id, order: excerpt.annotationOrder ?? excerpt.fileReference?.order,
 		text: excerpt.text ?? "",
@@ -2072,6 +2089,7 @@ export function HumanMessage({
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
+								names={stagedNames}
 								sessionId={sessionId}
 								apiBaseUrl={apiBaseUrl}
 								ariaLabel="Attached files"
@@ -2837,7 +2855,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 								·
 							</span>
 						) : null}
-						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
+						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} aria-live="off" data-testid="live-working-timer">
 							{elapsed(Number.isFinite(labelStarted) ? labelStarted : started)}
 						</span>
 					</>
@@ -4997,7 +5015,7 @@ export function isModelReroute(item: ConversationItem): boolean {
  * five walls of red JSON. This row unwraps the human parts and always wraps inside
  * the column.
  *
- * Not a live region: the enclosing timeline is already a `role="log"`, and the
+ * Not a live region: the turn's end is announced on its own (TurnEndAnnouncement), and the
  * controller banner announces a terminal failure. Marking every historical
  * reconnect row as `role="alert"` would interrupt a screen reader once per attempt.
  */
@@ -5282,7 +5300,7 @@ function SentQuote({ annotations, onSelect, className }: {
 }) {
 	if (annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment) {
 		return (
-			<div className={cn("min-w-0 max-w-[min(78%,560px)]", className)}>
+			<div className={cn("min-w-0 max-w-[min(78%,560px)]", className)} data-bot-reply-quote="">
 				<BotReplyPreview quote={annotations[0]} onSelect={onSelect} />
 			</div>
 		);
@@ -5305,11 +5323,15 @@ export function SteerMessage({
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	onSelectAnnotation,
+	joinedAbove = false,
+	hideFooter = false,
 }: {
 	activity: ConversationActivity;
 	sessionId: string;
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
+	joinedAbove?: boolean;
+	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
 	const steerDelete = useContext(PendingSteerDelete);
@@ -5334,7 +5356,7 @@ export function SteerMessage({
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
-	const { body, attachments } = stagedAttachmentParts(visibleText);
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(visibleText);
 	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
@@ -5359,6 +5381,7 @@ export function SteerMessage({
 				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
 				<StagedAttachmentItems
 					paths={attachments}
+					names={stagedNames}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					ariaLabel="Steered attachments"
@@ -5376,9 +5399,11 @@ export function SteerMessage({
 	);
 	// A steer shown as a bubble: no aside box, no artifact-comment line, none from another session or an automation.
 	const steerBubble = bubbleChat && !aside && !carried && !automationSteer && !senderSessionId;
+	const hasLeadMedia = Boolean(carried) || annotations.length > 0 || attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0;
+	const suppressFooter = hideFooter && !automationSteer && !activity.detail?.deliveredBeforeDelete && !activity.detail?.pending;
 	return (
 		<div
-			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")}
+			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end", !bubbleChat && joinedAbove && "-mt-1.5")}
 			// Drawn as a user bubble, so it joins the user messages around it (styles.css).
 			data-bubble-user={steerBubble ? "" : undefined}
 			data-bubble-starts={steerBubble ? "" : undefined}
@@ -5412,6 +5437,7 @@ export function SteerMessage({
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
+								names={stagedNames}
 								sessionId={sessionId}
 								apiBaseUrl={apiBaseUrl}
 								ariaLabel="Steered attachments"
@@ -5441,7 +5467,7 @@ export function SteerMessage({
 						</div>
 					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && cloudAttachments.length === 0 && remainingContent.length === 0) ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
-						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
+						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE, !bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs", !bubbleChat && suppressFooter && "rounded-br-xs")} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 									<UserMarkdown text={body} renderText={renderText} />
@@ -5454,29 +5480,33 @@ export function SteerMessage({
 			)}
 			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
 				activity.detail?.pending ? <span className="sr-only">{t("chat.steer.pending")}</span> : null
-			) : (
+			) : suppressFooter ? null : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
 					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
 				{deletableTurnId ? (
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-xs"
-						// The row keeps its height when the agent takes the steer.
-						className="-my-1"
-						disabled={deleting}
-						onClick={() => {
-							setDeleteError(undefined);
-							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
-						}}
-						aria-label={t("chat.steer.delete")}
-						title={t("chat.steer.delete")}
-					>
-						<Trash2 aria-hidden="true" className="size-icon-xs" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-xs"
+								// The row keeps its height when the agent takes the steer.
+								className="-my-1"
+								disabled={deleting}
+								onClick={() => {
+									setDeleteError(undefined);
+									steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
+								}}
+								aria-label={t("chat.steer.delete")}
+							>
+								<Trash2 aria-hidden="true" className="size-icon-xs" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("chat.steer.delete")}</TooltipContent>
+					</Tooltip>
 				) : null}
 			</span>
 			)}
@@ -5553,7 +5583,9 @@ export function ApprovalCard({
 			? decision.label
 			: approvalDecisionLabel(decision, subjectKind);
 	const subject = detail?.rawCommand ?? command;
-	const question = detail?.reason ?? (plan !== undefined ? command : approvalPrompt(subjectKind));
+	const question = approvalQuestion(activity);
+	const questionId = useId();
+	const subjectId = useId();
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -5666,7 +5698,8 @@ export function ApprovalCard({
 			ref={cardRef}
 			role="group"
 			tabIndex={-1}
-			aria-label={`Approval request ${requestId}`.trim()}
+			aria-labelledby={questionId}
+			aria-describedby={subjectId}
 			className={
 				embedded
 					? "flex flex-col gap-1.5 outline-none"
@@ -5700,7 +5733,7 @@ export function ApprovalCard({
 					{/* Laid out like the composer it stands in for: what is asked about sits where
 					    a draft sits, and the question and its answers sit in the toolbar row. */}
 					<div className="relative" data-approval-subject="">
-						<div className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
+						<div id={subjectId} className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
 							{plan !== undefined ? (
 								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
 							) : (
@@ -5719,27 +5752,31 @@ export function ApprovalCard({
 					</div>
 					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<ChatMarkdown text={question} inertImages linkPreviews={false} className="mr-auto min-w-0 pl-[7px] text-sm leading-[1.4] text-foreground" />
+						<div id={questionId} className="mr-auto min-w-0">
+							<ChatMarkdown text={question} inertImages linkPreviews={false} className="pl-[7px] text-sm leading-[1.4] text-foreground" />
+						</div>
 						{actions}
 					</div>
 				</>
 			) : (
 				<div className="flex flex-col">
 					{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-					<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+					<div id={questionId}>
+						<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+					</div>
 
 					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
 						{plan !== undefined ? (
 							<>
 								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
-								<div className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+								<div id={subjectId} className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
 									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
 								</div>
 							</>
 						) : (
 							<>
 								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
-								<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
+								<pre id={subjectId} className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
 									{subject}
 								</pre>
 							</>
@@ -5766,6 +5803,18 @@ function approvalSubjectKind(activity: ConversationActivity): ActivityKind | und
 	if (activity.detail?.method === "item/fileChange/requestApproval") return "file_change";
 	if (activity.detail?.method === "item/commandExecution/requestApproval") return "command";
 	return undefined;
+}
+
+function approvalQuestion(activity: ConversationActivity): string {
+	return activity.detail?.reason ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
+}
+
+/** What a pending approval asks, as one line to read aloud. */
+export function approvalAnnouncement(activity: ConversationActivity): string {
+	if (approvalPlanText(activity) !== undefined) return approvalQuestion(activity);
+	const subject = activity.detail?.rawCommand ?? activity.detail?.command ?? activity.summary;
+	const question = approvalQuestion(activity).trim();
+	return `${question}${/[.?!:]$/.test(question) ? "" : "."} ${subject.length > 200 ? `${subject.slice(0, 200)}…` : subject}`;
 }
 
 function approvalPrompt(subjectKind?: ActivityKind): string {
@@ -5964,7 +6013,7 @@ export function TurnResults({
 	onReview?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens an artifact in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
 	const hideChanges = useContext(HideTurnChanges);
@@ -6003,8 +6052,9 @@ export function TurnArtifacts({
 	 * cloud chat resolves that against workspace files, which never holds the
 	 * artifact, so a card would open the wrong file or none.
 	 */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
+	const hostId = useContext(ChatHostId);
 	return (
 		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">
@@ -6012,12 +6062,12 @@ export function TurnArtifacts({
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
-					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud };
+					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud, hostId };
 					const verb = fileChangeVerb(status);
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+								<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
@@ -6032,7 +6082,12 @@ export function TurnArtifacts({
 								<Pressable
 									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`}
 									className={tileClass}
-									onClick={() => onOpenArtifact({ path: artifact.path })}
+									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
+									onKeyDown={(event) => {
+										if (event.key !== "Enter" || !opensInMainView(event)) return;
+										event.preventDefault();
+										onOpenArtifact({ fullscreen: true, path: artifact.path });
+									}}
 									title={artifact.path}
 									{...artifactDragProps(row)}
 								>

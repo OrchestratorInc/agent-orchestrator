@@ -21,7 +21,7 @@ import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { panelTabId } from "../lib/dock-panels";
-import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
+import { openPR, openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cloudPRSummaryToSessionPRSummary, sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -53,8 +53,6 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
     cloudCpMock: {
       cancelSessionReviews: vi.fn(),
       getSessionReviewState: vi.fn(),
-      // Pending unless a test answers: most suites never read a Cloud files count.
-      getWorkspaceReview: vi.fn(() => new Promise(() => {})),
       inspectSessionReviewerHarnesses: vi.fn(),
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),
@@ -223,6 +221,11 @@ const prSummary = (
     ...overrides,
   };
 };
+
+const listedCloudPR = <T extends { url: string }>(pr: T) => ({
+  ...pr,
+  mergeability: { state: "unknown", reasons: [], pullRequestUrl: pr.url, conflictFiles: [] },
+});
 
 function seedPRSummaries(client: QueryClient, prs: SessionPRSummary[]) {
   client.setQueryData(sessionScmSummaryQueryKey("sess-1"), { prs, linkedPrs: [] });
@@ -7702,7 +7705,7 @@ describe("SessionInspector Cloud reviews", () => {
     const readyPR = prSummary(7, "open", { headSha: "abc123" });
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
@@ -7768,7 +7771,7 @@ describe("SessionInspector Cloud reviews", () => {
     // The board's facts now show the draft; the list has it too on its next read.
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     rerender(
       <QueryClientProvider client={queryClient}>
@@ -7782,12 +7785,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -7849,7 +7852,7 @@ describe("SessionInspector Cloud reviews", () => {
   it("shows the worker's own cloud reviewer as ready when no credentials are listed", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
@@ -7924,12 +7927,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -7998,7 +8001,7 @@ describe("SessionInspector Cloud reviews", () => {
   it("picks a cloud reviewer's model and effort, as a local reviewer's", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
@@ -8156,12 +8159,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -8245,12 +8248,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     let rejectSave: (error: Error) => void = () => {};
@@ -8291,12 +8294,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -8351,51 +8354,41 @@ describe("SessionInspector Cloud reviews", () => {
 
   it("shows a Cloud worker's branch and changes in Summary before any pull request", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
-    const file = (path: string, additions: number) => ({ path, status: "untracked", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
-    cloudCpMock.getWorkspaceReview.mockResolvedValue({
-      workspaceVersion: "v1", files: [file("notes/cloud-audit.md", 1)], truncated: false, commits: [],
-      compareBaseRef: "refs/remotes/origin/main",
-      sections: { staged: [], unstaged: [], untracked: [file("notes/cloud-audit.md", 1)], committed: [file("src/app.ts", 4)] },
+    const file = (path: string, additions: number) => ({ path, status: "added", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
+    const respond = commonGetsResponder();
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/workspace/manifest" ? { data: {
+      sessionId: "sess-branch", workspaceVersion: "v1", files: [file("notes/cloud-audit.md", 1)], truncated: false,
+      compareBaseRef: "origin/main", degraded: false, stale: false, refreshing: false,
+      sections: { staged: [], unstaged: [], untracked: [file("notes/cloud-audit.md", 1)], uncommitted: [file("notes/cloud-audit.md", 1)], committed: [file("src/app.ts", 4)] },
       summary: { files: 2, additions: 5, deletions: 0 },
-    });
-    try {
-      // Its own id: a worker's ready workspace is remembered per session.
-      const view = renderWithQuery(<SessionInspector session={session([], { id: "sess-branch", cloud: { orgId: "org-1" }, runtimeConnected: true, branch: "ao/cloud-audit" })} />);
-      const branch = await screen.findByTestId("inspector-branch");
-      expect(await within(branch).findByText("1 uncommitted file")).toBeInTheDocument();
-      expect(within(branch).getByText("1 committed file")).toBeInTheDocument();
-      expect(within(branch).getByText("→ main")).toBeInTheDocument();
-      // No push facts to plan from: the rows report the work, with no git button.
-      expect(within(branch).queryByRole("button", { name: /Commit|Push|Create PR/ })).toBeNull();
-      // Unmounted here, so no read of its review lands after the mock is reset.
-      view.unmount();
-    } finally {
-      cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
-    }
+    } } : respond(path));
+    // Its own id: a worker's ready workspace is remembered per session.
+    const view = renderWithQuery(<SessionInspector session={session([], { id: "sess-branch", cloud: { orgId: "org-1" }, runtimeConnected: true, branch: "ao/cloud-audit" })} />);
+    const branch = await screen.findByTestId("inspector-branch");
+    expect(await within(branch).findByText("1 uncommitted file")).toBeInTheDocument();
+    expect(within(branch).getByText("1 committed file")).toBeInTheDocument();
+    expect(within(branch).getByText("→ main")).toBeInTheDocument();
+    // No push facts to plan from: the rows report the work, with no git button.
+    expect(within(branch).queryByRole("button", { name: /Commit|Push|Create PR/ })).toBeNull();
+    expect(sessionHostMock).toHaveBeenCalledWith("cloud:org-1", "/api/v1/sessions/{sessionId}/workspace/manifest");
+    view.unmount();
   });
   it("does not ask a waking session's absent worker for its files count", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
-    cloudCpMock.getWorkspaceReview.mockResolvedValue({
-      workspaceVersion: "v1", files: [], truncated: false, commits: [],
-      sections: { staged: [], unstaged: [], untracked: [], committed: [] },
-      summary: { files: 2, additions: 3, deletions: 1 },
-    });
-    try {
-      const waking = session([], { cloud: { orgId: "org-1" }, runtimeConnected: false });
-      const view = renderWithQuery(<SessionInspector session={waking} />);
-      await waitFor(() => expect(cloudCpMock.listChatEvents).toHaveBeenCalled());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(cloudCpMock.getWorkspaceReview).not.toHaveBeenCalled();
-      // Its worker is back: the count is read.
-      view.rerender(
-        <QueryClientProvider client={view.queryClient}>
-          <TooltipProvider><SessionInspector session={{ ...waking, runtimeConnected: true }} /></TooltipProvider>
-        </QueryClientProvider>,
-      );
-      await waitFor(() => expect(cloudCpMock.getWorkspaceReview).toHaveBeenCalledWith("org-1", "sess-1"));
-    } finally {
-      cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
-    }
+    sessionHostMock.mockClear();
+    const manifest = "/api/v1/sessions/{sessionId}/workspace/manifest";
+    const waking = session([], { cloud: { orgId: "org-1" }, runtimeConnected: false });
+    const view = renderWithQuery(<SessionInspector session={waking} />);
+    await waitFor(() => expect(cloudCpMock.listChatEvents).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sessionHostMock).not.toHaveBeenCalledWith("cloud:org-1", manifest);
+    // Its worker is back: the count is read.
+    view.rerender(
+      <QueryClientProvider client={view.queryClient}>
+        <TooltipProvider><SessionInspector session={{ ...waking, runtimeConnected: true }} /></TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(sessionHostMock).toHaveBeenCalledWith("cloud:org-1", manifest));
   });
 });
 
@@ -8659,6 +8652,27 @@ describe("SessionInspector branch summary", () => {
 
     expect(await screen.findByText("pushed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create PR" })).not.toBeInTheDocument();
+  });
+
+  it("does not offer to push a local tip merged under another branch name, but still offers to ship new edits", async () => {
+    const merged = prSummary(7, "merged", { sourceBranch: "feature/search" });
+    const branchState = { branch: "ao/search", head: merged.headSha, base: "main", behind: 1, commits: 3, unpushed: 3 };
+    const worker = session([pr(7, "merged", { url: merged.url })], { branch: branchState.branch, branchState });
+    mockGitState({ prs: [merged], uncommitted: [changedFile("followup.ts", 1, 0)] });
+    renderWithQuery(<SessionInspector session={worker} />, undefined, (client) => {
+      seedPRSummaries(client, [merged]);
+      client.setQueryData(sessionWorkspaceFilesQueryKey(worker.id), {
+        sections: { committed: [changedFile("search.ts", 4, 1)], staged: [], unstaged: [], untracked: [] },
+      });
+    });
+
+    expect(screen.getByTestId("pr-card")).toHaveTextContent("PR #7");
+    expect(screen.queryByTestId("inspector-working-tree")).not.toBeInTheDocument();
+
+    const tree = within(await screen.findByTestId("inspector-working-tree"));
+    expect(tree.getByText("1 uncommitted file")).toBeInTheDocument();
+    expect(tree.getByRole("button", { name: /Commit & push/ })).toBeInTheDocument();
+    expect(tree.queryByText("not pushed")).not.toBeInTheDocument();
   });
 
   it("brings Create PR back once new commits move the tip past the merged PR", async () => {
@@ -9552,6 +9566,34 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", () => {
+    const key = sessionUiKey("sess-1");
+    const row = pr(7, "open");
+    function Host() {
+      const state = useUiStore((ui) => ui.inspectorSessions[key]);
+      return (
+        <SessionInspector
+          isInspectorVisible={state?.isOpen ?? false}
+          onViewChange={(view) => useUiStore.getState().setInspectorView(key, view)}
+          session={session([row], { outputType: "pr" })}
+          view={state?.view ?? "summary"}
+        />
+      );
+    }
+    const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
+    const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
+
+    const first = show();
+    act(() => openPR(key, row.url));
+    expect(openTabs()).toEqual([`pr:${row.url}`]);
+    first.unmount();
+
+    useUiStore.setState({ inspectorSessions: {} });
+    show();
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("files");
+  });
+
   it("names an orchestrator's Summary after its bot, in the tab and the + menu, with the bot's details on top", async () => {
     useUiStore.setState({ developerMode: true });
     renderWithQuery(
@@ -9565,10 +9607,9 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Juno"]);
     expect(screen.queryByRole("tab", { name: "Summary" })).not.toBeInTheDocument();
     expect(screen.getByTestId("bot-face")).toBeInTheDocument();
-    // Its own sections stay, under the bot's details.
+    // The bot's account is in its Quick Details, not under its details here.
     expect(screen.getByTestId("bot-details")).toBeInTheDocument();
-    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
-    expect(screen.getByTestId("bot-details").compareDocumentPosition(screen.getByTestId("session-account-summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("session-account-summary")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     expect(screen.getByTestId("inspector-launcher-item-summary")).toHaveTextContent("Juno");

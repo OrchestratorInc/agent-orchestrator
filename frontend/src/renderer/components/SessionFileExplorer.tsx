@@ -1,7 +1,7 @@
 import { annotationSource, branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Query, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
 	Folders,
@@ -18,6 +18,7 @@ import {
 } from "@/components/app-icons";
 import {
 	sessionSourceFileQueryOptions,
+	sessionWorkspaceFilesQueryKey,
 	sessionWorkspaceFilesQueryOptions,
 	clearMissingWorkspace,
 	isMissingWorkspaceError,
@@ -51,7 +52,8 @@ import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
 import { ReviewChangesMenu } from "./diffs/ReviewChangesMenu";
 import { ReviewBranchMenu } from "./diffs/ReviewBranchMenu";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
+import { manifestPollingStopped } from "../lib/workspace-manifest-poll";
 import { isSvgPath } from "../lib/image-files";
 import type { ProjectKind } from "../types/workspace";
 
@@ -79,6 +81,8 @@ type SessionFileExplorerProps = {
 	split?: boolean;
 	/** The session's worktree is still being made, so there is nothing to read yet. */
 	workspacePending?: boolean;
+	/** False while a Cloud session's worker cannot answer: nothing is read, and what was read stays. */
+	workspaceReady?: boolean;
 	/** "View in diff": the review thread to bring into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
@@ -111,6 +115,7 @@ function SessionFileExplorerContent({
 	threadRequest,
 	onThreadRequestHandled,
 	onThreadRequestMissed,
+	workspaceReady = true,
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
@@ -139,9 +144,13 @@ function SessionFileExplorerContent({
 
 	const filesQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
-		refetchInterval: (query) => isMissingWorkspaceError(query.state.error)
-			? false : workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
+		enabled: workspaceReady,
+		...(cloudHostOrg(hostId) ? {} : {
+			refetchInterval: (query: Query<WorkspaceFilesResponse>) => isMissingWorkspaceError(query.state.error)
+				? false : workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
+		}),
 	});
+	const pollingStopped = Boolean(cloudHostOrg(hostId)) && manifestPollingStopped(queryClient.getQueryCache().find({ queryKey: sessionWorkspaceFilesQueryKey(sessionId, hostId), exact: true }));
 	useLayoutEffect(() => {
 		if (filesQuery.data) markFileViewerPerformance("manifest-ready");
 	}, [filesQuery.data?.workspaceVersion]);
@@ -230,7 +239,7 @@ function SessionFileExplorerContent({
 		setSelectedPath(path);
 		setFilesChangedOnly(uiKey, false);
 	};
-	const openPreviewInCenter = (mode: FileViewMode) => {
+	const openPreviewInCenter = (mode: FileViewMode, editing = false) => {
 		if (!selectedPath || !onOpenFile) return;
 		onToggleMaximized?.(false);
 		onOpenFile(selectedPath, {
@@ -238,9 +247,11 @@ function SessionFileExplorerContent({
 			source: previewRequest?.source ?? source,
 			previousPath: previewRequest?.previousPath ?? selectedPreviousPath,
 			mode,
-			editing: false,
+			editing,
 		});
 	};
+	// Only a center tab asks before unsaved Cloud text is dropped.
+	const editsInCenter = Boolean(onOpenFile && cloudHostOrg(hostId));
 
 	const treeSelectedPath = selectedPath;
 	const selectedPreviousPath = filesData?.files.find((file) => file.path === selectedPath)?.previousPath;
@@ -425,8 +436,12 @@ function SessionFileExplorerContent({
 				// files in place and has no "open diff in center" action.
 				canOpenInCenter={Boolean(onOpenFile) && !isMaximized}
 				onOpenFile={(path, options) => {
-					if (isMaximized) openInMaximizedPreview(path, options);
-					else onOpenFile?.(path, options);
+					if (isMaximized && !(editsInCenter && options?.editing)) {
+						openInMaximizedPreview(path, options);
+						return;
+					}
+					if (isMaximized) onToggleMaximized?.(false);
+					onOpenFile?.(path, options);
 				}}
 				onIncludeCommitsBetween={review.includeCommitsBetween}
 				onShowAllCommits={review.showAllCommits}
@@ -569,6 +584,7 @@ function SessionFileExplorerContent({
 						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
 							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
 							: filesQuery.error.message || t("files.error.loadWorkspace")}
+						{pollingStopped ? <span className="mt-1 block">{t("files.reviewPollingStopped")}</span> : null}
 					</PanelMessage>
 				) : filesData ? (
 					isMaximized ? (
@@ -610,7 +626,7 @@ function SessionFileExplorerContent({
 				<ResizablePanelGroup className="min-h-0 flex-1" inert={emptyOverlay}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (
@@ -628,6 +644,7 @@ function SessionFileExplorerContent({
 									onPrefetchPath={prefetchPath}
 									selectedPath={treeSelectedPath}
 									sessionId={sessionId}
+									workspaceReady={workspaceReady}
 								/>
 							</ResizablePanel>
 						</>
@@ -653,6 +670,7 @@ function SessionFileExplorerContent({
 					onPrefetchPath={prefetchPath}
 					selectedPath={treeSelectedPath}
 					sessionId={sessionId}
+					workspaceReady={workspaceReady}
 				/>
 			)}
 		</section>
