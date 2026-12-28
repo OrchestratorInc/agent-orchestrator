@@ -84,6 +84,39 @@ func TestFeedbackFromTwoPRsCheckedTogetherGoesInOnePaste(t *testing.T) {
 	}
 }
 
+func TestSweepWaitsAfterACombinedPaste(t *testing.T) {
+	m, st, msg := newManager()
+	f := &sweepFixture{m: m, st: st, msg: msg, now: time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)}
+	m.clock = func() time.Time { return f.now }
+	m.SetBatchWindow(time.Hour)
+	st.sessions["mer-1"] = working("mer-1")
+	st.prs["mer-1"] = []domain.PullRequest{openPR("head-1")}
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "finding one")}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Number: 7, CI: domain.CIFailing, Checks: []ports.PRCheckObservation{
+		{Name: "build", CommitHash: "head-1", Status: domain.PRCheckFailed, URL: "https://ci/run/1"},
+	}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.sent(); len(got) != 1 || !strings.HasPrefix(got[0], "2 updates on ") {
+		t.Fatalf("want one combined paste, got %q", got)
+	}
+	st.sessions["mer-1"] = withActivity(st.sessions["mer-1"], domain.ActivityIdle)
+	f.now = f.now.Add(time.Minute)
+	f.sweep(t)
+	if got := msg.sent(); len(got) != 1 {
+		t.Fatalf("reminded a minute after the paste: %q", got[1:])
+	}
+	f.now = f.now.Add(followUpAfter)
+	f.sweep(t)
+	if got := msg.sent(); len(got) != 2 || !strings.Contains(got[1], "finding one") {
+		t.Fatalf("want one reminder after followUpAfter, got %q", got)
+	}
+}
+
 func TestConflictCarriesTheOtherItemsToAWaitingAgent(t *testing.T) {
 	gate := WithUrgentNudgeGate(func(h domain.AgentHarness) bool { return h == "claude-code" })
 	observe := func(state domain.ActivityState) []string {
