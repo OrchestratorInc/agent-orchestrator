@@ -2778,6 +2778,12 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			resolved.Effort = ""
 			return resolved, nil
 		}
+		if selected.Efforts == nil && !selected.IsDefault && !unattendedSpawn(cfg) &&
+			(cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2) {
+			// Discovery reads effort levels for OpenCode's default model only,
+			// so nil means unknown here, not none supported. The CLI checks it.
+			return resolved, nil
+		}
 		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, resolved.Effort, modelID)
 	}
 	if cfg.Harness == domain.HarnessFreebuff && resolved.Model == "" {
@@ -4187,7 +4193,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
 	workspaceProject := false
-	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); rowErr != nil {
+	var removedRepoErr error
+	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); errors.Is(rowErr, ports.ErrWorkspaceRepoUnavailable) {
+		removedRepoErr = rowErr
+		workspaceProject = true
+	} else if rowErr != nil {
 		return KillResult{}, errors.Errorf("kill %s: workspace rows: %w", id, rowErr)
 	} else if ok {
 		workspaceProjectRows = rows
@@ -4236,6 +4246,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err := m.branchStates.ReconcileSessionBranchState(ctx, id); err != nil {
 			m.logger.Warn("kill: record worktree branch failed", "sessionID", id, "error", err)
 		}
+	}
+	if removedRepoErr != nil && cleanup != keepWorkspace {
+		return m.terminateWithPreservedWorkspace(ctx, rec, result, cleanupRefusalFor(removedRepoErr), removedRepoErr, false)
 	}
 	freed := false
 	if ws.Path != "" {
@@ -6980,7 +6993,7 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 			repoPath = repoPaths[row.RepoName]
 		}
 		if repoPath == "" {
-			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry", row.RepoName)
+			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry: %w", row.RepoName, ports.ErrWorkspaceRepoUnavailable)
 		}
 		if _, ok := relPaths[row.RepoName]; !ok && rootWorktree != "" && row.RepoName != domain.RootWorkspaceRepoName {
 			if rel, err := filepath.Rel(rootWorktree, row.WorktreePath); err == nil {
@@ -8278,7 +8291,7 @@ func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws p
 	m.dropInheritedForkChanges(ctx, rec, ws)
 	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); rowErr != nil {
 		m.logger.Warn("cleanup: workspace rows failed", "sessionID", rec.ID, "error", rowErr)
-		return ports.WorkspaceReclaimRemoved, refusedTeardownFailed
+		return ports.WorkspaceReclaimRemoved, cleanupRefusalFor(rowErr)
 	} else if ok {
 		reclaim, err := m.destroyWorkspaceProjectRows(ctx, rows)
 		if err != nil {
@@ -8676,7 +8689,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if err != nil {
 			return "", err
 		}
-		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
+		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, subagentRole(rec.IsTabChat(), !rec.BorrowsWorkspace()))
 	}
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),

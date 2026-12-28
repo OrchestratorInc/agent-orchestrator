@@ -3759,6 +3759,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 		URL:                sessionLinkURL(hostID, s.ProjectID, s.ID),
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
+		StartedByUser:      s.StartedByUser,
 		PreviewURL:         s.Metadata.PreviewURL,
 		PreviewRevision:    s.Metadata.PreviewRevision,
 		Model:              s.Metadata.Model,

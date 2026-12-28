@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { mapOutsideMarkdownCode, markdownCodeRanges } from "./markdown-code";
+import { markdownCodeRanges } from "./markdown-code";
 
 const code = (text: string) => markdownCodeRanges(text).map(([start, end]) => text.slice(start, end));
 
@@ -21,11 +21,5 @@ describe("markdownCodeRanges", () => {
 		["no code", "plain ![a](attachment:0)", []],
 	])("%s", (_name, text, want) => {
 		expect(code(text)).toEqual(want);
-	});
-});
-
-describe("mapOutsideMarkdownCode", () => {
-	it("changes only the prose", () => {
-		expect(mapOutsideMarkdownCode("a ``<b>`` c `<d>` e", (prose) => prose.toUpperCase())).toBe("A ``<b>`` C `<d>` E");
 	});
 });
