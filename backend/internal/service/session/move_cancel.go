@@ -118,6 +118,9 @@ func cancellable[T any](ctx context.Context, s *Service, moveID string, exportin
 	defer work.cancel(nil)
 	s.cloudMoves.mu.Lock()
 	cancelled, err := s.moveCancelled(ctx, moveID)
+	if err == nil && !cancelled && s.cloudMoves.resuming[exporting] > 0 {
+		err = toAPIError(sessionmanager.ErrOperationInProgress)
+	}
 	if err == nil && !cancelled {
 		s.cloudMoves.work = append(s.cloudMoves.work, work)
 	}
@@ -181,11 +184,24 @@ func (s *Service) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID,
 	return s.resumeAgentGreeting(ctx, id, func(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error) {
 		s.cloudMoves.mu.Lock()
 		exporting := slices.ContainsFunc(s.cloudMoves.work, func(w *moveWork) bool { return w.exporting == id && w.moveID != moveID })
+		if !exporting {
+			if s.cloudMoves.resuming == nil {
+				s.cloudMoves.resuming = map[domain.SessionID]int{}
+			}
+			s.cloudMoves.resuming[id]++
+		}
 		s.cloudMoves.mu.Unlock()
 		if exporting {
 			// Not ErrSessionMoving: until it records its move it can still fail, and this resume is needed.
 			return sessionmanager.RestoreResult{}, sessionmanager.ErrOperationInProgress
 		}
+		defer func() {
+			s.cloudMoves.mu.Lock()
+			defer s.cloudMoves.mu.Unlock()
+			if s.cloudMoves.resuming[id]--; s.cloudMoves.resuming[id] == 0 {
+				delete(s.cloudMoves.resuming, id)
+			}
+		}()
 		return s.manager.ResumeAgentAfterMove(ctx, id, moveID)
 	})
 }

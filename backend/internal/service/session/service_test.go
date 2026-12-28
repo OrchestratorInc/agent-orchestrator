@@ -2933,6 +2933,7 @@ type fakeCommander struct {
 	retired           []domain.SessionID
 	exited            []domain.SessionID
 	resumed           []domain.SessionID
+	resuming          func()
 	ready             []domain.SessionID
 	sent              []domain.SessionID
 	sentMessages      []string
@@ -3023,6 +3024,9 @@ func (f *fakeCommander) ResumeAgentWithMode(_ context.Context, id domain.Session
 }
 func (f *fakeCommander) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (sessionmanager.RestoreResult, error) {
 	f.resumedAfter = moveID
+	if f.resuming != nil {
+		f.resuming()
+	}
 	return f.ResumeAgentWithMode(ctx, id)
 }
 func (f *fakeCommander) ExitAgent(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {

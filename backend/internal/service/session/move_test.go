@@ -774,6 +774,15 @@ func TestExportMoveWritesTheNoteBeforePushing(t *testing.T) {
 			t.Errorf("resumed %v while a newer move is exported: %v", fc.resumed, err)
 		}
 	}})
+	fc.resuming = func() {
+		if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err == nil || moveRefusal(t, err).Code != "SESSION_OPERATION_IN_PROGRESS" {
+			t.Errorf("exported while the agent of a cancelled move starts: %v", err)
+		}
+	}
+	if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-2", "m-0"); err != nil {
+		t.Fatal(err)
+	}
+	fc.resuming, fc.resumed = nil, nil
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err == nil {
 		t.Fatal("export succeeded with a failing note")
 	}

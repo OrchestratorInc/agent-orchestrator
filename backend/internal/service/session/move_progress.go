@@ -33,6 +33,7 @@ type cloudMoves struct {
 	clones   map[string]*moveClone // by folder and repositories
 	work     []*moveWork
 	starting map[*moveHere]struct{}   // imports whose session starts here now
+	resuming map[domain.SessionID]int // sessions whose agent starts again now after a cancelled move
 	branches map[string]chan struct{} // branches an import places or puts back now, closed once it ended
 }
 
