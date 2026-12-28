@@ -13,13 +13,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // ErrNoController reports a command for a session with no live Chat controller.
@@ -1970,7 +1970,7 @@ func (s *Service) Send(
 			}
 		}
 	}
-	msg.ClientPayloadHash, err = chatflow.ClientPayloadHash(msg)
+	msg.ClientPayloadHash, err = clientPayloadHash(msg)
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
@@ -2082,7 +2082,7 @@ func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwn
 		}
 	}
 	if hasExcerptSnapshots(msg.Excerpts) {
-		hash, err := chatflow.ClientPayloadHash(msg)
+		hash, err := clientPayloadHash(msg)
 		if err != nil {
 			return domain.ConversationTurn{}, err
 		}

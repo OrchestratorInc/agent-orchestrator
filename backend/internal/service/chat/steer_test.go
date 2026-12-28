@@ -17,7 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // Steering scenarios.
@@ -489,11 +488,11 @@ func TestReservedSteerStaysUncertainAcrossRetryAndRestart(t *testing.T) {
 	msg := ports.ChatUserMessage{Text: "narrow the search", ClientMessageID: "steer-unknown"}
 
 	_, err := h.svc.Steer(context.Background(), testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("first Steer error = %v, want ErrSteerDeliveryUncertain", err)
 	}
 	_, err = h.svc.Steer(context.Background(), testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("same-process retry error = %v, want ErrSteerDeliveryUncertain", err)
 	}
 	if calls := provider.steers(); len(calls) != 1 {
@@ -503,7 +502,7 @@ func TestReservedSteerStaysUncertainAcrossRetryAndRestart(t *testing.T) {
 	restartedProvider := newSteerRecorder()
 	restarted := restartSteerService(t, h, restartedProvider)
 	_, err = restarted.Steer(context.Background(), testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("restart retry error = %v, want ErrSteerDeliveryUncertain", err)
 	}
 	if calls := restartedProvider.steers(); len(calls) != 0 {
@@ -521,7 +520,7 @@ func TestSteerClientHandleCannotBeReusedForDifferentGuidance(t *testing.T) {
 	_, err := h.svc.Steer(context.Background(), testSession, ports.ChatUserMessage{
 		Text: "search everything", ClientMessageID: "steer-collision",
 	})
-	if !errors.Is(err, chatflow.ErrSteerIdempotencyConflict) {
+	if !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
 		t.Fatalf("changed retry error = %v, want ErrSteerIdempotencyConflict", err)
 	}
 	if calls := provider.steers(); len(calls) != 1 {
@@ -687,7 +686,7 @@ func TestSteerOfAnUnsteerableTurnKeepsItsOwnOutcome(t *testing.T) {
 
 	_, err := h.svc.Steer(context.Background(), testSession,
 		ports.ChatUserMessage{Text: "guidance"})
-	if !errors.Is(err, chatflow.ErrTurnNotSteerable) {
+	if !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
 		t.Fatalf("err = %v, want ErrTurnNotSteerable", err)
 	}
 	if errors.Is(err, chatsvc.ErrNoActiveTurn) {
@@ -719,7 +718,7 @@ func TestSteerProviderRefusalSettlesAndRecoversWithoutRedispatch(t *testing.T) {
 	if !errors.Is(recoverErr, chatsvc.ErrProviderRefused) {
 		t.Fatalf("RecoverSteer error = %v, want ErrProviderRefused", recoverErr)
 	}
-	if recovered != (chatflow.SteerResult{}) {
+	if recovered != (chatsvc.SteerResult{}) {
 		t.Fatalf("RecoverSteer result = %+v, want empty settled refusal", recovered)
 	}
 	if calls := provider.steers(); len(calls) != 1 {
@@ -747,14 +746,14 @@ func TestSteerTransportFailureStaysUncertain(t *testing.T) {
 	msg := ports.ChatUserMessage{Text: "guidance", ClientMessageID: "steer-transport"}
 
 	_, err := h.svc.Steer(context.Background(), testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("err = %v, want ErrSteerDeliveryUncertain", err)
 	}
 	if !errors.Is(err, transportErr) {
 		t.Fatalf("err = %v, want transport cause preserved", err)
 	}
 	_, err = h.svc.Steer(context.Background(), testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("retried err = %v, want ErrSteerDeliveryUncertain", err)
 	}
 	if calls := provider.steers(); len(calls) != 1 {
@@ -762,7 +761,7 @@ func TestSteerTransportFailureStaysUncertain(t *testing.T) {
 	}
 
 	_, recoverErr := h.svc.RecoverSteer(context.Background(), testSession, msg.ClientMessageID)
-	if !errors.Is(recoverErr, chatflow.ErrSteerDeliveryUncertain) {
+	if !errors.Is(recoverErr, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("RecoverSteer error = %v, want ErrSteerDeliveryUncertain", recoverErr)
 	}
 	if calls := provider.steers(); len(calls) != 1 {
@@ -785,14 +784,14 @@ func TestSteerIsRefusedWhenTheDriverCannotDoIt(t *testing.T) {
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
 
 	_, err := h.svc.Steer(ctx, testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerUnsupported) {
+	if !errors.Is(err, chatsvc.ErrSteerUnsupported) {
 		t.Fatalf("err = %v, want ErrSteerUnsupported", err)
 	}
 
 	restartedProvider := newSteerRecorder()
 	restarted := restartSteerService(t, h, restartedProvider)
 	_, err = restarted.Steer(ctx, testSession, msg)
-	if !errors.Is(err, chatflow.ErrSteerUnsupported) {
+	if !errors.Is(err, chatsvc.ErrSteerUnsupported) {
 		t.Fatalf("restart retry error = %v, want durable ErrSteerUnsupported", err)
 	}
 	if calls := restartedProvider.steers(); len(calls) != 0 {
@@ -812,7 +811,7 @@ func TestSteerIsRefusedWhenTheProviderDidNotAdvertiseIt(t *testing.T) {
 	_, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
 		Text: "guidance", ClientMessageID: "steer-unadvertised",
 	})
-	if !errors.Is(err, chatflow.ErrSteerUnsupported) {
+	if !errors.Is(err, chatsvc.ErrSteerUnsupported) {
 		t.Fatalf("Steer err = %v, want ErrSteerUnsupported", err)
 	}
 
@@ -822,7 +821,7 @@ func TestSteerIsRefusedWhenTheProviderDidNotAdvertiseIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
-	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatflow.ErrSteerUnsupported) {
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
 		t.Fatalf("PromoteQueuedTurn err = %v, want ErrSteerUnsupported", err)
 	}
 	if calls := provider.steers(); len(calls) != 0 {
@@ -835,7 +834,7 @@ func TestSteerRejectsEmptyText(t *testing.T) {
 
 	_, err := h.svc.Steer(context.Background(), testSession,
 		ports.ChatUserMessage{Text: "  \n "})
-	if !errors.Is(err, chatflow.ErrSteerTextRequired) {
+	if !errors.Is(err, chatsvc.ErrSteerTextRequired) {
 		t.Fatalf("err = %v, want ErrSteerTextRequired", err)
 	}
 	if len(provider.steers()) != 0 {
@@ -1034,7 +1033,7 @@ func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
 	}
 
 	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, later)
-	if !errors.Is(err, chatflow.ErrTurnNotNextQueued) {
+	if !errors.Is(err, chatsvc.ErrTurnNotNextQueued) {
 		t.Fatalf("promotion error = %v, want ErrTurnNotNextQueued", err)
 	}
 	if got := provider.sentTexts(); len(got) != 1 {
@@ -1057,7 +1056,7 @@ func TestPromoteQueuedTurnWithNothingRunningRefusesAnAutomationItem(t *testing.T
 	failSteerHarnessTurn(t, h, provider)
 
 	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
-	if !errors.Is(err, chatflow.ErrTurnNotQueued) {
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
 		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
 	}
 	assertTurnStaysQueued(t, h, "ci failed")
@@ -1130,7 +1129,7 @@ func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *
 	assertTurnStaysQueued(t, h, "stale excerpt")
 
 	_, err := h.svc.PromoteQueuedTurn(ctx, testSession, stale.ID)
-	if !errors.Is(err, chatflow.ErrTurnNotQueued) {
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
 		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
@@ -1206,7 +1205,7 @@ func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
-	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatflow.ErrSteerUnsupported) {
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
 		t.Fatalf("promotion into the running turn = %v, want ErrSteerUnsupported", err)
 	}
 	failSteerHarnessTurn(t, h, provider)
@@ -1236,7 +1235,7 @@ func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
 	provider.failWith(ports.ErrChatTurnNotSteerable)
 
 	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
-	if !errors.Is(err, chatflow.ErrTurnNotSteerable) {
+	if !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
 		t.Fatalf("promotion error = %v, want ErrTurnNotSteerable", err)
 	}
 	next, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
@@ -1259,7 +1258,7 @@ func TestPromoteQueuedTurnRejectsNonHumanSourceWithoutContactingProvider(t *test
 	}
 
 	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
-	if !errors.Is(err, chatflow.ErrTurnNotQueued) {
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
 		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
 	}
 	if calls := provider.steers(); len(calls) != 0 {
@@ -1325,7 +1324,7 @@ func TestQueuedUserAuthoredAutomationTurnCanBeCancelledButNotEdited(t *testing.T
 	if err != nil {
 		t.Fatalf("queue annotation turn: %v", err)
 	}
-	if err := h.svc.EditQueuedTurn(ctx, testSession, queued.ID, chatflow.QueuedMessageEdit{Text: "rewritten"}); err == nil {
+	if err := h.svc.EditQueuedTurn(ctx, testSession, queued.ID, chatsvc.QueuedMessageEdit{Text: "rewritten"}); err == nil {
 		t.Fatal("EditQueuedTurn accepted a user-authored automation turn")
 	}
 	if err := h.svc.CancelQueuedTurn(ctx, testSession, queued.ID); err != nil {
@@ -1361,7 +1360,7 @@ func TestPromoteQueuedTurnAmbiguousProviderFailureSettlesUncertainWithoutRedeliv
 	provider.failWith(transportErr)
 
 	_, err = h.svc.PromoteQueuedTurn(requestCtx, testSession, queued.ID)
-	if !errors.Is(err, chatflow.ErrPromotionUncertain) {
+	if !errors.Is(err, chatsvc.ErrPromotionUncertain) {
 		t.Fatalf("promotion error = %v, want ErrPromotionUncertain", err)
 	}
 	if !errors.Is(err, transportErr) {
@@ -1383,7 +1382,7 @@ func TestPromoteQueuedTurnAmbiguousProviderFailureSettlesUncertainWithoutRedeliv
 		t.Fatalf("uncertain source turn %s is not visible", queued.ID)
 		return
 	}
-	if source.State != domain.TurnStateFailed || source.ErrorMessage != chatflow.ErrPromotionUncertain.Error() {
+	if source.State != domain.TurnStateFailed || source.ErrorMessage != chatsvc.ErrPromotionUncertain.Error() {
 		t.Fatalf("uncertain source = %+v, want failed with promotion-uncertain error", *source)
 	}
 	if _, err := h.st.NextQueuedTurn(storeCtx, h.ctrl.ConversationID()); !errors.Is(err, domain.ErrNoQueuedTurn) {
@@ -1391,7 +1390,7 @@ func TestPromoteQueuedTurnAmbiguousProviderFailureSettlesUncertainWithoutRedeliv
 	}
 
 	_, retryErr := h.svc.PromoteQueuedTurn(storeCtx, testSession, queued.ID)
-	if !errors.Is(retryErr, chatflow.ErrTurnNotQueued) {
+	if !errors.Is(retryErr, chatsvc.ErrTurnNotQueued) {
 		t.Fatalf("retry error = %v, want ErrTurnNotQueued", retryErr)
 	}
 	if calls := provider.steers(); len(calls) != 1 {
@@ -1407,7 +1406,7 @@ func TestRecoverImageSteerWithoutControllerNeverRedispatches(t *testing.T) {
 	}{
 		{name: "accepted"},
 		{name: "rejected", providerError: ports.ErrChatNoSteerableTurn, wantError: chatsvc.ErrNoActiveTurn},
-		{name: "uncertain", providerError: errors.New("response lost"), wantError: chatflow.ErrSteerDeliveryUncertain},
+		{name: "uncertain", providerError: errors.New("response lost"), wantError: chatsvc.ErrSteerDeliveryUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, provider := steerHarness(t)
@@ -1430,7 +1429,7 @@ func TestRecoverImageSteerWithoutControllerNeverRedispatches(t *testing.T) {
 				}
 			}
 			for _, id := range []string{"", "never-reserved"} {
-				if _, err := h.svc.RecoverSteer(ctx, testSession, id); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+				if _, err := h.svc.RecoverSteer(ctx, testSession, id); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 					t.Fatalf("missing receipt: %v", err)
 				}
 			}
@@ -1443,7 +1442,7 @@ func TestRecoverImageSteerWithoutControllerNeverRedispatches(t *testing.T) {
 
 // withoutReplay compares a replayed steer receipt with the original: they
 // differ only in Replayed, which marks the retry.
-func withoutReplay(r chatflow.SteerResult) chatflow.SteerResult {
+func withoutReplay(r chatsvc.SteerResult) chatsvc.SteerResult {
 	r.Replayed = false
 	return r
 }
@@ -1515,7 +1514,7 @@ func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatflow.ErrSteerUnsupported) {
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
 		t.Fatalf("promotion: %v", err)
 	}
 	if calls := provider.steers(); len(calls) != 0 {
@@ -1645,7 +1644,7 @@ func TestSteerCarriesAReplyExcerptToTheRunningTurn(t *testing.T) {
 	}
 	changed := msg
 	changed.Excerpts = []ports.ChatExcerptReference{{ID: ref.ID, ConversationID: ref.ConversationID, MessageID: ref.MessageID, Revision: ref.Revision, Text: "another selection", Snapshot: ref.Snapshot}}
-	if _, err := h.svc.Steer(ctx, testSession, changed); !errors.Is(err, chatflow.ErrSteerIdempotencyConflict) {
+	if _, err := h.svc.Steer(ctx, testSession, changed); !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
 		t.Fatalf("changed excerpt retry = %v, want ErrSteerIdempotencyConflict", err)
 	}
 
@@ -1742,7 +1741,7 @@ func TestSteerOrSendRetainsFilesOnlyAfterDispatch(t *testing.T) {
 		_, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
 			Text: "Read .ao/attachments/" + name, ClientMessageID: "file-steer", UploadedFiles: true, Origin: domain.MessageOriginHuman,
 		}, false)
-		if !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+		if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 			t.Fatalf("steer: %v", err)
 		}
 		if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
@@ -1773,7 +1772,7 @@ func TestSteerOrSendRejectedUploadCanBeReclaimed(t *testing.T) {
 		}
 	}
 	msg.Text += " different"
-	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatflow.ErrSteerIdempotencyConflict) {
+	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
 		t.Fatalf("changed request: %v", err)
 	}
 	if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
@@ -1801,7 +1800,7 @@ func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
 		t.Fatalf("queued content: %+v, %v", before, err)
 	}
 	provider.failWith(ports.ErrChatTurnNotSteerable)
-	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); !errors.Is(err, chatflow.ErrTurnNotSteerable) {
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
 		t.Fatalf("promotion: %v", err)
 	}
 	calls := provider.steers()

@@ -18,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // The steer route's wire contract, asserted through the real router.
@@ -35,39 +34,39 @@ func (f *fakeConversationService) Steer(
 	context.Context,
 	domain.SessionID,
 	ports.ChatUserMessage,
-) (chatflow.SteerResult, error) {
-	return chatflow.SteerResult{}, nil
+) (chatsvc.SteerResult, error) {
+	return chatsvc.SteerResult{}, nil
 }
 
 func (f *fakeChatService) Steer(
 	context.Context,
 	domain.SessionID,
 	ports.ChatUserMessage,
-) (chatflow.SteerResult, error) {
-	return chatflow.SteerResult{}, nil
+) (chatsvc.SteerResult, error) {
+	return chatsvc.SteerResult{}, nil
 }
 
-func (f *fakeConversationService) RecoverSteer(context.Context, domain.SessionID, string) (chatflow.SteerResult, error) {
-	return chatflow.SteerResult{}, nil
+func (f *fakeConversationService) RecoverSteer(context.Context, domain.SessionID, string) (chatsvc.SteerResult, error) {
+	return chatsvc.SteerResult{}, nil
 }
 
-func (f *fakeChatService) RecoverSteer(context.Context, domain.SessionID, string) (chatflow.SteerResult, error) {
-	return chatflow.SteerResult{}, nil
+func (f *fakeChatService) RecoverSteer(context.Context, domain.SessionID, string) (chatsvc.SteerResult, error) {
+	return chatsvc.SteerResult{}, nil
 }
 
 func (f *fakeConversationService) PromoteQueuedTurn(
 	context.Context,
 	domain.SessionID,
 	string,
-) (chatflow.PromoteQueuedTurnResult, error) {
-	return chatflow.PromoteQueuedTurnResult{}, nil
+) (chatsvc.PromoteQueuedTurnResult, error) {
+	return chatsvc.PromoteQueuedTurnResult{}, nil
 }
 
 func (f *fakeConversationService) CancelQueuedTurn(context.Context, domain.SessionID, string) error {
 	return nil
 }
 
-func (f *fakeConversationService) EditQueuedTurn(context.Context, domain.SessionID, string, chatflow.QueuedMessageEdit) error {
+func (f *fakeConversationService) EditQueuedTurn(context.Context, domain.SessionID, string, chatsvc.QueuedMessageEdit) error {
 	return nil
 }
 
@@ -79,15 +78,15 @@ func (f *fakeChatService) PromoteQueuedTurn(
 	context.Context,
 	domain.SessionID,
 	string,
-) (chatflow.PromoteQueuedTurnResult, error) {
-	return chatflow.PromoteQueuedTurnResult{}, nil
+) (chatsvc.PromoteQueuedTurnResult, error) {
+	return chatsvc.PromoteQueuedTurnResult{}, nil
 }
 
 func (f *fakeChatService) CancelQueuedTurn(context.Context, domain.SessionID, string) error {
 	return nil
 }
 
-func (f *fakeChatService) EditQueuedTurn(context.Context, domain.SessionID, string, chatflow.QueuedMessageEdit) error {
+func (f *fakeChatService) EditQueuedTurn(context.Context, domain.SessionID, string, chatsvc.QueuedMessageEdit) error {
 	return nil
 }
 
@@ -97,7 +96,7 @@ func (f *fakeChatService) ReorderQueuedTurns(context.Context, domain.SessionID, 
 
 type promoteQueuedStub struct {
 	*fakeConversationService
-	result  chatflow.PromoteQueuedTurnResult
+	result  chatsvc.PromoteQueuedTurnResult
 	err     error
 	session domain.SessionID
 	turnID  string
@@ -107,7 +106,7 @@ func (s *promoteQueuedStub) PromoteQueuedTurn(
 	_ context.Context,
 	session domain.SessionID,
 	turnID string,
-) (chatflow.PromoteQueuedTurnResult, error) {
+) (chatsvc.PromoteQueuedTurnResult, error) {
 	s.session, s.turnID = session, turnID
 	return s.result, s.err
 }
@@ -117,11 +116,11 @@ func (s *promoteQueuedStub) PromoteQueuedTurn(
 type steerStub struct {
 	*fakeConversationService
 
-	result       chatflow.SteerResult
+	result       chatsvc.SteerResult
 	err          error
 	seen         []ports.ChatUserMessage
 	recovered    []string
-	atomicResult chatflow.SteerOrSendResult
+	atomicResult chatsvc.SteerOrSendResult
 	atomicErr    error
 	atomicSeen   []ports.ChatUserMessage
 	recoverOnly  []bool
@@ -131,12 +130,12 @@ func (s *steerStub) Steer(
 	_ context.Context,
 	_ domain.SessionID,
 	msg ports.ChatUserMessage,
-) (chatflow.SteerResult, error) {
+) (chatsvc.SteerResult, error) {
 	s.seen = append(s.seen, msg)
 	return s.result, s.err
 }
 
-func (s *steerStub) RecoverSteer(_ context.Context, _ domain.SessionID, id string) (chatflow.SteerResult, error) {
+func (s *steerStub) RecoverSteer(_ context.Context, _ domain.SessionID, id string) (chatsvc.SteerResult, error) {
 	s.recovered = append(s.recovered, id)
 	return s.result, s.err
 }
@@ -146,14 +145,14 @@ func (s *steerStub) SteerOrSend(
 	_ domain.SessionID,
 	msg ports.ChatUserMessage,
 	recoverOnly bool,
-) (chatflow.SteerOrSendResult, error) {
+) (chatsvc.SteerOrSendResult, error) {
 	s.atomicSeen = append(s.atomicSeen, msg)
 	s.recoverOnly = append(s.recoverOnly, recoverOnly)
 	return s.atomicResult, s.atomicErr
 }
 
 func TestSteerRecoveryRouteOnlyReadsReceipt(t *testing.T) {
-	svc := &steerStub{fakeConversationService: &fakeConversationService{}, result: chatflow.SteerResult{ProviderTurnID: "original-turn"}}
+	svc := &steerStub{fakeConversationService: &fakeConversationService{}, result: chatsvc.SteerResult{ProviderTurnID: "original-turn"}}
 	status, body, _ := postSteer(t, svc, map[string]any{"clientMessageId": "image-steer", "recoverOnly": true})
 	if status != http.StatusAccepted || body["providerTurnId"] != "original-turn" {
 		t.Fatalf("recovery status=%d body=%v", status, body)
@@ -237,9 +236,9 @@ func postSteerOrSend(t *testing.T, svc *steerStub, body any) (int, map[string]an
 func TestSteerOrSendRouteReturnsAtomicOutcome(t *testing.T) {
 	svc := &steerStub{
 		fakeConversationService: &fakeConversationService{},
-		atomicResult: chatflow.SteerOrSendResult{
+		atomicResult: chatsvc.SteerOrSendResult{
 			Steered: true,
-			Steer:   chatflow.SteerResult{ProviderTurnID: "provider-turn-1", ActivityID: "activity-1"},
+			Steer:   chatsvc.SteerResult{ProviderTurnID: "provider-turn-1", ActivityID: "activity-1"},
 		},
 	}
 	status, body, _ := postSteerOrSend(t, svc, map[string]any{
@@ -259,7 +258,7 @@ func TestSteerOrSendRouteReturnsAtomicOutcome(t *testing.T) {
 func TestSteerRouteAcceptsGuidanceAndNamesTheTurn(t *testing.T) {
 	svc := &steerStub{
 		fakeConversationService: &fakeConversationService{},
-		result: chatflow.SteerResult{
+		result: chatsvc.SteerResult{
 			ProviderTurnID: "provider-turn-1",
 			ActivityID:     "act-9",
 		},
@@ -341,12 +340,12 @@ func TestSteerRouteRefusalsAreTypedAndCoded(t *testing.T) {
 		},
 		{
 			name:       "driver cannot steer",
-			err:        chatflow.ErrSteerUnsupported,
+			err:        chatsvc.ErrSteerUnsupported,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_UNSUPPORTED",
 		},
 		{
 			name:       "turn kind cannot take guidance",
-			err:        fmt.Errorf("%w: the provider is running a compact turn", chatflow.ErrTurnNotSteerable),
+			err:        fmt.Errorf("%w: the provider is running a compact turn", chatsvc.ErrTurnNotSteerable),
 			wantStatus: http.StatusConflict, wantCode: "CHAT_TURN_NOT_STEERABLE",
 			// The provider's own explanation names the turn kind, which is the part a
 			// user can act on.
@@ -354,22 +353,22 @@ func TestSteerRouteRefusalsAreTypedAndCoded(t *testing.T) {
 		},
 		{
 			name:       "empty guidance",
-			err:        chatflow.ErrSteerTextRequired,
+			err:        chatsvc.ErrSteerTextRequired,
 			wantStatus: http.StatusBadRequest, wantCode: "CHAT_STEER_TEXT_REQUIRED",
 		},
 		{
 			name:       "delivery outcome uncertain",
-			err:        chatflow.ErrSteerDeliveryUncertain,
+			err:        chatsvc.ErrSteerDeliveryUncertain,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_UNCERTAIN",
 		},
 		{
 			name:       "recovered handle was never received",
-			err:        chatflow.ErrMessageNotReceived,
+			err:        chatsvc.ErrMessageNotReceived,
 			wantStatus: http.StatusNotFound, wantCode: "CHAT_MESSAGE_NOT_RECEIVED",
 		},
 		{
 			name:       "client handle reused for different guidance",
-			err:        chatflow.ErrSteerIdempotencyConflict,
+			err:        chatsvc.ErrSteerIdempotencyConflict,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_IDEMPOTENCY_CONFLICT",
 		},
 		{
@@ -470,7 +469,7 @@ func TestSteerRouteIsNotImplementedWithoutAChatService(t *testing.T) {
 func TestQueuedTurnSteerRoutePromotesTheSelectedTurn(t *testing.T) {
 	svc := &promoteQueuedStub{
 		fakeConversationService: &fakeConversationService{},
-		result: chatflow.PromoteQueuedTurnResult{
+		result: chatsvc.PromoteQueuedTurnResult{
 			SourceTurnID: "queued-2", ProviderTurnID: "provider-running", ActivityID: "activity-steer",
 		},
 	}
@@ -508,7 +507,7 @@ func TestQueuedTurnSteerRoutePromotesTheSelectedTurn(t *testing.T) {
 func TestQueuedTurnSteerRouteReportsAnEarlierQueuedMessage(t *testing.T) {
 	svc := &promoteQueuedStub{
 		fakeConversationService: &fakeConversationService{},
-		err:                     fmt.Errorf("%w: queued-2", chatflow.ErrTurnNotNextQueued),
+		err:                     fmt.Errorf("%w: queued-2", chatsvc.ErrTurnNotNextQueued),
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{

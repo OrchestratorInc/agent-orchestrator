@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // ErrNotProvisioning refuses intake when no controller is starting.
@@ -38,7 +38,7 @@ func (s *Service) queueWithoutController(
 ) (domain.ConversationTurn, error) {
 	if msg.ClientPayloadHash == "" {
 		var err error
-		msg.ClientPayloadHash, err = chatflow.ClientPayloadHash(msg)
+		msg.ClientPayloadHash, err = clientPayloadHash(msg)
 		if err != nil {
 			return domain.ConversationTurn{}, err
 		}
@@ -91,7 +91,7 @@ func (s *Service) queueWithoutController(
 	message := domain.ConversationMessage{
 		ID:                  s.newID(),
 		Text:                msg.Text,
-		Origin:              chatflow.NormalizeOrigin(msg.Origin),
+		Origin:              normalizeOrigin(msg.Origin),
 		ClientMessageID:     msg.ClientMessageID,
 		ClientPayloadHash:   msg.ClientPayloadHash,
 		DeliveryContentJSON: deliveryContent,

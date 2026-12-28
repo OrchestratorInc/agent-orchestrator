@@ -4,19 +4,23 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
+// ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
+var ErrUsageLimitAutoResumeInvalid = errors.New("usage-limit auto-resume is unavailable")
+
 // ErrUsageLimitResetUnknown refuses scheduling without a known reset deadline.
-var ErrUsageLimitResetUnknown = chatflow.ErrUsageLimitResetUnknown
+var ErrUsageLimitResetUnknown = errors.New("the provider did not report a known usage-limit reset time")
 
 const usageLimitAutoResumeBackoff = 30 * time.Second
 
@@ -29,11 +33,11 @@ const refusedRequestsBudget = 4 * continuationTextBudget
 const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
-	chatflow.UsageLimitRetryStore
 	BeginAutoResumeProbe(context.Context, string, int64) (func(), error)
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
+	LatestAutoResumeTurn(context.Context, string) (domain.ConversationTurn, error)
 	AppendAutoResumeRetryUserMessage(context.Context, string, domain.SessionID, string, domain.ConversationMessage, string, string, int64, time.Time) (bool, error)
 }
 
@@ -95,7 +99,7 @@ func (s *Service) SetUsageLimitAccounts(accounts usageLimitAccountReader) {
 func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, turnID string, enabled bool) error {
 	store, ok := s.store.(usageLimitStore)
 	if !ok {
-		return chatflow.ErrUsageLimitAutoResumeInvalid
+		return ErrUsageLimitAutoResumeInvalid
 	}
 	record, found, err := s.sessions.GetSession(ctx, id)
 	if err != nil {
@@ -129,7 +133,7 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 	if err := validateUsageLimitSession(record); err != nil {
 		return err
 	}
-	if err := chatflow.ValidateUsageLimitSource(ctx, s.store, store, source, id); err != nil {
+	if err := validateUsageLimitSource(ctx, s.store, store, source, id); err != nil {
 		return err
 	}
 	err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, source.UsageLimit.ResetsAt, true, "")
@@ -181,10 +185,10 @@ func validateUsageLimitSession(record domain.SessionRecord) error {
 		return ErrNotChatMode
 	}
 	if record.IsTerminated || record.ProvisionState.WithDefault() != domain.SessionProvisionReady {
-		return errors.Errorf("%w: this session is no longer ready", chatflow.ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this session is no longer ready", ErrUsageLimitAutoResumeInvalid)
 	}
 	if record.Activity.State == domain.ActivityBlocked || record.Activity.State == domain.ActivityWaitingInput {
-		return errors.Errorf("%w: the agent needs input", chatflow.ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: the agent needs input", ErrUsageLimitAutoResumeInvalid)
 	}
 	return nil
 }
@@ -405,6 +409,42 @@ func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, p
 	}
 }
 
+func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
+	if !chatflow.RetrySourceEligible(string(source.State), source.RolledBackAt != nil) || source.UsageLimit == nil || source.HandledBySessionID != sessionID {
+		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
+	}
+	if source.UsageLimit.ResetsAt == nil {
+		return ErrUsageLimitResetUnknown
+	}
+	return validateUsageLimitRetry(ctx, turns, store, source, true)
+}
+
+func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, events bool) error {
+	prompt, err := turns.RetryPrompt(ctx, source.ConversationID, source.ID)
+	if err != nil {
+		return err
+	}
+	if err := retryPromptRefusal(prompt.ActiveLineage, prompt.Origin, source.ProviderTurnID != "", events); err != nil {
+		return err
+	}
+	if _, retried, err := turns.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); err != nil {
+		return err
+	} else if retried {
+		return errors.Errorf("%w: this turn already has a retry", ErrUsageLimitAutoResumeInvalid)
+	}
+	latest, err := store.LatestAutoResumeTurn(ctx, source.ConversationID)
+	if err != nil {
+		return err
+	}
+	if latest.ID != source.ID {
+		if prompt.Origin == domain.MessageOriginAutomation && latest.State == domain.TurnStateRunning {
+			return ErrTurnRunning
+		}
+		return errors.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
+	}
+	return nil
+}
+
 // retryUsageLimitTurn uses RetryTurn's durable idempotency and provider dispatch,
 // and rechecks intent and lineage under the same lock as sends and queue drains.
 func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, armVersion int64) (domain.ConversationTurn, error) {
@@ -414,14 +454,20 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, arm
 	defer c.sendMu.Unlock()
 	store, ok := c.store.(usageLimitStore)
 	if !ok {
-		return domain.ConversationTurn{}, chatflow.ErrUsageLimitAutoResumeInvalid
+		return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
 	}
 	source, err := c.store.TurnByID(ctx, turnID)
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	if err := chatflow.ValidateUsageLimitDispatch(ctx, c.store, store, source, chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID}, armVersion, c.now); err != nil {
+	if source.ConversationID != c.conversation.ID || source.UsageLimit == nil || !source.UsageLimit.AutoResume {
+		return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
+	}
+	if err := validateUsageLimitSource(ctx, c.store, store, source, c.sessionID); err != nil {
 		return domain.ConversationTurn{}, err
+	}
+	if source.UsageLimit.ArmVersion != armVersion || !chatflow.UsageResumeDue(source.UsageLimit.AutoResume, source.UsageLimit.ResetsAt, source.UsageLimit.RequiresVerification, c.now()) {
+		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
 	return c.retryTurnLocked(ctx, turnID, &armVersion, LimitResolvedAutoResumed)
 }
@@ -429,14 +475,14 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, arm
 func (c *Controller) usageLimitEventContinuation(ctx context.Context, source domain.ConversationTurn) (domain.RetryPrompt, error) {
 	store, ok := c.store.(usageLimitStore)
 	if !ok || c.reviewID != "" {
-		return domain.RetryPrompt{}, errors.Errorf("%w: %s", chatflow.ErrTurnNotRetryable, source.ID)
+		return domain.RetryPrompt{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, source.ID)
 	}
 	latest, err := store.LatestAutoResumeTurn(ctx, c.conversation.ID)
 	if err != nil {
 		return domain.RetryPrompt{}, err
 	}
 	if latest.ID != source.ID {
-		return domain.RetryPrompt{}, errors.Errorf("%w: a newer turn superseded %s", chatflow.ErrTurnNotRetryable, source.ID)
+		return domain.RetryPrompt{}, errors.Errorf("%w: a newer turn superseded %s", ErrTurnNotRetryable, source.ID)
 	}
 	if c.continuationReader == nil {
 		return domain.RetryPrompt{}, errors.New("prepare continuation: history reader is unavailable")
@@ -478,7 +524,7 @@ func (c *Controller) usageLimitEventContinuation(ctx context.Context, source dom
 		if refused.DeliveryContentJSON != "" {
 			var content []ports.ChatContent
 			if err := json.Unmarshal([]byte(refused.DeliveryContentJSON), &content); err != nil {
-				return domain.RetryPrompt{}, errors.Errorf("%w: attachments are not valid JSON", chatflow.ErrRetryContentInvalid)
+				return domain.RetryPrompt{}, errors.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
 			}
 			content = slices.DeleteFunc(content, func(block ports.ChatContent) bool { return block.Internal && block.Type == "text" })
 			blocks = append(content, blocks...)
@@ -506,18 +552,18 @@ func permanentUsageLimitResumeError(err error) bool {
 	if errors.Is(err, ports.ErrAgentAccountLimitsUnverified) {
 		return false
 	}
-	return errors.Is(err, chatflow.ErrUsageLimitAutoResumeInvalid) ||
+	return errors.Is(err, ErrUsageLimitAutoResumeInvalid) ||
 		errors.Is(err, ErrUsageLimitResetUnknown) ||
 		errors.Is(err, ports.ErrSessionNotFound) ||
 		errors.Is(err, ErrNotChatMode) ||
 		errors.Is(err, domain.ErrNoConversation) ||
 		errors.Is(err, domain.ErrNoConversationTurn) ||
 		errors.Is(err, domain.ErrConversationRebound) ||
-		errors.Is(err, chatflow.ErrTurnNotRetryable) ||
-		errors.Is(err, chatflow.ErrRetryStaleBranch) ||
-		errors.Is(err, chatflow.ErrRetryDeliveryUncertain) ||
-		errors.Is(err, chatflow.ErrRetryContentInvalid) ||
-		errors.Is(err, chatflow.ErrRetryUnsupported) ||
+		errors.Is(err, ErrTurnNotRetryable) ||
+		errors.Is(err, ErrRetryStaleBranch) ||
+		errors.Is(err, ErrRetryDeliveryUncertain) ||
+		errors.Is(err, ErrRetryContentInvalid) ||
+		errors.Is(err, ErrRetryUnsupported) ||
 		errors.Is(err, ErrContinuationUnavailable) ||
 		errors.Is(err, ports.ErrAgentAccountChanged) ||
 		errors.Is(err, ports.ErrChatAuthRequired)
@@ -613,7 +659,7 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 	}
 	// A cancellation or manual retry can consume intent after the scan.
 	if candidate.UsageLimit == nil {
-		return chatflow.ErrUsageLimitAutoResumeInvalid
+		return ErrUsageLimitAutoResumeInvalid
 	}
 	armVersion := candidate.UsageLimit.ArmVersion
 	source, err := s.store.TurnByID(ctx, candidate.ID)
@@ -634,7 +680,7 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 		err = validateUsageLimitSession(record)
 	}
 	if err == nil {
-		err = chatflow.ValidateUsageLimitSource(ctx, s.store, store, source, source.HandledBySessionID)
+		err = validateUsageLimitSource(ctx, s.store, store, source, source.HandledBySessionID)
 	}
 	// An early reset was just confirmed by a fresh reading.
 	if err == nil && !early {

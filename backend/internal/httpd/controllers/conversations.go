@@ -29,7 +29,6 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -53,11 +52,11 @@ type ConversationService interface {
 	Resolve(ctx context.Context, session domain.SessionID, requestID string, decision ports.ChatDecision) error
 	ResolveInput(ctx context.Context, session domain.SessionID, requestID string, response ports.ChatInputResponse) error
 	Interrupt(ctx context.Context, session domain.SessionID) error
-	Steer(ctx context.Context, session domain.SessionID, msg ports.ChatUserMessage) (chatflow.SteerResult, error)
-	RecoverSteer(ctx context.Context, session domain.SessionID, clientMessageID string) (chatflow.SteerResult, error)
-	PromoteQueuedTurn(ctx context.Context, session domain.SessionID, turnID string) (chatflow.PromoteQueuedTurnResult, error)
+	Steer(ctx context.Context, session domain.SessionID, msg ports.ChatUserMessage) (chatsvc.SteerResult, error)
+	RecoverSteer(ctx context.Context, session domain.SessionID, clientMessageID string) (chatsvc.SteerResult, error)
+	PromoteQueuedTurn(ctx context.Context, session domain.SessionID, turnID string) (chatsvc.PromoteQueuedTurnResult, error)
 	CancelQueuedTurn(ctx context.Context, session domain.SessionID, turnID string) error
-	EditQueuedTurn(ctx context.Context, session domain.SessionID, turnID string, edit chatflow.QueuedMessageEdit) error
+	EditQueuedTurn(ctx context.Context, session domain.SessionID, turnID string, edit chatsvc.QueuedMessageEdit) error
 	ReorderQueuedTurns(ctx context.Context, session domain.SessionID, turnIDs []string) error
 	Models(ctx context.Context, session domain.SessionID) ([]ports.ChatModel, domain.ConversationSettings, error)
 	ConfigOptions(ctx context.Context, session domain.SessionID) ([]ports.ChatConfigOption, error)
@@ -480,7 +479,7 @@ func (c *ConversationsController) setTurnAutoResume(w http.ResponseWriter, r *ht
 		return
 	}
 	if err := svc.SetTurnAutoResume(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), chi.URLParam(r, "turnId"), *req.Enabled); err != nil {
-		if errors.Is(err, chatflow.ErrUsageLimitAutoResumeInvalid) || errors.Is(err, chatsvc.ErrUsageLimitResetUnknown) || errors.Is(err, ports.ErrAgentAccountChanged) {
+		if errors.Is(err, chatsvc.ErrUsageLimitAutoResumeInvalid) || errors.Is(err, chatsvc.ErrUsageLimitResetUnknown) || errors.Is(err, ports.ErrAgentAccountChanged) {
 			envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_AUTO_RESUME_UNAVAILABLE", err.Error(), nil)
 		} else {
 			writeConversationRetryError(w, r, err)
@@ -493,22 +492,22 @@ func (c *ConversationsController) setTurnAutoResume(w http.ResponseWriter, r *ht
 // writeConversationRetryError maps retry refusals to their HTTP meanings.
 func writeConversationRetryError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, chatflow.ErrTurnNotRetryable):
+	case errors.Is(err, chatsvc.ErrTurnNotRetryable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_NOT_RETRYABLE",
 			"this turn cannot be retried: it is not a failed message you can resend in this conversation", nil)
-	case errors.Is(err, chatflow.ErrRetryDeliveryUncertain):
+	case errors.Is(err, chatsvc.ErrRetryDeliveryUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_DELIVERY_UNCERTAIN",
 			"delivery of this turn was never confirmed by the agent, so retrying it could run the work twice", nil)
-	case errors.Is(err, chatflow.ErrRetryStaleBranch):
+	case errors.Is(err, chatsvc.ErrRetryStaleBranch):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_STALE_BRANCH",
 			"this turn is no longer on the active conversation branch", nil)
-	case errors.Is(err, chatflow.ErrRetryContentInvalid):
+	case errors.Is(err, chatsvc.ErrRetryContentInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_RETRY_CONTENT_INVALID", err.Error(), nil)
-	case errors.Is(err, chatflow.ErrRetryUnsupported):
+	case errors.Is(err, chatsvc.ErrRetryUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrTurnRunning), errors.Is(err, chatsvc.ErrControllerHandoff):

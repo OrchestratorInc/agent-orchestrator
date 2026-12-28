@@ -9,7 +9,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 var (
@@ -126,6 +125,6 @@ func goalError(id domain.SessionID, action string, err error) error {
 	case errors.Is(err, ports.ErrChatGoalsUnsupported):
 		return errors.Join(ErrGoalsUnsupported, err)
 	default:
-		return chatflow.Classify(errors.Errorf("%s goal for %s: %w", action, id, err))
+		return classify(errors.Errorf("%s goal for %s: %w", action, id, err))
 	}
 }

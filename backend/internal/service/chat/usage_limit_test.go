@@ -18,7 +18,6 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 func failUsageLimitedTurn(t *testing.T, h *harness, message string) domain.ConversationTurn {
@@ -354,7 +353,7 @@ func TestUsageLimitAutoResumeStopsAfterNewerCompletedTurn(t *testing.T) {
 		turn, found := turnByID(s, newer.ID)
 		return found && turn.State == domain.TurnStateCompleted
 	})
-	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); !errors.Is(err, chatflow.ErrUsageLimitAutoResumeInvalid) {
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); !errors.Is(err, chatsvc.ErrUsageLimitAutoResumeInvalid) {
 		t.Fatalf("enable superseded source = %v", err)
 	}
 	h.advance(time.Minute)
@@ -836,7 +835,7 @@ func TestRetryContinuesFromTheLatestUsageLimitedEvent(t *testing.T) {
 	ctx := context.Background()
 	older := failUsageLimitedEvent(t, h, "CI is failing on PR 12", timedUsageLimit)
 	newer := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
-	if _, err := h.svc.RetryTurn(ctx, testSession, older.ID); !errors.Is(err, chatflow.ErrTurnNotRetryable) {
+	if _, err := h.svc.RetryTurn(ctx, testSession, older.ID); !errors.Is(err, chatsvc.ErrTurnNotRetryable) {
 		t.Fatalf("retry an older event = %v, want ErrTurnNotRetryable", err)
 	}
 	if _, err := h.svc.RetryTurn(ctx, testSession, newer.ID); err != nil {

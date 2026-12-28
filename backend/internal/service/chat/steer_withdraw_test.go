@@ -10,7 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // waitingSteerer is a provider whose Steer waits for the agent to collect the
@@ -87,7 +86,7 @@ func TestInterruptWithdrawsASteerWaitingForTheAgent(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop waited behind the steer")
 	}
-	if err := <-steered; !errors.Is(err, chatflow.ErrTurnNotSteerable) {
+	if err := <-steered; !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
 		t.Fatalf("Steer error = %v, want ErrTurnNotSteerable", err)
 	}
 }

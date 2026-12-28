@@ -6,7 +6,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // QueuedDeliveryCheck reports whether an automated message queued for a
@@ -74,7 +73,7 @@ func (c *Controller) dropStaleQueuedAutomation(ctx context.Context) {
 		return
 	}
 	for _, row := range queued {
-		if row.ClientMessageID == "" || row.AuthoredByUser || chatflow.NormalizeOrigin(row.Origin) == domain.MessageOriginHuman {
+		if row.ClientMessageID == "" || row.AuthoredByUser || normalizeOrigin(row.Origin) == domain.MessageOriginHuman {
 			continue
 		}
 		stale, reason, err := check(ctx, c.sessionID, row.ClientMessageID)

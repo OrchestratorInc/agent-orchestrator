@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 type otherWriterCheck = func(context.Context, domain.SessionRecord, time.Time) (bool, bool)
@@ -532,7 +531,7 @@ func TestSteerOrSendIsRefusedWhileAnotherProcessHasTheChatOpenAndReloadsAfterIt(
 	h.svc.SetOtherWriterCheck(otherWriter(&open, &wrote))
 	woke := wakeOnNewRelease(t, h, old, nil)
 
-	if _, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{ClientMessageID: "elsewhere-15"}, true); !errors.Is(err, chatflow.ErrMessageNotReceived) || old.calls.Load() != 0 {
+	if _, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{ClientMessageID: "elsewhere-15"}, true); !errors.Is(err, chatsvc.ErrMessageNotReceived) || old.calls.Load() != 0 {
 		t.Fatalf("recovery = %v after %d stops; want not received and no stop", err, old.calls.Load())
 	}
 	msg := ports.ChatUserMessage{Text: "steered", ClientMessageID: "elsewhere-16"}
@@ -607,7 +606,7 @@ func TestRetriedSteerReplaysItsReceiptWhileAnotherProcessHasTheChatOpen(t *testi
 	}
 	uncertain := ports.ChatUserMessage{Text: "skip the tests", ClientMessageID: "elsewhere-19"}
 	provider.fail.Store(true)
-	if _, err := h.svc.SteerOrSend(ctx, testSession, uncertain, false); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if _, err := h.svc.SteerOrSend(ctx, testSession, uncertain, false); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("second steer error = %v; want ErrSteerDeliveryUncertain", err)
 	}
 	provider.fail.Store(false)
@@ -629,10 +628,10 @@ func TestRetriedSteerReplaysItsReceiptWhileAnotherProcessHasTheChatOpen(t *testi
 	if replayed, err := h.svc.Steer(ctx, testSession, accepted); err != nil || !replayed.Replayed {
 		t.Fatalf("retried plain steer = %+v, %v; want the first result replayed", replayed, err)
 	}
-	if _, err := h.svc.SteerOrSend(ctx, testSession, uncertain, false); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if _, err := h.svc.SteerOrSend(ctx, testSession, uncertain, false); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("retried uncertain steer error = %v; want ErrSteerDeliveryUncertain", err)
 	}
-	if _, err := h.svc.Steer(ctx, testSession, uncertain); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
+	if _, err := h.svc.Steer(ctx, testSession, uncertain); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("retried uncertain plain steer error = %v; want ErrSteerDeliveryUncertain", err)
 	}
 	if sent, steers := provider.sentTexts(), provider.steers.Load(); len(sent) != 1 || steers != 2 {

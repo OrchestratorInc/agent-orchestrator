@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // AccountHandoffEvent is the thread note event of an automatic usage-limit account move.
@@ -458,12 +458,12 @@ func (s *Service) retryAccountHandoffOnController(ctx context.Context, h *accoun
 func actionableUsageLimitTurn(ctx context.Context, turns Store, source domain.ConversationTurn) error {
 	store, ok := turns.(usageLimitStore)
 	if !ok {
-		return chatflow.ErrUsageLimitAutoResumeInvalid
+		return ErrUsageLimitAutoResumeInvalid
 	}
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil {
-		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", chatflow.ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
-	return chatflow.ValidateUsageLimitRetry(ctx, turns, store, source, false)
+	return validateUsageLimitRetry(ctx, turns, store, source, false)
 }
 
 func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
@@ -476,7 +476,7 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 		return domain.ConversationTurn{}, err
 	}
 	if source.ConversationID != c.conversation.ID || source.HandledBySessionID != c.sessionID {
-		return domain.ConversationTurn{}, chatflow.ErrUsageLimitAutoResumeInvalid
+		return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
 	}
 	if err := actionableUsageLimitTurn(ctx, c.store, source); err != nil {
 		return domain.ConversationTurn{}, err

@@ -18,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // The wire contract for the history operations.
@@ -137,7 +136,7 @@ func TestSetTurnAutoResumeRoute(t *testing.T) {
 		{"null", `{"enabled":null}`, http.StatusBadRequest, nil, nil},
 		{"wrong type", `{"enabled":"yes"}`, http.StatusBadRequest, nil, nil},
 		{"unknown reset", `{"enabled":true}`, http.StatusConflict, boolPointer(true), chatsvc.ErrUsageLimitResetUnknown},
-		{"superseded", `{"enabled":true}`, http.StatusConflict, boolPointer(true), chatflow.ErrUsageLimitAutoResumeInvalid},
+		{"superseded", `{"enabled":true}`, http.StatusConflict, boolPointer(true), chatsvc.ErrUsageLimitAutoResumeInvalid},
 		{"account changed", `{"enabled":true}`, http.StatusConflict, boolPointer(true), ports.ErrAgentAccountChanged},
 		{"wrong turn", `{"enabled":true}`, http.StatusNotFound, boolPointer(true), domain.ErrNoConversationTurn},
 	} {
@@ -401,11 +400,11 @@ func TestRetryTurnRouteRefusalsAreTyped(t *testing.T) {
 		wantStatus int
 		wantCode   string
 	}{
-		{"not retryable", chatflow.ErrTurnNotRetryable, http.StatusConflict, "CHAT_RETRY_NOT_RETRYABLE"},
-		{"delivery uncertain", chatflow.ErrRetryDeliveryUncertain, http.StatusConflict, "CHAT_RETRY_DELIVERY_UNCERTAIN"},
-		{"stale branch", chatflow.ErrRetryStaleBranch, http.StatusConflict, "CHAT_RETRY_STALE_BRANCH"},
-		{"invalid content", chatflow.ErrRetryContentInvalid, http.StatusBadRequest, "CHAT_RETRY_CONTENT_INVALID"},
-		{"unsupported content", chatflow.ErrRetryUnsupported, http.StatusConflict, "CHAT_RETRY_UNSUPPORTED"},
+		{"not retryable", chatsvc.ErrTurnNotRetryable, http.StatusConflict, "CHAT_RETRY_NOT_RETRYABLE"},
+		{"delivery uncertain", chatsvc.ErrRetryDeliveryUncertain, http.StatusConflict, "CHAT_RETRY_DELIVERY_UNCERTAIN"},
+		{"stale branch", chatsvc.ErrRetryStaleBranch, http.StatusConflict, "CHAT_RETRY_STALE_BRANCH"},
+		{"invalid content", chatsvc.ErrRetryContentInvalid, http.StatusBadRequest, "CHAT_RETRY_CONTENT_INVALID"},
+		{"unsupported content", chatsvc.ErrRetryUnsupported, http.StatusConflict, "CHAT_RETRY_UNSUPPORTED"},
 		{"busy", chatsvc.ErrTurnRunning, http.StatusConflict, "CHAT_RETRY_BUSY"},
 		{"missing turn", domain.ErrNoConversationTurn, http.StatusNotFound, "CHAT_RETRY_TURN_NOT_FOUND"},
 	}

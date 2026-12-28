@@ -13,7 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
 type editQueuedStub struct {
@@ -21,7 +21,7 @@ type editQueuedStub struct {
 	session domain.SessionID
 	turnID  string
 	text    string
-	edit    chatflow.QueuedMessageEdit
+	edit    chatsvc.QueuedMessageEdit
 	err     error
 }
 
@@ -29,7 +29,7 @@ func (s *editQueuedStub) EditQueuedTurn(
 	_ context.Context,
 	session domain.SessionID,
 	turnID string,
-	edit chatflow.QueuedMessageEdit,
+	edit chatsvc.QueuedMessageEdit,
 ) error {
 	s.session, s.turnID, s.text = session, turnID, edit.Text
 	s.edit = edit
@@ -94,9 +94,9 @@ func TestEditQueuedTurnRouteRefusals(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"empty", chatflow.ErrQueuedTurnTextRequired, http.StatusBadRequest, "CHAT_QUEUED_TEXT_REQUIRED"},
-		{"invalid content", chatflow.ErrQueuedContentInvalid, http.StatusBadRequest, "CHAT_QUEUED_CONTENT_INVALID"},
-		{"stale revision", chatflow.ErrQueuedEditConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_CONFLICT"},
+		{"empty", chatsvc.ErrQueuedTurnTextRequired, http.StatusBadRequest, "CHAT_QUEUED_TEXT_REQUIRED"},
+		{"invalid content", chatsvc.ErrQueuedContentInvalid, http.StatusBadRequest, "CHAT_QUEUED_CONTENT_INVALID"},
+		{"stale revision", chatsvc.ErrQueuedEditConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_CONFLICT"},
 		{"reused recovery key", domain.ErrQueuedEditDeliveryConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_IDEMPOTENCY_CONFLICT"},
 		{"already dispatched", domain.ErrQueuedTurnNotAvailable, http.StatusConflict, "CHAT_TURN_NOT_QUEUED"},
 	} {
@@ -239,7 +239,7 @@ func TestReorderQueuedTurnsRouteRejectsEmptyOrder(t *testing.T) {
 func TestReorderQueuedTurnsRouteRejectsInvalidOrder(t *testing.T) {
 	svc := &reorderQueuedStub{
 		fakeConversationService: &fakeConversationService{},
-		err:                     chatflow.ErrInvalidQueuedTurnOrder,
+		err:                     chatsvc.ErrInvalidQueuedTurnOrder,
 	}
 	if status := postReorderQueuedTurns(t, svc, []string{"queued-1", "missing"}); status != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", status, http.StatusBadRequest)

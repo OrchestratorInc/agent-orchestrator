@@ -10,10 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const nativeEditHandoffLimit = 45 * time.Second
@@ -48,7 +48,7 @@ var (
 	ErrOrchestratorRename = errors.New("the project orchestrator cannot be renamed")
 	// ErrTurnRunning refuses a rollback while the agent is working. Retryable once
 	// the turn ends, which is why it is separate from every other refusal here.
-	ErrTurnRunning = chatflow.ErrTurnRunning
+	ErrTurnRunning = errors.New("cannot roll back while a turn is running")
 	// ErrTurnNotRollbackable reports a turn the provider never accepted. There is
 	// no provider history to discard, so an undo would only hide AO's own rows and
 	// leave the agent remembering more than the timeline shows.
@@ -69,7 +69,7 @@ var (
 	// ErrProviderRefused reports something the provider declined on its own terms
 	// while the conversation stayed healthy. It is a conflict, never an internal
 	// failure: the message it carries is the provider's own explanation.
-	ErrProviderRefused = chatflow.ErrProviderRefused
+	ErrProviderRefused = errors.New("the agent refused the request")
 	// ErrEditTurnInvalid reports a prompt that cannot be safely reconstructed from
 	// durable history, including malformed legacy structured content.
 	ErrEditTurnInvalid = errors.New("conversation turn cannot be edited")
@@ -87,6 +87,28 @@ var (
 	// conversation id belongs to an earlier agent ownership epoch.
 	ErrBranchProviderMismatch = errors.New("conversation branch belongs to a different agent provider")
 )
+
+// providerRefusal is satisfied by driver errors that mean "the provider said no"
+// rather than "the call did not get through".
+//
+// Declared here and satisfied structurally, so this package needs no import of any
+// adapter and no adapter needs to know this package's vocabulary. Without the
+// distinction every ordinary refusal would surface as a 500.
+type providerRefusal interface {
+	ChatRefusal() bool
+}
+
+// classify folds a driver error into the typed vocabulary above.
+func classify(err error) error {
+	if err == nil {
+		return nil
+	}
+	var refusal providerRefusal
+	if errors.As(err, &refusal) && refusal.ChatRefusal() {
+		return errors.Errorf("%w: %w", ErrProviderRefused, err)
+	}
+	return err
+}
 
 // maxTitleRunes bounds a thread title, matching the automatic-semantic-task-titles
 // design's contract. Longer output is treated as generation failure rather than
@@ -142,7 +164,7 @@ func (s *Service) ForkConversation(ctx context.Context, id domain.SessionID) (st
 	}
 	forked, err := forker.Fork(ctx, nil)
 	if err != nil {
-		return "", chatflow.Classify(errors.Errorf("fork conversation for %s: %w", id, err))
+		return "", classify(errors.Errorf("fork conversation for %s: %w", id, err))
 	}
 	return forked, nil
 }
@@ -367,7 +389,7 @@ func (s *Service) EditMessage(
 		}
 	}
 	if err != nil {
-		prepareErr := chatflow.Classify(errors.Errorf("prepare edited conversation: %w", err))
+		prepareErr := classify(errors.Errorf("prepare edited conversation: %w", err))
 		if sourceStopInitiated {
 			if restoreErr := s.restoreClosedSourceController(
 				ctx, id, source, sourceBranch, cfg, driver); restoreErr != nil {
@@ -666,20 +688,20 @@ func (s *Service) sendEditedMessage(
 			}
 		}
 		return s.rejectEditDelivery(
-			ctx, controller.conversation.ID, msg.ClientMessageID, result, chatflow.Classify(sendErr))
+			ctx, controller.conversation.ID, msg.ClientMessageID, result, classify(sendErr))
 	}
 	if sendErr != nil {
 		if err := s.store.UpdateConversationBranchReplacement(ctx, activeBranchID, turn.ID); err != nil {
 			sendErr = errors.Join(sendErr, errors.Errorf("record failed edited turn: %w", err))
 		}
-		var refusal chatflow.ProviderRefusal
+		var refusal providerRefusal
 		if restoreConclusiveFailure && errors.As(sendErr, &refusal) && refusal.ChatRefusal() {
 			if _, err := s.activateBranchLocked(ctx, controller.sessionID, sourceBranchID); err != nil {
 				sendErr = errors.Join(sendErr, errors.Errorf("restore source after refused edit: %w", err))
 			}
 		}
 		return s.rejectEditDelivery(
-			ctx, controller.conversation.ID, msg.ClientMessageID, result, chatflow.Classify(sendErr))
+			ctx, controller.conversation.ID, msg.ClientMessageID, result, classify(sendErr))
 	}
 	if msg.ClientMessageID != "" {
 		if err := s.store.CompleteEditDelivery(
@@ -711,7 +733,7 @@ type editDeliveryRequest struct {
 func encodeEditDeliveryRequest(turnID string, msg ports.ChatUserMessage) (string, error) {
 	encoded, err := json.Marshal(editDeliveryRequest{
 		SourceTurnID: turnID, Text: msg.Text, Content: msg.Content,
-		Origin: chatflow.NormalizeOrigin(msg.Origin),
+		Origin: normalizeOrigin(msg.Origin),
 		Settings: deliveryRequestSettings{
 			Model: msg.Settings.Model, Effort: msg.Settings.Effort, Approval: msg.Settings.Approval,
 		},
@@ -784,7 +806,7 @@ func replayEditRejection(delivery domain.ConversationEditDelivery) error {
 func classifyEditRejection(
 	err error,
 ) (domain.ConversationEditRejectionKind, bool, error) {
-	err = chatflow.Classify(err)
+	err = classify(err)
 	switch {
 	case errors.Is(err, domain.ErrNoConversationTurn):
 		return domain.ConversationEditRejectedMissingTurn, true, err
@@ -836,7 +858,7 @@ func (s *Service) rejectUndispatchedEditDelivery(
 	kind, definitive, classified := classifyEditRejection(cause)
 	if !definitive {
 		kind = domain.ConversationEditRejectedProviderFailure
-		diagnostic := chatflow.Classify(cause)
+		diagnostic := classify(cause)
 		classified = storedEditRejection{
 			message: diagnostic.Error(),
 			cause:   ErrEditDeliveryRejected,
@@ -1225,7 +1247,7 @@ func (s *Service) SetTitle(ctx context.Context, id domain.SessionID, title strin
 		return "", ErrRenameUnsupported
 	}
 	if err := renamer.SetTitle(ctx, normalized); err != nil {
-		return "", chatflow.Classify(errors.Errorf("set title for %s: %w", id, err))
+		return "", classify(errors.Errorf("set title for %s: %w", id, err))
 	}
 	if err := controller.applyThreadTitle(ctx, normalized, s.now()); err != nil {
 		return "", err
