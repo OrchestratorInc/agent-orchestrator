@@ -2,6 +2,8 @@ import { ChevronDown, ExternalLink, LoaderCircle } from "@/components/app-icons"
 import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../../lib/utils";
+import { MiddleTruncatedText } from "../../MiddleTruncatedText";
+import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
@@ -30,10 +32,6 @@ export function useWideLayout(ref: { current: HTMLElement | null }): boolean {
 	}, [ref]);
 	return wide;
 }
-
-// Page tabs underline the active section instead of nesting a pill inside a pill.
-export const HARNESS_TABS_CLASS = "shrink-0 h-auto w-full justify-start gap-5 rounded-none border-b border-border bg-transparent p-0";
-export const HARNESS_TAB_CLASS = "-mb-px h-9 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-0.5 shadow-none data-[state=active]:border-foreground data-[state=active]:bg-transparent dark:data-[state=active]:border-foreground dark:data-[state=active]:bg-transparent";
 
 // Harness page sections: one bordered, tonal card per section, rows divided by hairlines.
 export const HARNESS_CARD_CLASS = "flex w-full min-w-0 max-w-full flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-(--color-bg-secondary)";
@@ -88,6 +86,51 @@ export function HarnessTimestamp({ value }: { value?: string | null }) {
 
 export function hasValidTimestamp(value?: string | null): value is string {
 	return Boolean(value && Number.isFinite(Date.parse(value)));
+}
+
+export function HarnessInstallation({ label, description, version, unverified, fallback, actions, children }: {
+	label?: string;
+	description?: string;
+	version?: string;
+	unverified?: boolean;
+	fallback?: string;
+	actions?: ReactNode;
+	children?: ReactNode;
+}) {
+	const { t } = useTranslation();
+	return <HarnessDetailGroup title={t("settings.harness.installation")}>
+		<HarnessDetailRow label={label ?? t(unverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")} description={description}>
+			{version || fallback ? <span className="break-all font-mono text-xs text-settings-label">
+				{version ? <MiddleTruncatedText className="whitespace-nowrap" text={version} /> : fallback}
+				{version && unverified ? ` · ${t("settings.harness.unverified")}` : null}
+			</span> : null}
+			{actions}
+		</HarnessDetailRow>
+		{children}
+	</HarnessDetailGroup>;
+}
+
+export function HarnessSignInRow({ connected, label, description, children }: {
+	connected: boolean;
+	label: string;
+	description?: string;
+	children: ReactNode;
+}) {
+	return <HarnessDetailRow label={connected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{label}</span> : label} description={description}>
+		{children}
+	</HarnessDetailRow>;
+}
+
+export function HarnessLoginButton({ primary, secondary, terminal, disabled, onClick, children }: {
+	primary?: boolean;
+	secondary?: boolean;
+	terminal?: boolean;
+	disabled?: boolean;
+	onClick: () => void;
+	children: ReactNode;
+}) {
+	return <Button type="button" data-harness-primary-action={primary ? "" : undefined} data-terminal-focus-handoff={terminal ? "true" : undefined}
+		size="default" variant={secondary ? "secondary" : undefined} className="min-w-20" disabled={disabled} onClick={onClick}>{children}</Button>;
 }
 
 export function closeLoginMethodOnEscape(event: KeyboardEvent<HTMLElement>, close: () => void) {

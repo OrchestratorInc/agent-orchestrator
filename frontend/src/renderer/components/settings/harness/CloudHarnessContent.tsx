@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { KeyRound } from "@/components/app-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { KeyRound, LoaderCircle } from "@/components/app-icons";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
-import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
+import { cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
@@ -11,38 +11,37 @@ import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel } from "../../../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cloudMeQueryKey } from "../../../lib/cloud-offering";
-import { Button } from "../../ui/button";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { SettingsRow } from "../SettingsRow";
+import { Button } from "../../ui/button";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 import { CloudEndpointModels, CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
-import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot } from "./harness-ui";
-import { HarnessPages, useHarnessPages } from "./HarnessPages";
-
-type CloudDetailTab = "account" | "models";
+import { HarnessDetailGroup, HarnessInstallation, HarnessLoginButton, HarnessSignInRow } from "./harness-ui";
+import { HarnessPages, useHarnessNavigation } from "./HarnessPages";
 
 /** Subscription logins, as isCloudSubscriptionAccount counts them: not an API key. */
 const CLOUD_SUBSCRIPTION_CREDENTIALS: ReadonlySet<string> = new Set(["oauth_token", "auth_json", "access_token", "google_oauth"]);
 
 export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { focusAgentId?: string; search: string; onDetailChange?: (open: boolean) => void }) {
 	const { t } = useTranslation();
-	const { org } = useCloudOrg();
+	const { org, isLoading, error } = useCloudOrg();
+	const { baseUrl, userId, loading } = useCloudCp();
 	const connections = useProviderConnections();
+	if (error || connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(error ?? connections.error)}</p>;
+	if (isLoading || (!org && loading)) return <p role="status" className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.cloud.loading")}</p>;
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
-	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
-	if (connections.isPending) return null;
 	return <>
-		{/* Mounted once connections are known, so the layout measures its width on mount. */}
-		<CloudHarnessPages connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		<CloudHarnessPages key={JSON.stringify([baseUrl, userId, org.id])} connections={connections.data} pending={connections.isPending} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
 
-function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, search }: {
+function CloudHarnessPages({ connections, pending, focusAgentId, onDetailChange, orgId, search }: {
 	connections: CloudCpProviderConnection[] | undefined;
+	pending: boolean;
 	focusAgentId?: string;
 	onDetailChange?: (open: boolean) => void;
 	orgId: string;
@@ -65,59 +64,27 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const [loginAgent, setLoginAgent] = useState<CloudHarness | null>(null);
 	// The login opens on the custom base URL when its row's Edit asked for it.
 	const [editEndpoint, setEditEndpoint] = useState(false);
-	// Like the local list: one harness open at a time, its page has Account and Models tabs.
-	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
-	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
-	const focusHandledRef = useRef(false);
 	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
 	const listed = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
 		cloudAgentOffered(agentId, chatHarnesses) || connections?.some((connection) => connection.provider === agentId));
 	const withdrawn = (agentId: CloudHarness) => source !== undefined && !cloudAgentOffered(agentId, chatHarnesses);
 	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
 	const unresolved = (agentId: CloudHarness) => source === undefined && !cloudAgentOffered(agentId, undefined);
-	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
-	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
-	// A harness with its login open stays listed, as on the local side, so a
-	// search never closes a login (and abandons a browser sign-in) mid-way.
-	const rows = listed.filter((agentId) =>
-		agentId === targetAgentId || agentId === loginAgent || agentId === pendingLoginAgent || agentLabel(agentId).toLowerCase().includes(search.trim().toLowerCase()),
-	);
-
-	const selected = listed.find((agentId) => agentId === selectedAgentId) ?? null;
-	const openDetail = (agentId: CloudHarness, tab: CloudDetailTab = "account") => {
-		if (loginAgent !== agentId) setLoginAgent(null);
-		setSelectedAgentId(agentId);
-		setDetailTab(tab);
-	};
-	const closeDetail = () => {
-		setLoginAgent(null);
-		setSelectedAgentId(null);
-	};
-
-	const pages = useHarnessPages(selected, onDetailChange);
-	const { split, focusPrimaryAction, highlight } = pages;
-	// The open page always belongs to a listed harness: when a search leaves it
-	// out, the first match opens instead, or none when nothing matches.
-	useEffect(() => {
-		if (!split || (selectedAgentId !== null && rows.includes(selectedAgentId))) return;
-		if (rows.length > 0) openDetail(rows[0]);
-		else if (selectedAgentId !== null) closeDetail();
+	const readiness = new Map(cloudAgentInfos(connections, endpointHarnesses, chatHarnesses).map((agent) => [agent.id, agent]));
+	const closeLogin = () => { setEditEndpoint(false); setLoginAgent(null); };
+	const navigation = useHarnessNavigation({
+		agents: listed, readiness, search, focusReady: !pending,
+		target: listed.find((id) => id === focusAgentId),
+		pinned: [loginAgent, pendingLoginAgent],
+		onSelect: (id) => { if (id !== loginAgent) closeLogin(); },
+		onLeaveAccount: closeLogin,
+		onDetailChange,
 	});
-	useEffect(() => {
-		if (focusHandledRef.current || !targetAgentId) return;
-		focusHandledRef.current = true;
-		focusPrimaryAction(targetAgentId);
-		openDetail(targetAgentId);
-		highlight(targetAgentId);
-	}, [targetAgentId]);
-
+	const { selected } = navigation;
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedOnEndpoint = selected ? !selectedConnected && endpointHarnesses.has(selected) : false;
 	const selectedVersion = selected ? cloudHarnessVersion(versions.data, selected) : undefined;
-	// Only a harness whose release Cloud manages has a version to report; others
-	// run whatever their image ships (AO #9201 moves this to Cloud's answer).
-	const selectedVersioned = selected ? CLOUD_VERSIONED_HARNESSES.has(selected) : false;
 	// How the harness is logged in, worded as the local Account card says it.
 	const loginDescription = (agentId: CloudHarness) => {
 		const credentialType = connectedCredentialType(connections, agentId);
@@ -125,66 +92,50 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		if (credentialType === "api_key" || credentialType.endsWith("_api_key")) return t("settings.harness.usingApiKey");
 		return undefined;
 	};
-	// Laid out like the local Account tab: the version in its own Installation
-	// card, then the account.
+	const reportPending = (agentId: CloudHarness, pending: boolean) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current);
 	const accountTab = (agentId: CloudHarness) => <div className="flex flex-col gap-6">
-		{selectedVersioned ? <HarnessDetailGroup title={t("settings.harness.installation")}>
-			<HarnessDetailRow label={t("settings.harness.installedVersion")}>
-				<span className="break-all font-mono text-xs text-settings-label">{selectedVersion ? versionLabel(selectedVersion) : versions.isPending ? t("settings.harness.cloud.loading") : t("settings.harness.versionUnavailable")}</span>
-			</HarnessDetailRow>
-		</HarnessDetailGroup> : null}
+		{cloudAgentOffered(agentId, chatHarnesses) ? <HarnessInstallation
+			label={versions.data && !selectedVersion ? t("settings.harness.cloud.included") : undefined}
+			version={selectedVersion ? versionLabel(selectedVersion) : undefined}
+			fallback={versions.isPending ? t("settings.harness.cloud.loading") : !versions.data ? t("settings.harness.versionUnavailable") : undefined}
+		/> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
 		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
-			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
+			onLoginPendingChange={(pending) => reportPending(agentId, pending)} />
 			: unresolved(agentId) ? <UnresolvedLogin connected={selectedConnected} failed={offeringFailed} />
 			: withdrawn(agentId) ? <WithdrawnLogin key={agentId} agentId={agentId} connected={selectedConnected} />
 			// As on the local Account card, the login takes the status row's place while it is open.
 			: <HarnessDetailGroup title={t("settings.harness.account")}>
 				{loginAgent === agentId ? null : takesEndpoint(agentId) ? <CloudEndpointSavedRow agentId={agentId} orgId={orgId} disabled={false} onEdit={() => { setEditEndpoint(true); setLoginAgent(agentId); }} /> : null}
-				{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} endpoint={takesEndpoint(agentId) ? { initiallyOpen: editEndpoint } : undefined} onClose={() => { setEditEndpoint(false); setLoginAgent(null); }} /> : <HarnessDetailRow
-					label={selectedConnected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span>
-						: selectedOnEndpoint ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.cloudEndpointReady")}</span>
-						: t("settings.harness.cloudNotConnected")}
+				{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} endpoint={takesEndpoint(agentId) ? { initiallyOpen: editEndpoint } : undefined} onClose={closeLogin} onPendingChange={(pending) => reportPending(agentId, pending)} /> : <HarnessSignInRow
+					connected={selectedConnected || selectedOnEndpoint}
+					label={t(selectedConnected ? "settings.harness.loggedIn" : selectedOnEndpoint ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected")}
 					description={selectedConnected ? loginDescription(agentId) : undefined}
 				>
-					{/* On its endpoint a login is optional, so it is not the primary action. */}
-					<Button type="button" data-harness-primary-action="" size="default" variant={selectedConnected || selectedOnEndpoint ? "secondary" : undefined} className="min-w-20" onClick={() => { setEditEndpoint(false); setLoginAgent(agentId); }}>
+					<HarnessLoginButton primary secondary={selectedConnected || selectedOnEndpoint} onClick={() => setLoginAgent(agentId)}>
 						{selectedConnected ? t("settings.harness.loginAgain") : t("settings.harness.login")}
-					</Button>
-				</HarnessDetailRow>}
+					</HarnessLoginButton>
+				</HarnessSignInRow>}
 			</HarnessDetailGroup>}
 	</div>;
 
-	const modelsTab = (agentId: CloudHarness) => {
-		const cloudModels = <CloudHarnessModelsPanel agentId={agentId} orgId={orgId} connected={selectedConnected} multiAccount={Boolean(agentAccounts)} onOpenAccount={() => setDetailTab("account")} />;
-		// A saved custom base URL takes the place of Cloud's list, as on the local side.
-		return takesEndpoint(agentId) ? <CloudEndpointModels key={agentId} agentId={agentId} orgId={orgId} fallback={cloudModels} /> : cloudModels;
-	};
-
+	const cloudModels = selected && <CloudHarnessModelsPanel agentId={selected} orgId={orgId} connected={selectedConnected} multiAccount={Boolean(agentAccounts)} onOpenAccount={() => navigation.changeTab("account")} />;
 	return <HarnessPages
-		pages={pages}
-		agentIds={rows}
-		row={(agentId) => {
-			const loggedIn = isCloudHarnessConnected(connections, agentId);
-			const onEndpoint = !loggedIn && endpointHarnesses.has(agentId);
-			const connected = loggedIn || onEndpoint;
+		navigation={navigation}
+		statusPrefix="cloud-"
+		loading={pending ? <p role="status" className="w-full px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.cloud.loading")}</p> : null}
+		row={(id) => {
+			const loggedIn = isCloudHarnessConnected(connections, id);
 			return {
-				statusId: `cloud-harness-list-status-${agentId}`,
-				status: t(loggedIn ? "settings.harness.loggedIn" : onEndpoint ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected"),
-				// Harnesses with no Cloud login or endpoint stay in place but recede, like uninstalled local ones.
-				avatarClassName: !connected && "opacity-45 grayscale",
-				muted: !connected,
+				status: t(loggedIn ? "settings.harness.loggedIn" : endpointHarnesses.has(id) ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected"),
+				muted: readiness.get(id)?.effectiveReadiness !== "ready",
+				indicator: pendingLoginAgent === id ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-label={t("settings.harness.loginInProgress")} role="status" /> : null,
 			};
 		}}
-		selectedAgentId={selected}
-		onOpen={openDetail}
-		onBack={closeDetail}
-		tabs={selected ? [
-			{ value: "account", label: t("settings.harness.tabAccount"), content: accountTab(selected) },
-			{ value: "models", label: t("settings.harness.tabModels"), fill: true, content: modelsTab(selected) },
-		] : []}
-		tab={detailTab}
-		onTabChange={(value) => { if (value !== "account") setLoginAgent(null); setDetailTab(value); }}
+		panels={selected && {
+			account: accountTab(selected),
+			models: takesEndpoint(selected) ? <CloudEndpointModels agentId={selected} orgId={orgId} fallback={cloudModels} /> : cloudModels,
+		}}
 	/>;
 }
 
@@ -193,12 +144,13 @@ function UnresolvedLogin({ connected, failed }: { connected: boolean; failed: bo
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	return <HarnessDetailGroup title={t("settings.harness.account")}>
-		<HarnessDetailRow
-			label={connected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span> : t("settings.harness.cloudNotConnected")}
+		<HarnessSignInRow
+			connected={connected}
+			label={t(connected ? "settings.harness.loggedIn" : "settings.harness.cloudNotConnected")}
 			description={t(failed ? "projectBots.create.cloudLoadFailed" : "settings.harness.cloud.loading")}
 		>
 			{failed ? <Button type="button" data-harness-primary-action="" variant="secondary" onClick={() => void queryClient.refetchQueries({ queryKey: cloudMeQueryKey })}>{t("settings.harness.retry")}</Button> : null}
-		</HarnessDetailRow>
+		</HarnessSignInRow>
 	</HarnessDetailGroup>;
 }
 
@@ -219,14 +171,15 @@ function WithdrawnLogin({ agentId, connected }: { agentId: CloudHarness; connect
 	});
 	return <HarnessDetailGroup title={t("settings.harness.account")}>
 		{remove.isError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{remove.error.message}</p> : null}
-		<HarnessDetailRow
-			label={connected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span> : t("settings.harness.cloudNotConnected")}
+		<HarnessSignInRow
+			connected={connected}
+			label={t(connected ? "settings.harness.loggedIn" : "settings.harness.cloudNotConnected")}
 			description={t("settings.cloudAgents.withdrawn", { agent: agentLabel(agentId) })}
 		>
 			<Button data-harness-primary-action="" loading={remove.isPending} loadingLabel={t("settings.agentAccounts.removing")} onClick={() => remove.mutate()} type="button" variant="destructive-ghost">
 				{t("settings.agentAccounts.remove")}
 			</Button>
-		</HarnessDetailRow>
+		</HarnessSignInRow>
 	</HarnessDetailGroup>;
 }
 

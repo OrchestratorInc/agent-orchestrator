@@ -2,10 +2,10 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../lib/api-client";
 import { cacheAgentModels, readCachedAgentModels } from "../lib/agent-model-cache";
-import { agentModelsQueryOptions, invalidateAgentModelCatalogs, modelCatalogAuthIssue, type AgentModelCatalog } from "./useAgentModelsQuery";
+import { agentModelsQueryOptions, invalidateAgentModelCatalogs, modelCatalogAuthIssue, refreshSettingsCatalog, type AgentModelCatalog } from "./useAgentModelsQuery";
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: vi.fn() },
+	apiClient: { GET: vi.fn(), POST: vi.fn() },
 	apiErrorMessage: () => "Model request failed",
 }));
 
@@ -270,6 +270,27 @@ describe("cached model loading", () => {
 			unsubscribe();
 			client.clear();
 		}
+	});
+
+	it("does not restore a settings refresh started before the login changed", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		let finish!: (value: { data: AgentModelCatalog }) => void;
+		const pending = new Promise<{ data: AgentModelCatalog }>((resolve) => { finish = resolve; });
+		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: catalog } as never);
+		vi.mocked(apiClient.POST).mockReturnValueOnce(pending as never);
+		const refresh = refreshSettingsCatalog(client, "codex", undefined, "failed");
+		await vi.waitFor(() => expect(apiClient.POST).toHaveBeenCalled());
+		await invalidateAgentModelCatalogs(client, "codex");
+		const current = { ...catalog, models: [{ id: "current", label: "Current" }] };
+		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: current } as never);
+		const options = agentModelsQueryOptions("codex", "", undefined, true);
+		await client.fetchQuery(options);
+		finish({ data: catalog });
+		await refresh;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(client.getQueryData(options.queryKey)).toEqual(current);
+		expect(readCachedAgentModels("codex", "")?.models).toEqual(current.models);
+		client.clear();
 	});
 
 	it("clears all saved project catalogs for the changed login without touching another host", async () => {

@@ -1,12 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleArrowUp, LoaderCircle, TriangleAlert } from "@/components/app-icons";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount, refreshAgentAccounts } from "../../../hooks/useAgentAccounts";
 import { apiErrorCode } from "../../../lib/api-client";
 import { agentAuthPlansQueryKeyForHost, probeAgentAuth, recordAgentSignIn, useAgentAuthPlans, useStartAgentAuth, type AgentAuthAction } from "../../../hooks/useAgentAuth";
-import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
+import { invalidateAgentModelCatalogs, refreshSettingsCatalog } from "../../../hooks/useAgentModelsQuery";
 import {
 	agentReadinessQueryKeyForHost,
 	cacheAgentReadiness,
@@ -41,7 +40,7 @@ import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hook
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { agentLabel, AGENT_OPTIONS, otherOpenCode, type AgentId } from "../../../lib/agent-options";
-import { isUnusedBuiltInAgent, listedAgentId, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
+import { listedAgentId, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -59,8 +58,8 @@ import { closeAuthTerminal, type AuthTerminalWorkflow } from "./HarnessAuthTermi
 import { diagnosticsText, healthText, machineText, updateDiagnosticsText } from "./harness-diagnostics";
 import { HarnessHealthTab } from "./HarnessHealthTab";
 import { HarnessConnectorsPanel } from "./HarnessConnectorsPanel";
-import { HarnessStatusDot, type HarnessDetailTab } from "./harness-ui";
-import { HarnessPages, useHarnessPages } from "./HarnessPages";
+import { HarnessStatusDot } from "./harness-ui";
+import { HarnessPages, useHarnessNavigation } from "./HarnessPages";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
 import { StandaloneDefaultSettings } from "./DefaultModelSettings";
 import { HarnessSessionsDialog } from "./HarnessSessionsDialog";
@@ -83,19 +82,6 @@ function authWorkflowSucceeded(workflow: AuthTerminalWorkflow, status: string | 
 
 type AgentAuthStates = Partial<Record<AgentId, AgentAuthState>>;
 type AgentAuthProbeResult = Awaited<ReturnType<typeof probeAgentAuth>>;
-const AUTH_STATE_RANK = {
-	authorized: 0,
-	not_applicable: 0,
-	unauthorized: 1,
-	configured: 2,
-	unknown: 2,
-} as const;
-const INSTALL_STATE_RANK = {
-	installed: 0,
-	unknown: 1,
-	not_installed: 2,
-} as const;
-
 export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void }) {
 	const { i18n, t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -155,41 +141,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const pendingActions = useRef(new Set<AgentId>());
 	const authChecksInFlight = useRef(new Map<AgentId, Promise<AgentAuthProbeResult | undefined>>());
 	const [pendingAgentIds, setPendingAgentIds] = useState<Set<AgentId>>(new Set());
-	const focusHandledRef = useRef(false);
 	const focusDiagnosticsRef = useRef(false);
 	// The failure a notice shortcut reported, kept for the update diagnostics until
 	// a later attempt supersedes it: one started here, or a new job in the shared query.
 	const [noticeError, setNoticeError] = useState<{ agentId: AgentId; error: string; jobStartedAt?: string } | null>(null);
 	const currentNoticeError = (agentId: AgentId) => noticeError?.agentId === agentId
 		&& (jobMap.get(agentId)?.startedAt ?? undefined) === noticeError.jobStartedAt ? noticeError.error : undefined;
-	// The list opens one harness at a time; its page has Account, Models and Health tabs.
-	const [selectedAgentId, setSelectedAgentId] = useState<AgentId | null>(null);
-	const [detailTab, setDetailTab] = useState<HarnessDetailTab>("account");
-	const pages = useHarnessPages(selectedAgentId, onDetailChange);
-	const { detailRef, split, focusPrimaryAction, highlight } = pages;
 	const selectedAgentRef = useRef<AgentId | null>(null);
-	selectedAgentRef.current = selectedAgentId;
 	// Opening a page refreshes its models once readiness says it is installed.
 	const modelsRefreshPending = useRef<AgentId | null>(null);
-	const openDetail = (agentId: AgentId, tab: HarnessDetailTab = "account") => {
-		if (uiLoginAgentRef.current && (uiLoginAgentRef.current !== agentId || tab !== "account")) closeUILogin();
-		setSignedInAgent(null);
-		selectedAgentRef.current = agentId;
-		setSelectedAgentId(agentId);
-		setDetailTab(tab);
-		modelsRefreshPending.current = agentId;
-	};
-	const closeDetail = () => {
-		closeUILogin();
-		selectedAgentRef.current = null;
-		setSelectedAgentId(null);
-	};
-	// Errors and login terminals for a harness live on its Account tab. Show
-	// them unless the user is looking at a different harness.
-	const revealAgent = (agentId: AgentId) => {
-		if (selectedAgentRef.current !== null && selectedAgentRef.current !== agentId) return;
-		openDetail(agentId);
-	};
 	// Operation identity is local to jobs started here; restored jobs use neutral copy.
 	const [operationAttempts, setOperationAttempts] = useState<Partial<Record<AgentId, OperationAttempt>>>({});
 	const [lastOpenCodeAction, setLastOpenCodeAction] = useState<AgentId>();
@@ -202,39 +162,51 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const agentAuthPlans = useMemo(() => new Map(authPlans.data?.map((plan) => [plan.agentId, plan]) ?? []), [authPlans.data]);
 	const readinessAgents = useMemo(() => new Map(agents.data?.agents.map((agent) => [agent.id, agent]) ?? []), [agents.data]);
 	const installed = useMemo(() => installedAgentIds(agents.data), [agents.data]);
+	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
+	const upgraded = lastOpenCodeAction === "opencode-v2" && installed.has("opencode-v2");
+	const targetAgentId = focused && (!installed.has(focused) || (focused === "opencode" && upgraded)) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
+	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
+	const navigation = useHarnessNavigation({
+		agents: AGENT_OPTIONS.filter((id) => id === targetAgentId || (listed.has(id) && id !== otherOpenCode(targetAgentId ?? ""))),
+		readiness: readinessAgents,
+		search, target: targetAgentId, pinned: [authWorkflow?.agentId, uiLoginAgent],
+		focusReady: !agents.isPending && (!targetAgentId || (!installers.isPending && !jobs.isPending && !authPlans.isPending)),
+		onFocus: (id) => {
+			const targetJob = jobMap.get(id);
+			const jobMatches = Boolean(showDiagnostics?.jobStartedAt && targetJob?.startedAt === showDiagnostics.jobStartedAt && describe(id).hasDiagnostics);
+			if (showDiagnostics?.error && !jobMatches) setNoticeError({ agentId: id, error: showDiagnostics.error, jobStartedAt: targetJob?.startedAt ?? undefined });
+			if (jobMatches || showDiagnostics?.error) {
+				focusDiagnosticsRef.current = true;
+				setExpandedDiagnostics((current) => ({ ...current, [id]: true }));
+				return false;
+			}
+			return true;
+		},
+		onSelect: (id) => {
+			if (uiLoginAgentRef.current !== id) closeUILogin();
+			setSignedInAgent(null);
+			selectedAgentRef.current = id;
+			modelsRefreshPending.current = id;
+		},
+		onLeaveAccount: closeUILogin,
+		onDetailChange,
+	});
+	const { selected: selectedAgentId, detailRef, openDetail } = navigation;
+	const revealAgent = (agentId: AgentId) => {
+		if (selectedAgentRef.current !== null && selectedAgentRef.current !== agentId) return;
+		openDetail(agentId);
+	};
 	// Saved provider keys, fetched only while a panel that offers one is open,
 	// or while a harness that is not installed is open: its saved keys can
 	// only be removed from its page.
 	const providerKeys = useProviderKeys(hostId, Boolean(uiLoginAgent && agentAuthPlans.get(uiLoginAgent)?.methods?.some((method) => method.id.startsWith("env_") || method.id === "gemini_api_key"))
 		|| Boolean(selectedAgentId && agents.data && !agents.error && !installed.has(selectedAgentId)));
 	const invalidateProviderKeys = useInvalidateProviderKeys(hostId);
-	const refreshModelsOnOpen = (agentId: AgentId) => {
-		if (!installed.has(agentId) || (needsAuthentication(agentId) && !MULTI_PROVIDER_HARNESSES.has(agentId))) return;
-		const options = agentModelsQueryOptions(agentId, "", hostId, true);
-		// Read the persisted cache first, then refresh without replacing the
-		// visible list with a loading state. Concurrent opens share one request.
-		void queryClient.fetchQuery({
-			queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, "settings-open"],
-			staleTime: 0,
-			retry: false,
-			queryFn: async () => {
-				await queryClient.prefetchQuery(options);
-				const catalog = await refreshAgentModels(agentId, "", hostId, true);
-				if (catalog) queryClient.setQueryData(options.queryKey, catalog);
-				return true;
-			},
-		}).catch((error: unknown) => {
-			queryClient.setQueryData<components["schemas"]["AgentModelsResponse"]>(options.queryKey, (cached) => cached ? {
-				...cached,
-				refreshError: error instanceof Error ? error.message : t("settings.harness.models.loadFailed"),
-			} : cached);
-		});
-	};
 	useEffect(() => {
 		const agentId = modelsRefreshPending.current;
 		if (!agentId || agentId !== selectedAgentId || !installed.has(agentId)) return;
 		modelsRefreshPending.current = null;
-		refreshModelsOnOpen(agentId);
+		if (!needsAuthentication(agentId) || MULTI_PROVIDER_HARNESSES.has(agentId)) void refreshSettingsCatalog(queryClient, agentId, hostId, t("settings.harness.models.loadFailed"));
 	});
 	// The page uses the initial installed snapshot immediately, like Install
 	// and Login. A full-catalog background refresh must not delay its first
@@ -245,24 +217,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return maintenanceMethodId(advisory);
 	};
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
-	const normalizedSearch = search.trim().toLowerCase();
-	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
-	const upgraded = lastOpenCodeAction === "opencode-v2" && installed.has("opencode-v2");
-	const targetAgentId = focused && (!installed.has(focused) || (focused === "opencode" && upgraded)) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
-	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
-	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))
-		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
-		.sort((left, right) => {
-			const leftAgent = readinessAgents.get(left);
-			const rightAgent = readinessAgents.get(right);
-			const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
-			if (unusedOrder !== 0) return unusedOrder;
-			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
-				- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
-			if (authOrder !== 0) return authOrder;
-			return INSTALL_STATE_RANK[leftAgent?.installation.state ?? "unknown"]
-				- INSTALL_STATE_RANK[rightAgent?.installation.state ?? "unknown"];
-		});
 	const updateAuthState = useCallback((agentId: AgentId, patch: Partial<AgentAuthState>) => {
 		setAuthStates((current) => ({
 			...current,
@@ -346,27 +300,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		void refresh();
 		return () => { active = false; clearTimeout(retryTimer); };
 	}, [authPlansKey, client, hostId, installerKey, jobsKey, queryClient, readinessKey]);
-	useEffect(() => {
-		if (focusHandledRef.current || !targetAgentId) return;
-		if (agents.isPending || installers.isPending || jobs.isPending || authPlans.isPending) return;
-		focusHandledRef.current = true;
-		// A failed update notice lands here: open the update diagnostics under
-		// the Account tab's update row, ready to copy. They show that attempt's
-		// job; a failure with no job of its own, or one whose job has since been
-		// replaced, shows the error the notice showed instead.
-		const targetJob = jobMap.get(targetAgentId);
-		const jobMatches = Boolean(showDiagnostics?.jobStartedAt && targetJob?.startedAt === showDiagnostics.jobStartedAt && describe(targetAgentId).hasDiagnostics);
-		if (showDiagnostics?.error && !jobMatches) setNoticeError({ agentId: targetAgentId, error: showDiagnostics.error, jobStartedAt: targetJob?.startedAt ?? undefined });
-		if (jobMatches || showDiagnostics?.error) {
-			focusDiagnosticsRef.current = true;
-			setExpandedDiagnostics((current) => ({ ...current, [targetAgentId]: true }));
-		} else {
-			focusPrimaryAction(targetAgentId);
-		}
-		openDetail(targetAgentId);
-		highlight(targetAgentId);
-	}, [agents.isPending, authPlans.isPending, installers.isPending, jobs.isPending, showDiagnostics, targetAgentId]);
-
 	// Keyed on the expansion too: a wide layout may already show this harness,
 	// so opening it again does not change the selection.
 	useEffect(() => {
@@ -388,11 +321,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const stop = window.setTimeout(() => observer.disconnect(), 1_000);
 		return () => { window.clearTimeout(stop); observer.disconnect(); };
 	}, [detailRef, expandedDiagnostics, selectedAgentId]);
-
-	useEffect(() => {
-		if (!split || selectedAgentRef.current !== null || rows.length === 0) return;
-		openDetail(rows[0]);
-	});
 
 	const cliLoginOnOwnRow = useCallback((agentId: AgentId) => !hostId && agentAccountProviderFor(agentId) !== null
 		&& followsSavedAccount(queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents.find((agent) => agent.id === agentId)), [hostId, queryClient, readinessKey]);
@@ -426,6 +354,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		}
 	}, [jobs.data, refreshInstalledAgent]);
 
+	const revealFailure = useEffectEvent(revealAgent);
+
 	useEffect(() => {
 		for (const job of jobs.data ?? []) {
 			const agentId = job.target as AgentId;
@@ -434,7 +364,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			if (isActiveInstallJob(job)) expandedFailures.current.delete(agentId);
 			if (isFailedInstallJob(job) && expandedFailures.current.get(agentId) !== attempt.startedAt) {
 				expandedFailures.current.set(agentId, attempt.startedAt);
-				if (!authWorkflowRef.current || authWorkflowRef.current.agentId === agentId) revealAgent(agentId);
+				if (!authWorkflowRef.current || authWorkflowRef.current.agentId === agentId) revealFailure(agentId);
 			}
 			if (job.status !== "succeeded") continue;
 			if (attempt.operation === "update") {
@@ -447,6 +377,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		}
 	}, [jobs.data, operationAttempts]);
 
+	const followOpenCodeUpgrade = useEffectEvent(() => {
+		if (selectedAgentId === "opencode" && targetAgentId !== "opencode") openDetail("opencode-v2");
+	});
+
 	// Collapse a failed install's diagnostics once the harness becomes installed.
 	// A harness that was already installed keeps them open: its failure was an update.
 	const observedInstalled = useRef<Set<AgentId> | null>(null);
@@ -455,9 +389,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const previous = observedInstalled.current;
 		observedInstalled.current = installed;
 		if (!previous) return;
-		if (selectedAgentRef.current === "opencode" && !previous.has("opencode-v2") && installed.has("opencode-v2") && targetAgentId !== "opencode") {
-			openDetail("opencode-v2");
-		}
+		if (!previous.has("opencode-v2") && installed.has("opencode-v2")) followOpenCodeUpgrade();
 		setExpandedDiagnostics((current) => {
 			let changed = false;
 			const next = { ...current };
@@ -469,7 +401,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			}
 			return changed ? next : current;
 		});
-	}, [agents.data, installed, targetAgentId]);
+	}, [agents.data, installed]);
 
 	const updateJob = (job: InstallJob) => {
 		setActionErrors((current) => ({ ...current, [job.target as AgentId]: undefined }));
@@ -1062,79 +994,66 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const hasAbilities = !hostId && selectedDetails?.agentId === "claude-code";
 	// Codex plugins are managed through this computer's own Codex install.
 	const hasPlugins = !hostId && selectedDetails?.agentId === "codex" && Boolean(selectedDetails?.isInstalled);
-	const hasOwnServers = developerMode && Boolean(selectedDetails?.isInstalled) &&(selectedDetails?.agentId === "claude-code" || selectedDetails?.agentId === "codex");
-	const detailTabs = selectedDetails ? [
-		{ value: "account" as const, label: t("settings.harness.tabAccount"), content: accountTab(selectedDetails) },
-		{ value: "models" as const, label: t("settings.harness.tabModels"), fill: true, content: <HarnessModelsPanel
-			agentId={selectedDetails.agentId}
-			hostId={hostId}
-			installed={selectedDetails.isInstalled}
-			needsLogin={needsAuthentication(selectedDetails.agentId)}
-			onOpenAccount={() => setDetailTab("account")}
-			customEndpoint={selectedDetails.isInstalled ? agentAuthPlans.get(selectedDetails.agentId)?.customEndpoint : undefined}
-		/> },
-		{ value: "health" as const, label: t("settings.harness.tabHealth"), content: <HarnessHealthTab
-			details={selectedDetails}
-			checking={checkingAuth.includes(selectedDetails.agentId) || agents.isFetching || Boolean(selectedDetails.advisoryQuery?.isFetching)}
-			authCheckFailed={Boolean(authCheckErrors[selectedDetails.agentId])}
-			updateError={currentNoticeError(selectedDetails.agentId)}
-			copied={copiedAgent === selectedDetails.agentId}
-			onCheckAgain={() => refreshInstalledAgent(selectedDetails.agentId)}
-			onCopyReport={() => void (async () => {
-				const machine = await machineText(queryClient, hostId ? client : undefined);
-				const noticeFailure = currentNoticeError(selectedDetails.agentId);
-				const updateError = noticeFailure ? `Update error: ${noticeFailure}` : "";
-				await copyText(selectedDetails.agentId, [updateError, healthReport(selectedDetails), machine].filter(Boolean).join("\n\n"));
-			})()}
-		/> },
-		...(hasAbilities ? [{ value: "abilities" as const, label: t("settings.harness.tabAbilities"), content: <HarnessAbilitiesTab /> }] : []),
-		...(hasPlugins ? [{ value: "plugins" as const, label: t("settings.harness.tabPlugins"), content: <HarnessPluginsTab /> }] : []),
-		...(hasOwnServers ? [{ value: "connectors" as const, label: t("settings.harness.tabConnectors"), content: <HarnessConnectorsPanel agentId={selectedDetails.agentId} hostId={hostId} /> }] : []),
-		...(importable ? [{ value: "import" as const, label: t("settings.harness.tabImport"), fill: true, content: <SessionImportPanel harness={selectedDetails.agentId} /> }] : []),
-	] : [];
-
+	const hasOwnServers = developerMode && Boolean(selectedDetails?.isInstalled) && (selectedDetails?.agentId === "claude-code" || selectedDetails?.agentId === "codex");
 	return (
 		<>
 			{installers.error || authPlans.error || agents.error || jobs.error ? (
-				<div className="flex items-center gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+				<div role="alert" className="flex items-center gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
 					<TriangleAlert className="size-icon-md" aria-hidden="true" />
 					{jobs.error instanceof Error ? jobs.error.message : t("settings.harness.loadFailed")}
 				</div>
 			) : null}
 
-			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
-			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<HarnessPages
-				pages={pages}
-				agentIds={rows}
+				navigation={navigation}
+				beforeList={<StandaloneDefaultSettings hostId={hostId} />}
 				row={(agentId) => {
 					const details = describe(agentId);
 					const upgrade = upgradeFor(agentId);
 					const progress = upgrade?.busy ? upgrade : details;
+					const localUpdate = details.isInstalled && (upgrade || details.updateAvailable);
 					return {
-						statusId: `harness-list-status-${agentId}`,
-						status: details.statusLabel,
-						// Harnesses not installed, or built in and never set up, stay in place but recede.
-						avatarClassName: !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale",
-						muted: !details.isInstalled || details.isUnusedBuiltIn,
-						// One status slot: progress replaces the update icon while an install, update or login runs.
-						mark: progress.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{progress.progressLabel}</span></span>
-							: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-							: details.perplexityNotConnected ? <HarnessStatusDot tone="error" />
-							: details.isInstalled && (upgrade || details.updateAvailable) ? <CircleArrowUp
-								className="size-icon-md shrink-0 text-settings-muted"
-								aria-label={t("settings.harness.versionAvailable", { version: upgrade ? "v2" : versionLabel(details.advisory!.latestVersion!) })}
-								role="img"
-							/>
-							: details.listTone === "error" ? <HarnessStatusDot tone="error" /> : null,
+						status: details.statusLabel, muted: !details.isInstalled, unused: details.isUnusedBuiltIn,
+						indicator: progress.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{progress.progressLabel}</span></span>
+						: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+						: details.perplexityNotConnected ? <HarnessStatusDot tone="error" />
+						: localUpdate ? <CircleArrowUp
+							className="size-icon-md shrink-0 text-settings-muted"
+							aria-label={t("settings.harness.versionAvailable", { version: upgrade ? "v2" : versionLabel(details.advisory!.latestVersion!) })}
+							role="img"
+						/>
+						: details.listTone === "error" ? <HarnessStatusDot tone="error" /> : null,
 					};
 				}}
-				selectedAgentId={selectedAgentId}
-				onOpen={openDetail}
-				onBack={closeDetail}
-				tabs={detailTabs}
-				tab={detailTab}
-				onTabChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value); }}
+				panels={selectedDetails && {
+					account: accountTab(selectedDetails),
+					models: <HarnessModelsPanel
+						agentId={selectedDetails.agentId}
+						hostId={hostId}
+						installed={selectedDetails.isInstalled}
+						needsLogin={needsAuthentication(selectedDetails.agentId)}
+						onOpenAccount={() => navigation.changeTab("account")}
+						customEndpoint={selectedDetails.isInstalled ? agentAuthPlans.get(selectedDetails.agentId)?.customEndpoint : undefined}
+					/>,
+					health: <HarnessHealthTab
+						details={selectedDetails}
+						checking={checkingAuth.includes(selectedDetails.agentId) || agents.isFetching || Boolean(selectedDetails.advisoryQuery?.isFetching)}
+						authCheckFailed={Boolean(authCheckErrors[selectedDetails.agentId])}
+						updateError={currentNoticeError(selectedDetails.agentId)}
+						copied={copiedAgent === selectedDetails.agentId}
+						onCheckAgain={() => refreshInstalledAgent(selectedDetails.agentId)}
+						onCopyReport={() => void (async () => {
+							const machine = await machineText(queryClient, hostId ? client : undefined);
+							const noticeFailure = currentNoticeError(selectedDetails.agentId);
+							const updateError = noticeFailure ? `Update error: ${noticeFailure}` : "";
+							await copyText(selectedDetails.agentId, [updateError, healthReport(selectedDetails), machine].filter(Boolean).join("\n\n"));
+						})()}
+					/>,
+					abilities: hasAbilities ? <HarnessAbilitiesTab /> : null,
+					plugins: hasPlugins ? <HarnessPluginsTab /> : null,
+					connectors: hasOwnServers ? <HarnessConnectorsPanel agentId={selectedDetails.agentId} hostId={hostId} /> : null,
+					import: importable ? <SessionImportPanel harness={selectedDetails.agentId} /> : null,
+				}}
 			/>
 
 			<ConfirmDialog

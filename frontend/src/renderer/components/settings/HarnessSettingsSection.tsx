@@ -1,4 +1,3 @@
-import { Search } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
@@ -12,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudHarnessContent } from "./harness/CloudHarnessContent";
 import { LocalHarnessContent } from "./harness/LocalHarnessContent";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
+import { SettingsSearch } from "./SettingsSearch";
 import { SettingsSection } from "./SettingsSection";
 
 export type HarnessView = "local" | "cloud";
@@ -40,7 +40,7 @@ export function HarnessSettingsSection({
 	titleHidden?: boolean;
 }) {
 	const { t } = useTranslation();
-	const { cloudEnabled } = useCloudGate();
+	const { cloudEnabled, loading } = useCloudGate();
 	const [view, setView] = useState<HarnessView>(initialView);
 	const [search, setSearch] = useState("");
 	useEffect(() => setView(initialView), [initialView]);
@@ -51,7 +51,8 @@ export function HarnessSettingsSection({
 	const remoteOffline = selectedHostId !== LOCAL_HOST && !connected.includes(selectedHostId);
 	// An open harness page replaces the list, so its search and filters step aside.
 	const [detailOpen, setDetailOpen] = useState(false);
-	const showToolbar = !detailOpen;
+	const resolvingCloud = view === "cloud" && loading;
+	const showToolbar = !detailOpen && !resolvingCloud;
 	// One picker for where the harnesses run: this computer, Cloud, or a
 	// connected remote machine.
 	const whereOptions = [
@@ -60,6 +61,7 @@ export function HarnessSettingsSection({
 		...connected.map((id) => ({ value: id, label: labelForHost(id) ?? id, group: t("remote.hosts") })),
 		...(remoteOffline ? [{ value: selectedHostId, label: t("remote.hostLabel", { hostId: selectedHostId }), group: t("remote.hosts") }] : []),
 	];
+	const where = cloudView ? CLOUD_WHERE : selectedHostId;
 	const pickWhere = (value: string) => {
 		const next: HarnessView = value === CLOUD_WHERE ? "cloud" : "local";
 		if (next === "local") setSelectedHostId(value);
@@ -70,24 +72,26 @@ export function HarnessSettingsSection({
 		title={t("settings.harness")}
 		titleHidden={titleHidden}
 		sectionId="harness"
-		toolbar={showToolbar ? (<div className="flex shrink-0 items-center gap-2 pb-3">
-			<label data-field="search" className="flex h-(--size-control-form) min-w-0 flex-1 items-center gap-2 rounded-(--radius-control) border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3">
-				<Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
-				<span className="sr-only">{t("settings.harness.search")}</span>
-				<input aria-label={t("settings.harness.search")} className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground" placeholder={t("settings.harness.searchPlaceholder")} value={search} onChange={(event) => setSearch(event.target.value)} />
-			</label>
-			{whereOptions.length > 1 ? <SettingsOptionMenu
-				aria-label={t("settings.harness.runsOn")}
-				value={cloudView ? CLOUD_WHERE : selectedHostId}
-				options={whereOptions}
-				onChange={pickWhere}
-				triggerClassName="w-fit max-w-60 shrink-0"
-			/> : null}
-			{!cloudView && selectedHostId === LOCAL_HOST ? <HarnessAutoUpdateToggle /> : null}
-		</div>) : null}
+		toolbar={showToolbar ? <SettingsSearch
+			wrap
+			value={search}
+			onChange={setSearch}
+			aria-label={t("settings.harness.search")}
+			placeholder={t("settings.harness.searchPlaceholder")}
+			trailing={<>
+				{whereOptions.length > 1 ? <SettingsOptionMenu
+					aria-label={`${t("settings.harness.runsOn")} · ${whereOptions.find((option) => option.value === where)?.label ?? where}`}
+					value={where}
+					options={whereOptions}
+					onChange={pickWhere}
+					triggerClassName="w-fit max-w-60 shrink-0"
+				/> : null}
+				{!cloudView && selectedHostId === LOCAL_HOST ? <HarnessAutoUpdateToggle /> : null}
+			</>}
+		/> : null}
 	>
 		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
-		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
+		{resolvingCloud ? <p role="status" className="text-sm text-settings-muted">{t("settings.harness.cloud.loading")}</p> : cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
 	</SettingsSection>;
 }
 

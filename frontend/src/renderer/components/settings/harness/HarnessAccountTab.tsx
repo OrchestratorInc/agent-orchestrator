@@ -18,7 +18,7 @@ import { installStage, showsInstallProgress, type HarnessDetails } from "./descr
 import { GrokPlanLimits } from "./GrokPlanLimits";
 import { HarnessAuthTerminalPanel } from "./HarnessAuthTerminalPanel";
 import { HarnessInstallProgress, useInstallJustFinished } from "./HarnessInstallProgress";
-import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestamp } from "./harness-ui";
+import { HarnessDetailGroup, HarnessDetailRow, HarnessInstallation, HarnessLoginButton, HarnessSignInRow, HarnessTimestamp } from "./harness-ui";
 import { PerplexityUsage } from "./PerplexityUsage";
 
 /** Install, update and login each own one row. While a job or login runs,
@@ -140,13 +140,13 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
 	const accountAction = authBusy ? authBusyAction
 		: operation.busy ? null
-		: details.needsLogin || details.showSetup ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" variant={details.cannotStart ? "secondary" : undefined} className="min-w-20" disabled={!authPlan?.available || authWorkflowActive} onClick={onLogin}>
+		: details.needsLogin || details.showSetup ? <HarnessLoginButton primary terminal secondary={Boolean(details.cannotStart)} disabled={!authPlan?.available || authWorkflowActive} onClick={onLogin}>
 			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? "settings.harness.setup" : details.authState?.error ? "settings.harness.retryLogin" : "settings.harness.login")}
-		</Button>
-		: details.canConnect ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" className="min-w-20" disabled={authWorkflowActive} onClick={onConnect}>{t("settings.harness.perplexityConnect")}</Button>
-		: details.canRelogin || canStartUnknownLogin ? <Button type="button" data-terminal-focus-handoff="true" size="default" variant="secondary" className="min-w-20" disabled={authWorkflowActive} onClick={onLogin}>
+		</HarnessLoginButton>
+		: details.canConnect ? <HarnessLoginButton primary terminal disabled={authWorkflowActive} onClick={onConnect}>{t("settings.harness.perplexityConnect")}</HarnessLoginButton>
+		: details.canRelogin || canStartUnknownLogin ? <HarnessLoginButton secondary terminal disabled={authWorkflowActive} onClick={onLogin}>
 			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? details.canRelogin ? "settings.harness.openSetup" : "settings.harness.setup" : details.canRelogin ? "settings.harness.loginAgain" : "settings.harness.login")}
-		</Button> : null;
+		</HarnessLoginButton> : null;
 	const authTerminal = rowAuthWorkflow ? <HarnessAuthTerminalPanel
 		workflow={rowAuthWorkflow}
 		hostId={hostId}
@@ -163,22 +163,23 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		{details.cannotStart ? <HarnessDetailGroup title={t("settings.harness.health.status")}>
 			<HarnessDetailRow label={details.cannotStart.label} description={details.cannotStart.description} />
 		</HarnessDetailGroup> : null}
-		<HarnessDetailGroup title={t("settings.harness.installation")}>
-			<HarnessDetailRow
-				label={details.isBuiltIn ? t("settings.harness.builtIn") : isInstalled ? t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")
-					: details.installationPending ? t("settings.harness.installationUnknown") : t("settings.harness.notInstalled")}
-				description={isInstalled ? (details.maintenanceMethod?.label ? t("settings.harness.installedWith", { method: details.maintenanceMethod.label }) : undefined) : details.installNote}
-			>
-				{isInstalled && !details.isBuiltIn ? <span className="break-all font-mono text-xs text-settings-label">{details.currentVersion ? <MiddleTruncatedText className="whitespace-nowrap" text={details.versionText} /> : details.versionText}{details.versionUnverified && details.currentVersion ? ` · ${t("settings.harness.unverified")}` : ""}</span> : null}
+		<HarnessInstallation
+			label={details.isBuiltIn ? t("settings.harness.builtIn") : isInstalled ? undefined : t(details.installationPending ? "settings.harness.installationUnknown" : "settings.harness.notInstalled")}
+			description={isInstalled ? (details.maintenanceMethod?.label ? t("settings.harness.installedWith", { method: details.maintenanceMethod.label }) : undefined) : details.installNote}
+			version={isInstalled && !details.isBuiltIn && details.currentVersion ? details.versionText : undefined}
+			fallback={isInstalled && !details.isBuiltIn ? details.versionText : undefined}
+			unverified={details.versionUnverified}
+			actions={<>
 				{isInstalled && availableVersion ? <MiddleTruncatedText className="whitespace-nowrap text-xs font-medium text-settings-accent" text={availableVersion} format={(version) => t("settings.harness.versionAvailable", { version })} /> : null}
 				{isInstalled && !details.updateUnknown && !availableVersion && !details.busy ? <span className="text-xs text-settings-muted">{t(details.advisory?.status === "ahead_of_latest" ? "settings.harness.aheadOfLatest" : "settings.harness.latest")}</span> : null}
 				{installationAction}
-			</HarnessDetailRow>
+			</>}
+		>
 			{job && (justFinished || showsInstallProgress(job)) ? <HarnessInstallProgress job={job} stage={stage} label={justFinished ? t("settings.harness.progress.done") : operation.progressLabel} /> : null}
 			{isInstalled && details.updatedAt ? <HarnessDetailRow label={t("settings.harness.lastUpdated")}>
 				<span className="text-xs text-settings-label"><HarnessTimestamp value={details.updatedAt} /></span>
 			</HarnessDetailRow> : null}
-		</HarnessDetailGroup>
+		</HarnessInstallation>
 		{job && isWaitingForIdleJob(job) ? <div className="-mt-3"><IdleUpdateStatus agentId={details.agentId} job={job} hostId={hostId} onViewSessions={(waiting) => onViewSessions?.(waiting)} /></div> : null}
 		{isInstalled && details.showUpdate && !details.canUpdate ? <p className="-mt-3 text-xs text-settings-muted">{details.updateReason}</p> : null}
 		{isInstalled && details.updateUnknown && !details.advisoryQuery?.isPending && !details.manualOnly ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.updateCheckUnavailable")}</p> : null}
@@ -187,15 +188,15 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 
 		{/* With accounts listed, the CLI's own login is a row there, not a card of its own. */}
 		{(isInstalled || rowAuthWorkflow) && !accountProvider ? <HarnessDetailGroup title={t("settings.harness.account")}>
-			{!loginPanel && <HarnessDetailRow
+			{!loginPanel && <HarnessSignInRow
+				connected={!authBusy && details.authTone === "ok"}
 				label={authBusy && rowAuthWorkflow ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.logoutInProgress" : rowAuthWorkflow.action === "connect" ? "settings.harness.perplexityConnecting" : "settings.harness.loginInProgress")
-					: !authBusy && details.authTone === "ok" ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{details.authSummary}</span>
 					: details.authSummary}
 				description={authBusy ? undefined : details.accountDescription}
 			>
 				{accountAction}
 				{isInstalled && authPlan?.logoutCommand && authPlan.available && (details.authStatus === "authorized" || details.authStatus === "configured") ? <Button type="button" size="sm" variant="secondary" disabled={details.busy || authWorkflowActive} onClick={onLogout}><LogOut aria-hidden="true" />{t("settings.harness.logout")}</Button> : null}
-			</HarnessDetailRow>}
+			</HarnessSignInRow>}
 			{loginPanel}
 			{isInstalled && details.agentId === "grok" ? <GrokPlanLimits hostId={hostId} /> : null}
 		</HarnessDetailGroup> : null}

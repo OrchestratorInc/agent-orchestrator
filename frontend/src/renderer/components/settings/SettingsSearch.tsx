@@ -1,5 +1,6 @@
 import { Search } from "@/components/app-icons";
 import type { ReactNode } from "react";
+import { cn } from "../../lib/utils";
 import { Input } from "../ui/input";
 
 /**
@@ -14,16 +15,18 @@ export function SettingsSearch({
 	placeholder,
 	"aria-label": ariaLabel,
 	trailing,
+	wrap = false,
 }: {
 	value: string;
 	onChange: (value: string) => void;
 	placeholder?: string;
 	"aria-label": string;
 	trailing?: ReactNode;
+	wrap?: boolean;
 }) {
 	return (
-		<div className="flex items-center gap-2 pb-3">
-			<div className="relative min-w-0 flex-1">
+		<div className={cn("flex items-center gap-2 pb-3", wrap && "flex-wrap")}>
+			<div className={cn("relative min-w-0 flex-1", wrap && "basis-36")}>
 				<Search
 					aria-hidden="true"
 					className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-settings-muted"
