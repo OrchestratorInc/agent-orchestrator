@@ -2509,7 +2509,7 @@ const ProjectItem = memo(function ProjectItem({
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					<li className="sidebar-tree-item" data-project-machine={workspace.hostId ?? LOCAL_HOST}>
-						<div className={cn("group/nav-row relative flex h-8 w-full items-center rounded-lg text-muted-foreground hover:text-foreground", projectActive && "text-foreground")}>
+						<div className={cn("group/session-row group/nav-row relative flex h-8 w-full items-center rounded-lg text-muted-foreground hover:text-foreground", projectActive && "text-foreground")}>
 							<NavRowHighlight active={orchestratorActive || Boolean(workspace.hostId && dashboardActive)} />
 							<Pressable
 								aria-current={orchestratorActive ? "page" : undefined}
@@ -2530,7 +2530,7 @@ const ProjectItem = memo(function ProjectItem({
 								<span className="min-w-0 flex-1 truncate">{machine.label}</span>
 								<span
 									className={cn(
-										"min-w-5 max-w-1/2 shrink-0 truncate text-right text-caption tabular-nums group-hover/nav-row:opacity-0 group-has-focus-visible/nav-row:opacity-0",
+										"min-w-5 max-w-1/2 shrink-0 truncate text-right text-caption tabular-nums group-hover/nav-row:opacity-0 focus-visible-in-session-row:opacity-0",
 										waiting && !machine.status ? SESSION_MARKER_ICONS.input.tone : "text-passive",
 									)}
 									title={state ? undefined : workers}
@@ -2538,7 +2538,7 @@ const ProjectItem = memo(function ProjectItem({
 									{state || visibleSessions.length || null}
 								</span>
 							</Pressable>
-							<div className={cn("z-chrome opacity-0 group-hover/nav-row:opacity-100 group-has-focus-visible/nav-row:opacity-100", ROW_ACTIONS_CLASS)} onPointerDown={stopOwnPointerDown}>
+							<div className={cn("z-chrome opacity-0 group-hover/nav-row:opacity-100 focus-visible-in-session-row:opacity-100", ROW_ACTIONS_CLASS)} onPointerDown={stopOwnPointerDown}>
 								{menuButton}
 							</div>
 						</div>
