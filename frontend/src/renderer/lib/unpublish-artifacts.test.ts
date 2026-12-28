@@ -1,15 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostShareLink } from "../../shared/cloud-share";
 import { toCloudWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import type { CloudCpSession } from "./cloud-cp/types";
 import { STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { apiClient } from "./api-client";
+import { aoBridge } from "./bridge";
 import {
+	closeLinksOfMissingFiles,
+	closeSessionLinks,
 	countPublished,
 	deleteTargets,
 	onArtifactLinksUnpublished,
 	prepareUnpublish,
 	publishedCheck,
 	sessionDeleteTargets,
+	type SessionLink,
+	sessionLinks,
 	sessionPublishedCheck,
 	sessionUnpublishTargets,
 	trackPublish,
@@ -57,6 +63,56 @@ function bridge(links: Record<string, string>, refuse: { inspect?: string[]; unp
 	};
 	return { fake, unpublished };
 }
+
+describe("a deleted session's recorded links", () => {
+	const link = (shareId: string, file: Pick<SessionLink, "artifactId" | "path">, baseUrl = BASE): SessionLink => ({ baseUrl, shareId, active: true, ...file });
+	const get = (answer: unknown) => vi.spyOn(apiClient, "GET").mockResolvedValue(answer as never);
+	afterEach(() => vi.restoreAllMocks());
+
+	it("finds the session's own links, whether or not their files are still there", async () => {
+		get({ data: { generation: 1, records: {
+			[JSON.stringify([BASE, "ao-1", "", "id-gone"])]: { shareId: "gone", url: "https://l/gone" },
+			[JSON.stringify([BASE, "ao-1", "old.md"])]: { shareId: "old" },
+			[JSON.stringify([BASE, "ao-2", "", "id-other"])]: { shareId: "other", url: "https://l/other" },
+			[JSON.stringify([BASE, "host:h/ao-1", "a.md"])]: { shareId: "remote", url: "https://l/remote" },
+		} } });
+		expect(await sessionLinks({ id: "ao-1" })).toEqual([
+			{ baseUrl: BASE, shareId: "gone", active: true, artifactId: "id-gone" },
+			{ baseUrl: BASE, shareId: "old", active: false, path: "old.md" },
+		]);
+	});
+
+	it("throws when the records cannot be read, so the delete stops", async () => {
+		get({ error: { message: "unreadable" }, response: { status: 500 } });
+		await expect(sessionLinks({ id: "ao-1" })).rejects.toBeDefined();
+	});
+
+	it("counts every link it could not close", async () => {
+		const unpublish = vi.fn(async (_baseUrl: string, shareId: string) => {
+			if (shareId === "refused") throw new Error("not yours");
+		});
+		const links = [link("a", { path: "a.md" }), link("refused", { path: "b.md" }), link("elsewhere", { path: "c.md" }, "https://other.example")];
+		const list = vi.fn(async () => {
+			throw new Error("offline");
+		});
+		expect(await closeSessionLinks(BASE, links, { list, unpublish })).toBe(2);
+		expect(await closeSessionLinks("", links, { list, unpublish })).toBe(3);
+	});
+
+	it("closes only the links of missing files when the artifacts are kept", async () => {
+		const unpublish = vi.spyOn(aoBridge.cloudShare, "unpublish").mockResolvedValue(undefined);
+		const links = [link("listed", { artifactId: "id-a" }), link("kept", { artifactId: "id-b" }), link("gone", { artifactId: "id-gone" })];
+		const deleted = session([artifact("a.md", undefined, "id-a")]);
+		get({ data: { sets: [{ sessionId: "ao-1", artifactFiles: [artifact("b.md", undefined, "id-b")] }] } });
+		expect(await closeLinksOfMissingFiles(BASE, links, deleted)).toBe(0);
+		expect(unpublish.mock.calls).toEqual([[BASE, "gone"]]);
+
+		unpublish.mockClear();
+		get({ error: { message: "unreadable" } });
+		expect(await closeLinksOfMissingFiles(BASE, links, deleted)).toBe(2);
+		expect(unpublish).not.toHaveBeenCalled();
+	});
+});
 
 describe("sessionUnpublishTargets", () => {
 	it("names only published files, by artifact ID where there is one", () => {
