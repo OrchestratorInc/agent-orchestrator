@@ -1143,6 +1143,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
+		configOptions.clearError();
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
 			const submittedReconciledSeq = reconciledSeqRef.current;

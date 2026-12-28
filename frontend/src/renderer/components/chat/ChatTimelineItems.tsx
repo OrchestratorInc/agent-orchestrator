@@ -18,7 +18,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -3298,6 +3298,24 @@ function ActivityStepBody({ children, list = false, className }: {
 	);
 }
 
+/** Where an opened step's line turns into a box (`.activity-step-branch` in styles.css). `plain`: the box has no header. */
+function StepBranch({ children, plain = false, className }: { children: ReactNode; plain?: boolean; className?: string }) {
+	return (
+		<div data-step-branch={plain ? "plain" : ""} className={cn("activity-step-branch min-w-0", className)}>
+			{children}
+		</div>
+	);
+}
+
+/** A box in an opened step's details, with the step's line turning into it. */
+function StepBox({ plain, className, ...rest }: HTMLAttributes<HTMLDivElement> & { plain?: boolean }) {
+	return (
+		<StepBranch plain={plain}>
+			<div {...rest} className={cn(CHAT_BOX_CLASS, "my-0", className)} />
+		</StepBranch>
+	);
+}
+
 function GenericActivityRow({
 	activity,
 	repeats = [],
@@ -3495,7 +3513,7 @@ function GenericActivityRow({
 					>
 						<ActivityStepBody list={threadedFiles}>
 							{repeats.length > 0 ? (
-								<div className="flex flex-col gap-1">
+								<div data-step-repeats="" className="flex flex-col gap-1">
 									{/* The row itself is the last call's target; each earlier call's
 									    output is its own, so a reveal finds and marks that call. */}
 									{repeats.map((each) => (
@@ -3576,19 +3594,25 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 		(detail?.command || ranCommand(detail) || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		const read = commandFileRead(activity);
-		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
+		if (read) {
+			return (
+				<StepBranch className="my-1">
+					<FileReadCard path={read.path} label={read.label} file={read.file} />
+				</StepBranch>
+			);
+		}
 		return <CommandExploreBody activity={activity} showCommand={true} />;
 	}
 	const searchQuery = expandedSearchQuery(activity);
 	if (searchQuery) {
 		return (
 			<div className="mt-1 flex min-w-0 flex-col gap-1.5">
-				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox>
 					<ChatBoxHeader label="Query" copyText={searchQuery} copyLabel="Copy query" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
 						{searchQuery}
 					</pre>
-				</div>
+				</StepBox>
 			</div>
 		);
 	}
@@ -3597,26 +3621,32 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 	// One edited file: open straight onto its card, which names the file. Listing the
 	// same name again under "Edited name" is noise.
 	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
-		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+		return (
+			<StepBranch className="my-1">
+				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+			</StepBranch>
+		);
 	}
 	return (
-		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
+		<div className="flex flex-col gap-1.5 pb-1 pt-0.5">
 			{/* Files this step names that are not threaded from its row: a folded run of
 			    edits, or a step that carries files beside its own details. */}
 			{!isFileChange && files.length === 1 && fileChangePatch(files[0]) ? (
-				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+				<StepBranch className="my-1">
+					<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+				</StepBranch>
 			) : null}
 			{files.length > 1 ? <FileChangeList files={files} cwd={detail?.cwd} /> : null}
 			{!isFileChange && detail?.command ? (
 				// Said explicitly rather than implied by the label: "Ran command"
 				// alone never tells the reader what ran, and the collapsed row
 				// deliberately keeps only the category.
-				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox>
 					<ChatBoxHeader label="Command" copyText={ranCommand(detail) ?? detail.command} copyLabel="Copy command" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
 						{ranCommand(detail) ?? detail.command}
 					</pre>
-				</div>
+				</StepBox>
 			) : null}
 			{!isFileChange && (detail?.reason || detail?.text) ? (
 				<div className="px-1" style={{ "--chat-readable-font-size": "var(--text-caption)" } as CSSProperties}>
@@ -3624,12 +3654,12 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 				</div>
 			) : null}
 			{!isFileChange && detail?.terminalInput ? (
-				<div className={cn(CHAT_BOX_CLASS, "my-0 px-3 py-2")}>
+				<StepBox plain className="px-3 py-2">
 					<TerminalInput
 						text={detail.terminalInput}
 						truncated={detail.terminalInputTruncated}
 					/>
-				</div>
+				</StepBox>
 			) : null}
 			{!isFileChange && detail?.output ? <CommandOutput activity={activity} /> : null}
 		</div>
@@ -3819,7 +3849,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 			) : null}
 
 			{hasShell ? (
-				<div data-command-shell="" className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox data-command-shell="">
 					<ChatBoxHeader
 						label="Shell"
 						copyText={detail?.output ? () => outputState.text : undefined}
@@ -3834,7 +3864,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 						</div>
 					) : null}
 					{detail?.output ? <CommandOutputView activity={activity} embedded state={outputState} /> : null}
-				</div>
+				</StepBox>
 			) : null}
 		</div>
 	);
@@ -3962,20 +3992,24 @@ function CommandOutputView({
 		if (atBottom) node.scrollTop = node.scrollHeight;
 	}, [output, streaming]);
 
+	const box = (
+		<pre data-no-swipe-nav=""
+			ref={pre}
+			aria-live={streaming ? "polite" : undefined}
+			className={cn(
+				"scrollbar-none max-h-64 overflow-auto font-mono text-xs leading-normal text-muted-foreground",
+				embedded
+					? "cursor-chat-explore-output px-3 pt-1 pb-3"
+					: "rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5",
+			)}
+		>
+			{preview}
+		</pre>
+	);
+
 	return (
 		<>
-			<pre data-no-swipe-nav=""
-				ref={pre}
-				aria-live={streaming ? "polite" : undefined}
-				className={cn(
-					"scrollbar-none max-h-64 overflow-auto font-mono text-xs leading-normal text-muted-foreground",
-					embedded
-						? "cursor-chat-explore-output px-3 pt-1 pb-3"
-						: "rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5",
-				)}
-			>
-				{preview}
-			</pre>
+			{embedded ? box : <StepBranch plain>{box}</StepBranch>}
 			{preview.length < output.length ? (
 				<p className="px-2.5 py-1 text-xs text-muted-foreground">
 					Showing the end of this large output.
@@ -4601,17 +4635,19 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const read = toolFileRead(activity);
 	if (read) {
 		return (
-			<div className="pb-1.5">
+			<StepBranch className="mt-1 mb-2.5">
 				<FileReadCard path={read.path} label={read.label} file={read.file} />
-			</div>
+			</StepBranch>
 		);
 	}
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
-				<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-					{detail.error}
-				</p>
+				<StepBranch plain>
+					<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+						{detail.error}
+					</p>
+				</StepBranch>
 			) : null}
 			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
 			{present(detail?.result) ? (
@@ -4619,7 +4655,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			) : null}
 			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
 			{detail?.progress ? (
-				<div data-tool-box="progress" className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
 						icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 						label="Progress"
@@ -4627,7 +4663,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 					<pre className="scrollbar-none max-h-40 overflow-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
 						{detail.progress}
 					</pre>
-				</div>
+				</StepBox>
 			) : null}
 		</div>
 	);
@@ -4705,9 +4741,11 @@ function AOToolRow({ view }: { view: AOToolView }) {
 								</p>
 							))}
 							{view.text ? (
-								<pre className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">
-									{view.text}
-								</pre>
+								<StepBranch plain>
+									<pre className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">
+										{view.text}
+									</pre>
+								</StepBranch>
 							) : null}
 						</div>
 						</ActivityStepBody>
@@ -4895,7 +4933,7 @@ function ToolOutput({ value }: { value: unknown }) {
 	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
 	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
-		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="output">
 			<ChatBoxHeader
 				icon={text
 					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
@@ -4916,7 +4954,7 @@ function ToolOutput({ value }: { value: unknown }) {
 					</code>
 				</pre>
 			)}
-		</div>
+		</StepBox>
 	);
 }
 
@@ -4936,7 +4974,7 @@ function looksLikeUnifiedDiff(text: string): boolean {
 
 function ToolDiffCode({ text }: { text: string }) {
 	return (
-		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="output">
 			<ChatBoxHeader
 				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
@@ -4973,7 +5011,7 @@ function ToolDiffCode({ text }: { text: string }) {
 					);
 				})}
 			</div>
-		</div>
+		</StepBox>
 	);
 }
 
@@ -5003,7 +5041,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
-		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="json">
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
@@ -5027,7 +5065,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 					</code>
 				</pre>
 			)}
-		</div>
+		</StepBox>
 	);
 }
 
