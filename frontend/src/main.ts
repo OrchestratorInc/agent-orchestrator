@@ -1965,7 +1965,7 @@ async function createWindowInternal(): Promise<void> {
 
 function createWindow(): Promise<void> {
 	if (createWindowPromise) return createWindowPromise;
-	if (mainWindow) return Promise.resolve();
+	if (getShellWebContents()) return Promise.resolve();
 	// A background quit hid the Dock icon; bring it back with the window.
 	void app.dock?.show();
 	windowRequestedAt = Date.now();
@@ -6031,7 +6031,10 @@ void app.whenReady().then(async () => {
 	// keeps the old order until this path has been tried there.
 	const daemonStartsWithWindow = process.platform !== "win32";
 	if (daemonStartsWithWindow) void startDaemon();
-	await createWindow();
+	await createWindow().catch((error) => {
+		for (const artifact of pendingSharedArtifacts.splice(0)) openSharedArtifact(artifact);
+		throw error;
+	});
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
 	// runs once the window exists so its dialogs attach to it.
