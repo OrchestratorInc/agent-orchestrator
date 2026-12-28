@@ -184,6 +184,15 @@ function isNoAccess(error: unknown): boolean {
 	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
 }
 
+// SessionView can distinguish a Cloud project from a same-id local project
+// only when the route names a session listed solely in the Cloud project.
+function cloudRouteAmbiguous(entries: WorkspaceSummary[], projectId: string, sessionId?: string): boolean {
+	const projects = entries.filter((entry) => entry.id === projectId);
+	if (!projects.some((entry) => entry.kind !== CLOUD_PROJECT_KIND)) return false;
+	const matches = projects.filter((entry) => entry.sessions.some((session) => session.id === sessionId));
+	return matches.length !== 1 || matches[0]?.kind !== CLOUD_PROJECT_KIND;
+}
+
 export const Route = createFileRoute("/_shell")({
 	// Prefetch the workspace list for the whole shell (parent loaders run before
 	// children); pairs with the router's defaultPreload: "intent" so a hovered
@@ -1678,7 +1687,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
 	// Keep the destination chosen before Chat held the link. An empty host
 	// means this computer. An absent destination still needs resolution.
-	type LinkDelivery = { rawUrl: string; destination?: "cloud" | { hostId?: string }; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
+	type MachineTarget = Pick<WorkspaceSummary, "hostId" | "path">;
+	type LinkDelivery = { rawUrl: string; destination?: "cloud" | MachineTarget; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
 	const externalLink = useRef<LinkDelivery | null>(null);
 	const chatLink = useRef<LinkDelivery | null>(null);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
@@ -1694,21 +1704,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		} catch {
 			return false;
 		}
-		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey, exact: true }).some(([, data]) => data?.some(found) === true);
+		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey, exact: true, type: "active", fetchStatus: "idle" }).some(([, data]) => data?.some(found) === true);
 	}, [cloudBaseUrl, cloudUserId, queryClient]);
 	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
 	const handleProjectDeepLink = useCallback(
 		(projectId: string, delivery: LinkDelivery, finish: (action: () => void) => void) => {
-			const local = workspacesRef.current.find((entry) => entry.id === projectId);
-			const remote = local ? undefined : remoteWorkspacesRef.current.find((entry) => entry.id === projectId);
+			const listed = workspacesRef.current.find((entry) => entry.id === projectId)
+				?? remoteWorkspacesRef.current.find((entry) => entry.id === projectId);
 			const open = (hostId?: string) => finish(() => {
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 				void navigate(projectNavigateTarget(projectId, hostId));
 			});
 			if (delivery.destination && delivery.destination !== "cloud") return open(delivery.destination.hostId);
-			if (!delivery.destination && (local || remote)) {
-				if (chatLink.current) delivery.destination = local?.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: remote?.hostId };
-				return open(remote?.hostId);
+			if (!delivery.destination && listed) {
+				if (chatLink.current) delivery.destination = listed.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: listed.hostId, path: listed.path };
+				return open(listed.hostId);
 			}
 			if (cloudLookupPending) {
 				delivery.pending = true;
@@ -1740,6 +1750,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		chatLink.current = null;
 		externalLink.current = null;
 	}, []);
+	// Sidebar Settings opens a modal without changing the route.
+	useEffect(() => useUiStore.subscribe((next, previous) => {
+		if (next.settingsModal && next.settingsModal !== previous.settingsModal) cancelSessionLink();
+	}), [cancelSessionLink]);
 	useEffect(() => router.subscribe("onBeforeNavigate", ({ hrefChanged, fromLocation, toLocation }) => {
 		if (!hrefChanged || (!chatLink.current && !externalLink.current)) return;
 		// Only the reset itself is automatic. Going back to its history entry
@@ -1770,10 +1784,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [cloudBaseUrl, cloudUserId, cloudOrg?.id, cloudReady]);
 	// Recheck the selected machine at delivery, including when a Chat refusal
 	// releases an external result without another Cloud scope change.
-	const machineStillHas = useLatestCallback((hostId: string | undefined, projectId: string, sessionId?: string) => {
+	const machineStillHas = useLatestCallback(({ hostId, path }: MachineTarget, projectId: string, sessionId?: string) => {
 		if (hostId && !remoteHosts.some((host) => host.hostId === hostId && host.status === "connected")) return false;
 		const entries = hostId ? remoteWorkspacesRef.current : workspacesRef.current;
-		return entries.some((entry) => entry.id === projectId && entry.hostId === hostId && entry.kind !== CLOUD_PROJECT_KIND
+		return entries.some((entry) => entry.id === projectId && entry.hostId === hostId && entry.path === path && entry.kind !== CLOUD_PROJECT_KIND
 			&& (!sessionId || entry.sessions.some((session) => session.id === sessionId)));
 	});
 	const handleSessionDeepLink = useCallback(
@@ -1802,11 +1816,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				const deliver = () => {
 					const destination = delivery.destination;
 					const sessionId = "sessionId" in target ? target.sessionId : undefined;
-					// Cloud and this computer share a route. A new local match
-					// makes a Cloud destination ambiguous even after authorization.
 					const unavailable = destination === "cloud"
-						? machineStillHas(undefined, target.projectId, sessionId)
-						: destination && !machineStillHas(destination.hostId, target.projectId, sessionId);
+						? cloudRouteAmbiguous(workspacesRef.current, target.projectId, sessionId)
+						: destination && !machineStillHas(destination, target.projectId, sessionId);
 					if (unavailable) {
 						const paired = destination !== "cloud" && destination?.hostId;
 						const message = "kind" in target ? "deepLink.projectUnavailable" : paired ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound";
@@ -1854,6 +1866,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			});
 			if (delivery.destination && delivery.destination !== "cloud") return open(target.projectId, target.sessionId, delivery.destination.hostId);
 			const workspace = delivery.destination === "cloud" ? undefined : local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
+			const checkShare = () => {
+				void sharedListHas((entry) => entry.id === target.projectId
+					&& (!workspace?.cloudOrgId || entry.cloudOrgId === workspace.cloudOrgId)
+					&& entry.sessions.some((session) => session.id === target.sessionId)).then((shared) => {
+					if (slot.current !== delivery) return;
+					if (shared) open(target.projectId, target.sessionId);
+					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email }));
+				});
+			};
+			// A share can be revoked while the last successful list is still visible.
+			if (fromChat && workspace?.shared) {
+				if (!cloudReady) return showMiss(true);
+				delivery.destination = "cloud";
+				return checkShare();
+			}
 			if (!workspace) {
 				// A failed host query settles the gate with that host's projects
 				// holding empty session lists, so a miss on such a project is
@@ -1877,15 +1904,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				}, (error: unknown) => {
 					if (slot.current !== delivery) return;
 					if (missOnFailedHost || !isNoAccess(error)) return showMiss(true);
-					void sharedListHas((entry) => entry.id === target.projectId && entry.sessions.some((session) => session.id === target.sessionId)).then((shared) => {
-						if (slot.current !== delivery) return;
-						if (shared) open(target.projectId, target.sessionId);
-						else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email }));
-					});
+					checkShare();
 				});
 				return;
 			}
-			if (!fromChat && chatLink.current) delivery.destination = workspace.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: workspace.hostId };
+			if (!fromChat && chatLink.current) delivery.destination = workspace.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: workspace.hostId, path: workspace.path };
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
 		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, machineStillHas, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
