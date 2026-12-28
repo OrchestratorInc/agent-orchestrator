@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
-import { cloudAttachmentReference } from "../../lib/cloud-attachments";
+import { typeInLexicalEditor } from "../../test/lexical";
+import { cloudAttachmentReference, type CloudAttachment } from "../../lib/cloud-attachments";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
@@ -18,7 +19,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { withCloudSends } from "../../lib/cloud-sent-messages";
 import { sessionUiKey } from "../../lib/hosts";
-import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { SENT_OUTSIDE_TRANSCRIPT, type ChatWorkspaceProps } from "./ChatWorkspace";
 import { orchestratorTellText } from "../../types/conversation";
 import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationItem, ConversationMessage, TurnSettings } from "../../types/conversation";
@@ -114,7 +115,7 @@ vi.mock("./ChatWorkspace", async () => {
 		Timeline: ({ snapshot }: { snapshot?: { items: { id: string; text?: string }[] } }) => <>{snapshot?.items.map((item) => <p key={item.id}>{item.text}</p>)}</>,
 		localEchoContent: () => undefined,
 		ChatWorkspace: (props: unknown) => {
-			cloudMocks.chatProps(props);
+			const workspace = cloudMocks.chatProps(props);
 			const chat = props as { hasOlder?: boolean; loadingOlder?: boolean; onLoadOlder?: () => void; snapshot: { items: { id: string }[] } };
 			// With fillTimeline, the timeline's fill (Timeline's loadOlderToFill): a
 			// list no row fills yet reads an older page itself, once per oldest row,
@@ -126,7 +127,7 @@ vi.mock("./ChatWorkspace", async () => {
 				filledFor.current = oldestRow;
 				chat.onLoadOlder();
 			});
-			return <div data-testid="cloud-chat">{(props as { composerNotice?: ReactNode }).composerNotice}</div>;
+			return workspace ?? <div data-testid="cloud-chat">{(props as { composerNotice?: ReactNode }).composerNotice}</div>;
 		},
 	};
 });
@@ -433,20 +434,42 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 		});
 
-		it("keeps the original switch bound to a delayed upload after leaving the chat", async () => {
-			const client = new QueryClient();
-			const view = render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+		it.each(["another chat", "another chat and back", "a file tab"])("keeps the original switch bound to a delayed upload after opening %s", async (destination) => {
+			cloudSetup.baseUrl = "https://cloud.test";
+			cloudSetup.maxAttachmentBytes = 1024 * 1024;
+			const { ChatWorkspace } = await vi.importActual<typeof import("./ChatWorkspace")>("./ChatWorkspace");
+			cloudMocks.chatProps.mockImplementation((props: ChatWorkspaceProps) => <ChatWorkspace {...props} />);
+			const upload = Promise.withResolvers<CloudAttachment>();
+			const stage = vi.spyOn(await import("../../lib/cloud-attachments"), "uploadCloudAttachment").mockReturnValue(upload.promise);
+			onTestFinished(() => {
+				cloudMocks.chatProps.mockReset();
+				stage.mockRestore();
+			});
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const surface = (id: string, file?: string) => <QueryClientProvider client={client}><TooltipProvider>
+				<CloudSessionChatSurface session={{ ...cloudSession, id }} workspaceActiveTabKey={file} />
+			</TooltipProvider></QueryClientProvider>;
+			const view = render(surface(session.id));
 			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
 			const target = { harness: "claude-code", model: claudeModel, effort: "high" };
 			act(() => chat().agentSwitch.onPendingChange(target));
-			const original = chat();
-			act(() => { original.onPrepareSend("upload", { text: "look", steer: false, files: [] }); });
-			view.rerender(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...cloudSession, id: "session-2" }} /></QueryClientProvider>);
-			await act(async () => { await original.onSend(uploadedMessage, undefined, "upload", undefined, undefined, undefined, undefined, undefined, { target, bind: () => true }); });
+			const field = screen.getByRole("combobox", { name: "Message the agent" });
+			await typeInLexicalEditor(field, "look");
+			const file = new File(["test"], "shot.png", { type: "image/png" });
+			fireEvent.paste(field, { clipboardData: { files: [file], items: [], getData: () => "" } });
+			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			view.rerender(destination === "a file tab" ? surface(session.id, "file:README.md") : surface("session-2"));
+			if (destination === "another chat and back") view.rerender(surface(session.id));
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			await act(async () => upload.resolve({ id: "switch-upload", fileName: file.name, contentType: file.type, size: file.size }));
+			await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce());
 			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
 				{ targetMode: "chat", policy: "drain", targetHarness: target.harness, model: claudeModel, reasoningEffort: "high" });
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
-				{ text: "look", attachmentIds: ["file-1"], model: claudeModel, reasoningEffort: "high", expectedAgentSwitch: { harness: target.harness, transitionId: transition.id } }, { idempotencyKey: "upload" });
+				{ text: "look", attachmentIds: ["switch-upload"], model: claudeModel, reasoningEffort: "high", expectedAgentSwitch: { harness: target.harness, transitionId: transition.id } },
+				{ idempotencyKey: expect.any(String) });
 		});
 
 		it("refuses a send when its switch disappeared from the picker", async () => {

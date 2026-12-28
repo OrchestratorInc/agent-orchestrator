@@ -3408,13 +3408,14 @@ export function CloudSessionChatSurface({
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const agentSwitchAllowed = cloudSwitch.available && !readOnly && !settingsLocked && !accountSwitch.agentMismatch;
 	const [choice, setChoice] = useState<{ key: string; pick: PendingAgentSwitch }>();
-	const chosenSwitch = choice?.key === settingsKey ? choice.pick : undefined;
+	const preparedPick = progress && !progress.transitionId && progress.sourceHarness === session.provider ? progress.pick : undefined;
+	const chosenSwitch = choice?.key === settingsKey ? choice.pick : preparedPick;
 	const setChosenSwitch = useCallback((pick?: PendingAgentSwitch) => setChoice(pick ? { key: settingsKey, pick } : undefined), [settingsKey]);
 	const pendingSwitch = agentSwitchAllowed && chosenSwitch && cloudSwitch.agents.some((agent) => agent.id === chosenSwitch.harness)
 		? chosenSwitch : undefined;
 	useEffect(() => {
-		if (choice && (!chosenSwitch || !chatInFront)) setChoice(undefined);
-	}, [chatInFront, choice, chosenSwitch]);
+		if (choice && (choice.key !== settingsKey || !chatInFront)) setChoice(undefined);
+	}, [chatInFront, choice, settingsKey]);
 	const [switchError, setSwitchError] = useState<unknown>();
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
