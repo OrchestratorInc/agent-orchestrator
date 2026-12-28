@@ -3823,23 +3823,20 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
-const wrappedStats = isDev
-	? createWrappedStatsCache({
-			file: path.join(desktopDataDir, "wrapped-stats.json"),
-			db: wrappedDatabasePath(),
-			year: 2026,
-			worker: path.join(__dirname, "wrapped-worker.js"),
-		})
-	: null;
-if (wrappedStats) {
-	ipcMain.handle("wrapped:stats", (event) => {
-		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
-		return wrappedStats.stats();
-	});
-	ipcMain.on("wrapped:prefetch", (event) => {
-		if (event.sender === getShellWebContents() && launchTimingLogged) wrappedStats.warm();
-	});
-}
+const wrappedStats = createWrappedStatsCache({
+	file: path.join(desktopDataDir, "wrapped-stats.json"),
+	// A dev build's own database is usually empty, so it reads the installed app's.
+	db: app.isPackaged ? path.join(desktopDataDir, "ao.db") : wrappedDatabasePath(),
+	year: 2026,
+	worker: path.join(__dirname, "wrapped-worker.js"),
+});
+ipcMain.handle("wrapped:stats", (event) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+	return wrappedStats.stats();
+});
+ipcMain.on("wrapped:prefetch", (event) => {
+	if (event.sender === getShellWebContents() && launchTimingLogged) wrappedStats.warm();
+});
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
