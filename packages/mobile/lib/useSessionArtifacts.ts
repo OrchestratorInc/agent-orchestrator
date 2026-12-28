@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAppActive } from "./appStatePoll";
-import { accessLost, beginFrameList, clearAccess, forgetFrames } from "./artifactFrames";
+import { accessLost, beginFrameList, clearAccess, forgetFrames, retainFrameList } from "./artifactFrames";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
@@ -110,6 +110,8 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		return hidden.length > 0 ? shown?.filter((artifact) => !hidden.includes(artifact.path)) : shown;
 	}, [backend, base, removed, verified]);
 
+	useLayoutEffect(() => backend && sessionId ? retainFrameList(backend, sessionId) : undefined, [backend, sessionId]);
+
 	useLayoutEffect(() => () => {
 		pending.current?.abort();
 		pending.current = null;
@@ -122,9 +124,8 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [listed, backend, sessionId]);
 
 	const markDeleted = useCallback((path: string) => {
-		if (backend) clearAccess(backend, sessionId, path);
 		setRemoved((previous) => ({ base, paths: [...(previous && previous.base === base ? previous.paths : []), path] }));
-	}, [backend, base, sessionId]);
+	}, [base]);
 
 	return {
 		/** Undefined until the first answer. */

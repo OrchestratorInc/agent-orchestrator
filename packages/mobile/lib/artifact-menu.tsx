@@ -1,6 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Modal, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { removeArtifact } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { artifactMenuActions, looksBinary, type ArtifactMenuAction, type SessionArtifact } from "./artifacts";
 import { ArtifactSaveBusyError, canSaveArtifacts, saveArtifactToDevice } from "./artifactSave";
@@ -128,7 +129,7 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 				style: "destructive",
 				onPress: () => {
 					if (!backend) return;
-					void backend.remove(sessionId, artifact.path)
+					void removeArtifact(backend, sessionId, artifact)
 						.then(() => {
 							haptics.success();
 							onDeleted?.(artifact);

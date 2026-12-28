@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { beginFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
+import { beginFrameList, lastFrameKey, removeArtifact, retainFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetCloudAccountCaches } from "./cloud/accountCaches";
 import { cachedThumbnailText, THUMBNAIL_PAGE_WIDTH, thumbnailPageHtml, thumbnailScale } from "./artifactThumbnailModel";
@@ -97,6 +97,28 @@ describe("painted posters", () => {
 		second.current!.finish(undefined, { status: 403 });
 		expect(readFrame(next, true, key)).toBeUndefined();
 		expect(readFrame(key)).toBeUndefined();
+	});
+
+	it("keeps the successful source through consecutive pending versions", () => {
+		const first = start();
+		first.current!.finish(image);
+		first.leave();
+		const middle = frameKey(backend, file.sessionId, { ...artifact, updatedAt: "2" }, "light 72");
+		const last = frameKey(backend, file.sessionId, { ...artifact, updatedAt: "3" }, "light 72");
+		const second = start(middle, { previous: key });
+		second.current!.finish(undefined, { status: 503 });
+		expect(lastFrameKey(middle, key)).toBe(key);
+		second.retry();
+		const late = second.current!;
+		const previous = lastFrameKey(middle, key);
+		second.leave();
+		const third = start(last, { previous });
+		late.finish(image);
+		expect(readFrame(middle)).toBeUndefined();
+		expect(readFrame(last)).toBeUndefined();
+		expect(readFrame(last, true)).toBe(image);
+		third.current!.finish({ ...image, __expo_shared_object_id__: 3 });
+		expect(lastFrameKey(last, previous)).toBe(last);
 	});
 
 	it("skips fleeting warm returns, coalesces settled ones and refreshes immediately on demand", () => {
@@ -238,6 +260,74 @@ describe("painted posters", () => {
 		tile.retry();
 		expect(tile.current!.id).toBeGreaterThan(denied.id);
 		expect(readFrame(key, true)).toBeUndefined();
+		tile.current!.finish(image);
+		expect(readFrame(key)).toBe(image);
+	});
+
+	it("clears a viewer deletion before list refresh and rejects late captures", async () => {
+		const release = retainFrameList(backend, file.sessionId);
+		beginFrameList(backend, file.sessionId).accept([artifact]);
+		const tile = start();
+		tile.current!.finish(image);
+		tile.retry();
+		const late = tile.current!;
+		await removeArtifact({ ...backend, remove: async () => {} }, file.sessionId, artifact);
+		expect(late.signal.aborted).toBe(true);
+		late.finish(image);
+		expect(readFrame(key, true)).toBeUndefined();
+		expect(readFrame(key)).toBeUndefined();
+		expect(start().current).toBeUndefined();
+		release();
+	});
+
+	it("drops borrowed pixels on a late deletion without cancelling the successor", async () => {
+		const release = retainFrameList(backend, file.sessionId);
+		beginFrameList(backend, file.sessionId).accept([artifact]);
+		start().current!.finish(image);
+		let confirm!: () => void;
+		const deletion = removeArtifact({ ...backend, remove: () => new Promise<void>((resolve) => { confirm = resolve; }) }, file.sessionId, artifact);
+		const replacement = { ...artifact, updatedAt: "2" };
+		beginFrameList(backend, file.sessionId).accept([replacement]);
+		const next = frameKey(backend, file.sessionId, replacement, "light 72");
+		const tile = start(next, { previous: key });
+		const pending = tile.current!;
+		const ready = frameKey(backend, file.sessionId, replacement, "light 120");
+		const fresh = { ...image, __expo_shared_object_id__: 3 };
+		start(ready).current!.finish(fresh);
+		expect(readFrame(next, true)).toBe(image);
+		confirm();
+		await deletion;
+		expect(readFrame(ready)).toBe(fresh);
+		expect(readFrame(key, true)).toBeUndefined();
+		expect(readFrame(next, true)).toBeUndefined();
+		expect(pending.signal.aborted).toBe(false);
+		pending.finish({ ...image, __expo_shared_object_id__: 2 });
+		expect(readFrame(next)?.__expo_shared_object_id__).toBe(2);
+		release();
+	});
+
+	it("checks a late dependency against the latest list from another screen", () => {
+		const release = retainFrameList(backend, file.sessionId);
+		const attempt = start().current!;
+		beginFrameList({ ...backend }, file.sessionId).accept([artifact]);
+		expect(attempt.dependOn("chart.png")).toBe(false);
+		expect(attempt.dependOn("unlisted.png", false)).toBe(true);
+		beginFrameList(backend, file.sessionId).accept([artifact, { ...artifact, path: "chart.png" }]);
+		expect(attempt.dependOn("chart.png")).toBe(true);
+		release();
+	});
+
+	it("lets a live retry pass a waiting sibling at the work limit", () => {
+		const sibling = start();
+		sibling.current!.finish();
+		const tile = start();
+		const live = tile.current!;
+		live.keepLive();
+		for (let i = 0; i < 46; i++) start(String(i)).current!.keepLive();
+		sibling.retry();
+		expect(sibling.current).toBeUndefined();
+		tile.retry();
+		expect(tile.current!.id).toBeGreaterThan(live.id);
 		tile.current!.finish(image);
 		expect(readFrame(key)).toBe(image);
 	});

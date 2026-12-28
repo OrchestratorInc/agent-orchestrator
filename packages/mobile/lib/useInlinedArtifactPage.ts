@@ -85,7 +85,7 @@ export function useInlinedArtifactPage({ linked, preservePreview, enabled, backe
 				try {
 					return await load();
 				} catch (error) {
-					if (accessLost(error) !== "file") throw error;
+					if (signal?.aborted || accessLost(error) === "session" || (error instanceof Error && error.name === "AbortError")) throw error;
 					if (preservePreview) throw new Error("Incomplete artifact preview");
 					return undefined;
 				}

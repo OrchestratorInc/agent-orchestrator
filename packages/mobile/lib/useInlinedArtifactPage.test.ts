@@ -17,7 +17,9 @@ it.each([
 	['<img src="logo.png">', { status: 404 }],
 	['<link rel="stylesheet" href="site.css">', { cause: { code: "CLOUD_ARTIFACT_GONE" } }],
 	['<script src="main.js"></script>', { status: 410 }],
-] as const)("keeps a warm page on a missing dependency but evicts a missing document for %s", async (tag, error) => {
+	['<img src="slow.png">', { status: 503 }],
+	['<script src="offline.js"></script>', new TypeError("offline")],
+] as const)("allows partial cold pages but preserves warm pages on failed dependencies for %s", async (tag, error) => {
 	const missing = async () => { throw error; };
 	const backend = {
 		key: "host",
@@ -52,7 +54,7 @@ it.each([
 	refreshFrame("report", file, (attempt) => attempt?.finish(good))();
 	await load();
 	expect(readFrame("report")).toBe(good);
-	backend.page = missing;
+	backend.page = async () => { throw { status: 404 }; };
 	await load();
 	expect(readFrame("report")).toBeUndefined();
 });

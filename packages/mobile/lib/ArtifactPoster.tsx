@@ -2,7 +2,7 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { Image } from "expo-image";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { AppState, Platform, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
-import { fallbackImageKey, frameKey, readFrame, refreshFrame, retryFrame, subscribeFrames, trimFrames, type Attempt, type PosterFrame } from "./artifactFrames";
+import { fallbackImageKey, frameKey, lastFrameKey, readFrame, refreshFrame, retryFrame, subscribeFrames, trimFrames, type Attempt, type PosterFrame } from "./artifactFrames";
 import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 import { previewDecodesAtViewSize } from "./imageDecode";
 import { ArtifactThumbnail, hasContentThumbnail } from "./ArtifactThumbnail";
@@ -54,7 +54,7 @@ export function ArtifactPoster(props: Props) {
 	const key = backend && frameKey(backend, sessionId, artifact, JSON.stringify([scheme, themeStyle, width, height, scale, fontScale, StyleSheet.flatten(style)]));
 	const [versions, setVersions] = useState<{ current: typeof key; previous?: string }>({ current: key });
 	if (versions.current !== key || (!props.visible && versions.previous)) {
-		setVersions({ current: key, previous: props.visible ? versions.current ?? undefined : undefined });
+		setVersions({ current: key, previous: props.visible ? lastFrameKey(versions.current, versions.previous) : undefined });
 	}
 	const visual = artifactVisual(artifact, t);
 	return (

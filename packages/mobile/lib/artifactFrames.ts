@@ -18,6 +18,7 @@ export type Attempt = {
 };
 type Display = File & {
 	image?: PosterFrame;
+	borrowed?: boolean;
 	dependencies: Dependencies;
 	excluded?: Dependencies;
 	mounted: Map<Start, boolean>;
@@ -43,10 +44,14 @@ let retained = 0;
 let running = 0;
 let nextAttempt = 0;
 
+function version(file: SessionArtifact) {
+	return JSON.stringify([file.updatedAt, file.size]);
+}
+
 export function frameKey(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, appearance: string): string {
 	if (!scopes.has(backend)) scopes.set(backend, ++nextScope);
 	const identity = JSON.stringify([scopes.get(backend), sessionId, file.path, file.kind, appearance]);
-	return identity + "\n" + JSON.stringify([file.updatedAt, file.size]);
+	return identity + "\n" + version(file);
 }
 
 export function subscribeFrames(listener: () => void) {
@@ -54,10 +59,16 @@ export function subscribeFrames(listener: () => void) {
 	return () => { listeners.delete(listener); };
 }
 
+export function lastFrameKey(key: string | null, previous?: string) {
+	if (!key) return;
+	if (frames.has(key)) return key;
+	if (!previous || !key.includes("\n") || previous.split("\n")[0] !== key.split("\n")[0]) return;
+	return frames.has(previous) ? previous : undefined;
+}
+
 function cachedFrame(key: string, previous?: string) {
-	const exact = frames.get(key);
-	if (exact || !previous || !key.includes("\n") || previous.split("\n")[0] !== key.split("\n")[0]) return exact;
-	return frames.get(previous);
+	const source = lastFrameKey(key, previous);
+	return source ? frames.get(source) : undefined;
 }
 
 export function readFrame(key: string, visible = false, previous?: string) {
@@ -111,16 +122,16 @@ function dropLive(display: Display, start: Start) {
 	retained--;
 }
 
-function invalidate(matches: (file: File, dependencies?: Dependencies) => boolean, mode: "remove" | "clear" | ((path: string) => boolean)) {
+function invalidate(matches: (file: File, dependencies: Dependencies | undefined, key: string) => boolean, mode: "remove" | "clear" | ((path: string) => boolean)) {
 	let changed = false;
-	for (const [key, file] of fallbackImages) if (matches(file)) fallbackImages.delete(key);
+	for (const [key, file] of fallbackImages) if (matches(file, undefined, key)) fallbackImages.delete(key);
 	for (const [key, file] of frames) {
-		if (!matches(file, file.dependencies)) continue;
+		if (!matches(file, file.dependencies, key)) continue;
 		remove(key);
 		changed = true;
 	}
 	for (const [key, display] of displays) {
-		if (!matches(display, display.dependencies)) continue;
+		if (!matches(display, display.dependencies, key)) continue;
 		if (mode === "remove") displays.delete(key);
 		clearTimeout(display.delay);
 		display.delay = undefined;
@@ -139,8 +150,13 @@ function invalidate(matches: (file: File, dependencies?: Dependencies) => boolea
 	pump();
 }
 
-export function forgetFrames(matches: (file: File) => boolean = () => true) {
-	invalidate(matches, "remove");
+export function forgetFrames(matches?: (file: File) => boolean) {
+	if (!matches) {
+		lists.clear();
+		pendingLists.forEach((requests) => requests.clear());
+		pendingLists.clear();
+	}
+	invalidate(matches ?? (() => true), "remove");
 }
 forgetOnCloudAccountChange(() => forgetFrames());
 
@@ -152,8 +168,52 @@ export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?:
 
 const pendingLists = new Map<string, Set<symbol>>();
 
+const lists = new Map<string, { users: number; paths?: Map<string, string | null> }>();
+
+function listKey(backend: ArtifactsBackend, sessionId: string) {
+	return JSON.stringify([backend.key, sessionId]);
+}
+
+export function retainFrameList(backend: ArtifactsBackend, sessionId: string) {
+	const key = listKey(backend, sessionId);
+	const list = lists.get(key) ?? { users: 0 };
+	list.users++;
+	lists.set(key, list);
+	return () => {
+		list.users--;
+		if (!list.users && lists.get(key) === list) lists.delete(key);
+	};
+}
+
+export async function removeArtifact(backend: ArtifactsBackend, sessionId: string, artifact: SessionArtifact) {
+	const scope = listKey(backend, sessionId);
+	const list = lists.get(scope);
+	const before = list?.paths;
+	await backend.remove(sessionId, artifact.path);
+	if (lists.get(scope) !== list) return;
+	const paths = list?.paths;
+	const current = paths !== before ? paths?.get(artifact.path) : undefined;
+	const successor = current && current !== version(artifact) ? current : undefined;
+	if (!successor) {
+		paths?.set(artifact.path, null);
+		clearAccess(backend, sessionId, artifact.path);
+		return;
+	}
+	const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
+	for (const [key, display] of displays) {
+		if (scoped(display) && display.path === artifact.path && display.borrowed && key.endsWith("\n" + successor)) {
+			display.image = undefined;
+			display.borrowed = false;
+			if (!display.owner) display.mounted.forEach((_, start) => display.mounted.set(start, true));
+			listeners.forEach((notify) => notify());
+		}
+	}
+	invalidate((file, _, key) => scoped(file) && file.path === artifact.path && !key.endsWith("\n" + successor), "clear");
+	invalidate((file, dependencies) => scoped(file) && !!dependencies?.has(artifact.path), () => false);
+}
+
 export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
-	const key = JSON.stringify([backend.key, sessionId]);
+	const key = listKey(backend, sessionId);
 	const requests = pendingLists.get(key) ?? new Set<symbol>();
 	const token = Symbol();
 	requests.add(token);
@@ -171,7 +231,9 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 				requests.delete(older);
 			}
 			cancel();
-			const paths = new Set(files.map((file) => file.path));
+			const paths = new Map(files.map((file) => [file.path, version(file)]));
+			const list = lists.get(key);
+			if (list) list.paths = paths;
 			const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
 			invalidate((file) => scoped(file) && !paths.has(file.path), "clear");
 			invalidate((file, dependencies) => scoped(file) && !!dependencies && [...dependencies].some((path) => !paths.has(path)), (path) => !paths.has(path));
@@ -181,12 +243,13 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 
 function pump() {
 	for (const [key, display] of displays) {
-		if (running >= 3) break;
+		if (running >= 3 || retained + running >= MAX_WORK) break;
 		if (display.owner || display.delay) continue;
-		const owner = [...display.mounted].find(([, requested]) => requested)?.[0];
+		const scope = listKey(display.backend, display.sessionId);
+		if (lists.get(scope)?.paths?.get(display.path) === null) continue;
+		const owner = [...display.mounted].find(([start, requested]) =>
+			requested && (retained + running < MAX_WORK - 1 || display.live.has(start)))?.[0];
 		if (!owner) continue;
-		const retryReserve = display.live.has(owner) ? 0 : 1;
-		if (retained + running >= MAX_WORK - retryReserve) continue;
 		const dependencies = new Set<string>();
 		const controller = new AbortController();
 		const generation = pressure;
@@ -207,6 +270,8 @@ function pump() {
 			hasPreview: !!display.image || display.live.has(owner),
 			dependOn(path, listed = true) {
 				if (controller.signal.aborted || display.excluded?.has(path)) return false;
+				const paths = lists.get(scope)?.paths;
+				if (paths && (paths.get(path) === null || (listed && !paths.has(path)))) return false;
 				if (!listed) return true;
 				if (path.length > MAX_PATH_LENGTH || (display.dependencies.size >= MAX_LINKS && !display.dependencies.has(path))) return false;
 				dependencies.add(path);
@@ -244,6 +309,7 @@ function pump() {
 				display.cancel?.();
 				if (image && (!image.uniform || (!display.image && !display.live.size))) {
 					display.image = image;
+					display.borrowed = false;
 					display.dependencies = dependencies;
 					if (!image.uniform && generation === pressure) publish(key, display, image);
 					display.live.forEach((_, start) => { dropLive(display, start); start(undefined); });
@@ -284,7 +350,7 @@ export function refreshFrame(key: string, file: File, start: Start, options?: { 
 	let display = displays.get(key);
 	if (!display) {
 		const source = cachedFrame(key, options?.previous);
-		display = { ...file, image: source?.image, dependencies: new Set(source?.dependencies), mounted: new Map(), live: new Map() };
+		display = { ...file, image: source?.image, borrowed: !!source && !cached, dependencies: new Set(source?.dependencies), mounted: new Map(), live: new Map() };
 		displays.set(key, display);
 		if (cached && options?.deferWarm) {
 			const pending = display;
