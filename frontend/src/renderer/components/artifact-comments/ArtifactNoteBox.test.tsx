@@ -139,14 +139,10 @@ describe("ArtifactNoteBox", () => {
 		expect(onDraft).not.toHaveBeenCalled();
 	});
 
-	it("adds an empty comment, as a note on part of the file can be that part alone", async () => {
-		const { onAdd, textbox } = setup();
-		fireEvent.keyDown(textbox, { key: "Enter" });
-		expect(onAdd).toHaveBeenCalledExactlyOnceWith("");
-	});
-
-	it("needs a comment when it requires text, as a whole-file note does", async () => {
-		const { onAdd, textbox } = setup({ requireText: true });
+	it("needs a comment to add or send, on part of the file too", async () => {
+		const onSendInChat = vi.fn();
+		const { onAdd, textbox } = setup({ onSendInChat });
+		expect(screen.getByRole("button", { name: "Send to the agent" })).toBeDisabled();
 		const add = screen.getByRole("button", { name: "Add comment to the file" });
 		expect(add).toBeDisabled();
 		await userEvent.type(textbox, "   {Enter}");

@@ -79,13 +79,14 @@ describe("LocalArtifactMediaComments", () => {
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
 	});
 
-	it("adds a note on a point of the image with no comment, as a chat annotation can be the part alone", async () => {
+	it("adds no note on a point of the image without a comment", async () => {
 		render(<TooltipProvider><View /></TooltipProvider>);
 		fireEvent.load(screen.getByRole("img"));
 		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
 		click();
-		await userEvent.click(await screen.findByRole("button", { name: "Add comment to the file" }));
-		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.comments.map((comment) => comment.body))).toEqual([[""]]);
+		await userEvent.type(await screen.findByRole("textbox"), "{Enter}");
+		expect(screen.getByRole("button", { name: "Add comment to the file" })).toBeDisabled();
+		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 	});
 
 	it("opens a pinned thread from its pin state, and closes its pin with the thread once its one comment is deleted", async () => {

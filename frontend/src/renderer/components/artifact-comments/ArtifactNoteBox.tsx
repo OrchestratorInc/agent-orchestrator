@@ -91,7 +91,7 @@ export function ArtifactNoteBox({
 	onSendInChat?: (text: string) => void;
 	/** The text the note is on: copying with nothing selected in the box copies it. */
 	quote?: string;
-	/** A note on nothing in particular (the whole file) needs a comment; one on a part of the file can be the part alone. */
+	/** A note on the whole file needs a comment even for Add to chat, which can quote a part of the file alone. */
 	requireText?: boolean;
 	/** Send in chat shows but cannot be used: the session takes no messages. */
 	sendDisabled?: boolean;
@@ -132,7 +132,7 @@ export function ArtifactNoteBox({
 	const empty = !text.trim();
 	const blocked = requireText && empty;
 	const add = (then: "note" | "chat" | "send" = "note") => {
-		if (blocked || (then === "send" && sendDisabled)) return;
+		if ((then === "chat" ? blocked : empty) || (then === "send" && sendDisabled)) return;
 		done.current = true;
 		if (then === "chat" && onAddToChat && !editing) onAddToChat(text.trim());
 		else if (then === "send" && onSendInChat && !editing) onSendInChat(text.trim());
@@ -254,7 +254,7 @@ export function ArtifactNoteBox({
 					{onSendInChat && !editing ? (
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button aria-label={chatLabel} className="shrink-0" disabled={blocked || sendDisabled} onClick={() => add("send")} size="icon-sm" type="button" variant="secondary">
+								<Button aria-label={chatLabel} className="shrink-0" disabled={empty || sendDisabled} onClick={() => add("send")} size="icon-sm" type="button" variant="secondary">
 									<Send aria-hidden="true" className="size-icon-sm" />
 								</Button>
 							</TooltipTrigger>
@@ -266,7 +266,7 @@ export function ArtifactNoteBox({
 					) : null}
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<Button aria-label={addLabel} className="shrink-0" disabled={blocked} onClick={() => add()} size="icon-sm" type="button" variant="primary">
+							<Button aria-label={addLabel} className="shrink-0" disabled={empty} onClick={() => add()} size="icon-sm" type="button" variant="primary">
 								{editing ? <Check aria-hidden="true" className="size-icon-sm" /> : <CornerDownLeft aria-hidden="true" className="size-icon-sm" />}
 							</Button>
 						</TooltipTrigger>
