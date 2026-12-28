@@ -2710,4 +2710,67 @@ func TestBeginMergeArchiveFencesAndRefusesInFlightSends(t *testing.T) {
 			t.Fatalf("hibernated refused message recorded: found=%v err=%v", found, err)
 		}
 	})
+
+	t.Run("excerpt_retry_waits_for_stop_then_returns_err_no_controller", func(t *testing.T) {
+		h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		seed, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "seed", ClientMessageID: "c-excerpt-seed", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatalf("send seed: %v", err)
+		}
+		h.conv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: seed.ProviderTurnID},
+			ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: seed.ProviderTurnID,
+				ProviderItemID: "excerpt-source", Text: "Keep this exact sentence."},
+			ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: seed.ProviderTurnID,
+				TurnState: domain.TurnStateCompleted},
+		)
+		snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted
+		})
+		source := snapshot.Messages[len(snapshot.Messages)-1]
+		retryMsg := ports.ChatUserMessage{
+			Text: "Use it", ClientMessageID: "c-excerpt-retry", Origin: domain.MessageOriginHuman,
+			Excerpts: []ports.ChatExcerptReference{{
+				ConversationID: h.ctrl.ConversationID(), MessageID: source.ID,
+				Revision: source.Revision, Text: "exact sentence",
+			}},
+		}
+		retryTurn, err := h.svc.Send(ctx, testSession, retryMsg)
+		if err != nil {
+			t.Fatalf("initial excerpt send: %v", err)
+		}
+		h.conv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: retryTurn.ProviderTurnID},
+			ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retryTurn.ProviderTurnID,
+				TurnState: domain.TurnStateCompleted},
+		)
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 3 && s.Turns[2].State == domain.TurnStateCompleted
+		})
+		release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
+		if err != nil || !ok {
+			t.Fatalf("BeginMergeArchive = %v, %v; want true, nil", ok, err)
+		}
+		retryErr := make(chan error, 1)
+		go func() {
+			_, err := h.svc.Send(ctx, testSession, retryMsg)
+			retryErr <- err
+		}()
+		select {
+		case err := <-retryErr:
+			t.Fatalf("excerpt retry bypassed merge fence: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if err := h.svc.StopChat(ctx, testSession); err != nil {
+			t.Fatalf("StopChat: %v", err)
+		}
+		release()
+		if err := <-retryErr; !errors.Is(err, chatsvc.ErrNoController) {
+			t.Fatalf("excerpt retry after stop = %v, want ErrNoController", err)
+		}
+	})
 }

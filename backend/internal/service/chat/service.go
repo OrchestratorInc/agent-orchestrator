@@ -1968,7 +1968,13 @@ func (s *Service) Send(
 					return domain.ConversationTurn{}, err
 				}
 				msg.ClientPayloadHash = existing.ClientPayloadHash
-				return controller.Send(ctx, msg)
+				admitted, release, admitErr := s.workingController(ctx, id)
+				if admitErr != nil {
+					return domain.ConversationTurn{}, admitErr
+				}
+				turn, sendErr := admitted.Send(ctx, msg)
+				release()
+				return turn, sendErr
 			}
 		}
 	}
