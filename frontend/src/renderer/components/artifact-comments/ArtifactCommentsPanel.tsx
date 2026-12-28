@@ -342,7 +342,7 @@ export function ThreadView({ comments, readOnly = false, thread, viewer }: {
 					{t("artifactComments.resolvedBy", { name: authorLabel(thread.resolvedBy) })}
 				</span>
 			) : sentTime ? (
-				<span className="flex min-w-0 shrink-[3] items-center gap-1 text-caption text-muted-foreground" data-testid="artifact-comments-sent">
+				<span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground" data-testid="artifact-comments-sent">
 					<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="truncate">{t("artifactComments.sentAt", { time: sentTime })}</span>
 				</span>
