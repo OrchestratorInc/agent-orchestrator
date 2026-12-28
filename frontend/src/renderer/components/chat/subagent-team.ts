@@ -85,6 +85,8 @@ export type Subagent = {
 	/** The provider's agent type, such as `Explore`. */
 	agentType?: string;
 	harness?: string;
+	/** The model the parent asked for in the launch, when it named one. */
+	model?: string;
 	prompt?: string;
 	/** Everything the child did, in order, without its hand-back. */
 	steps: ConversationActivity[];
@@ -245,6 +247,7 @@ export function readSubagent(
 		title: stringOf(input.description) ?? launch.summary,
 		agentType: stringOf(input.subagent_type) ?? stringOf(launch.detail?.subagentType),
 		harness: stringOf(launch.detail?.harness),
+		model: stringOf(input.model),
 		prompt: stringOf(input.prompt),
 		steps,
 		startedAt,
