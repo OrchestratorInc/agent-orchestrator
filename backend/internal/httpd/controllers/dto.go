@@ -1668,6 +1668,7 @@ type KillSessionResponse struct {
 	Freed            bool             `json:"freed,omitempty"`
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
+	KeptArtifactIDs  []string         `json:"keptArtifactIds,omitempty" description:"IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.

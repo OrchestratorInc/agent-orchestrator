@@ -34119,6 +34119,13 @@ components:
           type: boolean
         freed:
           type: boolean
+        keptArtifactIds:
+          description: IDs of artifacts named in deleteArtifactFiles that were kept,
+            though artifactsDeleted is true, because another file was registered at
+            their path during the delete.
+          items:
+            type: string
+          type: array
         ok:
           type: boolean
         sessionId:

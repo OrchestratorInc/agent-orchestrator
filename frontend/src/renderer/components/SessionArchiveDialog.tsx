@@ -60,10 +60,15 @@ function SessionArchiveDialogModal({
 	const { t } = useTranslation();
 	const workerLabels = useWorkerLabels();
 	const checkboxId = useId();
-	const [deleteArtifacts, setDeleteArtifacts] = useState(false);
+	// Ticking the box agrees to the files listed then; when a refresh changes them, it clears.
+	const [agreedFiles, setAgreedFiles] = useState<string>();
+	const deletedFiles = session ? sessionArchiveDeletedFiles(session) : [];
+	const listedFiles = JSON.stringify(deletedFiles.map(({ path, id, deleteToken }) => [path, id ?? "", deleteToken ?? ""].join("\0")).sort());
+	if (agreedFiles !== undefined && agreedFiles !== listedFiles) setAgreedFiles(undefined);
+	const deleteArtifacts = agreedFiles === listedFiles;
 	// Every open starts from keeping the artifacts.
 	useEffect(() => {
-		if (open) setDeleteArtifacts(false);
+		if (open) setAgreedFiles(undefined);
 	}, [open]);
 	// A cloud session's teardown is restorable too — the control plane keeps its
 	// conversation and work so it can be re-provisioned later.
@@ -74,7 +79,7 @@ function SessionArchiveDialogModal({
 	// are mentioned.
 	const deliverables = session ? sessionDeliverables(session) : [];
 	const artifactCount = deliverables.length;
-	const otherFiles = session ? sessionArchiveDeletedFiles(session).length > deliverables.reduce((sum, artifact) => sum + (artifact.bundle?.fileCount ?? 1), 0) : false;
+	const otherFiles = deletedFiles.length > deliverables.reduce((sum, artifact) => sum + (artifact.bundle?.fileCount ?? 1), 0);
 	const published = archivePublishedCheck(session);
 	const deleting = artifactCount > 0 && deleteArtifacts;
 	return (
@@ -94,7 +99,7 @@ function SessionArchiveDialogModal({
 							id={checkboxId}
 							className="mt-0.5"
 							checked={deleteArtifacts}
-							onCheckedChange={(next) => setDeleteArtifacts(next === true)}
+							onCheckedChange={(next) => setAgreedFiles(next === true ? listedFiles : undefined)}
 						/>
 						<div className="min-w-0 text-control leading-5">
 							<label htmlFor={checkboxId} className="text-foreground">

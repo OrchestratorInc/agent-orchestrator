@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -96,45 +95,49 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 // cannot be moved or fails the check, or the file system reports no file
 // identity, nothing is deleted. Once the rows are deleted, the files moved
 // aside are deleted, then each directory left empty, and whatever a writer
-// added since goes back where it was.
+// added since goes back where it was, as does a bundle's tool directory, such
+// as .git, which the dialog does not count.
 //
 // It holds the capture and track locks, so no capture or read sees a folder
 // half deleted. Whenever it puts files back, after a failed check, move or
 // database write or after the delete, it never puts one over a file written at
 // its path since; a file it cannot put back stays in pendingDir.
-func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) error {
+//
+// It returns the IDs of counted artifacts it kept, with their history, because
+// another file was registered at their path during the delete.
+func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) ([]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if sessionartifacts.Dir(c.dataDir, sess.ID) == "" {
-		return errors.New("delete artifacts: no data directory")
+		return nil, errors.New("delete artifacts: no data directory")
 	}
 	files, err := c.scan(ctx, sess)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c.trackMu.Lock()
 	defer c.trackMu.Unlock()
 	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	entries, identities, err := countedEntries(files, rows, ids)
 	if err != nil {
-		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
+		return nil, errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	staged := filepath.Join(c.dataDir, pendingDir, fmt.Sprintf("%s-%d", sess.ID, c.now().UnixNano()))
 	movedEntries, err := moveEntries(dir, staged, entries)
 	if err != nil {
-		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
+		return nil, errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
 	held, claimed, err := claimMoved(ctx, staged, identities)
 	if err != nil {
-		return errors.Join(errors.Errorf("delete artifacts %s: %w", sess.ID, err), putBack(dir, staged, movedEntries))
+		return nil, errors.Join(errors.Errorf("delete artifacts %s: %w", sess.ID, err), putBack(dir, staged, movedEntries))
 	}
-	sums, err := c.forgetEntries(ctx, sess.ID, dir, rows, entries, identities)
+	sums, kept, err := c.forgetFiles(ctx, sess.ID, dir, rows, identities)
 	if err != nil {
-		return errors.Join(err, unclaim(staged, held, claimed), putBack(dir, staged, movedEntries))
+		return nil, errors.Join(err, unclaim(staged, held, claimed), putBack(dir, staged, movedEntries))
 	}
 	if err := c.removeBlobs(ctx, sess.ID, dir, sums); err != nil {
 		c.logger.Warn("delete artifacts: unused versions not removed", "session", sess.ID, "err", err)
@@ -142,7 +145,7 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	if err := removeClaimed(dir, staged, held, movedEntries, claimed); err != nil {
 		c.logger.Warn("delete artifacts: files the delete could not remove or put back stay set aside", "session", sess.ID, "path", staged, "err", err)
 	}
-	return nil
+	return kept, nil
 }
 
 // countedEntries returns the entries, files and bundle directories, that hold
@@ -176,9 +179,10 @@ func countedEntries(files []domain.SessionArtifactFile, rows []domain.SessionArt
 // claimMoved moves every file in trash, past List's limits, to the same path
 // in a new directory there that nothing else writes, so a writer holding a
 // moved directory open cannot change what the delete removes, and checks each
-// counted file there. It returns that directory and the files it moved. When a
-// file cannot be moved, a counted file is not the one its artifact row saw, or
-// another file List would show is there, it moves them back and returns why.
+// one there. It leaves tool files and directories, such as .git, in trash. It
+// returns that directory and the files it moved. When a file cannot be moved, a
+// counted file is not the one its artifact row saw, or another file List would
+// show is there, it moves them back and returns why.
 func claimMoved(ctx context.Context, trash string, identities map[string]domain.FileIdentity) (string, []string, error) {
 	held, err := os.MkdirTemp(trash, ".delete-")
 	if err != nil {
@@ -194,8 +198,6 @@ func claimMoved(ctx context.Context, trash string, identities map[string]domain.
 			return err
 		case path == held:
 			return fs.SkipDir
-		case entry.IsDir():
-			return nil
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -205,16 +207,30 @@ func claimMoved(ctx context.Context, trash string, identities map[string]domain.
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		metadata := sessionartifacts.IsOSMetadata(rel)
+		switch skips := sessionartifacts.Skips(rel); {
+		case entry.IsDir() && skips:
+			return fs.SkipDir
+		case entry.IsDir(), skips && !metadata:
+			return nil
+		}
 		if _, counted := identities[rel]; counted {
 			return nil
 		}
-		if entry.Type().IsRegular() && !sessionartifacts.Skips(rel) {
+		if entry.Type().IsRegular() && !metadata {
 			return errors.Errorf("%q was not counted", rel)
 		}
 		if err := moveTo(trash, held, rel); err != nil {
 			return errors.Errorf("%q cannot be deleted: %w", rel, err)
 		}
 		claimed = append(claimed, rel)
+		info, err := os.Lstat(filepath.Join(held, filepath.FromSlash(rel)))
+		if err != nil {
+			return errors.Errorf("%q cannot be checked: %w", rel, err)
+		}
+		if info.IsDir() || info.Mode().IsRegular() && !metadata {
+			return errors.Errorf("%q changed during the delete", rel)
+		}
 		return nil
 	})
 	if err != nil {
@@ -354,37 +370,33 @@ func putBack(dir, trash string, moved []string) error {
 	return errors.Join(errs...)
 }
 
-// forgetEntries deletes each row in rows at the entries or inside them, with
-// its versions, in one transaction, and returns the hashes of the deleted
-// versions. rows is the listing from before the entries were moved, so a row
-// registered since stays.
-func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, dir string, rows []domain.SessionArtifactRecord, entries []string, files map[string]domain.FileIdentity) ([]string, error) {
-	inEntries := func(path string) bool {
-		return slices.ContainsFunc(entries, func(entry string) bool {
-			_, regular := files[entry]
-			return path == entry || (!regular && strings.HasPrefix(path, entry+"/"))
-		})
-	}
-	expected := make(map[string]domain.SessionArtifactRecord)
+// forgetFiles deletes the row in rows of each file in files, with its versions,
+// in one transaction, and returns the hashes of the deleted versions and the
+// IDs of the rows kept for a file registered since. A bundle's other rows, for
+// files gone before the delete, stay with their versions: nobody counted them.
+func (c *Capturer) forgetFiles(ctx context.Context, id domain.SessionID, dir string, rows []domain.SessionArtifactRecord, files map[string]domain.FileIdentity) (sums, kept []string, err error) {
+	expected := make(map[string]domain.SessionArtifactRecord, len(files))
 	for _, row := range rows {
-		if inEntries(row.Path) {
+		if _, counted := files[row.Path]; counted {
 			expected[row.Path] = row
 		}
 	}
 	replaced := func(row domain.SessionArtifactRecord) bool {
 		registration, err := sessionartifacts.Registrable(dir, row.Path)
-		return err == nil && registration.File.SameFile(row.File)
-	}
-	sums, err := c.store.DeleteSessionArtifactsWithVersions(ctx, id, expected, replaced)
-	if err != nil {
-		return nil, err
-	}
-	for path := range c.observed[id] {
-		if inEntries(path) {
-			delete(c.observed[id], path)
+		if err != nil || !registration.File.SameFile(row.File) {
+			return false
 		}
+		kept = append(kept, row.ID)
+		return true
 	}
-	return sums, nil
+	sums, err = c.store.DeleteSessionArtifactsWithVersions(ctx, id, expected, replaced)
+	if err != nil {
+		return nil, nil, err
+	}
+	for path := range files {
+		delete(c.observed[id], path)
+	}
+	return sums, kept, nil
 }
 
 // removeBlobs removes each blob in sums that no version of the session still

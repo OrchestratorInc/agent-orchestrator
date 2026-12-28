@@ -6549,9 +6549,9 @@ func (f *fakeArtifactDeleter) DeleteSession(_ context.Context, id domain.Session
 	return f.err
 }
 
-func (f *fakeArtifactDeleter) DeleteFiles(_ context.Context, _ domain.SessionRecord, ids map[string]domain.CountedArtifact) error {
+func (f *fakeArtifactDeleter) DeleteFiles(_ context.Context, _ domain.SessionRecord, ids map[string]domain.CountedArtifact) ([]string, error) {
 	f.files = append(f.files, ids)
-	return f.err
+	return nil, f.err
 }
 
 func TestDeleteArtifactsWithFilesDeletesOnlyThoseFiles(t *testing.T) {
@@ -6561,7 +6561,7 @@ func TestDeleteArtifactsWithFilesDeletesOnlyThoseFiles(t *testing.T) {
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
 	ids := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1", ids); err != nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", ids); err != nil {
 		t.Fatal(err)
 	}
 	if len(deleter.deleted) != 0 {
@@ -6582,7 +6582,7 @@ func TestDeleteArtifactsDeletesThroughTheDeleterAndReconciles(t *testing.T) {
 	reconciler := &fakeOutputTypeReconciler{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), OutputTypeReconciler: reconciler, ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err != nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(deleter.deleted) != 1 || deleter.deleted[0] != "mer-1" {
@@ -6600,7 +6600,7 @@ func TestDeleteArtifactsReconcilesAndReportsAFailedDelete(t *testing.T) {
 	reconciler := &fakeOutputTypeReconciler{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), OutputTypeReconciler: reconciler, ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err == nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err == nil {
 		t.Fatal("DeleteArtifacts succeeded, want the deleter's error")
 	}
 	if len(reconciler.reconciled) != 1 {
@@ -6614,7 +6614,7 @@ func TestDeleteArtifactsRefusesLiveSession(t *testing.T) {
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
 
-	err := svc.DeleteArtifacts(context.Background(), "mer-1", nil)
+	_, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil)
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "SESSION_NOT_TERMINATED" {
 		t.Fatalf("err = %v, want SESSION_NOT_TERMINATED", err)
@@ -6633,7 +6633,7 @@ func TestDeleteArtifactsRefusesAnArtifactDirOutsideTheDataDir(t *testing.T) {
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err == nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err == nil {
 		t.Fatal("DeleteArtifacts succeeded, want a refusal")
 	}
 	if len(deleter.deleted) != 0 {
@@ -6651,7 +6651,7 @@ func TestDeleteArtifactsAcceptsTheCanonicalArtifactDir(t *testing.T) {
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: dataDir, ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err != nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(deleter.deleted) != 1 {

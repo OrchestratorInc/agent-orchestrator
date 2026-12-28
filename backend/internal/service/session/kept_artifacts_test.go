@@ -50,8 +50,8 @@ func (d dirEmptier) DeleteSession(_ context.Context, id domain.SessionID) error 
 	return nil
 }
 
-func (dirEmptier) DeleteFiles(context.Context, domain.SessionRecord, map[string]domain.CountedArtifact) error {
-	return errors.New("dirEmptier only empties whole directories")
+func (dirEmptier) DeleteFiles(context.Context, domain.SessionRecord, map[string]domain.CountedArtifact) ([]string, error) {
+	return nil, errors.New("dirEmptier only empties whole directories")
 }
 
 type keptFixture struct {

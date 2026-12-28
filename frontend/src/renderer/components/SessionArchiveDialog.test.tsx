@@ -81,3 +81,25 @@ test.each([
 	expect(screen.queryByText(/Other files in their folder go too\./) !== null).toBe(!keepsOtherFiles);
 	expect(screen.getByText(links)).toBeInTheDocument();
 });
+
+test("clears the opt-in when a refresh replaces a file it covered", async () => {
+	const onConfirm = vi.fn();
+	const listed = (deleteToken: string, updatedAt: string) => ({
+		...cloudSession,
+		cloud: undefined,
+		artifactDeleteKeepsOtherFiles: true,
+		artifactFiles: [{ kind: "html", name: "report.html", path: "report.html", size: 1, updatedAt, id: "art-1", deleteToken, registered: true }],
+	}) as WorkspaceSession;
+	const dialog = (session: WorkspaceSession) => <SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={session} trigger={<span />} />;
+	const { rerender } = render(dialog(listed("counted", "2026-10-01T00:00:00Z")));
+	const checkbox = () => screen.getByRole("checkbox", { name: "Also delete 1 artifact" });
+	await userEvent.click(checkbox());
+	rerender(dialog(listed("counted", "2026-10-01T00:00:01Z")));
+	expect(checkbox()).toBeChecked();
+
+	rerender(dialog(listed("replaced", "2026-10-01T00:00:02Z")));
+	expect(checkbox()).not.toBeChecked();
+	await userEvent.click(screen.getByRole("button", { name: "Confirm, archive session" }));
+
+	expect(onConfirm).toHaveBeenCalledWith({ deleteArtifacts: false });
+});

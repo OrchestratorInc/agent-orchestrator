@@ -55,14 +55,14 @@ type TerminateResult = {
 async function terminateSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<TerminateResult> {
 	const baseUrl = session.deleteArtifacts ? queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl ?? "" : "";
 	const links = session.deleteArtifacts ? await prepareArchiveUnpublish(baseUrl, session) : undefined;
-	const artifactsDeleted = await archiveSession(queryClient, session);
+	const { artifactsDeleted, keptArtifactIds } = await archiveSession(queryClient, session);
 	evictArtifactFramesForSession(session.id, session.hostId);
-	if (artifactsDeleted) pruneDeletedComments(session);
-	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish() : 0 };
+	if (artifactsDeleted) pruneDeletedComments(session, keptArtifactIds);
+	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish(keptArtifactIds) : 0 };
 }
 
 /** Deleted files take their comments along; a Cloud session's are kept without a host. */
-function pruneDeletedComments(session: WorkspaceSession) {
+function pruneDeletedComments(session: WorkspaceSession, keptArtifactIds: readonly string[]) {
 	const comments = useArtifactCommentsStore.getState();
 	const hostId = session.cloud ? undefined : session.hostId;
 	if (!session.artifactDeleteKeepsOtherFiles) {
@@ -71,12 +71,19 @@ function pruneDeletedComments(session: WorkspaceSession) {
 	}
 	const listed = listArtifactPaths(sessionArtifacts(session));
 	for (const file of sessionArchiveDeletedFiles(session)) {
+		if (file.id && keptArtifactIds.includes(file.id)) continue;
 		comments.pruneArtifact(session.id, file.path, hostId, file.id, artifactRenameContext(file, listed).pathShared);
 	}
 }
 
-/** Resolves to whether the daemon or control plane confirmed it deleted the artifacts. */
-async function archiveSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<boolean> {
+type ArchiveResult = {
+	artifactsDeleted: boolean;
+	/** The counted artifacts the daemon kept, as another file took their path during the delete. */
+	keptArtifactIds: readonly string[];
+};
+
+/** Resolves to whether the daemon or control plane confirmed it deleted the artifacts, and those it kept. */
+async function archiveSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<ArchiveResult> {
 	if (session.cloud) {
 		const settings = queryClient.getQueryData<Settings>(settingsQueryKey);
 		const baseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -84,10 +91,10 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 		const client = createRendererCloudCpClient(baseUrl);
 		if (!session.deleteArtifacts) {
 			await client.deleteSession(session.cloud.orgId, session.id);
-			return false;
+			return { artifactsDeleted: false, keptArtifactIds: [] };
 		}
 		const deleted = await client.deleteSession(session.cloud.orgId, session.id, { deleteArtifacts: true });
-		return deleted.artifactsDeleted === true;
+		return { artifactsDeleted: deleted.artifactsDeleted === true, keptArtifactIds: [] };
 	}
 
 	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
@@ -98,7 +105,7 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);
 	}
-	return data?.artifactsDeleted === true;
+	return { artifactsDeleted: data?.artifactsDeleted === true, keptArtifactIds: data?.keptArtifactIds ?? [] };
 }
 
 /** Names each counted file by its path and ID, so the daemon deletes nothing when one changed since the dialog. */

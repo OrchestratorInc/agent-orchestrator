@@ -69,6 +69,7 @@ type fakeSessionService struct {
 	workspaceSnapshotFilter    string
 	cleanupPending             bool
 	artifactsDeleted           []domain.SessionID
+	artifactsKept              []string
 	artifactFilesDeleted       []map[string]domain.CountedArtifact
 	deleteArtifactsErr         error
 	sessions                   map[domain.SessionID]domain.Session
@@ -478,13 +479,13 @@ func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.Sess
 	return nil
 }
 
-func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) error {
+func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) ([]string, error) {
 	if f.deleteArtifactsErr != nil {
-		return f.deleteArtifactsErr
+		return nil, f.deleteArtifactsErr
 	}
 	f.artifactsDeleted = append(f.artifactsDeleted, id)
 	f.artifactFilesDeleted = append(f.artifactFilesDeleted, ids)
-	return nil
+	return f.artifactsKept, nil
 }
 
 func (f *fakeSessionService) RollbackSpawn(_ context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error) {
@@ -5987,9 +5988,10 @@ func TestSessionsAPI_KillDeletesArtifactsWhenAsked(t *testing.T) {
 
 func TestSessionsAPI_KillDeletesOnlyTheArtifactFilesGiven(t *testing.T) {
 	svc := newFakeSessionService()
+	svc.artifactsKept = []string{"art-2"}
 	srv := newSessionTestServer(t, svc)
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-1","deleteToken":"one"},{"path":"Brand.icon/icon.json","id":"art-2","deleteToken":"two"}]}`)
-	if status != http.StatusOK || !strings.Contains(string(body), `"artifactsDeleted":true`) {
+	if status != http.StatusOK || !strings.Contains(string(body), `"artifactsDeleted":true,"keptArtifactIds":["art-2"]`) {
 		t.Fatalf("kill response = %d %s", status, body)
 	}
 	want := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}

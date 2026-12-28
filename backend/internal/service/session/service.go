@@ -1672,7 +1672,7 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 // production implementation is *artifactversions.Capturer.
 type artifactDeleter interface {
 	DeleteSession(ctx context.Context, id domain.SessionID) error
-	DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) error
+	DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) (kept []string, err error)
 }
 
 // artifactTracker lists a session's artifact files from its artifact rows and
@@ -1700,31 +1700,32 @@ func (s *Service) listArtifacts(ctx context.Context, rec domain.SessionRecord, r
 // directory itself is kept, so a restored session starts with an empty one.
 // Given ids, the artifact ID of each file the archive dialog counted by its
 // path, it deletes only those files and keeps the others, or deletes nothing
-// when one of them changed since.
+// when one of them changed since. It returns the IDs of those it kept because
+// another file was registered at their path during the delete.
 // Only the user's archive choice calls this; kill, cleanup and the reaper
 // never delete artifacts.
-func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) error {
+func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return toAPIError(err)
+		return nil, toAPIError(err)
 	}
 	if !ok {
-		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		return nil, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	if !rec.IsTerminated {
-		return apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
+		return nil, apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
 	}
 	if s.artifactDeleter == nil {
-		return errors.Errorf("delete artifacts %s: no artifact deleter", id)
+		return nil, errors.Errorf("delete artifacts %s: no artifact deleter", id)
 	}
 	// The deleter only touches <dataDir>/artifacts/<id>. A row whose files live
 	// elsewhere (written under another data dir) is refused rather than
 	// reported deleted while its files stay where the UI reads them.
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
-		return errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
+		return nil, errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
 	if len(ids) > 0 {
-		err = s.artifactDeleter.DeleteFiles(ctx, rec, ids)
+		kept, err = s.artifactDeleter.DeleteFiles(ctx, rec, ids)
 	} else {
 		err = s.artifactDeleter.DeleteSession(ctx, id)
 	}
@@ -1735,7 +1736,7 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids 
 			s.logger.Warn("reconcile output type after deleting artifacts", "session", id, "err", reconcileErr)
 		}
 	}
-	return err
+	return kept, err
 }
 
 // sessionDeleteCommander is optional so focused fakes keep implementing the

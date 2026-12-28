@@ -194,7 +194,7 @@ func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
 	shared := h.versions("copy.html")[0].SHA256
 	counted := h.counted("report.html", "Brand.icon/icon.json", "Brand.icon/Assets/logo.png")
 
-	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err != nil {
+	if _, err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err != nil {
 		t.Fatal(err)
 	}
 
@@ -226,7 +226,7 @@ func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
 		t.Fatalf("pending entries = %v, want the moved files removed", pending)
 	}
 	kept := h.files()
-	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+	if _, err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
 		t.Fatal("a repeated delete of files already gone succeeded, want it refused")
 	}
 	if got := h.files(); !maps.Equal(got, kept) {
@@ -267,7 +267,7 @@ func TestDeleteFilesDeletesNothingWhenACountedFileChanged(t *testing.T) {
 			change(h)
 			before := h.files()
 
-			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+			if _, err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
 				t.Fatal("DeleteFiles succeeded, want it to delete nothing")
 			}
 
@@ -298,7 +298,7 @@ func TestDeleteFilesRefusesAnOverwriteWithTheSameArtifactID(t *testing.T) {
 			if refresh {
 				h.tick()
 			}
-			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil || h.files()["report.md"] != "keep" || len(h.versions("report.md")) == 0 {
+			if _, err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil || h.files()["report.md"] != "keep" || len(h.versions("report.md")) == 0 {
 				t.Fatal("overwrite lost its file or history, or delete reported success")
 			}
 		})
@@ -342,7 +342,7 @@ func TestDeleteFilesRefusesRedirectedParent(t *testing.T) {
 			case "rollback":
 				c = New(hookedArtifactDeletes{Store: h.store, before: redirect, err: errDatabaseLocked}, h.dataDir(), nil)
 			}
-			if err := c.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+			if _, err := c.DeleteFiles(h.ctx, h.sess, counted); err == nil {
 				t.Error("delete succeeded with a redirected parent")
 			}
 			got := readFiles(t, outside)
@@ -369,11 +369,35 @@ func TestDeleteFilesKeepsHistoryUnderAFormerDirectory(t *testing.T) {
 	h.write("report", "counted")
 	h.tick()
 	h.tick()
-	if err := h.cap.DeleteFiles(h.ctx, h.sess, h.counted("report")); err != nil {
+	if _, err := h.cap.DeleteFiles(h.ctx, h.sess, h.counted("report")); err != nil {
 		t.Fatal(err)
 	}
 	if h.exists("report") || !slices.Equal(h.bodies("report/draft.md"), []string{"draft"}) {
 		t.Fatal("ordinary file delete should keep the former directory's history")
+	}
+}
+
+func TestDeleteFilesKeepsHistoryOfABundleFileGoneBefore(t *testing.T) {
+	const app, gone = "App.app/app.bin", "App.app/old.bin"
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write(app, "counted")
+	h.write(gone, "old")
+	h.tick()
+	h.tick()
+	if err := os.Remove(filepath.Join(h.dir, filepath.FromSlash(gone))); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	h.tick()
+	if _, err := h.cap.DeleteFiles(h.ctx, h.sess, h.counted(app)); err != nil {
+		t.Fatal(err)
+	}
+	if h.exists("App.app") || h.row(app).ID != "" {
+		t.Error("the counted bundle or its artifact is still there")
+	}
+	if h.row(gone).ID == "" || !slices.Equal(h.bodies(gone), []string{"old"}) {
+		t.Error("a file nobody counted lost its artifact or versions")
 	}
 }
 
@@ -400,7 +424,7 @@ func TestDeleteFilesDeletesNothingWhenABundleHoldsFilesPastTheListing(t *testing
 	h.write("App.app/Contents/zz-backup.sql", "backup")
 	before := h.files()
 
-	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+	if _, err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
 		t.Fatal("DeleteFiles succeeded, want it to delete nothing")
 	}
 
@@ -444,7 +468,7 @@ func TestDeleteFilesDeletesNothingWhenAFileIsReplacedDuringTheDelete(t *testing.
 				return time.Now()
 			}
 
-			err := h.cap.DeleteFiles(h.ctx, h.sess, counted)
+			_, err := h.cap.DeleteFiles(h.ctx, h.sess, counted)
 			if replaced != nil {
 				t.Skip("cannot replace the file here:", replaced)
 			}
@@ -477,7 +501,7 @@ func TestDeleteFilesNeverPutsAFileBackOverOneWrittenSince(t *testing.T) {
 	h.tick()
 	writeAgain := func() { h.write("a.html", "written since") }
 
-	if err := New(hookedArtifactDeletes{Store: h.store, before: writeAgain, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+	if _, err := New(hookedArtifactDeletes{Store: h.store, before: writeAgain, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
 		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 
@@ -516,7 +540,7 @@ func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+			if _, err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
 				t.Fatal("DeleteFiles succeeded, want the failed move's error")
 			}
 
@@ -611,7 +635,7 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 				}
 			}
 
-			if err := New(hookedArtifactDeletes{Store: h.store, before: writer, err: tc.err}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); !errors.Is(err, tc.err) {
+			if _, err := New(hookedArtifactDeletes{Store: h.store, before: writer, err: tc.err}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); !errors.Is(err, tc.err) {
 				t.Fatalf("DeleteFiles = %v, want %v", err, tc.err)
 			}
 			if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
@@ -630,6 +654,96 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 				t.Errorf("set aside %v, want %v", got, tc.pending)
 			}
 		})
+	}
+}
+
+type hookedErrContext struct {
+	context.Context
+	hook func()
+}
+
+func (c hookedErrContext) Err() error {
+	c.hook()
+	return c.Context.Err()
+}
+
+func TestDeleteFilesRefusesALinkReplacedByAFileDuringTheDelete(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("Kit.app/index.html", "counted")
+	if err := os.Symlink("index.html", filepath.Join(h.dir, "Kit.app", "extra.txt")); err != nil {
+		t.Skip("cannot make a symlink here:", err)
+	}
+	h.tick()
+	h.tick()
+	counted := h.counted("Kit.app/index.html")
+	bundle, err := os.OpenRoot(filepath.Join(h.dir, "Kit.app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bundle.Close() })
+	replaced, walked := false, 0
+	ctx := hookedErrContext{Context: h.ctx, hook: func() {
+		if replaced || h.exists("Kit.app") {
+			return
+		}
+		if info, err := bundle.Lstat("extra.txt"); err != nil || info.Mode().IsRegular() {
+			return
+		}
+		pending, _ := filepath.Glob(filepath.Join(h.dataDir(), pendingDir, "*", ".delete-*"))
+		if len(pending) == 0 {
+			return
+		}
+		walked++
+		if walked < 3 {
+			return
+		}
+		replaced = true
+		if err := errors.Join(bundle.Remove("extra.txt"), bundle.WriteFile("extra.txt", []byte("work"), 0o600)); err != nil {
+			t.Error(err)
+		}
+	}}
+
+	if _, err := h.cap.DeleteFiles(ctx, h.sess, counted); err == nil {
+		t.Error("DeleteFiles succeeded, want it to delete nothing")
+	}
+
+	if !replaced {
+		t.Fatal("setup: the link was not replaced during the delete")
+	}
+	if got := h.files(); got["Kit.app/extra.txt"] != "work" || got["Kit.app/index.html"] != "counted" {
+		t.Fatalf("files after a refused delete = %v, want both kept", got)
+	}
+}
+
+func TestDeleteFilesKeepsToolFilesInABundle(t *testing.T) {
+	const app = "App.app/Contents/app.bin"
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write(app, "counted")
+	h.write("App.app/.DS_Store", "finder")
+	tools := map[string]string{
+		"App.app/.git/HEAD":                  "ref: refs/heads/main",
+		"App.app/Contents/.git":              "gitdir: elsewhere",
+		"App.app/node_modules/tool/index.js": "module.exports = 1",
+	}
+	for path, body := range tools {
+		h.write(path, body)
+	}
+	h.tick()
+	h.tick()
+
+	if _, err := h.cap.DeleteFiles(h.ctx, h.sess, h.counted(app)); err != nil {
+		t.Fatal(err)
+	}
+
+	kept := h.files()
+	maps.DeleteFunc(kept, func(path, _ string) bool { return !strings.HasPrefix(path, "App.app/") })
+	if !maps.Equal(kept, tools) {
+		t.Errorf("App.app holds %v, want %v", kept, tools)
+	}
+	if pending := h.pendingFiles(); len(pending) != 0 {
+		t.Errorf("set aside %v, want nothing", pending)
 	}
 }
 
@@ -657,7 +771,7 @@ func TestDeleteFilesKeepsARegistrationMadeDuringTheDelete(t *testing.T) {
 		}
 	}
 
-	if err := New(hookedArtifactDeletes{Store: h.store, before: register, beforeList: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); err != nil {
+	if _, err := New(hookedArtifactDeletes{Store: h.store, before: register, beforeList: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); err != nil {
 		t.Fatal(err)
 	}
 
@@ -689,7 +803,7 @@ func TestDeleteFilesRestoresFilesAfterADelayedRegistration(t *testing.T) {
 		}
 	}
 	c := New(hookedArtifactDeletes{Store: h.store, before: register}, h.dataDir(), nil)
-	if err := c.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+	if _, err := c.DeleteFiles(h.ctx, h.sess, counted); err == nil {
 		t.Error("delete succeeded after a stale registration")
 	}
 	if h.files()["report.md"] != "counted" || h.files()["a.md"] != "sibling" || len(h.versions("report.md")) != 1 || len(h.versions("a.md")) != 1 {
@@ -723,8 +837,12 @@ func TestDeleteFilesKeepsAReplacementRegisteredAtTheCountedPath(t *testing.T) {
 		}
 	}
 
-	if err := New(hookedArtifactDeletes{Store: h.store, before: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); err != nil {
+	kept, err := New(hookedArtifactDeletes{Store: h.store, before: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{original.ID}) {
+		t.Errorf("kept = %v, want the replaced artifact %s", kept, original.ID)
 	}
 
 	if got := h.row(path); got.ID != original.ID || got.File != replacement || got.RegisteredAt == nil {
@@ -748,7 +866,7 @@ func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	h.register("a.html")
 	h.register("b.html")
 
-	if err := New(hookedArtifactDeletes{Store: h.store, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html", "b.html")); err == nil {
+	if _, err := New(hookedArtifactDeletes{Store: h.store, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html", "b.html")); err == nil {
 		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 
@@ -775,7 +893,7 @@ func TestDeleteFilesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 	lock := func() { _ = os.Chmod(h.dir, 0o500) }
 	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
 
-	if err := New(hookedArtifactDeletes{Store: h.store, before: lock, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+	if _, err := New(hookedArtifactDeletes{Store: h.store, before: lock, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
 		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 	if err := os.Chmod(h.dir, 0o700); err != nil {

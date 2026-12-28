@@ -50,6 +50,5 @@ func RenameNoReplaceAt(from, to *os.File, name string) error {
 	rename.RootDirectory = windows.Handle(to.Fd())
 	rename.FileNameLength = uint32(file.Length)
 	copy(rename.FileName[:], file.Slice())
-	size := uint32(unsafe.Offsetof(rename.FileName)) + rename.FileNameLength
-	return windows.NtSetInformationFile(handle, &status, (*byte)(unsafe.Pointer(&rename)), size, windows.FileRenameInformation)
+	return windows.NtSetInformationFile(handle, &status, (*byte)(unsafe.Pointer(&rename)), uint32(unsafe.Sizeof(rename)), windows.FileRenameInformation)
 }

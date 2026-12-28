@@ -34,9 +34,10 @@ export interface PendingUnpublish {
 	 * Unpublishes the links and resolves to how many are still live: those
 	 * that could not be looked up or unpublished, signed out or offline among
 	 * them. It never throws: the delete already happened, and the caller warns
-	 * about the links left live.
+	 * about the links left live. The links of keptArtifactIds, artifacts the
+	 * delete kept after all, stay and are not counted.
 	 */
-	unpublish(): Promise<number>;
+	unpublish(keptArtifactIds?: readonly string[]): Promise<number>;
 }
 
 const NOTHING_TO_UNPUBLISH: PendingUnpublish = { unpublish: async () => 0 };
@@ -281,16 +282,20 @@ export async function prepareUnpublish(
 	const files = [...known, ...publishedMeanwhile];
 	if (files.length === 0) return NOTHING_TO_UNPUBLISH;
 	const lookups = await Promise.allSettled(files.map((file) => bridge.inspect({ ...file, baseUrl }, { linkOnly: true })));
-	const shareIds = new Set<string>();
-	let unresolved = 0;
-	for (const lookup of lookups) {
-		if (lookup.status === "rejected") unresolved += 1;
-		else if (lookup.value.shareId) shareIds.add(lookup.value.shareId);
-	}
 	return {
-		unpublish: async () => {
+		unpublish: async (keptArtifactIds = []) => {
+			const isKept = ({ artifactId }: UnpublishTarget) => artifactId !== undefined && keptArtifactIds.includes(artifactId);
 			// The files are gone: their publishes no longer need finding.
-			for (const { key } of settled) publishes.delete(key);
+			for (const { key, target } of settled) if (!isKept(target)) publishes.delete(key);
+			const shareIds = new Set<string>();
+			const keptShareIds = new Set<string>();
+			let unresolved = 0;
+			lookups.forEach((lookup, index) => {
+				const kept = isKept(files[index]);
+				if (lookup.status === "rejected") unresolved += kept ? 0 : 1;
+				else if (lookup.value.shareId) (kept ? keptShareIds : shareIds).add(lookup.value.shareId);
+			});
+			for (const shareId of keptShareIds) shareIds.delete(shareId);
 			if (shareIds.size === 0) return unresolved;
 			const results = await Promise.allSettled([...shareIds].map((shareId) => bridge.unpublish(baseUrl, shareId)));
 			for (const listener of listeners) listener();

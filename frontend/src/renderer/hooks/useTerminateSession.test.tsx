@@ -186,6 +186,25 @@ describe("useTerminateSession", () => {
 			expect(pruneSession).not.toHaveBeenCalled();
 			expect(pruneArtifact).toHaveBeenCalledExactlyOnceWith("session-1", "a.md", undefined, "art-1", false);
 		});
+
+		it("leaves the comments and link of an artifact the daemon kept", async () => {
+			const pruneArtifact = vi.spyOn(useArtifactCommentsStore.getState(), "pruneArtifact");
+			onTestFinished(() => pruneArtifact.mockRestore());
+			vi.mocked(aoBridge.cloudShare.inspect).mockImplementation(async (file) => ({ name: file.path, unsupported: false, fingerprint: "f", shareId: `share-${file.path}` }));
+			postMock.mockResolvedValue({ data: { ok: true, artifactsDeleted: true, keptArtifactIds: ["art-1"] }, error: undefined });
+			const file = published.artifactFiles[0];
+			await archive({
+				...published,
+				artifactDeleteKeepsOtherFiles: true,
+				artifactFiles: [
+					{ ...file, registered: true, deleteToken: "one" },
+					{ ...file, id: "art-2", name: "b.md", path: "b.md", registered: true, deleteToken: "two" },
+				],
+				deleteArtifacts: true,
+			});
+			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledExactlyOnceWith("https://cp.example.com", "share-b.md");
+			expect(pruneArtifact).toHaveBeenCalledExactlyOnceWith("session-1", "b.md", undefined, "art-2", false);
+		});
 	});
 
 	it.each([
