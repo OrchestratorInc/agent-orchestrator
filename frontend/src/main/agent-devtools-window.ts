@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { BrowserWindowConstructorOptions, Session } from "electron";
 import { DEVTOOLS_PAGE_TAIL } from "./agent-viewer";
 import { trustPreviewCertificate } from "./preview-certificate";
@@ -35,7 +36,8 @@ export type AgentDevToolsDeps = {
 	isCloudAgentViewer: (url: string) => boolean;
 	/** Called when a window closes because its front end could not load. */
 	onLoadFailed: () => void;
-	onPageDisconnected?: (listener: (viewer: string, page: string) => void) => () => void;
+	/** Calls listener with a window's id once its page connection is lost, or never came up (connected: false); with no id, all are. Returns how to stop. */
+	onPageDisconnected?: (listener: (window: string | undefined, connected: boolean) => void) => () => void;
 };
 
 export type AgentDevTools = {
@@ -53,8 +55,8 @@ export type AgentDevTools = {
 	onClosed: (listener: () => void) => () => void;
 };
 
-/** The socket address (host:port/path) and front-end URLs for one page, or null. */
-export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): { key: string; frontEnd: string } | null {
+/** The socket address (host:port/path) for one page and the front end for one window on it, or null. */
+export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): { key: string; socket: (window: string) => string; frontEnd: (window: string) => string } | null {
 	if (!page) return null;
 	let viewer: URL;
 	try {
@@ -64,10 +66,13 @@ export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): 
 	}
 	const tail = `devtools/page/${page}`;
 	if (viewer.protocol !== "https:" || !viewer.port || !DEVTOOLS_PAGE_TAIL.test(tail)) return null;
-	const socket = `${viewer.hostname}:${viewer.port}/${tail}`;
+	const key = `${viewer.hostname}:${viewer.port}/${tail}`;
+	// The window's id tells the proxy whose connection it is.
+	const socket = (window: string) => `${key}?window=${window}`;
 	return {
-		key: socket,
-		frontEnd: `${viewer.origin}/devtools/inspector.html?wss=${encodeURIComponent(socket)}`,
+		key,
+		socket,
+		frontEnd: (window) => `${viewer.origin}/devtools/inspector.html?wss=${encodeURIComponent(socket(window))}`,
 	};
 }
 
@@ -100,7 +105,6 @@ function guardSession(session: Session): void {
 export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 	const windows = new Map<string, WindowLike>();
 	const closedListeners = new Set<() => void>();
-	let stopDisconnect: (() => void) | undefined;
 
 	const live = (key: string): WindowLike | undefined => {
 		const window = windows.get(key);
@@ -136,34 +140,39 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			webPreferences: { ...(session ? { session } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false },
 		});
 		windows.set(urls.key, window);
-		stopDisconnect ??= deps.onPageDisconnected?.((viewer, page) => close(viewer, page));
+		const windowId = randomUUID();
 		const contentsId = window.webContents.id;
-		policies.set(contentsId, { host: new URL(urls.frontEnd).host, socket: urls.key });
+		const frontEnd = urls.frontEnd(windowId);
+		policies.set(contentsId, { host: new URL(frontEnd).host, socket: urls.socket(windowId) });
+		const drop = (explain: boolean) => {
+			if (windows.get(urls.key) !== window || window.isDestroyed()) return;
+			windows.delete(urls.key);
+			window.close();
+			if (explain) deps.onLoadFailed();
+		};
+		const stopPageDisconnected = deps.onPageDisconnected?.((id, connected) => {
+			if (id === undefined || id === windowId) drop(!connected);
+		});
 		window.on("closed", () => {
+			stopPageDisconnected?.();
 			policies.delete(contentsId);
 			if (windows.get(urls.key) === window) windows.delete(urls.key);
 			for (const listener of closedListeners) listener();
 		});
 		// It stays on its front end: links it shows open nowhere.
 		window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-		const frontEndFiles = new URL(".", urls.frontEnd).href;
+		const frontEndFiles = new URL(".", frontEnd).href;
 		const stay = (event: DevToolsNavigation) => {
-			if (event.isMainFrame ? event.url !== urls.frontEnd : !event.url.startsWith(frontEndFiles)) event.preventDefault();
+			if (event.isMainFrame ? event.url !== frontEnd : !event.url.startsWith(frontEndFiles)) event.preventDefault();
 		};
 		window.webContents.on("will-frame-navigate", stay);
 		window.webContents.on("will-redirect", stay);
 		// The remote front end cannot keep its window open.
 		window.webContents.on("will-prevent-unload", (event) => event.preventDefault());
-		const loadFailed = () => {
-			if (windows.get(urls.key) !== window || window.isDestroyed()) return;
-			windows.delete(urls.key);
-			window.close();
-			deps.onLoadFailed();
-		};
 		window.webContents.on("did-navigate", (_event, _url, status) => {
-			if (status >= 400) loadFailed();
+			if (status >= 400) drop(true);
 		});
-		void window.webContents.loadURL(urls.frontEnd).catch(loadFailed);
+		void window.webContents.loadURL(frontEnd).catch(() => drop(true));
 		return true;
 	};
 
@@ -190,8 +199,6 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		},
 		handles: (viewerUrl) => deps.isCloudAgentViewer(viewerUrl),
 		closeAll: () => {
-			stopDisconnect?.();
-			stopDisconnect = undefined;
 			for (const window of windows.values()) if (!window.isDestroyed()) window.close();
 			windows.clear();
 		},

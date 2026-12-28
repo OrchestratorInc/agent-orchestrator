@@ -29,9 +29,12 @@ export type CloudAgentProxy = {
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
-	onPageDisconnected: (listener: (viewer: string, page: string) => void) => () => void;
+	/** Calls listener with a DevTools window's id when its page connection is lost, or failed before it was up (connected: false), and with no id when the proxy closes under all of them. Not when the window left first. */
+	onPageDisconnected: (listener: PageDisconnected) => () => void;
 	close: () => Promise<void>;
 };
+
+export type PageDisconnected = (window: string | undefined, connected: boolean) => void;
 
 type Target = { base: URL; orgId: string; sessionId: string };
 type Running = { port: number; hosts: Map<string, Target>; stop: () => Promise<void> };
@@ -79,7 +82,7 @@ export function stalledWriteMs(waitingBytes: number): number {
 	return 120_000 + Math.min(waitingBytes, DEVTOOLS_MAX_CLIENT_MESSAGE) / 125;
 }
 
-function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs): void {
+function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs, onStalled: () => void): void {
 	let stalled: ReturnType<typeof setTimeout> | undefined;
 	const clearStall = () => {
 		clearTimeout(stalled);
@@ -98,6 +101,7 @@ function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs)
 		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) {
 			from.pause();
 			stalled ??= setTimeout(() => {
+				onStalled();
 				from.terminate();
 				to.terminate();
 			}, stalledMs(to.bufferedAmount));
@@ -126,7 +130,9 @@ export function retryAfterMs(header: string | null): number {
  * goes only there, and a session named on any other gets no agent browser.
  */
 export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver, stalledMs = stalledWriteMs): CloudAgentProxy {
-	const disconnected = new Set<(viewer: string, page: string) => void>();
+	const disconnected = new Set<PageDisconnected>();
+	// Each DevTools window's current connection: a reload can outrun the end of its last one.
+	const pageConnections = new Map<string, () => void>();
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let secret: Promise<Buffer> | undefined;
 	const loadKey = (): Promise<Buffer> =>
@@ -143,7 +149,6 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
 		const sockets = new Set<TLSSocket>();
-		const pageDisconnects = new Set<() => void>();
 		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 		const devtoolsWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: DEVTOOLS_MAX_CLIENT_MESSAGE });
 		let port = 0;
@@ -226,27 +231,36 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const origin = req.headers.origin;
 			const devtools = DEVTOOLS_PAGE_TAIL.test(found.tail);
 			if (origin !== found.origin || !(devtools || found.tail === "ws/cdp")) return void socket.destroy();
+			let client: WebSocket | undefined;
+			const window = devtools ? new URLSearchParams(found.search).get("window") : null;
+			const pageLost = () => {
+				if (!window || pageConnections.get(window) !== pageLost) return;
+				pageConnections.delete(window);
+				for (const listener of disconnected) listener(window, client !== undefined);
+			};
+			if (window) pageConnections.set(window, pageLost);
+			// The window left by itself: nothing to tell it.
+			socket.once("close", () => {
+				if (window && pageConnections.get(window) === pageLost) pageConnections.delete(window);
+			});
 			const token = await bearer();
-			if (!token || socket.destroyed) return void socket.destroy();
+			if (socket.destroyed) return;
+			if (!token) {
+				pageLost();
+				return void socket.destroy();
+			}
 			const url = cpUrl(found.target, found.tail, devtools ? "" : found.search);
 			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 			const upstream = new WebSocket(url, {
 				headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000,
 				...(devtools ? { maxPayload: DEVTOOLS_MAX_PAGE_MESSAGE } : {}),
 			});
-			let client: WebSocket | undefined;
-			let notified = false;
-			const pageDisconnected = () => {
-				if (!devtools || !client || notified) return;
-				notified = true;
-				for (const listener of disconnected) listener(`${found.origin}/v/cdp`, found.tail.slice("devtools/page/".length));
-			};
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
 			const abandon = () => upstream.terminate();
 			socket.once("close", abandon);
 			upstream.once("close", () => {
-				if (client?.readyState === WebSocket.OPEN) pageDisconnected();
+				if (!client || client.readyState === WebSocket.OPEN) pageLost();
 				if (client) client.close(); else socket.destroy();
 			});
 			upstream.once("open", () => {
@@ -254,14 +268,11 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				if (socket.destroyed) return void upstream.terminate();
 				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
-					if (devtools) pageDisconnects.add(pageDisconnected);
-					accepted.on("error", () => undefined);
-					relay(accepted, upstream, stalledMs);
-					relay(upstream, accepted, stalledMs);
-					accepted.once("close", () => {
-						pageDisconnects.delete(pageDisconnected);
-						upstream.close();
-					});
+					// A message it cannot take, such as one past maxPayload.
+					accepted.on("error", pageLost);
+					relay(accepted, upstream, stalledMs, pageLost);
+					relay(upstream, accepted, stalledMs, pageLost);
+					accepted.once("close", () => upstream.close());
 				});
 			});
 		};
@@ -284,8 +295,6 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			hosts,
 			stop: () => new Promise<void>((resolve) => {
 				hosts.clear();
-				for (const disconnect of pageDisconnects) disconnect();
-				pageDisconnects.clear();
 				// close() alone waits on open sockets forever.
 				for (const socket of sockets) socket.destroy();
 				server.close(() => resolve());
@@ -372,6 +381,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const closing = current;
 			current = undefined;
 			live = undefined;
+			if (closing) for (const listener of disconnected) listener(undefined, true);
 			await (await closing?.catch(() => undefined))?.stop();
 		},
 	};

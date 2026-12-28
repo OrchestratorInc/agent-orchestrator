@@ -40,13 +40,15 @@ function fakeWindow() {
 	return window;
 }
 
+const windowId = (window: { loaded: string[] }) => new URL(`wss://${new URL(window.loaded[0]!).searchParams.get("wss")}`).searchParams.get("window")!;
+
 function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-preview-"), session?: Session, failLoads = 0) {
 	const windows: ReturnType<typeof fakeWindow>[] = [];
 	const onLoadFailed = vi.fn();
-	let disconnected: ((viewer: string, page: string) => void) | undefined;
+	const disconnected = new Set<(window: string | undefined, connected: boolean) => void>();
 	const devtools = createAgentDevTools({
 		onLoadFailed,
-		onPageDisconnected: (listener) => { disconnected = listener; return () => undefined; },
+		onPageDisconnected: (listener) => { disconnected.add(listener); return () => void disconnected.delete(listener); },
 		createWindow: () => {
 			const window = fakeWindow();
 			if (failLoads-- > 0) window.webContents.loadURL.mockRejectedValueOnce(new Error("ERR_CONNECTION_REFUSED"));
@@ -56,15 +58,18 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 		session: () => session,
 		isCloudAgentViewer,
 	});
-	return { devtools, windows, onLoadFailed, disconnect: (viewer: string, page: string) => disconnected?.(viewer, page) };
+	return { devtools, windows, onLoadFailed, disconnect: (index: number | undefined, connected: boolean) => {
+		const id = index === undefined ? undefined : windowId(windows[index]!);
+		for (const listener of [...disconnected]) listener(id, connected);
+	} };
 }
 
 describe("agent DevTools window", () => {
 	it("points the remote browser's front end at the page's socket on the tab's origin", () => {
-		expect(agentDevToolsUrls(VIEWER, PAGE)).toEqual({
-			key: `ao-preview-abc.localhost:4567/devtools/page/${PAGE}`,
-			frontEnd: `https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}`)}`,
-		});
+		const socket = `ao-preview-abc.localhost:4567/devtools/page/${PAGE}`;
+		const urls = agentDevToolsUrls(VIEWER, PAGE);
+		expect(urls?.key).toBe(socket);
+		expect(urls?.frontEnd("7")).toBe(`https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`${socket}?window=7`)}`);
 		expect(agentDevToolsUrls(VIEWER, undefined)).toBeNull();
 		expect(agentDevToolsUrls(VIEWER, "../browser")).toBeNull();
 		expect(agentDevToolsUrls("http://127.0.0.1:4567/v/cdp", PAGE)).toBeNull();
@@ -76,7 +81,7 @@ describe("agent DevTools window", () => {
 		expect(devtools.toggle(VIEWER, PAGE, "Shop")).toBe(true);
 		expect(windows).toHaveLength(1);
 		expect(windows[0]?.loaded).toEqual([
-			`https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}`)}`,
+			`https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}?window=${windowId(windows[0]!)}`)}`,
 		]);
 		expect(devtools.open(VIEWER, PAGE)).toBe(true);
 		expect(windows).toHaveLength(1);
@@ -128,7 +133,8 @@ describe("agent DevTools window", () => {
 		const host = "ao-preview-abc.localhost:4567";
 		expect(allowed(windows[0]!.loaded[0]!)).toBe(true);
 		expect(allowed(`https://${host}/devtools/core/i18n/locales/en-US.json`)).toBe(true);
-		expect(allowed(`wss://${host}/devtools/page/${PAGE}`)).toBe(true);
+		expect(allowed(`wss://${host}/devtools/page/${PAGE}?window=${windowId(windows[0]!)}`)).toBe(true);
+		expect(allowed(`wss://${host}/devtools/page/${PAGE}?window=${windowId(windows[1]!)}`)).toBe(false);
 		expect(allowed("data:image/png;base64,AAAA")).toBe(true);
 		for (const url of [
 			"https://evil.example/devtools/a.js",
@@ -160,16 +166,31 @@ describe("agent DevTools window", () => {
 		expect(setPermissionCheckHandler.mock.calls[0]![0](null, "media")).toBe(false);
 	});
 
-	it("drops a disconnected inspector and opens its live replacement in one action", () => {
-		const { devtools, windows, disconnect } = setup();
+	it.each([true, false])("drops an inspector that lost its page (was connected: %s) and opens its live replacement in one action", (connected) => {
+		const { devtools, windows, disconnect, onLoadFailed } = setup();
 		devtools.open(VIEWER, PAGE);
-		disconnect(VIEWER, PAGE);
+		disconnect(0, connected);
+		// One that never connected says why it went.
+		expect(onLoadFailed).toHaveBeenCalledTimes(connected ? 0 : 1);
 		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
 		expect(windows[0]?.destroyed).toBe(true);
 		const moved = VIEWER.replace("4567", "9999");
 		expect(devtools.open(moved, PAGE)).toBe(true);
 		expect(windows).toHaveLength(2);
 		expect(windows[1]?.loaded[0]).toContain(":9999/devtools/inspector.html");
+	});
+
+	it("keeps a replacement open when the window before it loses its page", () => {
+		const { devtools, windows, disconnect } = setup();
+		devtools.open(VIEWER, PAGE);
+		devtools.close(VIEWER, PAGE);
+		devtools.open(VIEWER, PAGE);
+		disconnect(0, true);
+		expect(windows[1]?.destroyed).toBe(false);
+		expect(devtools.isOpen(VIEWER, PAGE)).toBe(true);
+		// The proxy going takes every window with it.
+		disconnect(undefined, true);
+		expect(windows[1]?.destroyed).toBe(true);
 	});
 
 	it.each(["connection refused", "HTTP 502"])("drops a window whose front end failed to load (%s), so the next open starts fresh", async (failure) => {
