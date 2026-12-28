@@ -12,17 +12,18 @@ import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
+import { LocalCursorLimits } from "./CursorLimits";
 
 export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount[]; now: Date }) {
+export function UsageLimits({ accounts, cursorSignedIn = false, now }: { accounts: readonly AgentAccount[]; cursorSignedIn?: boolean; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 
-	if (providers.length === 0) {
+	if (providers.length === 0 && !cursorSignedIn) {
 		return (
 			<div className="flex flex-col items-center gap-2 py-16 text-center">
 				<p className="text-control font-medium text-foreground">{t("usage.limits.empty")}</p>
@@ -53,6 +54,8 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 					</div>
 				</section>
 			))}
+			{cursorSignedIn ? <LocalCursorLimits /> : null}
+			{providers.length === 0 && accounts.length > 0 ? <p className="text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p> : null}
 		</div>
 	);
 }

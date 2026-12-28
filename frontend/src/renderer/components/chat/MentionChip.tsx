@@ -25,7 +25,7 @@ export function MentionChip({ kind, name, look, tinted, className, ...props }: {
 	return (
 		<span
 			className={cn(
-				"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
+				"inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
 				tinted ? "bg-accent-weak" : "bg-interactive-active",
 				className,
 			)}

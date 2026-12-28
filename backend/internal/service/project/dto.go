@@ -1,6 +1,9 @@
 package project
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
+)
 
 // GetResult is the discriminated result returned by Service.Get.
 type GetResult struct {
@@ -42,17 +45,17 @@ type ClonePreparationResult struct {
 }
 
 // CloneProgressPhase names the git clone step a checkout is in.
-type CloneProgressPhase string
+type CloneProgressPhase = gitrun.Phase
 
 // The steps a clone reports, in the order git reaches them.
 const (
-	ClonePhaseEnumeratingObjects CloneProgressPhase = "enumerating_objects"
-	ClonePhaseCountingObjects    CloneProgressPhase = "counting_objects"
-	ClonePhaseCompressingObjects CloneProgressPhase = "compressing_objects"
-	ClonePhaseReceivingObjects   CloneProgressPhase = "receiving_objects"
-	ClonePhaseResolvingDeltas    CloneProgressPhase = "resolving_deltas"
-	ClonePhaseUpdatingFiles      CloneProgressPhase = "updating_files"
-	ClonePhaseFilteringContent   CloneProgressPhase = "filtering_content"
+	ClonePhaseEnumeratingObjects = gitrun.PhaseEnumeratingObjects
+	ClonePhaseCountingObjects    = gitrun.PhaseCountingObjects
+	ClonePhaseCompressingObjects = gitrun.PhaseCompressingObjects
+	ClonePhaseReceivingObjects   = gitrun.PhaseReceivingObjects
+	ClonePhaseResolvingDeltas    = gitrun.PhaseResolvingDeltas
+	ClonePhaseUpdatingFiles      = gitrun.PhaseUpdatingFiles
+	ClonePhaseFilteringContent   = gitrun.PhaseFilteringContent
 	// ClonePhaseRetrying starts another attempt after a temporary connection failure.
 	ClonePhaseRetrying CloneProgressPhase = "retrying"
 )
@@ -66,6 +69,10 @@ type CloneProgress struct {
 	Attempt int `json:"attempt" minimum:"1"`
 	// Percent is how far git says the phase is, when it reports one.
 	Percent *int `json:"percent,omitempty" minimum:"0" maximum:"100"`
+	// Bytes is what has moved so far, for a session move only.
+	Bytes int64 `json:"-"`
+	// Done reports that nothing more happens to this repository now, for a session move only.
+	Done bool `json:"-"`
 }
 
 // CloneDestination reports local destination readiness without contacting the remote.

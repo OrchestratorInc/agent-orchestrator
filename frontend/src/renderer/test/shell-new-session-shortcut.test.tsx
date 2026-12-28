@@ -219,7 +219,7 @@ vi.mock("../lib/bridge", () => ({
 		window: {},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
 		updates: { shellShown: shellMocks.shellShown },
@@ -260,11 +260,15 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 
 vi.mock("../lib/host-clients", () => {
 	const noHosts: string[] = [];
+	const noLabels = new Map<string, string>();
 	return {
+		adoptHostLabel: vi.fn(),
 		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
 		connectHost: vi.fn(),
 		connectedHosts: () => noHosts,
 		disconnectHost: vi.fn(),
+		showHostLabel: vi.fn(),
+		shownHostLabels: () => noLabels,
 		subscribeConnectedHosts: () => () => undefined,
 	};
 });
@@ -330,6 +334,11 @@ vi.mock("../hooks/useCloudCp", () => ({
 	},
 }));
 
+vi.mock("../hooks/useAgentAccounts", async (original) => ({
+	...await original<typeof import("../hooks/useAgentAccounts")>(),
+	useSessionAgentAccounts: () => ({ data: undefined, isPending: false, fetchStatus: "idle" }),
+}));
+
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));
 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
@@ -377,6 +386,8 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("../components/cloud-suggestions/CloudSuggestionsHost", () => ({ CloudSuggestionsHost: () => null }));
+vi.mock("../components/MoveSessionDialog", () => ({ MoveSessionDialog: () => <div data-testid="move-session" /> }));
+vi.mock("../components/cloud-suggestions/MoveSessionsDialog", () => ({ MoveSessionsDialog: () => <div data-testid="move-sessions" /> }));
 vi.mock("../components/HarnessUpdateNotice", () => ({
 	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => {
 		shellMocks.state.harnessNoticeEnabled.push(enabled);
@@ -436,7 +447,6 @@ vi.mock("../lib/shell-context", () => ({
 // First-run onboarding and the funnel after it load their own queries;
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
-vi.mock("../components/ProjectClickOrchestratorNotice", () => ({ ProjectClickOrchestratorNotice: () => null }));
 vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
@@ -692,6 +702,21 @@ describe("shell workspace startup", () => {
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
 	});
 
+	it("keeps the move dialogs, and so a running move, while a daemon restart puts the startup loader up", async () => {
+		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
+		const view = await renderShell();
+		const dialogs = [screen.getByTestId("move-session"), screen.getByTestId("move-sessions")];
+		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
+		view.rerender(
+			<Suspense fallback={null}>
+				<ShellRoute />
+			</Suspense>,
+		);
+		expect(await screen.findByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect([screen.getByTestId("move-session"), screen.getByTestId("move-sessions")]).toEqual(dialogs);
+		for (const dialog of dialogs) expect(dialog.isConnected).toBe(true);
+	});
+
 	it("acknowledges an update restart while the startup loader is up", async () => {
 		shellMocks.shellShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
@@ -785,13 +810,13 @@ describe("shell workspace startup", () => {
 	});
 
 	it("keeps the harness update notice mounted while a one-time notice modal is open so in-flight update state is preserved", async () => {
-		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true, archiveOnMergeNoticeOpen: true });
+		useUiStore.setState({ archiveOnMergeNoticeOpen: true });
 		try {
 			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
 			await renderShell();
 			expect(screen.getByTestId("harness-update-notice")).toBeInTheDocument();
 		} finally {
-			useUiStore.setState({ projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+			useUiStore.setState({ archiveOnMergeNoticeOpen: false });
 		}
 	});
 

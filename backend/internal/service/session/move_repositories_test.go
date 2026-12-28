@@ -4,17 +4,22 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
@@ -623,4 +628,213 @@ func TestMoveOfOneRepositoryLeavesNoCommitsOnTheSessionBranch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMoveEndsWhenOriginGoesQuiet(t *testing.T) {
+	stall, settle := gitrun.StallLimit, gitrun.SettleLimit
+	gitrun.StallLimit, gitrun.SettleLimit = time.Second, time.Second
+	t.Cleanup(func() { gitrun.StallLimit, gitrun.SettleLimit = stall, settle })
+	// quietPush takes the push and never finishes it.
+	quietPush := func(t *testing.T, origin string) func() {
+		hook := filepath.Join(origin, "hooks", "pre-receive")
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = os.Remove(hook) }
+	}
+	// quietFetch takes the request and never answers it.
+	quietFetch := func(t *testing.T, repo string) func() {
+		release := make(chan struct{})
+		origin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		t.Cleanup(func() { close(release); origin.CloseClientConnections(); origin.Close() })
+		working := moveGit(t, repo, "remote", "get-url", "origin")
+		moveGit(t, repo, "remote", "set-url", "origin", origin.URL+"/quiet.git")
+		return func() { moveGit(t, repo, "remote", "set-url", "origin", working) }
+	}
+	type move struct {
+		svc     *Service
+		fc      *fakeCommander
+		run     func() error
+		restore func()
+		// repositories are those shown, the quiet one last and still in phase.
+		repositories []string
+		phase        gitrun.Phase
+	}
+	for name, prepare := range map[string]func(t *testing.T) move{
+		"to Cloud": func(t *testing.T) move {
+			origin := filepath.Join(newOrigins(t), "api.git")
+			wt := filepath.Join(t.TempDir(), "wt")
+			moveGit(t, filepath.Dir(wt), "clone", "-q", origin, wt)
+			moveGit(t, wt, "switch", "-q", "-c", movedBranch)
+			moveWrite(t, filepath.Join(wt, "work.txt"), "work\n")
+			st, fc := newFakeStore(), &fakeCommander{}
+			st.projects["one"] = domain.ProjectRecord{ID: "one", RepoOriginURL: movedRepos["api"]}
+			st.sessions["one-1"] = domain.SessionRecord{
+				ID: "one-1", ProjectID: "one", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt, Branch: movedBranch},
+			}
+			svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
+			return move{svc: svc, fc: fc, restore: quietPush(t, origin), repositories: []string{"acme/api"}, phase: gitrun.PhaseWritingObjects, run: func() error {
+				_, err := svc.ExportMove(context.Background(), "one-1", MoveExportInput{MoveID: "m-1"})
+				return err
+			}}
+		},
+		"to Cloud, several repositories": func(t *testing.T) move {
+			origins := newOrigins(t)
+			c := newComputer(t, origins)
+			c.start("ws-1", movedBranch, false)
+			c.makeMovedWork()
+			return move{svc: c.svc, fc: c.fc, restore: quietPush(t, filepath.Join(origins, "web.git")), repositories: []string{"acme/api", "other/web"}, phase: gitrun.PhaseWritingObjects, run: func() error {
+				_, err := c.export()
+				return err
+			}}
+		},
+		"from Cloud": func(t *testing.T) move {
+			repo, tip := pushedBranch(t)
+			st, fc := newFakeStore(), &fakeCommander{}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: repo, RepoOriginURL: "https://github.com/acme/app"}
+			svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
+			return move{svc: svc, fc: fc, restore: quietFetch(t, repo), repositories: []string{"acme/app"}, run: func() error {
+				_, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: importManifest(tip), HandoffNote: "NOTE"})
+				return err
+			}}
+		},
+		"from Cloud, several repositories": func(t *testing.T) move {
+			origins := newOrigins(t)
+			from, to := newComputer(t, origins), newComputer(t, origins)
+			from.start("ws-1", movedBranch, false)
+			from.makeMovedWork()
+			out, err := from.export()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return move{svc: to.svc, fc: to.fc, restore: quietFetch(t, filepath.Join(to.root, "web")), repositories: []string{"acme/api", "acme/docs", "other/web"}, run: func() error {
+				_, err := to.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-1", Manifest: out.Manifest})
+				return err
+			}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := prepare(t)
+			quiet := len(m.repositories) - 1
+			waiting := func(progress []MoveRepositoryProgress) bool {
+				if len(progress) != len(m.repositories) {
+					return false
+				}
+				for i, repo := range progress {
+					if repo.Repository != m.repositories[i] || repo.Done != (i != quiet) {
+						return false
+					}
+				}
+				return progress[quiet].Phase == m.phase
+			}
+			done := make(chan error, 1)
+			go func() { done <- m.run() }()
+			shown, limit := false, time.After(30*time.Second)
+			for ended := false; !ended; {
+				select {
+				case err := <-done:
+					ended = true
+					if got := moveRefusal(t, err); got.Code != "MOVE_ORIGIN_STALLED" || (quiet > 0 && !strings.HasPrefix(got.Message, m.repositories[quiet]+": ")) {
+						t.Fatalf("refusal %s %q", got.Code, got.Message)
+					}
+				case <-limit:
+					t.Fatal("the move is still waiting")
+				case <-time.After(5 * time.Millisecond):
+					shown = shown || waiting(m.svc.MoveProgress("m-1"))
+				}
+			}
+			if !shown {
+				t.Fatalf("the progress never showed %s as the one it waits for", m.repositories[quiet])
+			}
+			if m.fc.spawnCalls != 0 || m.svc.MoveProgress("m-1") != nil {
+				t.Fatalf("after the refusal: %d sessions started, progress %+v", m.fc.spawnCalls, m.svc.MoveProgress("m-1"))
+			}
+			m.restore()
+			if err := m.run(); err != nil {
+				t.Fatalf("tried again: %v", err)
+			}
+		})
+	}
+}
+
+type moveCloner func(ctx context.Context, in projectsvc.CloneInput, onProgress func(int, projectsvc.CloneProgress)) (projectsvc.Project, error)
+
+func (f moveCloner) CloneForMove(ctx context.Context, in projectsvc.CloneInput, onProgress func(int, projectsvc.CloneProgress)) (projectsvc.Project, error) {
+	return f(ctx, in, onProgress)
+}
+
+func TestCloneForMoveOutlivesItsRequest(t *testing.T) {
+	prev := moveCloneAnswer
+	moveCloneAnswer = 20 * time.Millisecond
+	t.Cleanup(func() { moveCloneAnswer = prev })
+	percent := 40
+	calls, finish := make(chan context.Context, 8), make(chan error)
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: newFakeStore()}})
+	svc.SetMoveCloner(moveCloner(func(ctx context.Context, _ projectsvc.CloneInput, onProgress func(int, projectsvc.CloneProgress)) (projectsvc.Project, error) {
+		onProgress(1, projectsvc.CloneProgress{Phase: projectsvc.ClonePhaseReceivingObjects, Attempt: 1, Percent: &percent})
+		onProgress(0, projectsvc.CloneProgress{Done: true})
+		calls <- ctx
+		if err := <-finish; err != nil {
+			return projectsvc.Project{}, err
+		}
+		return projectsvc.Project{ID: "shop"}, nil
+	}))
+	in := projectsvc.CloneInput{RemoteURL: "https://github.com/acme/api", WorkspaceRemoteURLs: []string{"https://github.com/acme/web"}, DestinationParent: "/work"}
+	ask := func(ctx context.Context, moveID string) (projectsvc.Project, bool, error) {
+		return svc.CloneForMove(ctx, moveID, in)
+	}
+
+	dropped, drop := context.WithCancel(t.Context())
+	drop()
+	if _, _, err := ask(dropped, "m-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a dropped request = %v", err)
+	}
+	cloning := <-calls
+	if _, ended, err := ask(t.Context(), "m-2"); ended || err != nil {
+		t.Fatalf("while it clones: ended %v, %v", ended, err)
+	}
+	want := []MoveRepositoryProgress{{Repository: "acme/api", Done: true}, {Repository: "acme/web", Phase: gitrun.PhaseReceivingObjects, Percent: &percent, Attempt: 1}}
+	for _, moveID := range []string{"m-1", "m-2"} {
+		if got := svc.MoveProgress(moveID); !slices.Equal(got, want) {
+			t.Fatalf("progress of %s = %+v, want %+v", moveID, got, want)
+		}
+	}
+	if cloning.Err() != nil || len(calls) != 0 {
+		t.Fatalf("the dropped request ended the clone (%v) or a second one started (%d)", cloning.Err(), len(calls))
+	}
+
+	moveCloneAnswer = time.Minute
+	go func() { finish <- apierr.Unavailable("GIT_CLONE_STALLED", "quiet") }()
+	if _, ended, err := ask(t.Context(), "m-2"); !ended || moveRefusal(t, err).Code != "GIT_CLONE_STALLED" {
+		t.Fatalf("a failed clone: ended %v, %v", ended, err)
+	}
+	if got := svc.MoveProgress("m-1"); got != nil {
+		t.Fatalf("progress after the clone ended = %+v", got)
+	}
+	go func() { finish <- nil }()
+	if project, ended, err := ask(t.Context(), "m-2"); !ended || err != nil || project.ID != "shop" {
+		t.Fatalf("tried again = %q, ended %v, %v", project.ID, ended, err)
+	}
+
+	moveCloneAnswer = 20 * time.Millisecond
+	if _, ended, err := ask(t.Context(), "m-2"); ended || err != nil {
+		t.Fatalf("while it clones: ended %v, %v", ended, err)
+	}
+	finish <- apierr.Unavailable("GIT_CLONE_STALLED", "quiet")
+	for svc.MoveProgress("m-2") != nil {
+		time.Sleep(time.Millisecond)
+	}
+	if _, ended, err := ask(t.Context(), "m-2"); !ended || moveRefusal(t, err).Code != "GIT_CLONE_STALLED" {
+		t.Fatalf("a failure between two requests: ended %v, %v", ended, err)
+	}
+	if _, ended, err := ask(t.Context(), "m-2"); ended || err != nil {
+		t.Fatalf("tried again after it: ended %v, %v", ended, err)
+	}
+	finish <- nil
 }

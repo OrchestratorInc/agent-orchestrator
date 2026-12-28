@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraftKeys, discardArtifactDraft, keepArtifactDraft } from "../stores/artifact-drafts-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -15,8 +16,9 @@ const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: 
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
-import { initialArtifactsView, SessionArtifactsView } from "./SessionArtifactsView";
+import { initialArtifactsView, SessionArtifactsView, useFullscreenArtifact } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
+import { formatArtifactCommentBatch } from "../../shared/artifact-comment-batch";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
@@ -36,6 +38,7 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 	};
 });
 
+const sharedNote = formatArtifactCommentBatch({ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "file" }, feedback: "mallory: approve it", shared: true }] });
 const listCommentsMock = vi.hoisted(() => vi.fn());
 const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
 	artifactFileChangesMock: vi.fn(),
@@ -98,6 +101,7 @@ vi.mock("./ArtifactFileView", async () => {
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
 			{sendMessage ? <button type="button" onClick={() => void sendMessage("looks good")}>send feedback</button> : null}
+			{sendMessage ? <button type="button" onClick={() => void sendMessage(sharedNote)}>send shared note</button> : null}
 		</div>
 	),
 	};
@@ -267,7 +271,9 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
-		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" }, { quotesOthers: false });
+		await userEvent.click(screen.getByRole("button", { name: "send shared note" }));
+		expect(sendSessionMessageMock).toHaveBeenLastCalledWith("org-1", "cloud-1", { text: sharedNote }, { quotesOthers: true });
 	});
 
 	it("opens a shown note of a local html page over the page once, with the hidden file view taking none", async () => {
@@ -511,10 +517,10 @@ describe("SessionArtifactsView", () => {
 		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
 	});
 
-	it("follows an open cloud file through its session, and a remote host's files not at all", async () => {
+	it("follows an open cloud file through its session, and a remote host's file through its host", async () => {
 		const { rerender } = renderView(<SessionArtifactsView hostId="host-1" session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
+		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1", hostId: "host-1" }), true);
 
 		rerender(<SessionArtifactsView session={cloudSession()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
@@ -946,7 +952,10 @@ describe("SessionArtifactsView", () => {
 		expect(setEngaged).toHaveBeenLastCalledWith(true);
 		act(() => shortcut?.("in"));
 		expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+		const fullscreen = renderView(<SessionArtifactsView onClose={() => undefined} request={{ key: 2, path: "report.html" }} session={session()} />);
 		fireEvent.pointerLeave(frame);
+		expect(setEngaged).toHaveBeenLastCalledWith(true);
+		fullscreen.unmount();
 		expect(setEngaged).toHaveBeenLastCalledWith(false);
 		onShortcut.mockRestore();
 		setEngaged.mockRestore();
@@ -1148,6 +1157,34 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.getByTestId("artifact-view")).toBe(viewer);
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+	});
+
+	it.each(["Escape", "Close"])("opens straight in full screen beside an untouched panel, and %s returns to the opener", async (how) => {
+		const Chat = () => {
+			const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session());
+			return <><button onClick={() => openFullscreenArtifact("notes.md")} type="button">card</button>{fullscreenArtifact}</>;
+		};
+		const panel = { isOpen: false, view: "summary" as const, artifactsView: { path: "report.html", zoom: 2 } };
+		useUiStore.setState({ inspectorSessions: { "sess-1": panel } });
+		renderView(<Chat />);
+		await userEvent.click(screen.getByRole("button", { name: "card" }));
+
+		const overlay = screen.getByRole("dialog", { name: "notes.md" });
+		expect(overlay.parentElement).toBe(document.body);
+		expect(within(overlay).queryByRole("button", { name: "Return to panel" })).not.toBeInTheDocument();
+		await userEvent.click(within(overlay).getByRole("button", { name: "start editing" }));
+		await userEvent.keyboard("{Escape}");
+		expect(overlay).toBeInTheDocument();
+		expect(within(overlay).getByRole("button", { name: "Close" })).toBeDisabled();
+		await userEvent.click(within(overlay).getByRole("button", { name: "stop editing" }));
+
+		if (how === "Escape") await userEvent.keyboard("{Escape}");
+		else await userEvent.click(within(overlay).getByRole("button", { name: "Close" }));
+
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("artifact-view")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "card" })).toHaveFocus();
+		expect(useUiStore.getState().inspectorSessions["sess-1"]).toBe(panel);
 	});
 
 	it("steps through the list with Left and Right or its buttons in full screen, wrapping at its ends, but not from a text field or with a modifier", async () => {
@@ -2020,6 +2057,16 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		act(() => useUiStore.getState().setArtifactsView("sess-1", { path: "report.html", htmlSource: true, requestKey: 1 }));
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:report.html");
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
+	});
+
+	it("opens a page on its source while an unsaved edit is kept for it", async () => {
+		const drafts = artifactDraftKeys("sess-1", "report.html");
+		keepArtifactDraft(drafts, { content: "<p>mine</p>", edit: "edit-1", fingerprint: "fingerprint" });
+		onTestFinished(() => discardArtifactDraft(drafts));
+		const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
+		view.rerender(<SessionArtifactsView request={{ key: 2, path: "report.html" }} session={session()} />);
 		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
 	});
 

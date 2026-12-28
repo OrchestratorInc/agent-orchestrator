@@ -12,6 +12,12 @@ import { STANDALONE_PROJECT } from "../projectFilter";
 import { cloudAgentCatalog, cloudModelCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "./spawnSource";
 import type { CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
+const kept = vi.hoisted(() => new Map<string, string>());
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: async (key: string) => kept.get(key) ?? null,
+	setItem: async (key: string, value: string) => { kept.set(key, value); },
+} }));
+
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
 	id: "s1", orgId: "o", projectId: "p1", kind: "worker", harness: "codex", displayName: "Fix login", branch: "ao/fix",
 	mode: "trusted", interfaceMode: "chat", activityState: "active", status: "working", runtimeConnected: true,
@@ -122,6 +128,18 @@ describe("board actions on cloud rows", () => {
 		expect(createSession.mock.calls[1][1]).toMatchObject({ harness: "opencode", interfaceMode: "tui" });
 	});
 
+	// Only the first message ran with the picked mode; the chat's next ones ran with full permissions.
+	it("keeps the picked permission mode for the chat it starts, and a retry keeps one changed there since", async () => {
+		kept.clear();
+		const ctx = context({}, { createSession: vi.fn(async () => ({ session: session({ id: "new" }) })) as never });
+		const request = { projectId: "p1", prompt: "x", harness: "codex", model: "gpt-5", approvalMode: "accept-edits" as const, clientRequestId: "req-1" };
+		await spawnCloudWorker(ctx, request);
+		expect(Object.fromEntries(kept)).toEqual({ "ao.cloud.turnSettings.o.new.codex": JSON.stringify({ approvalMode: "accept-edits" }) });
+		kept.set("ao.cloud.turnSettings.o.new.codex", JSON.stringify({ approvalMode: "default" }));
+		await spawnCloudWorker(ctx, request);
+		expect(JSON.parse(kept.get("ao.cloud.turnSettings.o.new.codex") ?? "{}")).toEqual({ approvalMode: "default" });
+	});
+
 	it("retries without interfaceMode on a control plane that refuses it", async () => {
 		const createSession = vi.fn()
 			.mockRejectedValueOnce(new CloudError("bad", { status: 400, code: "invalid_request" }))
@@ -185,6 +203,7 @@ describe("board actions on cloud rows", () => {
 		const names = (client: ReturnType<typeof fileClient>) => client.uploadAttachment.mock.calls.map((call) => (call[2] as Upload).name);
 
 		it("creates the Chat session without its prompt, uploads the files one at a time, then sends the brief with them", async () => {
+			kept.clear();
 			const client = fileClient();
 			const progress = vi.fn();
 			const row = await spawnCloudWorker(fileContext(client), { projectId: "p1", prompt: "Read these", harness: "codex", model: "gpt-5", effort: "high", approvalMode: "auto", attachments: files, clientRequestId: "req-1", onProgress: progress });
@@ -194,6 +213,7 @@ describe("board actions on cloud rows", () => {
 			expect(key).toMatch(/^req-1:files:/);
 			expect(client.uploadAttachment.mock.calls.map((call) => [call[1], (call[2] as Upload).name, (call[2] as Upload).sha256])).toEqual([["new", "notes.txt", "sha-5"], ["new", "attachment-2", "sha-2"]]);
 			expect(client.sendMessage).toHaveBeenCalledWith("o", "new", { text: "Read these", attachmentIds: ["att-notes.txt", "att-attachment-2"], model: "gpt-5", reasoningEffort: "high", approvalMode: "auto" }, `${key}:brief`);
+			expect(JSON.parse(kept.get("ao.cloud.turnSettings.o.new.codex") ?? "{}")).toEqual({ approvalMode: "auto" });
 			expect(progress.mock.calls.map((call) => call[0])).toEqual([{ uploaded: 0, total: 2 }, { uploaded: 1, total: 2 }, { uploaded: 2, total: 2 }]);
 			expect(client.deleteSession).not.toHaveBeenCalled();
 		});

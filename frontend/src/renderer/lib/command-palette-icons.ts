@@ -12,6 +12,7 @@ import {
 	Columns2,
 	Copy,
 	Download,
+	ExternalLink,
 	File,
 	FileSearch,
 	Folder,
@@ -121,9 +122,15 @@ const SESSION_ACTION_ICONS: Partial<Record<NonNullable<CommandItem["action"]>["k
 	"copy-branch": Copy,
 };
 
+const PULL_REQUEST_ACTION_ICONS: Partial<Record<NonNullable<CommandItem["action"]>["kind"], AppIcon>> = {
+	"open-pr": ExternalLink,
+	"copy-pr-url": Copy,
+};
+
 export function iconForCommand(item: CommandItem): AppIcon | null {
 	if (COMMAND_ICONS[item.id]) return COMMAND_ICONS[item.id];
 	if (item.action?.kind === "run-shortcut") return SHORTCUT_ICONS[item.action.shortcut] ?? Keyboard;
 	if (item.id.startsWith("session-action:") && item.action) return SESSION_ACTION_ICONS[item.action.kind] ?? null;
+	if (item.pullRequest && item.action && PULL_REQUEST_ACTION_ICONS[item.action.kind]) return PULL_REQUEST_ACTION_ICONS[item.action.kind] ?? null;
 	return COMMAND_ICONS[item.id] ?? GROUP_ICONS[item.group] ?? null;
 }

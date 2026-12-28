@@ -1,11 +1,14 @@
 import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { useHostMediaSrc } from "../hooks/useHostMediaSrc";
 import { snapshotBlobUrl, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl } from "../lib/api-client";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
+import { cloudHostOrg } from "../lib/hosts";
+import { buildWorkspaceBlobUrl } from "../lib/markdown-image-resolver";
 import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
@@ -41,9 +44,12 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
 	const rawUrl = source.kind === "local" ? mediaUrl : source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
+		: hostId && cloudHostOrg(hostId) ? buildWorkspaceBlobUrl(sessionId, path, version, base)
 		: `${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true&v=${encodeURIComponent(version)}`;
 	// A cloud file's URL already carries its version.
-	const src = (source.kind === "local" || (source.kind === "artifact" && !source.cloud)) && rawUrl ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
+	const url = (source.kind === "local" || (source.kind === "artifact" && !source.cloud)) && rawUrl ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
+	const media = useHostMediaSrc(hostId, url);
+	const src = media.src;
 	// Only the daemon needs the renderer Origin; the control plane sends no CORS headers, so a cross-origin request to it would fail on a localhost control plane.
 	const crossOrigin = src === undefined || (source.kind === "artifact" && source.cloud) ? undefined : mediaCrossOrigin(src);
 	// An artifact's current image or video: its comment workspace shows this same file, where it was.
@@ -65,8 +71,10 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		const retry = () => {
 			setFailedSrc(null);
 			setRefreshedFor(null);
+			media.retry();
 		};
-		return <PanelMessage action={src ? <RetryButton onClick={retry} /> : undefined}>{t("files.error.loadFile")}</PanelMessage>;
+		if (url && !src && !media.failed) return <PanelMessage>{t("files.loading")}</PanelMessage>;
+		return <PanelMessage action={url ? <RetryButton onClick={retry} /> : undefined}>{t("files.error.loadFile")}</PanelMessage>;
 	}
 	// A cloud file's link may have expired: take a fresh one, once per file
 	// version, which changes src and loads again. A file that fails with a

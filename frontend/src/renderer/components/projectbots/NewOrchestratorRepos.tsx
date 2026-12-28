@@ -17,6 +17,7 @@ import { gitHubFullNameFromRemote } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
+import { offlineReason } from "../../lib/remote-host-offline";
 import { checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
@@ -705,7 +706,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						<SelectTrigger id="new-orchestrator-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
 						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
 							<SelectItem value={LOCAL_HOST}>{t("settings.harness.thisComputer")}</SelectItem>
-							{hosts.map((item) => <SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>{item.label}</SelectItem>)}
+							{hosts.map((item) => (
+								<SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>
+									{item.status === "connected" ? item.label : `${item.label} · ${t(item.status === "connecting" ? "remote.reconnectingUnnamed" : "remote.offline")}`}
+								</SelectItem>
+							))}
 						</SelectContent>
 					</Select>
 				</div>
@@ -770,7 +775,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					{cloud && sources.element && !busy ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}
-			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
+			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{host?.status === "offline" ? offlineReason(host, t) : t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
 			{hostId && browsing ? (
 				<RemoteDirectoryPicker
 					draft={browsing.draft}
