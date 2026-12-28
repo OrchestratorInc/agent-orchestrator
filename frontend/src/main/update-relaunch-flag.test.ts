@@ -61,14 +61,27 @@ it.skipIf(process.platform !== "linux")("retries the installed image only while 
 echo "$APPIMAGE_SILENT_INSTALL" >> "${launches}"
 rm "${marker.file}"
 `, { mode: 0o755 });
-	const exitedPID = 2_147_483_647;
-	const retry = watchAppImageRelaunch(image, marker, exitedPID, 0.25);
-	assert(retry);
+	const retry = watchAppImageRelaunch(image, marker, 0.25);
+	assert(retry?.stdin);
+	await new Promise(resolve => setTimeout(resolve, 400));
+	await expect(readFile(launches)).rejects.toMatchObject({ code: "ENOENT" });
+	retry.stdin.end();
 	await once(retry, "exit");
 	const next = await markUpdateRelaunch({ stateDir: root, version: "3.0.0" });
-	const stale = watchAppImageRelaunch(image, marker, exitedPID, 0.25);
-	assert(stale);
+	const stale = watchAppImageRelaunch(image, marker, 0.25);
+	assert(stale?.stdin);
+	stale.stdin.end();
 	await once(stale, "exit");
 	expect(await readFile(launches, "utf8")).toBe("true\n");
 	expect(await readFile(next.file, "utf8")).toBe(next.contents);
+});
+
+it.skipIf(process.platform !== "linux")("cancels the watcher while the old app is still confirming quit", async () => {
+	const marker = await markUpdateRelaunch({ stateDir: root, version: "2.0.0" });
+	const watcher = watchAppImageRelaunch("/bin/false", marker, 0.1);
+	assert(watcher);
+	const exit = once(watcher, "exit");
+	watcher.kill();
+	expect(await exit).toEqual([null, "SIGTERM"]);
+	expect(await readFile(marker.file, "utf8")).toBe(marker.contents);
 });

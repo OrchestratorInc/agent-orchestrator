@@ -3714,21 +3714,25 @@ describe("quitAndInstallUpdate", () => {
     vi.resetModules();
   });
 
-  it("blocks both restart and install on quit if a Linux AppImage disappears after staging", async () => {
+  it.each(["missing", "inherited"])("blocks restart and install on quit with a %s AppImage", async (reason) => {
     const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const restore = stubProcess("linux", reason === "missing" ? "/tmp/.mount_ao/ao" : "/opt/ao/ao");
     writeFileSync(image, "", { mode: 0o755 });
     vi.stubEnv("APPIMAGE", image);
     try {
       const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
       await module.startAutoUpdates(stateDir);
       updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
-      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
-      rmSync(image);
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(reason === "missing");
+      if (reason === "missing") rmSync(image);
       await expect(module.quitAndInstallUpdate()).rejects.toThrow(/AppImage/);
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
       appEvents.emit("quit");
       expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
-    } finally { vi.unstubAllEnvs(); }
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
   });
 
   async function requestQuit(preserveAgents: () => boolean) {
