@@ -6,7 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth } from "./remote-request";
 import { RemoteCheckLog } from "./remote-check-log";
-import { LOCAL_NOT_READY_MESSAGE } from "../shared/remote-host-health";
+import { IDENTITY_CHANGED_MESSAGE, LOCAL_NOT_READY_MESSAGE } from "../shared/remote-host-health";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
 import type { ConnectedHostView, RemoteRegistry } from "./remote-registry";
 import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, completeDeviceStops, forgetRevoked, pendingDeviceStops, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
@@ -151,7 +151,7 @@ export function registerRemotesIpc(
 			return { health: "offline", code: remoteFailureCode(error) };
 		}
 		refuseSelf(actual, localHostId);
-		if (actual !== entry.hostId) throw new RemoteCheckError("identity-mismatch", "remote host identity changed; connection refused");
+		if (actual !== entry.hostId) throw new RemoteCheckError("identity-mismatch", IDENTITY_CHANGED_MESSAGE);
 		await checkConnectionContext(localHostId, account);
 		const answer = await probe(entry);
 		await checkConnectionContext(localHostId, account);
@@ -437,7 +437,7 @@ export function registerRemotesIpc(
 				return error instanceof IncompatibleRemoteVersionError ? "incompatible" : "offline";
 			}
 			refuseSelf(actual, localHostId);
-			if (typed.hostId && actual !== typed.hostId) throw new ExpectedIpcError("remote host identity changed; connection refused");
+			if (typed.hostId && actual !== typed.hostId) throw new ExpectedIpcError(IDENTITY_CHANGED_MESSAGE);
 			await checkConnectionContext(localHostId, account);
 			const paired = await pairOrReuse(account, typed);
 			if (paired.result === "unauthorized") return "unauthorized";
@@ -679,7 +679,7 @@ export function registerRemotesIpc(
 			if (!(error instanceof IncompatibleRemoteVersionError)) return null;
 			actual = error.hostId;
 		}
-		if (actual !== entry.hostId) throw new ExpectedIpcError("remote host identity changed; connection refused");
+		if (actual !== entry.hostId) throw new ExpectedIpcError(IDENTITY_CHANGED_MESSAGE);
 		await checkConnectionContext(localHostId, account);
 		return entry;
 	};

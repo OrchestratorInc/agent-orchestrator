@@ -15,3 +15,6 @@ export function checksSayUnreachable(failed: FailedChecks | undefined, now = Dat
 
 /** This computer's own Orchestrator could not vouch for itself, so the remote host was never judged. */
 export const LOCAL_NOT_READY_MESSAGE = "Orchestrator on this computer is not ready, so the remote host was not checked.";
+
+/** Another host answers at the saved address, so the connection must end. */
+export const IDENTITY_CHANGED_MESSAGE = "remote host identity changed; connection refused";

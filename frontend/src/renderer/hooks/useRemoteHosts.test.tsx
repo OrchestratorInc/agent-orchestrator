@@ -17,6 +17,7 @@ vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControl
 import { baseUrlForHost, connectedHosts } from "../lib/host-clients";
 import { keepUnchangedHosts, requestRemoteHostCheck, requestRemoteHostsRefresh, retryDelayMs, useRemoteHosts, type RemoteHost } from "./useRemoteHosts";
 import { savedRemoteHosts } from "../lib/saved-remote-hosts";
+import { IDENTITY_CHANGED_MESSAGE } from "../../shared/remote-host-health";
 
 beforeEach(() => {
 	account.status = "authenticated";
@@ -264,9 +265,12 @@ it("shows a missed check at once when a newer check has already started", async 
 });
 
 it.each([
-	["times out", () => { throw new Error("host http://box-a:3001 is offline"); }],
-	["is missed while the connection carries traffic", (url: string) => ({ hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000", missedCheck: true })],
-])("disconnects on a rejected credential when the newer check %s", async (_name, newerAnswer) => {
+	["disconnects on a rejected credential", "host http://box-a:3001 is unauthorized", "times out", { status: "offline", failureReason: "unauthorized" }],
+	["disconnects on a rejected credential", "host http://box-a:3001 is unauthorized", "is missed", { status: "offline", failureReason: "unauthorized" }],
+	["disconnects on a changed identity", IDENTITY_CHANGED_MESSAGE, "times out", { status: "offline", error: IDENTITY_CHANGED_MESSAGE }],
+	["keeps the connection after an edit during the check", "The host was edited or removed while it was being checked.", "times out", { status: "connected", missedCheck: "silent" }],
+	["keeps the connection after an edit during the check", "The host was edited or removed while it was being checked.", "is missed", { status: "connected", missedCheck: "answering" }],
+])("%s (%s) when the newer check %s", async (_name, olderError, newerAnswer, shown) => {
 	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
 	useUiStore.setState({ remoteHosts: true });
 	const { result } = renderHook(() => useRemoteHosts());
@@ -274,16 +278,20 @@ it.each([
 	let refuse = () => {};
 	let answerNewer = () => {};
 	remotes.connect
-		.mockImplementationOnce((url: string) => new Promise((_, reject) => { refuse = () => reject(new Error(`host ${url} is unauthorized`)); }))
-		.mockImplementationOnce((url: string) => new Promise<void>((resolve) => { answerNewer = resolve; }).then(() => newerAnswer(url)));
+		.mockImplementationOnce(() => new Promise((_, reject) => { refuse = () => reject(new Error(olderError)); }))
+		.mockImplementationOnce((url: string) => new Promise<void>((resolve) => { answerNewer = resolve; }).then(() => {
+			if (newerAnswer === "times out") throw new Error(`host ${url} is offline`);
+			return { hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000", missedCheck: true };
+		}));
 	const older = result.current.refresh();
 	await waitFor(() => expect(remotes.connect).toHaveBeenCalledTimes(2));
 	const newer = result.current.refresh();
 	await waitFor(() => expect(remotes.connect).toHaveBeenCalledTimes(3));
 	await act(async () => { refuse(); await older; });
 	await act(async () => { answerNewer(); await newer; });
-	expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" });
-	expect(remotes.disconnect).toHaveBeenCalledWith("http://box-a:3001");
+	expect(result.current.hosts[0]).toMatchObject(shown);
+	expect(remotes.disconnect).toHaveBeenCalledTimes(shown.status === "offline" ? 1 : 0);
+	if (newerAnswer === "times out") await waitFor(() => expect(result.current.hosts[0]).toEqual({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" }), { timeout: 4_000 });
 });
 
 it("keeps B connected when A's corrupted saved address points at B", async () => {

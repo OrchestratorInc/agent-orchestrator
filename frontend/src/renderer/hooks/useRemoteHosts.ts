@@ -8,7 +8,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useSettings } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
-import { checksSayUnreachable, countFailedCheck, LOCAL_NOT_READY_MESSAGE, type FailedChecks } from "../../shared/remote-host-health";
+import { checksSayUnreachable, countFailedCheck, IDENTITY_CHANGED_MESSAGE, LOCAL_NOT_READY_MESSAGE, type FailedChecks } from "../../shared/remote-host-health";
 
 const HOSTS_CHANGED_EVENT = "ao:remote-hosts-changed";
 const HOST_CHECK_EVENT = "ao:remote-host-check";
@@ -33,6 +33,11 @@ function failureReasonOf(error: unknown): RemoteHost["failureReason"] {
 	if (error instanceof Error && error.message.endsWith(" is unauthorized")) return "unauthorized";
 	if (error instanceof Error && error.message.endsWith(" is incompatible")) return "incompatible";
 	return undefined;
+}
+
+/** The host itself was refused. Other errors, such as an edit during the check, say nothing about it. */
+function isRefusal(error: unknown): boolean {
+	return failureReasonOf(error) !== undefined || (error instanceof Error && error.message.endsWith(IDENTITY_CHANGED_MESSAGE));
 }
 
 /**
@@ -266,7 +271,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 				failedChecks.current.set(saved.hostId, countFailedCheck(failedChecks.current.get(saved.hostId)));
 				return showMissedCheck("silent");
 			}
-			if (!unanswered && !isLocalNotReady(caught) && overlapped()) refusals.current.set(saved.hostId, caught);
+			if (isRefusal(caught) && overlapped()) refusals.current.set(saved.hostId, caught);
 			if (!current()) return;
 			// A refusal the newer check could not confirm or clear still counts.
 			const error = unanswered ? refusals.current.get(saved.hostId) ?? caught : caught;
@@ -278,7 +283,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			// Unanswered checks over a relay are not proof the host is gone, so a live connection outlasts several.
 			if (offline && !cantReach && live()) return showMissedCheck("silent");
 			const localNotReady = isLocalNotReady(error);
-			if (offline || localNotReady) scheduleRetry(retries.current, saved.hostId);
+			if (unanswered || localNotReady) scheduleRetry(retries.current, saved.hostId);
 			else retries.current.delete(saved.hostId);
 			// A failed reconnect must not leave the old proxy marked connected.
 			try { await disconnectHost(saved.hostId); } catch { /* Keep the offline state visible. */ }
