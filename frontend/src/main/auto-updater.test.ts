@@ -3736,12 +3736,12 @@ describe("quitAndInstallUpdate", () => {
       });
       await module.quitAndInstallUpdate();
       expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce();
-      expect(await shutdown).toEqual({ stopAgents: false, appRunId: "run-1" });
+      expect(await shutdown).toEqual({ stopAgents: false, appRunId: "run-1", expectedPid: 123 });
       module.clearUpdateRestartRequest();
       expect(await requestQuit(module.isUpdateRestartRequested)).toEqual({ stopAgents: true, appRunId: "run-1" });
       await module.quitAndInstallUpdate();
       expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(2);
-      expect(await shutdown).toEqual({ stopAgents: false, appRunId: "run-1" });
+      expect(await shutdown).toEqual({ stopAgents: false, appRunId: "run-1", expectedPid: 123 });
     } finally { restore(); }
   });
 
