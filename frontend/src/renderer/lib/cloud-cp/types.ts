@@ -2383,14 +2383,7 @@ export interface CloudCpChatModelsResponse {
 	sessionOnlyMarked?: boolean;
 }
 
-export interface CloudCpClientEvent {
-	sessionId: string;
-	sequence: number;
-	type: string;
-	/** Raw event payload (Go `json.RawMessage`); shape depends on `type`. */
-	payload: unknown;
-	createdAt: string;
-}
+export type CloudCpClientEvent = import("../../../../../packages/shared/cloud/conversation-types").CloudClientEvent;
 
 export interface CloudCpSendMessageResponse {
 	event: CloudCpClientEvent;
@@ -2459,15 +2452,7 @@ export interface CloudCpChatEventsQuery {
 }
 
 /** GET /orgs/{orgId}/sessions/{sessionId}/chat-events */
-export interface CloudCpChatEventsResponse {
-	events: CloudCpClientEvent[];
-	hasMore: boolean;
-	nextAfter: number;
-	/** Only on a page read with `before`: older events remain above `after`. */
-	hasOlder?: boolean;
-	/** Only on a page read with `before`: the `before` of the next older page. */
-	nextBefore?: number;
-}
+export type CloudCpChatEventsResponse = import("../../../../../packages/shared/cloud/chat-history").CloudChatEventsPage;
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion */
 export interface CloudCpPromptSuggestionRequest {
