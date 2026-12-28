@@ -884,6 +884,7 @@ func TestForkRegistersTheArtifactsItsOriginalHad(t *testing.T) {
 		}
 	}
 	writeTestFile(t, filepath.Join(src, "docs", "page.html"), "page")
+	writeTestFile(t, filepath.Join(src, "docs", "final.html"), "draft")
 	writeTestFile(t, filepath.Join(src, "chart.png"), "chart")
 	register("docs/page.html", now)
 	track()
@@ -891,8 +892,11 @@ func TestForkRegistersTheArtifactsItsOriginalHad(t *testing.T) {
 	if err := capturer.SnapshotTurn(ctx, source, []string{"turn-2"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(filepath.Join(src, "docs", "page.html"), filepath.Join(src, "docs", "final.html")); err != nil {
-		t.Fatal(err)
+	// The page and an unregistered file swap names.
+	for _, move := range [][2]string{{"page.html", "tmp"}, {"final.html", "page.html"}, {"tmp", "final.html"}} {
+		if err := os.Rename(filepath.Join(src, "docs", move[0]), filepath.Join(src, "docs", move[1])); err != nil {
+			t.Fatal(err)
+		}
 	}
 	track()
 	register("chart.png", cutoff.Add(time.Minute))

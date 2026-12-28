@@ -194,19 +194,35 @@ func (m *Manager) registerForkArtifacts(ctx context.Context, fork *ports.SpawnFo
 	if err != nil {
 		return errors.Errorf("list artifacts of %s: %w", fork.SourceSessionID, err)
 	}
-	olderTurn := !fork.ArtifactsAsOf.IsZero() || fork.ArtifactsTurnID != ""
-	var registrations []domain.SessionArtifactRegistration
-	for _, row := range rows[fork.SourceSessionID] {
-		if row.RegisteredAt == nil || (!fork.ArtifactsAsOf.IsZero() && row.RegisteredAt.After(fork.ArtifactsAsOf)) {
-			continue
+	// Each registered artifact, by the paths it may have in the fork, the
+	// likeliest first.
+	var artifacts [][]string
+	turnPaths, known, err := sessionartifacts.TurnRegistered(m.artifactDir(fork.SourceSessionID), fork.ArtifactsTurnID)
+	if err != nil {
+		return err
+	}
+	if known {
+		for _, path := range turnPaths {
+			artifacts = append(artifacts, []string{path})
 		}
-		paths := []string{row.Path}
-		if olderTurn {
-			// A later turn may have renamed it; the newest earlier path is last.
-			for _, previous := range slices.Backward(row.PreviousPaths) {
-				paths = append(paths, previous)
+	} else {
+		olderTurn := !fork.ArtifactsAsOf.IsZero() || fork.ArtifactsTurnID != ""
+		for _, row := range rows[fork.SourceSessionID] {
+			if row.RegisteredAt == nil || (!fork.ArtifactsAsOf.IsZero() && row.RegisteredAt.After(fork.ArtifactsAsOf)) {
+				continue
 			}
+			paths := []string{row.Path}
+			if olderTurn {
+				// A later turn may have renamed it; the newest earlier path is last.
+				for _, previous := range slices.Backward(row.PreviousPaths) {
+					paths = append(paths, previous)
+				}
+			}
+			artifacts = append(artifacts, paths)
 		}
+	}
+	var registrations []domain.SessionArtifactRegistration
+	for _, paths := range artifacts {
 		for _, path := range paths {
 			if registration, err := sessionartifacts.Registrable(dir, path); err == nil {
 				registrations = append(registrations, registration)

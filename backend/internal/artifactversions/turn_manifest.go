@@ -29,6 +29,11 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 	if err != nil {
 		return err
 	}
+	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	registered := sessionartifacts.RegisteredPaths(rows)
 	latest := map[string]string{}
 	if versions, err := c.store.ListLatestSessionArtifactVersions(ctx, sess.ID); err == nil {
 		for _, v := range versions {
@@ -63,7 +68,7 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 	}
 	keptAt := c.now()
 	for _, turnID := range turnIDs {
-		if err := sessionartifacts.WriteTurnArtifacts(dir, turnID, manifest, keptAt); err != nil {
+		if err := sessionartifacts.WriteTurnArtifacts(dir, turnID, manifest, registered, keptAt); err != nil {
 			errs = append(errs, err)
 		}
 	}
