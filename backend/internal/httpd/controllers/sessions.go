@@ -109,7 +109,7 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
-	DeleteArtifacts(ctx context.Context, id domain.SessionID) error
+	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error)
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
@@ -2709,15 +2709,27 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
 	// response reports it instead and the files stay on disk.
+	ids := make(map[string]domain.CountedArtifact, len(in.DeleteArtifactFiles))
+	conflictingIDs := false
+	for _, file := range in.DeleteArtifactFiles {
+		ref := domain.CountedArtifact{ID: file.ID, DeleteToken: file.DeleteToken}
+		if id, seen := ids[file.Path]; seen && id != ref {
+			conflictingIDs = true
+		}
+		ids[file.Path] = ref
+	}
 	artifactsDeleted := false
-	if in.DeleteArtifacts {
-		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r)); err != nil {
+	var kept []string
+	if conflictingIDs {
+		slog.WarnContext(r.Context(), "skip deleting session artifacts after archive: a file has conflicting references", "session", sessionID(r))
+	} else if in.DeleteArtifacts || len(ids) > 0 {
+		if kept, err = c.Svc.DeleteArtifacts(r.Context(), sessionID(r), ids); err != nil {
 			slog.WarnContext(r.Context(), "delete session artifacts after archive", "session", sessionID(r), "err", err)
 		} else {
 			artifactsDeleted = true
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, KeptArtifactIDs: kept})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in
@@ -3786,10 +3798,11 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage: metadataLatestMessage(s.Metadata),
-		LastEventAt:   s.LastEventAt(),
-		PRs:           sessionPRFacts(s.PRs),
-		ArtifactFiles: sessionArtifactFiles(r, s),
+		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LastEventAt:                   s.LastEventAt(),
+		PRs:                           sessionPRFacts(s.PRs),
+		ArtifactFiles:                 sessionArtifactFiles(r, s),
+		ArtifactDeleteKeepsOtherFiles: true,
 	}
 	return view
 }
@@ -3897,6 +3910,7 @@ func sessionArtifactFiles(r *http.Request, s domain.Session) []SessionArtifactVi
 	for _, artifact := range s.ArtifactFiles {
 		view := SessionArtifactView{
 			ID:            artifact.ID,
+			DeleteToken:   artifact.DeleteToken,
 			Path:          artifact.Path,
 			Name:          artifact.Name,
 			Kind:          artifact.Kind,

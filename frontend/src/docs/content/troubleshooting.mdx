@@ -44,6 +44,18 @@ ao doctor --json
 
 		An older version cannot open the updated database. To go back, quit Orchestrator and run `ao stop`, move `ao.db`, `ao.db-wal` and `ao.db-shm` out of `~/.ao/data` into another folder, copy `backups/ao-before-update.db` to `~/.ao/data/ao.db`, then install the older version. Sessions and messages from after the update are only in the files you moved, so keep them. An artifact version whose content was removed after the update, such as an old one replaced by newer ones, is still listed but does not open.
 	</Accordion>
+	<Accordion title="Artifacts are missing after an archive was interrupted">
+		If your computer or Orchestrator stops while an archive with **Also delete** checked is running, the artifacts it was deleting can be missing from the Artifacts page. Their files stay in `~/.ao/data/artifacts-pending` (in `AO_DATA_DIR` when that is set). Orchestrator does not put them back or delete them by itself, and later archives and deletes leave them alone. Saved versions stay with the session, which **Delete archived sessions** leaves alone while its files are in that folder. Deleting the session yourself deletes them, so recover the files first.
+
+		To get them back:
+
+		1. Quit Orchestrator and run `ao stop`.
+		2. In `artifacts-pending`, find the folders that start with the session's ID, such as `my-project-12-1798453259050724936`. Make a copy of them somewhere safe.
+		3. Each one holds the files in their original folders, some of them inside a hidden folder whose name starts with `.delete-`. Copy what is in both places into `~/.ao/data/artifacts/<session-id>`, keeping the folders. Skip any file that is already there: it is newer. If the session is gone, keep the files anywhere you like.
+		4. Start Orchestrator. The files are listed with the session again.
+
+		Once you have checked them, delete those folders from `artifacts-pending`, so the session can expire as usual. The folder can also hold files you did mean to delete, if Orchestrator could not remove them at the time.
+	</Accordion>
 	<Accordion title="The ao command runs an old version">
 		Another `ao` can come first on your `PATH`, such as the legacy npm package frozen at `0.10.3`. `ao doctor` reports which `ao` it found, and **Settings → General** says which version your terminal runs and offers **Use this app's ao**. For a CLI-only install, run `ao update`; a running daemon keeps its old version until you restart it, and the update prints how.
 	</Accordion>

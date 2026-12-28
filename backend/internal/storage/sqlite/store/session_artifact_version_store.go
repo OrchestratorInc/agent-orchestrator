@@ -97,13 +97,59 @@ func (s *Store) DeleteSessionArtifactWithVersions(ctx context.Context, id domain
 	var sums []string
 	err := s.inTx(ctx, "delete session artifact", func(q *gen.Queries) error {
 		var err error
-		if sums, err = q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path}); err != nil {
-			return err
-		}
-		return q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+		sums, err = deleteArtifactWithVersions(ctx, q, id, path)
+		return err
 	})
 	if err != nil {
-		return nil, errors.Errorf("delete artifact for %s %q: %w", id, path, err)
+		return nil, errors.Errorf("delete artifact for %s: %w", id, err)
+	}
+	return sums, nil
+}
+
+func deleteArtifactWithVersions(ctx context.Context, q *gen.Queries, id domain.SessionID, path string) ([]string, error) {
+	removed, err := q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path})
+	if err == nil {
+		err = q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+	}
+	if err != nil {
+		return nil, errors.Errorf("%q: %w", path, err)
+	}
+	return removed, nil
+}
+
+// DeleteSessionArtifactsWithVersions removes only rows that still match the staged files.
+func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord, replaced func(domain.SessionArtifactRecord) bool) ([]string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var sums []string
+	err := s.inTx(ctx, "delete session artifacts", func(q *gen.Queries) error {
+		rows, err := q.ListSessionArtifacts(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			current := row.SessionArtifact
+			before, ok := expected[current.Path]
+			if !ok {
+				continue
+			}
+			record := sessionArtifactRecord(current)
+			if before.ID != record.ID || before.File != record.File {
+				if !replaced(record) {
+					return domain.ErrSessionArtifactsChanged
+				}
+				continue
+			}
+			removed, err := deleteArtifactWithVersions(ctx, q, id, current.Path)
+			if err != nil {
+				return err
+			}
+			sums = append(sums, removed...)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, errors.Errorf("delete artifacts for %s: %w", id, err)
 	}
 	return sums, nil
 }
