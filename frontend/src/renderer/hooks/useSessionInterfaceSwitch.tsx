@@ -333,8 +333,13 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(interfaceSwitch.transition?.targetMode === "chat" &&
 			(activeTransition || settling))
 	));
-	const target = (activeTransition || awaitingCloudMode ? interfaceSwitch.transition?.targetMode : interfaceSwitch.status?.targetMode)
-		?? (session?.mode === "chat" ? "tui" : "chat");
+	// A second client can switch after a failure, before status refreshes.
+	// Cloud never switches optimistically, so follow the workspace for both
+	// the visible interface and the next action once the handoff has ended.
+	const oppositeMode = session?.mode === "chat" ? "tui" : "chat";
+	const target = activeTransition || awaitingCloudMode
+		? interfaceSwitch.transition?.targetMode ?? oppositeMode
+		: isCloud && session?.mode ? oppositeMode : interfaceSwitch.status?.targetMode ?? oppositeMode;
 	const newWorkDisabled = Boolean(session?.mode === "chat" && (
 		(interfaceSwitch.starting && target === "tui") ||
 		(interfaceSwitch.transition?.targetMode === "tui" && (activeTransition || settling))
@@ -616,7 +621,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			onDismiss={interfaceSwitch.resetStartError}
 		/> : undefined,
 		optimisticTarget,
-		renderedMode: optimisticTarget ?? (interfaceSwitch.transition?.phase === "failed" ? interfaceSwitch.transition.sourceMode : session?.mode),
+		renderedMode: optimisticTarget ?? (!isCloud && interfaceSwitch.transition?.phase === "failed" ? interfaceSwitch.transition.sourceMode : session?.mode),
 		target,
 		unsupported,
 	};

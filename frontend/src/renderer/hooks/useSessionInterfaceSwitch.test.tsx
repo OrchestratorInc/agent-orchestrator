@@ -142,6 +142,29 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect(pending()).toBe(false);
 	});
 
+	it.each([
+		["chat", "tui"],
+		["tui", "chat"],
+	] as const)("uses the new Cloud mode after an earlier switch from %s failed", (sourceMode, targetMode) => {
+		mocks.status = {
+			supported: true, targetMode,
+			transition: {
+				id: "failed", sessionId: cloudSession.id, sourceMode, targetMode,
+				policy: "interrupt", historyPolicy: "strict", phase: "failed",
+				createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:01Z",
+			},
+		};
+		const { result, rerender } = renderHook(
+			(mode: "chat" | "tui") => useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode }, cloudSession.cloud),
+			{ initialProps: sourceMode },
+		);
+		expect(result.current.renderedMode).toBe(sourceMode);
+		// Another client switched successfully before the next status read.
+		rerender(targetMode);
+		expect(result.current.renderedMode).toBe(targetMode);
+		expect(result.current.target).toBe(sourceMode);
+	});
+
 	it("offers no switch on a chat-only orchestrator", () => {
 		const { cloud: _cloud, ...localSession } = cloudSession;
 		mocks.status = { supported: false, targetMode: "tui", reasonCode: "ORCHESTRATOR_CHAT_ONLY" };
