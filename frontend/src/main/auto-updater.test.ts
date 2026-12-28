@@ -3738,7 +3738,7 @@ describe("quitAndInstallUpdate", () => {
     }
   });
 
-  it.skipIf(hostPlatform.value !== "linux")("requires a restart marker and protects the confirmed AppImage through draft flush", async () => {
+  it.skipIf(hostPlatform.value !== "linux").each(["removed", "not executable"])("protects the running image when the confirmed AppImage is %s during draft flush", async (fault) => {
     const image = nodePath.join(stateDir, "Orchestrator.AppImage");
     const installer = nodePath.join(stateDir, "new.AppImage");
     const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
@@ -3767,9 +3767,11 @@ describe("quitAndInstallUpdate", () => {
       expect(readFileSync(installer, "utf8")).toBe("new");
       const flag = nodePath.join(stateDir, "update-restart", "relaunch-flag.json");
       expect(existsSync(flag)).toBe(true);
-      rmSync(installer);
+      if (fault === "removed") rmSync(installer);
+      else chmodSync(installer, 0o644);
       expect(module.installPendingAppImageUpdate()).toBe(false);
       await expect(remote).rejects.toMatchObject({ code: "REMOTE_APP_UPDATE_FAILED" });
+      expect(autoUpdater.downloadedUpdateHelper.clear).toHaveBeenCalledOnce();
       expect(existsSync(flag)).toBe(false);
       expect(module.isUpdateRestartRequested()).toBe(false);
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();

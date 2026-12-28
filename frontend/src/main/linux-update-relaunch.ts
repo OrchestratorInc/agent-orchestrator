@@ -66,7 +66,7 @@ export function watchAppImageRelaunch(
 			const watcher = spawn("/bin/sh", [
 				"-c", watchRelaunch, "ao-update", marker.file, marker.contents, image, String(delaySeconds),
 				messages["settings.updates.appImage.reopen"],
-			], { detached: true, cwd: "/", env: systemToolEnv(process.env), stdio: ["pipe", "ignore", "ignore", fd] });
+			], { detached: true, env: systemToolEnv(process.env), stdio: ["pipe", "ignore", "ignore", fd] });
 			watcher.on("error", (error) => console.warn("Could not verify the AppImage restart", error));
 			if (watcher.stdin instanceof Socket) watcher.stdin.unref();
 			watcher.unref();
