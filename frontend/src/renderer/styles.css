@@ -3165,7 +3165,8 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="a"] { @apply text-markdown-link underline decoration-markdown-link/45 underline-offset-2; }
 .chat-md-stream [data-markdown="blockquote"] { @apply my-2.5 border-l-2 border-border-strong pl-3 text-muted-foreground; }
 .chat-md-stream [data-markdown="hr"] { @apply my-3 border-border; }
-.chat-md-stream [data-markdown="table"] { @apply my-2.5 block w-full overflow-x-auto rounded-lg border border-border text-xs; border-collapse: collapse; }
+.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-lg border border-border; }
+.chat-md-stream [data-markdown="table"] { @apply w-full border-collapse text-xs; }
 .chat-md-stream [data-markdown="thead"] { @apply bg-raised/40; }
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
@@ -3177,6 +3178,11 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
+
+/* A table fits the chat column: long links, code and words break, but never to a sliver. */
+.chat-md [data-cell-wrap="anywhere"] { @apply min-w-[16ch] wrap-anywhere; }
+.chat-md [data-cell-wrap="never"] { @apply whitespace-nowrap; }
+.chat-md :is(th, td) code { overflow-wrap: inherit; }
 
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
    shrinks with it. As specific as the timeline's own code size, which it must win over. */

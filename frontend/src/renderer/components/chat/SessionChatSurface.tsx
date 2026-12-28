@@ -13,6 +13,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useSideChatSurface } from "./sideChatSelection";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
@@ -835,6 +836,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		true,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
+		onOpenArtifact,
 	);
 	const { attachToSide, openSideInspector, panel: sideChatPanel, working: sideWork } = useSideChatSurface(
 		uiSessionId, snapshot?.conversationId, sideChats, {
@@ -1404,7 +1406,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatPanel}
+			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>

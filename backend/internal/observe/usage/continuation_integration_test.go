@@ -1265,13 +1265,7 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		}, reservedResolved)
 		reservedPath := filepath.Join(claudeRoot, reservedDir, "title-pre-reserved.jsonl")
 		writeLine(t, reservedPath, `{"type":"assistant","sessionId":"title-pre-reserved","cwd":`+strconv.Quote(reservedResolved)+`,"uuid":"u1","message":{"id":"msg-pr","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":8,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
-		mustNoError(t, queue.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
-			Event:           "session-start",
-			Harness:         domain.HarnessClaudeCode,
-			NativeSessionID: "title-pre-reserved",
-			TranscriptPath:  reservedPath,
-			ProviderHint:    "anthropic",
-		}))
+		mustNoError(t, store.RetainDisposableUsageSourcesByPath(ctx, reservedPath, time.Unix(1700000000, 0).UTC()))
 		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, reservedWorkspace))
 		reservedBinding, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-pre-reserved")
 		mustNoError(t, err)

@@ -3,7 +3,6 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
-import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { markCloudTried, resetCloudTried, useCloudTriedStore } from "../lib/cloud-tried";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
@@ -311,7 +310,7 @@ describe("SessionQuickDetailsPanel", () => {
 		});
 	});
 
-	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
+	it("shows a Design row with the canvas's frame count that opens the Canvas tab", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
 		const frame = { title: "Home", x: 0, y: 0, width: 390, height: 844, revision: 1 };
@@ -323,13 +322,6 @@ describe("SessionQuickDetailsPanel", () => {
 		const onOpenInspectorView = vi.fn();
 		const panel = <SessionQuickDetailsPanel onOpenInspectorView={onOpenInspectorView} orchestrator={false} session={session} subagentsAvailable />;
 
-		// Off by default: no row even though the session has frames.
-		const { unmount } = renderWithProviders(panel, queryClient);
-		expect(screen.queryByTestId("quick-details-design-row")).not.toBeInTheDocument();
-		unmount();
-
-		useUiStore.setState({ developerMode: true });
-		queryClient.setQueryData(settingsQueryKey, { canvas: true });
 		renderWithProviders(panel, queryClient);
 		const row = screen.getByTestId("quick-details-design-row");
 		expect(within(row).getByText("Design")).toBeInTheDocument();
@@ -902,6 +894,37 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(row).toHaveTextContent("Keep row status current");
 		expect(row).toHaveTextContent("Ready to merge");
 		expect(row).not.toHaveTextContent("Open");
+	});
+
+	it("draws a PR's title, checks and diff from the session list before anything else has loaded", () => {
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/repo/pull/170",
+						number: 170,
+						state: "open",
+						ci: "pending",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+						title: "fix(pr): name the row at once",
+						additions: 12,
+						deletions: 3,
+						changedFiles: 2,
+						checks: { passed: 2, failed: 0, running: 1, skipped: 1, cancelled: 0 },
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		expect(row).toHaveTextContent("Name the row at once");
+		expect(row).toHaveTextContent("2/3 checks passed");
+		expect(screen.getByTestId("quick-details-diff-stats")).toHaveTextContent("+12");
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {

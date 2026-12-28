@@ -63,7 +63,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
-import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
+import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, cellIslands, cellWrap, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, tableScroller, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
@@ -141,6 +141,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
+const STREAM_HTML = { br: [] };
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
@@ -660,8 +661,9 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 				inlineCode: codeIsland,
 				p: proseIslands,
 				li: proseIslands,
-				td: proseIslands,
-				th: proseIslands,
+				table: tableScroller,
+				td: cellIslands,
+				th: cellIslands,
 				h1: headingIslands,
 				h2: headingIslands,
 				h3: headingIslands,
@@ -685,6 +687,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 			controls={false}
 			lineNumbers={false}
 			urlTransform={streamUrlTransform}
+			allowedHtml={STREAM_HTML}
 			islands={STREAM_ISLANDS}
 			onClickCapture={inertLinks}
 			onAuxClickCapture={inertLinks}
@@ -788,6 +791,10 @@ function hastLinkText(node: HastElement | undefined): string | undefined {
 /** Whether a markdown link wraps a picture, which marks itself. */
 function linksImage(node: HastElement | undefined): boolean {
 	return node?.children.some((child) => child.type === "element" && child.tagName === "img") ?? false;
+}
+
+function hasImage(node: HastElement | undefined): boolean {
+	return node?.children.some((child) => child.type === "element" && (child.tagName === "img" || hasImage(child))) ?? false;
 }
 
 /** Shared inline link styling for chat prose and the composer. */
@@ -1294,13 +1301,13 @@ const COMPONENTS: Components = {
 		</div>
 	),
 	thead: ({ children }) => <thead className="bg-raised/40">{children}</thead>,
-	th: ({ children, node: _node, ...props }) => (
-		<th {...props} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
+	th: ({ children, node, ...props }) => (
+		<th {...props} data-cell-wrap={cellWrap(textOf(children), hasImage(node))} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
 			{compactEmoji(children)}
 		</th>
 	),
-	td: ({ children, node: _node, ...props }) => (
-		<td {...props} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
+	td: ({ children, node, ...props }) => (
+		<td {...props} data-cell-wrap={cellWrap(textOf(children), hasImage(node))} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
 	),
 
 	blockquote: ({ children }) => (

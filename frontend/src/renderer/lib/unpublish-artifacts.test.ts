@@ -9,6 +9,7 @@ import {
 	countPublished,
 	deleteTargets,
 	onArtifactLinksUnpublished,
+	prepareArchiveUnpublish,
 	prepareUnpublish,
 	publishedCheck,
 	sessionDeleteTargets,
@@ -44,13 +45,13 @@ function session(artifacts: SessionArtifact[], overrides: Partial<WorkspaceSessi
 	} as WorkspaceSession;
 }
 
-/** A bridge whose links are by path; `refuse` makes a lookup or unpublish fail. */
+/** A bridge whose links are by artifact ID, else by path; `refuse` makes a lookup or unpublish fail. */
 function bridge(links: Record<string, string>, refuse: { inspect?: string[]; unpublish?: string[] } = {}, hostLinks: HostShareLink[] = []) {
 	const unpublished: string[] = [];
 	const fake: UnpublishBridge = {
 		inspect: vi.fn(async (file) => {
 			if (refuse.inspect?.includes(file.path)) throw new Error("signed out");
-			const shareId = links[file.path];
+			const shareId = (file.artifactId && links[file.artifactId]) || links[file.path];
 			return { name: file.path, unsupported: false, fingerprint: "f", ...(shareId ? { shareId } : {}) };
 		}),
 		hostLinks: vi.fn(async () => hostLinks),
@@ -179,6 +180,8 @@ describe("prepareUnpublish", () => {
 	it("leaves every link live when no control plane is configured", async () => {
 		const { fake } = bridge({ "a.md": "share-a" });
 		await expect((await prepareUnpublish("", files, { bridge: fake })).unpublish()).resolves.toBe(2);
+		const [first, ...rest] = files;
+		await expect((await prepareUnpublish("", [{ ...first, artifactId: "art-kept" }, ...rest], { bridge: fake })).unpublish(["art-kept"])).resolves.toBe(1);
 		expect(fake.inspect).not.toHaveBeenCalled();
 	});
 
@@ -257,6 +260,24 @@ describe("a publish still running when its file is deleted", () => {
 		expect(unpublished).toEqual(["share-new"]);
 	});
 
+	it("waits for the original upload after a refused retry at a new path", async () => {
+		const links: Record<string, string> = {};
+		const { fake, unpublished } = bridge(links, { inspect: ["draft.md"] });
+		const draft = { ...file, sessionId: "retry", path: "draft.md", artifactId: "id-retry" };
+		let finish!: () => void;
+		trackPublish(BASE, draft, new Promise<void>((resolve) => { finish = resolve; }));
+		trackPublish(BASE, { ...draft, path: "final.md" }, Promise.resolve({ status: "error", message: "Another file is being shared." }));
+
+		const preparing = prepareUnpublish(BASE, [], { deleting: [{ sessionId: draft.sessionId }], bridge: fake });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(fake.inspect).not.toHaveBeenCalled();
+		links["id-retry"] = "share-retry";
+		finish();
+
+		await expect((await preparing).unpublish()).resolves.toBe(0);
+		expect(unpublished).toEqual(["share-retry"]);
+	});
+
 	it("is waited for by a whole session's delete, and not by another file's", async () => {
 		const { fake, unpublished } = bridge({ "new.md": "share-new" });
 		let finish!: () => void;
@@ -324,5 +345,53 @@ describe("a publish that finished before its file's list shows the link", () => 
 
 		await (await prepareUnpublish(BASE, [], { deleting: [{ sessionId: "ao-1", path: "fresh.md" }], bridge: fake })).unpublish();
 		expect(fake.inspect).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("an archive that keeps the session's other files", () => {
+	it("keeps the link of a kept file published at a deleted file's path before it moved", async () => {
+		const { fake, unpublished } = bridge({ "id-kept": "share-kept" });
+		trackPublish(BASE, { sessionId: "ao-1", path: "report.md", projectId: "ao", artifactId: "id-kept" }, Promise.resolve());
+		const archived = session([{ ...artifact("report.md", undefined, "id-new"), registered: true }, artifact("notes/report.md", undefined, "id-kept")], { artifactDeleteKeepsOtherFiles: true });
+
+		await expect((await prepareArchiveUnpublish(BASE, archived, fake)).unpublish()).resolves.toBe(0);
+		expect(fake.inspect).not.toHaveBeenCalled();
+		expect(unpublished).toEqual([]);
+	});
+
+	it("waits for a publish made on a deleted file before it moved, then unpublishes its link", async () => {
+		const links: Record<string, string> = {};
+		const { fake, unpublished } = bridge(links, { inspect: ["draft.md"] });
+		let finish!: () => void;
+		trackPublish(BASE, { sessionId: "ao-1", path: "draft.md", projectId: "ao", artifactId: "id-draft" }, new Promise<void>((resolve) => { finish = resolve; }));
+		const archived = session([{ ...artifact("final.md", undefined, "id-draft"), registered: true }], { artifactDeleteKeepsOtherFiles: true });
+
+		const preparing = prepareArchiveUnpublish(BASE, archived, fake);
+		await Promise.resolve();
+		expect(fake.inspect).not.toHaveBeenCalled();
+		links["id-draft"] = "share-draft";
+		finish();
+
+		await expect((await preparing).unpublish()).resolves.toBe(0);
+		expect(unpublished).toEqual(["share-draft"]);
+		await (await prepareArchiveUnpublish(BASE, archived, fake)).unpublish();
+		expect(fake.inspect).toHaveBeenCalledTimes(1);
+	});
+
+	it("unpublishes a deleted file's link though a kept file was published since at the path it moved from", async () => {
+		const links: Record<string, string> = { "id-stays": "share-stays" };
+		const { fake, unpublished } = bridge(links);
+		let finish!: () => void;
+		trackPublish(BASE, { sessionId: "ao-1", path: "outline.md", projectId: "ao", artifactId: "id-moved" }, new Promise<void>((resolve) => { finish = resolve; }));
+		trackPublish(BASE, { sessionId: "ao-1", path: "outline.md", projectId: "ao", artifactId: "id-stays" }, Promise.resolve());
+		const archived = session([{ ...artifact("summary.md", undefined, "id-moved"), registered: true }, artifact("outline.md", undefined, "id-stays")], { artifactDeleteKeepsOtherFiles: true });
+
+		const preparing = prepareArchiveUnpublish(BASE, archived, fake);
+		links["id-moved"] = "share-moved";
+		finish();
+
+		await expect((await preparing).unpublish()).resolves.toBe(0);
+		expect(fake.inspect).toHaveBeenCalledTimes(1);
+		expect(unpublished).toEqual(["share-moved"]);
 	});
 });

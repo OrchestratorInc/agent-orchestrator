@@ -741,6 +741,19 @@ func pageInfoEndCursor(connection map[string]any) string {
 	return str(pi["endCursor"])
 }
 
+func emptyCommitChecks(pr map[string]any) bool {
+	commits, _ := pr["commits"].(map[string]any)
+	for _, node := range nodes(commits["nodes"]) {
+		commit, _ := node["commit"].(map[string]any)
+		if head := str(pr["headRefOid"]); head != "" && str(commit["oid"]) != head {
+			continue
+		}
+		roll, present := commit["statusCheckRollup"]
+		return present && roll == nil
+	}
+	return false
+}
+
 func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMObservation {
 	checks := scmChecksFromGraphQL(pr)
 	ci := string(scmCISummary(pr))
@@ -801,6 +814,8 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 		},
 		CI: ports.SCMCIObservation{
 			Summary:           ci,
+			Finished:          string(ciSummaryFromRollup(statusRollup(pr), true)),
+			NoChecks:          emptyCommitChecks(pr),
 			HeadSHA:           firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)),
 			Checks:            checks,
 			FailedChecks:      failed,

@@ -1810,7 +1810,6 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 	mgr, _, _ := newChatManager(t, launcher)
 	mgr.executable = func() (string, error) { return "/opt/ao/bin/ao", nil }
 	mgr.runFilePath = "/ao-test/running.json"
-	mgr.SetCanvasEnabled(func(context.Context) bool { return true })
 	var minted []string
 	mgr.SetAOMCP(func(sessionID, _ string) (ports.ChatMCPServerConfig, bool) {
 		minted = append(minted, sessionID)
@@ -1833,7 +1832,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 			t.Fatalf("%s: http server = %+v", harness, got[0])
 		}
 		if got[0].Relay == nil || got[0].Relay.Type != "stdio" || got[0].Relay.Command != "/opt/ao/bin/ao" ||
-			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] || got[0].Relay.Env[envCanvas] != "1" ||
+			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] ||
 			got[0].Relay.Env[EnvBrowserCapability] != "" {
 			t.Fatalf("%s: relay = %+v", harness, got[0].Relay)
 		}
