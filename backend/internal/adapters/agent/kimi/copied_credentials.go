@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -18,10 +17,6 @@ import (
 )
 
 const kimiCopiedRecordName = "ao-copied-credentials.json" //nolint:gosec // A file name.
-
-// kimiConfigMu keeps launches from interleaving their updates of the one Kimi
-// home they share: its config and the record of the credentials copied into it.
-var kimiConfigMu sync.Mutex
 
 // kimiCredentialSections are the config tables whose entries can hold a key.
 var kimiCredentialSections = []string{"providers", "services"}
@@ -55,7 +50,7 @@ func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]b
 		return existing, nil
 	}
 	if err := toml.Unmarshal(source, &user); err != nil {
-		return nil, err
+		return nil, errors.Errorf("your own Kimi config.toml is not valid TOML: %w", err)
 	}
 	if toml.Unmarshal([]byte(removeKimiManagedHooks(string(existing))), &target) != nil {
 		return existing, nil //nolint:nilerr // The install refuses a broken copy itself.
@@ -81,11 +76,11 @@ func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]b
 			if originals[name] == nil {
 				delete(entries, name)
 			}
-			if section == "providers" {
-				followKimiModels(target, user, name, originals[name] != nil)
-			}
 		}
 		setKimiTable(target, section, entries)
+		if section == "providers" && len(stale) > 0 {
+			followKimiModels(target, user, stale)
+		}
 	}
 	if !changed {
 		return existing, nil
@@ -98,26 +93,27 @@ func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]b
 	return toml.Marshal(target)
 }
 
-// followKimiModels gives a provider the models it has in the user's config,
-// none once the provider is gone, and drops a default that went with them.
-func followKimiModels(target, user map[string]any, provider string, exists bool) {
-	models := kimiTable(target, "models")
-	belongs := func(_ string, model any) bool {
+// followKimiModels gives the changed providers the models they have in the
+// user's config, none for one that is gone, and drops a default that went with
+// them. All the old models go first, since an alias can move between providers.
+func followKimiModels(target, user map[string]any, changed map[string]bool) {
+	models, providers := kimiTable(target, "models"), kimiTable(target, "providers")
+	owner := func(model any) string {
 		fields, _ := model.(map[string]any)
-		return fields["provider"] == provider
+		provider, _ := fields["provider"].(string)
+		return provider
 	}
-	maps.DeleteFunc(models, belongs)
-	if exists {
-		for name, model := range kimiTable(user, "models") {
-			if belongs(name, model) && models[name] == nil {
-				models[name] = model
-			}
+	maps.DeleteFunc(models, func(_ string, model any) bool { return changed[owner(model)] })
+	for name, model := range kimiTable(user, "models") {
+		if provider := owner(model); changed[provider] && providers[provider] != nil && models[name] == nil {
+			models[name] = model
 		}
-	} else if target["default_provider"] == provider {
-		delete(target, "default_provider")
 	}
 	if name, ok := target["default_model"].(string); ok && models[name] == nil {
 		delete(target, "default_model")
+	}
+	if name, ok := target["default_provider"].(string); ok && providers[name] == nil {
+		delete(target, "default_provider")
 	}
 	setKimiTable(target, "models", models)
 }
@@ -184,6 +180,9 @@ func kimiCredentialIDs(config []byte) map[string]bool {
 // that later looks like one entered in AO's Kimi home.
 func writeKimiConfig(path string, config, source []byte, copied map[string]bool) error {
 	written, current := kimiCredentialIDs(config), kimiCredentialIDs(source)
+	if source == nil {
+		current = maps.Clone(copied) // Nothing was compared, so the record stays.
+	}
 	maps.DeleteFunc(current, func(id string, _ bool) bool { return !written[id] })
 	before := maps.Clone(copied)
 	maps.Copy(before, current)
@@ -225,7 +224,7 @@ func loadKimiCopiedCredentials(home string) (map[string]bool, error) {
 	}
 	var list []string
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, errors.Errorf("%s is not valid JSON; remove it: %w", path, err)
+		return nil, errors.Errorf("%s is not valid JSON; remove it and check the API keys in the config.toml beside it: %w", path, err)
 	}
 	ids := make(map[string]bool, len(list))
 	for _, id := range list {
