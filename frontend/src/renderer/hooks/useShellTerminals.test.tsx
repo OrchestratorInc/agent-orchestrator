@@ -18,6 +18,10 @@ const { deleteMock, getMock, postMock, isWindowsMock, remoteA, remoteB } = vi.ho
 	remoteB: { DELETE: vi.fn(), GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() },
 }));
 const cloudResumeMock = vi.hoisted(() => vi.fn());
+const account = vi.hoisted(() => ({ change: new AbortController(), stop: vi.fn() }));
+vi.mock("../lib/cloud-session", () => ({
+	watchSignedInAccount: () => ({ signal: account.change.signal, stop: account.stop }),
+}));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { DELETE: deleteMock, GET: getMock, PATCH: patchMock, POST: postMock },
@@ -37,7 +41,7 @@ vi.mock("../lib/platform", async (importOriginal) => ({
 	isWindowsPlatform: isWindowsMock,
 }));
 vi.mock("./useCloudCp", () => ({
-	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock } }),
+	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock }, baseUrl: "https://cp.example", userId: "alice" }),
 }));
 vi.mock("../stores/terminal-shell-store", () => ({
 	terminalShellRequestValue: (preference: { kind: string; path?: string }) =>
@@ -108,6 +112,8 @@ beforeEach(() => {
 		client.PATCH.mockReset();
 		client.POST.mockReset();
 	}
+	account.change = new AbortController();
+	account.stop.mockClear();
 	cloudResumeMock.mockReset();
 	cloudResumeMock.mockResolvedValue({ session: { desiredState: "running" } });
 	resetFailedShellTerminalsForTest();
@@ -827,6 +833,23 @@ describe("a shell tab whose create request fails", () => {
 		return queryClient;
 	};
 	const listed = (queryClient: QueryClient) => queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey);
+
+	it("discards a Cloud shell when the account changes during resume, even after unmount", async () => {
+		const queryClient = newQueryClient();
+		const stored = window.localStorage.getItem("ao.cloudShellTerminals");
+		const resume = Promise.withResolvers<unknown>();
+		cloudResumeMock.mockReturnValueOnce(resume.promise);
+		const { result, unmount } = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		act(() => { result.current.open(cloudInput); });
+		expect(listed(queryClient)).toHaveLength(1);
+		unmount();
+		account.change.abort();
+		resume.resolve({});
+		await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+		expect(listed(queryClient)).toEqual([]);
+		expect(window.localStorage.getItem("ao.cloudShellTerminals")).toBe(stored);
+		expect(account.stop).toHaveBeenCalledOnce();
+	});
 
 	it("keeps the tab with the reason when the Cloud session cannot be woken, and retries it in place", async () => {
 		const refusal = Object.assign(new Error("The organization has reached its running-session limit."), { code: "SESSION_LIMIT_REACHED" });

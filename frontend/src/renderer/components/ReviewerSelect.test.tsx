@@ -1,12 +1,13 @@
 import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useUiStore } from "../stores/ui-store";
 import { ReviewerSelect } from "./ReviewerSelect";
 import { ReviewerPicker } from "./ReviewerPicker";
+import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import type { AgentModelCatalog } from "../hooks/useAgentModelsQuery";
 
 vi.mock("../hooks/useCloudCp", () => ({
@@ -23,7 +24,7 @@ function renderPicker(harness: string, models: AgentModelCatalog["models"], prop
 	const onConfigChange = vi.fn();
 	render(<QueryClientProvider client={client}><ReviewerPicker
 		ariaLabel="Reviewer" value={harness} defaultHarness={harness} projectId="project"
-		model="" mode="" effort="" onAgentChange={() => undefined} onConfigChange={onConfigChange}
+		model="" mode="" effort="" inheritedFor={() => ({})} onChange={(_harness, config) => onConfigChange(config)}
 		{...props}
 	/></QueryClientProvider>);
 	return onConfigChange;
@@ -41,29 +42,22 @@ describe("ReviewerPicker", () => {
 		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
 	});
 
-	it("keeps every Cursor variant in the flat model list", async () => {
+	it("folds Cursor's variants into one model with an effort, as a new session's picker does", async () => {
 		const onConfigChange = renderPicker("cursor", [
 			{ id: "gpt-5-high", label: "GPT 5 High", isDefault: true },
 			{ id: "gpt-5-low", label: "GPT 5 Low" },
-			{ id: "gpt-5-high-thinking-fast", label: "GPT 5 High Thinking Fast" },
-			{ id: "gpt-5-low-thinking-fast", label: "GPT 5 Low Thinking Fast" },
-		], { model: "gpt-5-high-thinking-fast" });
-		expect(screen.getByRole("button", { name: /^Reviewer:/ })).toHaveTextContent("GPT 5 High Thinking Fast");
+		], { model: "gpt-5-high" });
 		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
-		expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
-		expect(screen.getAllByRole("menuitemradio").map((row) => row.textContent)).toEqual([
-			"GPT 5 HighDefault", "GPT 5 Low", "GPT 5 High Thinking Fast", "GPT 5 Low Thinking Fast",
-		]);
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "GPT 5 Low Thinking Fast" }));
-		expect(onConfigChange).toHaveBeenCalledWith({ model: "gpt-5-low-thinking-fast" });
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gpt-5-low" });
 	});
 
 	it("uses an inherited agy variant from the Cloud catalog", async () => {
 		const onConfigChange = renderPicker("agy", [
 			{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
 			{ id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
-		], { inherited: { model: "gemini-4-neon-high" }, cloudOrgId: "org" });
+		], { inheritedFor: () => ({ model: "gemini-4-neon-high" }), cloudOrgId: "org" });
 		expect(screen.getByRole("button", { name: /^Reviewer:/ })).toHaveTextContent("Gemini 4 NeonHigh");
 		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
 		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
@@ -71,7 +65,7 @@ describe("ReviewerPicker", () => {
 		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
 	});
 
-	it("searches folded model names and keeps the level when picking a family", async () => {
+	it("searches folded model names and starts a picked family at its default level", async () => {
 		const onConfigChange = renderPicker("agy", [
 			{ id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
 			{ id: "gemini-4-flash-high", label: "Gemini 4 Flash (High)", isDefault: true },
@@ -81,17 +75,35 @@ describe("ReviewerPicker", () => {
 		await userEvent.type(screen.getByRole("searchbox"), "Flash");
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
 		await userEvent.click(screen.getByRole("menuitemradio", { name: /Gemini 4 Flash/ }));
-		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-flash-low" });
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-flash-high" });
 	});
 
-	it("keeps a removed reviewer ID visible and lets Use agent model clear it", async () => {
+	it("keeps a removed reviewer ID visible and lets Use default reviewer clear it", async () => {
 		const onConfigChange = renderPicker("agy", [], { model: "removed-model-low", effort: "high" });
 		expect(screen.getByRole("button", { name: /^Reviewer:/ })).toHaveTextContent("removed-model-low");
 		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
-		expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Use agent model" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Use default reviewer/ }));
 		expect(onConfigChange).toHaveBeenCalledWith({});
+	});
+
+	it.each([["model", true, 0], ["agent", true, 0], ["agent", false, 1]])("a %s picked in the open menu, locked %s, saves %i times", async (picked, locked, saves) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		client.setQueryData(["agent-models", "codex", ""], { agentId: "codex", selectionMode: "catalog", models: [{ id: "gpt-5", label: "GPT-5", isDefault: true }, { id: "gpt-6", label: "GPT-6" }] });
+		client.setQueryData(["settings"], {});
+		const onChange = vi.fn();
+		const picker = (disabled: boolean) => <QueryClientProvider client={client}><ReviewerPicker
+			ariaLabel="Reviewer" value="codex" defaultHarness="codex" projectId="project" disabled={disabled}
+			model="gpt-5" mode="" effort="" inheritedFor={() => ({})} onChange={onChange}
+		/></QueryClientProvider>;
+		const { rerender } = render(picker(false));
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		if (picked === "agent") await userEvent.click(screen.getByRole("radio", { name: "Claude Code" }));
+		rerender(picker(locked));
+		expect(screen.getByRole("menuitem", { name: /^Use default reviewer/ }).hasAttribute("data-disabled")).toBe(locked);
+		if (picked === "model") await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-6/ }));
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+		expect(onChange).toHaveBeenCalledTimes(saves);
 	});
 
 	it("disables a locked family and offers only runnable levels of an unlocked family", async () => {
@@ -101,17 +113,43 @@ describe("ReviewerPicker", () => {
 			{ id: "gemini-4-flash-high", label: "Gemini 4 Flash (High)", unavailableReason: "Not supported" },
 		]);
 		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
-		await userEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
 		const locked = screen.getByRole("menuitemradio", { name: /Gemini 4 Flash.*Not supported/ });
 		expect(locked).toHaveAttribute("data-disabled");
 		await userEvent.click(locked);
 		expect(onConfigChange).not.toHaveBeenCalled();
 		expect(screen.getByRole("menuitemradio", { name: /Gemini 4 Neon/ })).not.toHaveAttribute("data-disabled");
-		await userEvent.keyboard("{ArrowLeft}");
 		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
 		expect(screen.queryByRole("menuitemradio", { name: "High" })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
-		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
+		expect(screen.getByRole("menuitemradio", { name: "Low" })).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("offers the models, levels and reasons a new session's picker does", async () => {
+		const models: AgentModelCatalog["models"] = [
+			{ id: "gpt-6.3-astra", label: "GPT-6.3 Astra", isDefault: true, efforts: ["low", "high", "xhigh"], defaultEffort: "high" },
+			{ id: "gpt-6-pro", label: "GPT-6 Pro", unavailableReason: "Needs Codex 0.90 or later" },
+		];
+		const read = async (name: RegExp) => {
+			await userEvent.click(screen.getByRole("button", { name }));
+			await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+			const rows = screen.getAllByRole("menuitemradio").map((row) => [row.textContent, row.getAttribute("aria-checked"), row.hasAttribute("data-disabled")]);
+			const agents = screen.getAllByRole("radio", { hidden: true }).map((row) => [row.getAttribute("aria-label"), row.getAttribute("aria-checked")]);
+			return { rows, agents };
+		};
+		const agents = [agentReadiness("codex", "Codex"), agentReadiness("claude-code", "Claude Code")];
+		renderPicker("codex", models, { value: "", agents });
+		const reviewer = await read(/^Reviewer:/);
+		cleanup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		client.setQueryData(["agent-models", "codex", ""], { agentId: "codex", selectionMode: "catalog", models });
+		client.setQueryData(["settings"], {});
+		render(<QueryClientProvider client={client}><AgentModelField
+			role="worker" variant="task" agentId="codex" projectId="project" model="" mode="" effort=""
+			onModelChange={() => undefined} onModeChange={() => undefined} onEffortChange={() => undefined} onValidityChange={() => undefined}
+			agentSwitch={{ projectId: "project", agents: agents.map(({ id, label }) => ({ id, label })), onPendingChange: () => undefined }}
+		/></QueryClientProvider>);
+		expect(await read(/Agent, model and reasoning effort/)).toEqual({ rows: reviewer.rows, agents: expect.arrayContaining(reviewer.agents) });
+		expect(reviewer.rows).toContainEqual(["GPT-6.3 AstraDefault", "true", false]);
+		expect(reviewer.rows).toContainEqual(["GPT-6 ProNeeds Codex 0.90 or later", "false", true]);
 	});
 
 	it.each(["claude-code", "codex"])("keeps %s effort separate from its model", async (harness) => {

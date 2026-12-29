@@ -1,11 +1,12 @@
 import { apiErrorException } from "../../lib/api-error-exception";
 import { Code2, Download, ExternalLink, FilePlus, Loader2, Maximize2, WrapText } from "@/components/app-icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { cloudCpFetch, useCloudCp } from "../../hooks/useCloudCp";
+import { refreshSessionArtifacts } from "../../hooks/useWorkspaceQuery";
 import {
 	clampRenderHeight,
 	cloudRenderTarget,
@@ -369,7 +370,7 @@ async function saveRender(pageUrl: string, fileName: string, fetcher?: RenderFet
 }
 
 /** Keeps the page as a session artifact; resolves to the saved file's name. */
-async function saveRenderAsArtifact(render: RenderRef): Promise<string> {
+async function saveRenderAsArtifact(queryClient: QueryClient, render: RenderRef): Promise<string> {
 	// readRenderRef only accepts /api/v1/sessions/{sessionId}/renders/{renderId}.
 	const sessionId = decodeURIComponent(render.path.split("/")[4] ?? "");
 	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/renders/{renderId}/artifact", {
@@ -377,6 +378,7 @@ async function saveRenderAsArtifact(render: RenderRef): Promise<string> {
 		body: { title: render.title },
 	});
 	if (!data) throw apiErrorException(error, "save render as artifact failed");
+	void refreshSessionArtifacts(queryClient, sessionId);
 	return data.name;
 }
 
@@ -428,6 +430,7 @@ function CloudRenderFrame({ render }: { render: RenderRef }) {
 
 function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRender?: CloudRenderUrl }) {
 	const { t } = useTranslation();
+	const queryClient = useQueryClient();
 	const remoteHost = useChatRemoteHost();
 	const remoteUrl = useRemoteRenderUrl(cloudRender ? undefined : render.path);
 	// A cloud row's latest live path. Once it has had one, it keeps showing its
@@ -495,7 +498,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 	};
 	const saveArtifact = (target: RenderRef) => {
 		setSavingArtifact(true);
-		saveRenderAsArtifact(target)
+		saveRenderAsArtifact(queryClient, target)
 			.then((name) => useUiStore.getState().showGlobalToast(t("chat.render.savedAsArtifact", { name })))
 			.catch((error: unknown) => {
 				console.error("save render as artifact", error);

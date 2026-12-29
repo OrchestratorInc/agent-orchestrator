@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -65,13 +66,13 @@ func draftProbeManager(agent ports.Agent, frames ...string) (*Manager, *transiti
 	}, rt, logs
 }
 
-func TestComposerHoldsDraft(t *testing.T) {
+func TestProbeComposer(t *testing.T) {
 	ctx := context.Background()
 	noInput := time.Time{}
 
 	t.Run("stable draft across samples is refused", func(t *testing.T) {
 		m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
-		if !m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); !errors.Is(err, ErrComposerBusy) {
 			t.Fatal("expected a stable draft to be detected")
 		}
 		if rt.styledOutputCalls != sendComposerDraftSamples {
@@ -86,16 +87,16 @@ func TestComposerHoldsDraft(t *testing.T) {
 		m, _, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
 		rec := draftProbeRecord(domain.ActivityIdle)
 		lastInputAt := rec.Activity.LastActivityAt.Add(-time.Minute)
-		if !m.composerHoldsDraft(ctx, rec, lastInputAt) {
+		if err := m.probeComposer(ctx, rec, lastInputAt, probeDelivery); !errors.Is(err, ErrComposerBusy) {
 			t.Fatal("recency must not skip the probe when the screen can be read")
 		}
 	})
 
 	// Review finding 3: provider-owned approval and input screens are not drafts.
-	t.Run("provider decision screen is not a draft", func(t *testing.T) {
+	t.Run("provider decision screen refuses delivery", func(t *testing.T) {
 		m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, decisionTerminalOutput)
-		if m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), noInput) {
-			t.Fatal("a blocked provider screen must not refuse sends")
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); !errors.Is(err, ports.ErrTerminalMessageNotReady) {
+			t.Fatalf("blocked provider screen: %v", err)
 		}
 		if rt.styledOutputCalls != 1 {
 			t.Fatalf("captures = %d, want 1", rt.styledOutputCalls)
@@ -103,21 +104,21 @@ func TestComposerHoldsDraft(t *testing.T) {
 	})
 	t.Run("provider input request is not a draft", func(t *testing.T) {
 		m, _, _ := draftProbeManager(composerProbeAgent{}, providerPromptTerminalOutput)
-		if m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityWaitingInput), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityWaitingInput), noInput, probeDelivery); err != nil {
 			t.Fatal("a provider input request must not refuse sends")
 		}
 	})
 
 	t.Run("waiting_input session with a real draft is refused", func(t *testing.T) {
 		m, _, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
-		if !m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityWaitingInput), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityWaitingInput), noInput, probeDelivery); !errors.Is(err, ErrComposerBusy) {
 			t.Fatal("a draft at a waiting_input prompt must be protected")
 		}
 	})
 
 	t.Run("draft that clears mid-sequence delivers", func(t *testing.T) {
 		m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput, idleTerminalOutput)
-		if m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); err != nil {
 			t.Fatal("a draft must persist across every sample before refusing")
 		}
 		if rt.styledOutputCalls != 2 {
@@ -127,7 +128,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 
 	t.Run("empty composer delivers on the first capture", func(t *testing.T) {
 		m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, idleTerminalOutput)
-		if m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); err != nil {
 			t.Fatal("empty composer must not be treated as a draft")
 		}
 		if rt.styledOutputCalls != 1 {
@@ -139,7 +140,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 		m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, idleTerminalOutput)
 		m.interfaceTransition.idleSettle = 40 * time.Millisecond
 		lastInputAt := time.Now()
-		m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), lastInputAt)
+		_ = m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), lastInputAt, probeDelivery)
 		if len(rt.outputCallTimes) == 0 || rt.outputCallTimes[0].Before(lastInputAt.Add(m.interfaceTransition.idleSettle)) {
 			t.Fatalf("sampled before the settle window elapsed: %v", rt.outputCallTimes)
 		}
@@ -148,7 +149,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 	t.Run("capture error fails open and is logged", func(t *testing.T) {
 		m, rt, logs := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
 		rt.styledOutputErr = errors.New("capture unavailable")
-		if m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); err != nil {
 			t.Fatal("a capture error must fail open (deliver), not refuse")
 		}
 		if !strings.Contains(logs.String(), "capture unavailable") {
@@ -161,7 +162,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 		m.runtime = hangingStyledRuntime{rt}
 		m.interfaceTransition.staleIdleLimit = 30 * time.Millisecond
 		start := time.Now()
-		if m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityIdle), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); err != nil {
 			t.Fatal("a probe that cannot finish must fail open")
 		}
 		if elapsed := time.Since(start); elapsed > time.Second {
@@ -176,7 +177,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 		m, _, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
-		if m.composerHoldsDraft(cancelled, draftProbeRecord(domain.ActivityIdle), noInput) {
+		if err := m.probeComposer(cancelled, draftProbeRecord(domain.ActivityIdle), noInput, probeDelivery); err != nil {
 			t.Fatal("a cancelled probe must not refuse")
 		}
 	})
@@ -186,7 +187,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 		// follow-up draft (Claude/Codex report composer state independently of work
 		// state), so activity alone is not proof of an empty composer (#5711).
 		m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
-		if !m.composerHoldsDraft(ctx, draftProbeRecord(domain.ActivityActive), noInput) {
+		if err := m.probeComposer(ctx, draftProbeRecord(domain.ActivityActive), noInput, probeDelivery); !errors.Is(err, ErrComposerBusy) {
 			t.Fatal("an active turn with a proven draft must refuse, not deliver")
 		}
 		if rt.styledOutputCalls == 0 {
@@ -212,7 +213,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 			m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
 			rec := draftProbeRecord(domain.ActivityIdle)
 			tc.mutate(m, &rec)
-			if m.composerHoldsDraft(ctx, rec, noInput) {
+			if err := m.probeComposer(ctx, rec, noInput, probeDelivery); err != nil {
 				t.Fatal("an unprovable case must fail open (deliver)")
 			}
 			if rt.styledOutputCalls != 0 {
@@ -260,7 +261,7 @@ func TestComposerBusyCheckNeverClosesTerminalInput(t *testing.T) {
 	gate := &recordingInputGate{lastInputAt: time.Now()}
 	m.SetTerminalInputGate(gate)
 
-	m.composerBusyCheck()(context.Background(), draftProbeRecord(domain.ActivityIdle))
+	_, _ = m.checkComposer(context.Background(), draftProbeRecord(domain.ActivityIdle), probeDelivery)
 
 	if gate.drainCalls != 0 {
 		t.Fatalf("the send probe closed terminal input %d time(s)", gate.drainCalls)
@@ -268,7 +269,7 @@ func TestComposerBusyCheckNeverClosesTerminalInput(t *testing.T) {
 
 	drainOnly := &drainOnlyInputGate{}
 	m.SetTerminalInputGate(drainOnly)
-	m.composerBusyCheck()(context.Background(), draftProbeRecord(domain.ActivityIdle))
+	_, _ = m.checkComposer(context.Background(), draftProbeRecord(domain.ActivityIdle), probeDelivery)
 	if drainOnly.drainCalls != 0 {
 		t.Fatalf("a gate without a read-only accessor was drained %d time(s)", drainOnly.drainCalls)
 	}
@@ -310,7 +311,7 @@ func TestSend_TUIEmptyComposerDelivers(t *testing.T) {
 	}
 }
 
-func TestSend_EnterOnlyResubmitSkipsTheComposerCheck(t *testing.T) {
+func TestSend_EnterOnlyResubmitSkipsDraftCheck(t *testing.T) {
 	// An empty message is the deliberate Enter that submits the existing draft.
 	m, msg := composerSendTestManager(t, draftTerminalOutput)
 	if err := m.Send(context.Background(), "s1", "", nil); err != nil {
@@ -319,6 +320,55 @@ func TestSend_EnterOnlyResubmitSkipsTheComposerCheck(t *testing.T) {
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want the Enter-only resubmit delivered", len(msg.msgs))
 	}
+}
+
+func TestSend_ClaudeQuestionWithoutBlockedHook(t *testing.T) {
+	const question = "Which sample color?\n❯ 1. Blue\n     Sample A with a description\n     that wraps onto another row\n" +
+		"  2. Red\n     Sample B\n  3. Yellow\n     Sample C\n  4. Orange\n     Sample D\n  5. Type something else\n\n" +
+		"↑/↓ to navigate · enter to select · esc to cancel"
+	const composer = question + "\n────────────────────\n❯ \n────────────────────"
+
+	t.Run("hold report until the composer returns", func(t *testing.T) {
+		const deliveryID = "report-batch:color"
+		st := newFakeStore()
+		rec := pastStartupGate(draftProbeRecord(domain.ActivityIdle))
+		rec.Metadata.RuntimeLaunchID = "launch-1"
+		st.sessions[rec.ID] = rec
+		receipts := newFakeSemanticReceiptStore(st)
+		msg := &fakeMessenger{onSend: func(id domain.SessionID, _ string) {
+			receipts.accept(id, rec.Metadata.RuntimeLaunchID, deliveryID)
+		}}
+		m := newSendTestManager(t, claudecode.New(), msg, st)
+		m.store = receipts
+		frame := question
+		m.runtime = &transitionRuntime{fakeRuntime: &fakeRuntime{}, outputForCall: func(int) string { return frame }}
+		m.SetTerminalInputGate(&fencingInputGate{})
+		_, err := m.SendSemantic(t.Context(), rec.ID, "worker finished", deliveryID)
+		if !errors.Is(err, ErrAwaitingDecision) || len(msg.msgs) != 0 {
+			t.Fatalf("live question: err=%v writes=%q, want ErrAwaitingDecision and no writes", err, msg.msgs)
+		}
+		frame = composer
+		_, err = m.SendSemantic(t.Context(), rec.ID, "worker finished", deliveryID)
+		if err != nil || len(msg.msgs) != 1 || msg.msgs[0] != domain.WrapReportDelivery(deliveryID, "worker finished") {
+			t.Fatalf("old question above composer: err=%v writes=%q, want one report", err, msg.msgs)
+		}
+	})
+
+	t.Run("question appears before confirmation Enter", func(t *testing.T) {
+		st := newFakeStore()
+		st.sessions["s1"] = pastStartupGate(draftProbeRecord(domain.ActivityIdle))
+		const custom = "Which sample color?\n  1. Blue\n     Sample A\n  2. Red\n     Sample B\n" +
+			"❯ 3. custom example\n↑/↓ to navigate · enter to submit · esc to cancel"
+		frame := composer
+		msg := &fakeMessenger{onSend: func(domain.SessionID, string) { frame = custom }}
+		m := newSendTestManager(t, claudecode.New(), msg, st)
+		m.runtime = &transitionRuntime{fakeRuntime: &fakeRuntime{}, outputForCall: func(int) string { return frame }}
+		m.SetTerminalInputGate(&fencingInputGate{})
+		err := m.Send(t.Context(), "s1", "follow up", nil)
+		if err != nil || len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "follow up") {
+			t.Fatalf("err=%v writes=%q, want the original message without a retry Enter", err, msg.msgs)
+		}
+	})
 }
 
 func TestSend_InternalReportDeliveryHonorsTheComposerCheck(t *testing.T) {
@@ -392,11 +442,11 @@ func TestComposerBusyCheck_FencedRecheckWaitsForAKeystrokeToRender(t *testing.T)
 	rt.outputForCall = gate.frame
 	m.SetTerminalInputGate(gate)
 
-	busy, release := m.composerBusyCheck()(context.Background(), draftProbeRecord(domain.ActivityIdle))
+	release, err := m.checkComposer(context.Background(), draftProbeRecord(domain.ActivityIdle), probeDelivery)
 	if release != nil {
 		release()
 	}
-	if !busy {
+	if !errors.Is(err, ErrComposerBusy) {
 		t.Fatal("the fenced re-check captured before the newest keystroke rendered and delivered onto it")
 	}
 }
@@ -412,8 +462,8 @@ func TestComposerBusyCheck_FencedRecheckCatchesDraftAfterProbe(t *testing.T) {
 	gate := &fencingInputGate{}
 	m.SetTerminalInputGate(gate)
 
-	busy, release := m.composerBusyCheck()(context.Background(), draftProbeRecord(domain.ActivityIdle))
-	if !busy {
+	release, err := m.checkComposer(context.Background(), draftProbeRecord(domain.ActivityIdle), probeDelivery)
+	if !errors.Is(err, ErrComposerBusy) {
 		t.Fatal("a draft appearing after the probe must be caught by the fenced re-check")
 	}
 	if release != nil {
@@ -435,8 +485,8 @@ func TestComposerBusyCheck_FenceHeldForDeliveryUntilRelease(t *testing.T) {
 	gate := &fencingInputGate{}
 	m.SetTerminalInputGate(gate)
 
-	busy, release := m.composerBusyCheck()(context.Background(), draftProbeRecord(domain.ActivityIdle))
-	if busy {
+	release, err := m.checkComposer(context.Background(), draftProbeRecord(domain.ActivityIdle), probeDelivery)
+	if err != nil {
 		t.Fatal("an empty composer must deliver")
 	}
 	if release == nil {
@@ -454,11 +504,11 @@ func TestComposerBusyCheck_FenceHeldForDeliveryUntilRelease(t *testing.T) {
 func TestComposerBusyCheck_FencedDraftRequiresConsecutiveSamples(t *testing.T) {
 	m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, idleTerminalOutput, draftTerminalOutput, idleTerminalOutput)
 	m.SetTerminalInputGate(&fencingInputGate{})
-	busy, release := m.composerBusyCheck()(context.Background(), draftProbeRecord(domain.ActivityIdle))
+	release, err := m.checkComposer(context.Background(), draftProbeRecord(domain.ActivityIdle), probeDelivery)
 	if release != nil {
 		defer release()
 	}
-	if busy {
+	if err != nil {
 		t.Fatalf("refused after %d captures despite only one draft frame and no accepted keystroke", rt.styledOutputCalls)
 	}
 }

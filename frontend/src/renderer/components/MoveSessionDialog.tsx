@@ -20,6 +20,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { artifactDownloader } from "../lib/move-artifacts";
+import { midTurn } from "../lib/move-runner";
 import { CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MOVE_LOOSE_FILES, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
@@ -116,7 +117,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const untracked = changes.filter((change) => change.untracked);
 	// The picture shows the move only while it can happen (or has): not over a reason it can't.
 	const pictured = step !== undefined || loading || signedOut || ready;
-	const agentWorking = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const agentWorking = midTurn(session);
 	// The picture draws the session's project as the sidebar does: its avatar, or its letter tile.
 	const localProjects = useQuery(workspaceQueryOptions);
 	const workspace = localProjects.data?.find((candidate) => candidate.id === session.workspaceId);
@@ -637,7 +638,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		// Cloud may have these only since the person confirmed.
 		agreed.input.expectTranscript ||= Boolean(preview.data?.transcript);
 		agreed.input.cloudKeepsArtifacts ||= offering.artifacts || Boolean(preview.data?.artifacts);
-		facts.turn ||= session.activity?.state === "active" || session.activity?.state === "blocked";
+		facts.turn ||= midTurn(session);
 		withdrawCancelReport({ kind: "cancel-here", orgId, cloudSessionId: session.id });
 		setArtifactsProgress(undefined);
 		setError(undefined);

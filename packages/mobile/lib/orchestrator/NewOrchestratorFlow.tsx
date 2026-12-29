@@ -13,7 +13,7 @@ import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { loadProjectPlaces } from "../localProject/recentFolders";
-import { Spinner } from "../Spinner";
+import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
@@ -337,7 +337,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 						{shownFolders.map((folder) => (
 							<RepoRow key={folder.path} testID={`repo-${folder.name}`} name={folder.name} detail={hints.get(folder.path)} checked={folderPicks.has(folder.path)} onPress={() => toggleFolder(folder)} />
 						))}
-						{foldersLoading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading repos" /></View> : null}
+						{foldersLoading ? <View style={styles.loading}><LoadingState label="Loading repos" /></View> : null}
 						{foldersError ? <Text style={styles.error}>{foldersError}</Text> : null}
 						{folderQuery.trim() && !shownFolders.length ? <Text style={styles.machine}>{`No repos match “${folderQuery.trim()}”`}</Text> : null}
 					</View>

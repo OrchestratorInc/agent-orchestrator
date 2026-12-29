@@ -1,8 +1,9 @@
+import { LoadingState } from "../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Share, StyleSheet, View } from "react-native";
+import { Alert, Platform, Share, StyleSheet, View } from "react-native";
 import {
 	ApiError,
 	artifactSnapshotPartHashes,
@@ -99,6 +100,7 @@ function snapshotError(error: unknown): string {
 }
 
 function publishError(error: unknown): string {
+	if (error instanceof CloudError && error.code === "artifact_share_user_shared") return "This file already has a link other people can open. To update that link, choose “Anyone with the link” and publish again. Who can open it stays the same.";
 	return error instanceof CloudError ? cloudErrorMessage(error) : userFacingError(error);
 }
 
@@ -208,8 +210,7 @@ function ArtifactShareContent() {
 		discard();
 	}, [discard]);
 
-	// A Cloud file's link came from the person's own list, so it counts as the file's.
-	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl ?? (cloud ? loaded.artifact.shareUrl : undefined) }) : undefined;
+	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl }) : undefined;
 	const prepared = loaded?.snapshot;
 	// Its content, its name (a machine's file), or a file the page uses: Republish updates the link.
 	const published = link ? loaded?.pageFiles[link.id] : undefined;
@@ -252,21 +253,23 @@ function ArtifactShareContent() {
 		try {
 			let shareIdNow: string;
 			if (cloud) {
-				const input = { path, sha256: loaded.cloudSha!, ...(shareId ? { shareId } : {}), ...(chosen ? { access: chosen } : {}) };
+				const input = { path, sha256: loaded.cloudSha!, ...(shareId ? { shareId } : {}), ...(chosen ? { access: chosen } : {}), ...(chosen === "restricted" ? { privateOnly: true } : {}) };
 				// A page's files go with it, found in its markup and the session's list.
 				let cloudPage: { files: CloudSessionShareFile[]; skipped: number; missing: string[] } | undefined;
 				if (isSharePage(path) && loaded.artifact.size <= MAX_SCANNED_PAGE && backend.bytes) {
 					const html = await cloudPageText(await backend.bytes(sessionId, path, controller.signal), loaded.cloudSha!, sha256Hex);
 					cloudPage = cloudPageFiles(path, html, loaded.cloudListed ?? []);
 				}
+				if (controller.signal.aborted) return;
+				// Not cancelled once sent: Cloud may already have published, and its answer is what says which link is the file's.
 				let result;
 				try {
-					result = await client.shareSessionArtifact(orgId!, sessionId, cloudPage ? { ...input, files: cloudPage.files } : input, controller.signal);
+					result = await client.shareSessionArtifact(orgId!, sessionId, cloudPage ? { ...input, files: cloudPage.files } : input);
 				} catch (error) {
 					// A control plane that predates a page's files refuses the list before doing anything: the page goes alone.
-					if (!(cloudPage && error instanceof CloudError && error.status === 400 && error.code === "invalid_request")) throw error;
+					if (!(cloudPage && !controller.signal.aborted && error instanceof CloudError && error.status === 400 && error.code === "invalid_request")) throw error;
 					cloudPage = undefined;
-					result = await client.shareSessionArtifact(orgId!, sessionId, input, controller.signal);
+					result = await client.shareSessionArtifact(orgId!, sessionId, input);
 				}
 				shareIdNow = result.share.id;
 				if (cloudPage) {
@@ -389,7 +392,7 @@ function ArtifactShareContent() {
 			<EmptyState icon="warning" title="Can't share this file" message={loadError} action={<Button title="Try again" onPress={refresh} />} />,
 		);
 	}
-	if (!loaded) return screen(<View style={styles.center}><ActivityIndicator color={t.textSecondary} /></View>);
+	if (!loaded) return screen(<View style={styles.center}><LoadingState label="Loading sharing settings" /></View>);
 
 	const { artifact, snapshot } = loaded;
 	const publishing = phase.kind === "publishing" ? phase : null;

@@ -130,6 +130,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// a caveat instead of a plain "Connected".
 	const loginUnconfirmed = authStatus === "authorized" && Boolean(readinessAgent?.authentication.diagnostics?.some((step) => step.code === "account_unconfirmed"));
 	const perplexityNotConnected = authStatus === "authorized" && reportsAuthDiagnostic(readinessAgent, "perplexity_not_connected");
+	const perplexityFolderMissing = perplexityNotConnected && reportsAuthDiagnostic(readinessAgent, "perplexity_folder_missing");
 	const canConnect = perplexityNotConnected && Boolean(authPlan?.available && authPlan.connectCommand);
 	// One sign-in tone for the Account and Health tabs: green only for a fresh,
 	// successful check. An expired login token the harness renews by itself is
@@ -178,7 +179,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	return {
 		agentId, plan, job, isInstalled, isBuiltIn, isUnusedBuiltIn, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
 		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
-		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, canConnect, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
+		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, perplexityFolderMissing, canConnect, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
 		showUpdate, hasDiagnostics, installWarning, rowError, versionText, versionUnverified, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,
 	};
 }

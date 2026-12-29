@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
 import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
+import { prepareDevApp } from "./scripts/dev-app.mjs";
 
 // Before anything else: a Node newer than 24 makes `electron-forge package`
 // stop silently with no app and exit 0. See scripts/packaging-node-guard.mjs.
@@ -53,7 +54,6 @@ const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
-	if (file === "/.vite/build/wrapped-worker.js") return true;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
 	return true;
@@ -267,6 +267,13 @@ const config: ForgeConfig = {
 				: undefined,
 	},
 	hooks: {
+		preStart: async () => {
+			try {
+				prepareDevApp();
+			} catch (error) {
+				console.warn(`[dev] could not give the dev Electron its own name and icon: ${(error as Error).message}`);
+			}
+		},
 		// electron-forge does not generate app-update.yml (electron-builder does);
 		// electron-updater reads it from the app's Resources dir at runtime to know
 		// which GitHub repo to pull from, else it throws ENOENT during download.

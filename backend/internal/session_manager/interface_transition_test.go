@@ -245,6 +245,27 @@ func (s *transitionStore) ListActiveSessionInterfaceTransitions(context.Context)
 	return out, nil
 }
 
+func (s *transitionStore) ListSessionInterfaceTransitionsAwaitingResume(context.Context) ([]domain.SessionInterfaceTransition, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.SessionInterfaceTransition
+	for _, rec := range s.transitions {
+		if rec.ResumeTurnID != "" {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+func (s *transitionStore) FinishSessionInterfaceTransitionResume(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.transitions[id]
+	rec.ResumeTurnID, rec.ResumeHarness = "", ""
+	s.transitions[id] = rec
+	return nil
+}
+
 func (s *transitionStore) ListDeliverableSessionInterfaceTransitions(context.Context) ([]domain.SessionInterfaceTransition, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1000,6 +1021,17 @@ func TestInterfaceTransitionRejectsNativeIdentityNotConfirmedByCurrentTUILaunch(
 	if _, err := manager.StartInterfaceTransition(
 		context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict); err == nil {
 		t.Fatal("interface transition started without current-launch native identity proof")
+	}
+}
+
+func TestInterfaceTransitionRefusesASessionFromTheRemovedCloudSandbox(t *testing.T) {
+	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeChat)
+	rec := store.sessions["session-1"]
+	rec.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/session-1"
+	store.sessions["session-1"] = rec
+	if _, err := manager.StartInterfaceTransition(
+		context.Background(), "session-1", domain.SessionModeTUI, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict); !errors.Is(err, ports.ErrCloudSandboxRemoved) {
+		t.Fatalf("switch to Terminal = %v, want it refused", err)
 	}
 }
 
