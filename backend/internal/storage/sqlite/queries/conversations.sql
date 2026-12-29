@@ -1709,7 +1709,7 @@ WHERE id = sqlc.arg(id)
 -- name: SetConversationProviderInputText :execrows
 UPDATE conversation_turns
 SET provider_input_text = ?
-WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = '';
+WHERE id = ? AND (state = 'queued' OR (state IN ('running', 'completed') AND provider_input_text = ''));
 
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
@@ -2316,6 +2316,43 @@ SELECT conversation_activities.* FROM conversation_activities
 JOIN page_budget AS budget ON conversation_activities.id = budget.id
 WHERE budget.total_bytes <= CAST(sqlc.arg(page_bytes) AS INTEGER) OR budget.row_position = 1
 ORDER BY budget.sequence DESC;
+
+-- Open questions older than a page: a page that stops short of them still
+-- carries them, so a client knows what the chat waits on.
+-- name: SelectOpenConversationQuestions :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_activities.* FROM conversation_activities
+JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_activities.kind = 'user_input'
+  AND conversation_activities.status = 'pending'
+  AND conversation_activities.sequence > sqlc.arg(after_sequence)
+  AND conversation_activities.sequence < sqlc.arg(before_sequence)
+  AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+  AND (conversation_activities.turn_id IS NULL OR conversation_activities.turn_id NOT IN (
+      SELECT discarded.id FROM conversation_turns AS discarded
+      WHERE discarded.conversation_id = sqlc.arg(conversation_id)
+        AND (
+          discarded.rolled_back_at IS NOT NULL
+          OR discarded.state = 'cancelled'
+        )
+  ))
+ORDER BY conversation_activities.sequence DESC
+LIMIT 10;
 
 -- Push a provider thread title into the session label, without ever overwriting a
 -- name a person chose.

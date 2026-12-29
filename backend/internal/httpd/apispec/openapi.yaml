@@ -16764,6 +16764,63 @@ paths:
       summary: Promote a queued message into the in-flight turn
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/usage-limit/resume:
+    post:
+      operationId: resumeSessionUsageLimit
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeUsageLimitRequest'
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryTurnResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run the request the chat's usage limit stopped again, ahead of its
+        queue
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/device:
     get:
       operationId: getSessionDevice
@@ -32870,6 +32927,10 @@ components:
         oldestSequence:
           format: int64
           type: integer
+        openQuestions:
+          items:
+            $ref: '#/components/schemas/ConversationActivityResponse'
+          type: array
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         sessionId:
@@ -37519,6 +37580,8 @@ components:
         resumeTurnId:
           maxLength: 200
           type: string
+        resumeUsageLimit:
+          type: boolean
         targetHarness:
           type: string
         ultracode:
@@ -37534,6 +37597,8 @@ components:
           type: boolean
         message:
           $ref: '#/components/schemas/SendConversationMessageResponse'
+        resumed:
+          type: boolean
         settingsUpdated:
           type: boolean
         state:
@@ -38619,6 +38684,18 @@ components:
       - resumeMode
       - session
       type: object
+    ResumeUsageLimitRequest:
+      properties:
+        accountId:
+          maxLength: 200
+          type: string
+        harness:
+          maxLength: 64
+          type: string
+        turnId:
+          maxLength: 200
+          type: string
+      type: object
     RetryTurnResponse:
       properties:
         providerTurnId:
@@ -38689,6 +38766,9 @@ components:
           type: string
         id:
           type: string
+        instructions:
+          description: Focus instructions requested for this pass only.
+          type: string
         launchingAt:
           format: date-time
           type:
@@ -38697,6 +38777,14 @@ components:
         prUrl:
           type: string
         reviewId:
+          type: string
+        reviewerEffort:
+          description: Reasoning effort the reviewer was launched with; omitted when
+            it is the model's default.
+          type: string
+        reviewerModel:
+          description: Model the reviewer runs on; empty when that is the agent's
+            default model.
           type: string
         sessionId:
           type: string
@@ -38757,6 +38845,7 @@ components:
       - githubReviewId
       - createdAt
       - autoInjectReview
+      - reviewerModel
       type: object
     ReviewRunResponse:
       properties:
@@ -42436,6 +42525,10 @@ components:
       properties:
         ok:
           type: boolean
+        resumeHarness:
+          type: string
+        resumeTurnId:
+          type: string
         sessionId:
           type: string
         transition:
@@ -42682,6 +42775,8 @@ components:
         accountId:
           minLength: 1
           type: string
+        resumeUsageLimit:
+          type: boolean
         stopTurn:
           type: boolean
       required:
@@ -43007,6 +43102,13 @@ components:
           - auggie
           - cline
           - autohand
+          type: string
+        instructions:
+          description: Focus for this pass only, given to the reviewer as guidance
+            on where to look. It does not change the reviewer's rules, its verdict
+            or later passes. A trigger that carries it is refused rather than reusing
+            a pass that was not given it.
+          maxLength: 4000
           type: string
         interfaceMode:
           enum:

@@ -926,6 +926,8 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	ReviewerEffort          string
+	Instructions            string
 }
 
 type ScmViewerLogin struct {
@@ -1142,6 +1144,8 @@ type SessionInterfaceTransition struct {
 	SourceAccountID      string
 	TargetAccountID      string
 	DegradedKind         string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 type SessionInterfaceTransitionMessage struct {
