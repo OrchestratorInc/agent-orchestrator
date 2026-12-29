@@ -23,7 +23,7 @@ function renderSplit({ orchestrators = true } = {}) {
 }
 
 const split = () => document.querySelector<HTMLElement>("[data-sidebar-sections-split]")!;
-const MAX_HEIGHT_PX = (700 - 8) / 2;
+const MAX_HEIGHT_PX = 700 - 8 - SIDEBAR_SECTION_MIN_PX;
 
 beforeEach(() => {
 	window.localStorage.clear();
@@ -71,14 +71,14 @@ describe("SidebarSectionsSplit", () => {
 		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(SIDEBAR_SECTION_MIN_PX);
 	});
 
-	it("reserves half the available space for Sessions when the sidebar is short", () => {
+	it("reserves a header and one row for Sessions when the sidebar is short", () => {
 		renderSplit();
 		vi.spyOn(screen.getByTestId("container"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 240, 300));
 		const divider = screen.getByRole("separator");
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
 		fireEvent.pointerMove(divider, { clientY: 2000, pointerId: 1 });
 		fireEvent.pointerUp(divider, { pointerId: 1 });
-		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(146);
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(220);
 	});
 
 	it("changes nothing on a click without a move", () => {

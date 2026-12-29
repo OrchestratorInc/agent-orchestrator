@@ -18,6 +18,7 @@ vi.mock("react-native-reanimated", () => {
 });
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
 vi.mock("expo-router", () => ({ useIsFocused: () => true }));
@@ -98,4 +99,18 @@ it("prefers the queue placeholder over an orchestrator's idle one", async () => 
 	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} idlePlaceholder="Describe a task, or several at once" />); });
 	expect(field().props.placeholder).toBe("Describe a task, or several at once");
+});
+
+it("shimmers and names the account while the chat switches to it, over what a turn or a queued message would say", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("running")} switchingAccount="work@example.com" queuePlaceholder="Queued until Claude Code is ready" />); });
+	expect(renderer.root.findAllByType(ComposerStartingShimmer)).toHaveLength(1);
+	expect(field().props.placeholder).toBe("Switching to work@example.com…");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} />); });
+	expect(renderer.root.findAllByType(ComposerStartingShimmer)).toHaveLength(0);
+	expect(field().props.placeholder).not.toContain("Switching");
+});
+
+it("keeps a long account name to one line, so the pill does not grow for the switch", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} switchingAccount="alexandra.montgomery@northwind-example.com" />); });
+	expect(field().props.placeholder).toBe("Switching to alexandra.montgomery@…");
 });

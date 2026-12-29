@@ -125,6 +125,9 @@ type Input struct {
 	// MovedFrom names the machine a moved session came from. Its note leaves
 	// out paths that only exist there and says what stayed behind.
 	MovedFrom string
+	// MovedArtifactsCopied says the move copies Artifacts into the session's
+	// artifact directory where it continues, instead of leaving them behind.
+	MovedArtifactsCopied bool
 	// MovedWIP says the branch's top commit holds the work that was not
 	// committed on MovedFrom.
 	MovedWIP bool
@@ -303,14 +306,22 @@ func render(in Input, older, recent []Turn, artifacts, inheritedCap int) string 
 	}
 
 	if len(in.Artifacts) > 0 && in.MovedFrom != "" {
-		fmt.Fprintf(&b, "\n## Session artifacts\n%d files stayed in the session's artifact directory on %s and were not copied:\n", len(in.Artifacts), in.MovedFrom)
+		if in.MovedArtifactsCopied {
+			fmt.Fprintf(&b, "\n## Session artifacts\nOrchestrator copies %d files from %s into this session's artifact directory, at the same paths:\n", len(in.Artifacts), in.MovedFrom)
+		} else {
+			fmt.Fprintf(&b, "\n## Session artifacts\n%d files stayed in the session's artifact directory on %s and were not copied:\n", len(in.Artifacts), in.MovedFrom)
+		}
 		for _, file := range in.Artifacts[:artifacts] {
 			fmt.Fprintf(&b, "- %s\n", quoteHandoffLine(file.Path, handoffChangedFileCap))
 		}
 		if hidden := len(in.Artifacts) - artifacts; hidden > 0 {
 			fmt.Fprintf(&b, "(%d more not listed)\n", hidden)
 		}
-		fmt.Fprintf(&b, "You cannot open them here. The user can, on %s, from this session in Orchestrator's archive.\n", in.MovedFrom)
+		if in.MovedArtifactsCopied {
+			fmt.Fprintf(&b, "Large files can still be arriving. One that does not arrive stayed on %s, where the user can open it from this session in Orchestrator's archive.\n", in.MovedFrom)
+		} else {
+			fmt.Fprintf(&b, "You cannot open them here. The user can, on %s, from this session in Orchestrator's archive.\n", in.MovedFrom)
+		}
 	} else if len(in.Artifacts) > 0 {
 		fmt.Fprintf(&b, "\n## Session artifacts\nFiles already in the session artifact directory `%s` (%d). Read the one a request is about before writing it again, and update it instead of starting over:\n",
 			quoteHandoffLine(in.ArtifactDir, handoffHistoryPathCap), len(in.Artifacts))

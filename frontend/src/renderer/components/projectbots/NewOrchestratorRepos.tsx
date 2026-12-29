@@ -9,6 +9,7 @@ import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvata
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
+import { useOrchestratorRepoFolders } from "../../hooks/useProjectBot";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
@@ -17,6 +18,7 @@ import { gitHubFullNameFromRemote } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
+import { offlineReason } from "../../lib/remote-host-offline";
 import { checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
@@ -187,7 +189,7 @@ const LONG_LIST = 6;
  * to add stay on top, with the repos listed under them. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
-export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, onBack, onClose, onCreate }: {
+export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, agent, agentPending, onBack, onClose, onCreate }: {
 	draft: RepoDraft;
 	onDraft: (draft: RepoDraft) => void;
 	name: string;
@@ -196,6 +198,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	/** Where an earlier Continue already made it, before its repos failed to join: it stays there, as named. */
 	made?: { cloud: boolean };
 	error?: string;
+	/** The agent, model and effort it runs on, beside where it is made. */
+	agent?: ReactNode;
+	/** What it runs on is still loading: it can't be made until that is known. */
+	agentPending?: boolean;
 	onBack: () => void;
 	onClose: () => void;
 	onCreate: (cloud: boolean, repos: readonly PickedRepo[]) => Promise<void>;
@@ -246,7 +252,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		if (session.status === "authenticated") setSignInStarted(false);
 	}, [session.status]);
 
-	// Every project of the machine it is made on, as folders to pick; never a folder Orchestrator owns.
+	// Every project of the machine it is made on, as folders to pick; for a folder Orchestrator owns, the repos in it.
 	const local = useWorkspaceQuery({ enabled: !hostId });
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && hostReady });
 	const workspaces = (hostId ? remote.data : local.data) ?? NO_WORKSPACES;
@@ -254,9 +260,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		() => workspaces.filter((workspace) => workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged),
 		[workspaces, hostId],
 	);
+	const orchestratorFolders = useOrchestratorRepoFolders(workspaces, hostId);
 	const candidates = useMemo(
-		() => botRepoCandidates([], localProjects.map((workspace) => ({ path: workspace.path, name: workspace.name })), Number.POSITIVE_INFINITY),
-		[localProjects],
+		() => botRepoCandidates([], [...localProjects.map((workspace) => ({ path: workspace.path, name: workspace.name })), ...orchestratorFolders], Number.POSITIVE_INFINITY),
+		[localProjects, orchestratorFolders],
 	);
 	// Each project's owner avatar, as the sidebar draws it.
 	const avatars = useProjectAvatars(localProjects);
@@ -366,6 +373,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	});
 
 	const busy = working || creating;
+	const waitingForAgent = !made && Boolean(agentPending);
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
 	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
@@ -681,11 +689,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" disabled={busy || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
+					<Button variant="secondary" disabled={busy || waitingForAgent || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
 					{canMake ? (
-						<Button variant="primary" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
+						<Button variant="primary" loading={busy} disabled={busy || waitingForAgent || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
 							{t("bots.setup.continue")}
 						</Button>
 					) : null}
@@ -700,9 +708,19 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						<SelectTrigger id="new-orchestrator-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
 						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
 							<SelectItem value={LOCAL_HOST}>{t("settings.harness.thisComputer")}</SelectItem>
-							{hosts.map((item) => <SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>{item.label}</SelectItem>)}
+							{hosts.map((item) => (
+								<SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>
+									{item.status === "connected" ? item.label : `${item.label} · ${t(item.status === "connecting" ? "remote.reconnectingUnnamed" : "remote.offline")}`}
+								</SelectItem>
+							))}
 						</SelectContent>
 					</Select>
+				</div>
+			) : null}
+			{canMake && !toSetUp && agent ? (
+				<div className="mt-3 flex items-center justify-between gap-3" inert={busy} data-new-orchestrator-model-row="">
+					<Label>{t("newTask.model")}</Label>
+					{agent}
 				</div>
 			) : null}
 			{toSetUp ? (
@@ -734,7 +752,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				<div className="mt-3">{sources.element}</div>
 			) : (
 				<>
-					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col">
+					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col first:mt-0">
 						<div className={cn(long && !adding ? "grid grid-cols-2" : "flex flex-col", "mb-1")}>
 							{adds}
 						</div>
@@ -759,7 +777,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					{cloud && sources.element && !busy ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}
-			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
+			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{host?.status === "offline" ? offlineReason(host, t) : t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
 			{hostId && browsing ? (
 				<RemoteDirectoryPicker
 					draft={browsing.draft}

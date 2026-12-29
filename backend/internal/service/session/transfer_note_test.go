@@ -62,6 +62,9 @@ type receivingCommander struct {
 func (c *receivingCommander) PrepareTransfer(context.Context, domain.SessionID, string, domain.SessionTransferDestination, bool) (domain.SessionTransfer, error) {
 	return domain.SessionTransfer{}, nil
 }
+func (c *receivingCommander) MidTurnForMove(context.Context, domain.SessionID) (bool, error) {
+	return false, nil
+}
 func (c *receivingCommander) CancelTransfer(context.Context, domain.SessionID, string) error {
 	return nil
 }

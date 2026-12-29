@@ -31,7 +31,7 @@ type SessionSpawner interface {
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestAutomationKill(context.Context, domain.SessionID, string) (sessionmanager.KillResult, error)
 	ResumeAutomationAgent(context.Context, domain.SessionID, string) error
-	SendAutomationPrompt(context.Context, domain.SessionID, string, string, string) error
+	SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error
 }
 
 // schedulerStore is deliberately separate from CRUD Store so focused CRUD
@@ -155,7 +155,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		prompt = run.Prompt
 	}
 	if id, ok := s.lastRunSession(ctx, store, definition); ok {
-		if err := s.spawner.SendAutomationPrompt(ctx, id, prompt, string(run.ID), definition.OwnerID); err != nil {
+		if err := s.spawner.SendAutomationPrompt(ctx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 			return errors.Join(err, markErr)
 		}

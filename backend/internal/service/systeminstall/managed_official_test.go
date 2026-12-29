@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -341,6 +342,77 @@ func newManagedOfficialFixture(t *testing.T, target Target, userCopy, userVersio
 	})
 	f.s = s
 	return f
+}
+
+func TestWindowsQwenUpdatesBesideTheUsersCopy(t *testing.T) {
+	root := t.TempDir()
+	s := newTestService("windows", "powershell.exe")
+	t.Cleanup(s.stop)
+	s.managedRoot = root
+	s.releases = &releaseStoreStub{}
+	s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "qwen-1", Harness: domain.HarnessQwen}}}
+	userCopy := filepath.Join(t.TempDir(), "qwen-code", "bin", "qwen.cmd")
+	launcher := filepath.Join(root, "bin", "qwen.cmd")
+	current := filepath.Join(root, string(TargetQwen), "current")
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		if _, err := os.Stat(launcher); err == nil {
+			return VerifyResult{ResolvedPath: launcher, Output: strings.TrimSpace(readFile(filepath.Join(current, "bin", "qwen.cmd")))}, nil
+		}
+		return VerifyResult{ResolvedPath: userCopy, Output: "0.31.1"}, nil
+	})
+	s.updateAdvisories = map[Target]UpdateAdvisory{TargetQwen: {
+		AgentID: string(TargetQwen), Status: UpdateStatusBehindLatest, CurrentVersion: "0.31.1", LatestVersion: "0.32.0",
+	}}
+	s.installCommands = installCommandRunnerFunc(func(_ context.Context, command ports.InstallCommand, _, _ io.Writer) error {
+		t.Errorf("ran %q, want only Qwen's installer", command.Argv)
+		return nil
+	})
+	var ran ports.InstallScriptCommand
+	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+		ran = command
+		bin := envValue(command.Env, "QWEN_INSTALL_BIN_DIR")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			return ports.InstallScriptResult{}, err
+		}
+		return ports.InstallScriptResult{}, os.WriteFile(filepath.Join(bin, "qwen.cmd"), []byte(envValue(command.Env, "QWEN_INSTALL_VERSION")+"\n"), 0o755)
+	})
+	s.commands = commandRunnerFunc(func(ctx context.Context, argv []string, stdout, _ io.Writer) error {
+		if len(argv) == 6 && argv[2] == "mklink" {
+			if runtime.GOOS == "windows" {
+				return exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+			}
+			return os.Symlink(argv[5], argv[4])
+		}
+		if len(argv) == 2 && argv[1] == "--version" {
+			_, err := io.WriteString(stdout, readFile(argv[0]))
+			return err
+		}
+		return nil
+	})
+
+	if _, err := s.StartAgentOperation(t.Context(), TargetQwen, "official-installer", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+	if job, _ := s.Status(t.Context(), TargetQwen); job.Status != StatusSucceeded {
+		t.Fatalf("job = %+v", job)
+	}
+	release := filepath.Join(root, string(TargetQwen), "versions", "v1")
+	for key, want := range map[string]string{
+		"QWEN_INSTALL_ROOT": release, "QWEN_INSTALL_LIB_DIR": filepath.Join(release, "lib"),
+		"QWEN_INSTALL_VERSION": "0.32.0", "QWEN_INSTALL_METHOD": "standalone", "QWEN_NO_MODIFY_PATH": "1",
+		"TEMP": release,
+	} {
+		if got := envValue(ran.Env, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if ran.DropEnvPrefix != "QWEN_INSTALL" {
+		t.Errorf("DropEnvPrefix = %q, want the user's own installer settings dropped", ran.DropEnvPrefix)
+	}
+	if ran.Isolated {
+		t.Error("PowerShell cannot start without the system variables isolation drops")
+	}
 }
 
 func (f *managedOfficialFixture) setLatest(latest string) {

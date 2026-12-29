@@ -69,11 +69,41 @@ export function syncFocusVisibleWithin(doc: Document = document): void {
 	}, 200);
 }
 
+/**
+ * `data-keyboard-focus` is on the element a key press moved focus to; CSS draws
+ * the focus ring only there. `:focus-visible` cannot stand in for it: Chromium
+ * also matches it when a script moves focus after a click, as a menu does to
+ * the item under the pointer.
+ */
+export const KEYBOARD_FOCUS = "data-keyboard-focus";
+
+let keyboard = false;
+let ringed: Element | null = null;
+
+function ring(element: Element | null): void {
+	if (element === ringed) return;
+	ringed?.removeAttribute(KEYBOARD_FOCUS);
+	ringed = element;
+	ringed?.setAttribute(KEYBOARD_FOCUS, "");
+}
+
 let installed = false;
 
 export function installFocusVisibleWithin(doc: Document = document): void {
 	if (installed) return;
 	installed = true;
+	doc.addEventListener("keydown", (event) => {
+		if (!event.metaKey && !event.ctrlKey && !event.altKey) keyboard = true;
+	}, true);
+	doc.addEventListener("pointerdown", () => {
+		keyboard = false;
+		ring(null);
+	}, true);
+	// A menu focuses the item under a moving pointer; a still pointer also gets this event when content moves under it.
+	doc.addEventListener("pointermove", (event) => {
+		if (event.movementX || event.movementY) keyboard = false;
+	}, true);
+	doc.addEventListener("focusin", (event) => ring(keyboard && event.target instanceof Element ? event.target : null), true);
 	const sync = () => syncFocusVisibleWithin(doc);
 	const syncAsync = () => queueMicrotask(sync);
 	doc.addEventListener("focusin", sync, true);
@@ -90,5 +120,7 @@ export function installFocusVisibleWithin(doc: Document = document): void {
 /** Test-only: forget the installed listeners' state. */
 export function resetFocusVisibleWithinForTests(): void {
 	clear();
+	ring(null);
+	keyboard = false;
 	installed = false;
 }

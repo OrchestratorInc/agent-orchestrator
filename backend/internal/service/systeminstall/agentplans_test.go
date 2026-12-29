@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -126,8 +127,8 @@ func TestAgentPlansCoverEveryHarnessOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 45 {
-		t.Fatalf("got %d plans, want 45", len(plans))
+	if len(plans) != len(domain.AllHarnesses) {
+		t.Fatalf("got %d plans, want %d", len(plans), len(domain.AllHarnesses))
 	}
 	seen := make(map[string]bool, len(plans))
 	for _, plan := range plans {
@@ -142,8 +143,10 @@ func TestAgentPlansCoverEveryHarnessOnce(t *testing.T) {
 			t.Fatalf("available plan %q is incomplete: %+v", plan.AgentID, plan)
 		}
 	}
-	if !seen["mastra-code"] {
-		t.Fatal("missing install plan for mastra-code")
+	for _, harness := range domain.AllHarnesses {
+		if !seen[string(harness)] {
+			t.Fatalf("missing plan for %q", harness)
+		}
 	}
 }
 
@@ -900,7 +903,7 @@ func TestAgentTargetsAreValidButPrerequisitesAreNotHarnessRows(t *testing.T) {
 			t.Fatalf("agent target %q is not accepted by both allowlists", target)
 		}
 	}
-	for _, target := range []Target{TargetTmux, TargetGH, TargetClaude} {
+	for _, target := range []Target{TargetGH, TargetClaude} {
 		if !Valid(target) || IsAgentTarget(target) {
 			t.Fatalf("prerequisite target %q was classified incorrectly", target)
 		}

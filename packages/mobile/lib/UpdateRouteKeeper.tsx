@@ -25,7 +25,7 @@ export function UpdateRouteKeeper(): null {
 	useEffect(() => {
 		const route = classifyRoute(pathname, segments, params);
 		if (route.kind === "page") setCurrentPage(route.href);
-		else if (route.kind === "root") setCurrentPage(null);
+		else if (route.kind === "root") setCurrentPage("/");
 	}, [pathname, segments, params]);
 
 	const [saved, setSaved] = useState<string | null | undefined>(undefined);
@@ -55,6 +55,7 @@ export function UpdateRouteKeeper(): null {
 		const action = restoreAction(current, landing.current, saved);
 		if (action === "push") router.push(saved as Href);
 		else if (action === "replace") router.replace(saved as Href);
+		else if (action === "board") router.dismissTo(saved as Href);
 	}, [saved, navState?.key, pathname, segments, params, router]);
 
 	return null;

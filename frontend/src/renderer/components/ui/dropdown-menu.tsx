@@ -109,21 +109,28 @@ export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 /**
  * A single-choice row. The trailing check sits in a reserved slot so labels
  * never shift when the selection moves; picking a row closes the menu.
+ * `selection="fill"` marks the chosen row with the selected fill instead.
  */
 export function DropdownMenuRadioItem({
 	className,
 	children,
+	selection = "check",
 	...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem> & { selection?: "check" | "fill" }) {
 	return (
-		<DropdownMenuPrimitive.RadioItem className={cn(actionMenuItemClass, className)} {...props}>
+		<DropdownMenuPrimitive.RadioItem
+			className={cn(actionMenuItemClass, selection === "fill" && "data-[state=checked]:bg-interactive-active data-[state=checked]:text-foreground", className)}
+			{...props}
+		>
 			{children}
-			<span className="ml-auto flex size-4 shrink-0 items-center justify-center">
-				{/* ! because the row's [&_svg] colour outranks a plain utility. */}
-				<DropdownMenuPrimitive.ItemIndicator className="flex">
-					<Check aria-hidden="true" className="text-logo-accent!" />
-				</DropdownMenuPrimitive.ItemIndicator>
-			</span>
+			{selection === "check" ? (
+				<span className="ml-auto flex size-4 shrink-0 items-center justify-center">
+					{/* ! because the row's [&_svg] colour outranks a plain utility. */}
+					<DropdownMenuPrimitive.ItemIndicator className="flex">
+						<Check aria-hidden="true" className="text-logo-accent!" />
+					</DropdownMenuPrimitive.ItemIndicator>
+				</span>
+			) : null}
 		</DropdownMenuPrimitive.RadioItem>
 	);
 }

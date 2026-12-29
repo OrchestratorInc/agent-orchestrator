@@ -697,7 +697,7 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		if result.HTTPStatus == http.StatusNotFound || result.HTTPStatus == http.StatusMethodNotAllowed {
 			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: message}
 		}
-		return nil, errors.New(message)
+		return nil, modelDiscoveryAuthError{kind: result.Err, message: message}
 	}
 	if len(result.Models) == 0 {
 		return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: "provider reported no Claude models"}

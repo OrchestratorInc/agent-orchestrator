@@ -28,6 +28,12 @@ type ReviewerChatProfile interface {
 	ReviewChatHarness() domain.AgentHarness
 }
 
+// ReviewerModelFixed marks a terminal reviewer that cannot run on a chosen
+// model, so an explicit choice is refused instead of ignored.
+type ReviewerModelFixed interface {
+	ReviewModelFixed()
+}
+
 // ReviewCancelMode names how AO should stop a running reviewer.
 type ReviewCancelMode string
 
@@ -100,6 +106,15 @@ type ReviewerActivityHooks interface {
 // process launch. Returning false forces a fresh launch for every pass.
 type ReviewerReusePolicy interface {
 	ReviewProcessReusable() bool
+}
+
+// ReviewerPolicyVersion is implemented by interactive reviewer adapters whose
+// launch-time policy (such as CLI permission flags) is required by the current
+// task prompt. AO stamps the version for each terminal launch and replaces a
+// live pane whose recorded policy version is missing or outdated rather than
+// reusing it via Notify.
+type ReviewerPolicyVersion interface {
+	ReviewPolicyVersion() string
 }
 
 // ReviewerPromptReadinessProvider lets an interactive reviewer describe when
@@ -195,6 +210,8 @@ type ReviewTask struct {
 	RunID     string
 	PRURL     string
 	TargetSHA string
+	// Instructions is the focus the requester gave this pass; empty means none.
+	Instructions string
 }
 
 // ReviewCommandSpec is how to launch a reviewer: the argv, any extra env, and
