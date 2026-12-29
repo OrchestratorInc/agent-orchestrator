@@ -26,7 +26,7 @@ Select a session in the sidebar or on the board to open it. The center pane hold
 <Annotated src="/docs/images/desktop/session-summary.jpg" alt="A session with the agent's terminal in the center and the inspector's Summary tab on the right, showing its pull request" width={2160} height={1350}>
 	<Mark x={53.7} y={3.6} title="Session tabs">The agent, reviewers, extra terminals and open files each get a tab. Right-click a tab, or click **⋮** on the session tab, for its actions.</Mark>
 	<Mark x={41.3} y={39.7} title="Agent pane">The session's Chat or Terminal UI. Orchestrator reopens the interface the session last used.</Mark>
-	<Mark x={75.0} y={3.6} title="Inspector tabs">**Summary**, **Files**, **Reviews** and **Browser**. **Artifacts**, **Side chat**, **Subagents**, **Background tasks** and **Computer use** appear when the session has them.</Mark>
+	<Mark x={75.0} y={3.6} title="Inspector tabs">**Summary**, **Changes**, **Files**, **Reviews** and **Browser**. **Artifacts**, **Side chat**, **Subagents**, **Background tasks** and **Computer use** appear when the session has them.</Mark>
 	<Mark x={78.5} y={19.4} title="Pull request">Checks, review status and mergeability for each linked pull request, with links to GitHub or GitLab.</Mark>
 	<Mark x={76.4} y={40.9} title="Session controls">Whether this session's agent fixes failing checks and review comments on its own.</Mark>
 	<Mark x={90.9} y={7.6} title="Toggle the inspector">Cmd+Shift+B (Ctrl+Shift+B). Local workers also get a **Device** tab for an iOS Simulator or Android Emulator.</Mark>
@@ -118,7 +118,7 @@ Orchestrator can run configured reviewer agents, send review findings back to th
 
 Turn on **Auto-review** in the **Reviews** tab for one session, or turn on **Auto review PRs** in the project settings for new sessions. Orchestrator starts a review only when the pull request is eligible and the worker is idle. This does not enable automatic merge.
 
-In **Files**, choose which changes to review: uncommitted changes, all commits, or selected commits. Looking at local changes does not publish a review to the repository.
+In **Changes**, choose which changes to review: uncommitted changes, all commits, or selected commits. Looking at local changes does not publish a review to the repository.
 
 ## Browser preview
 
