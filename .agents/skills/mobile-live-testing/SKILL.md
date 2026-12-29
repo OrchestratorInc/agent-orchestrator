@@ -33,6 +33,12 @@ Record the requested and resolved full commits, baseline, device model, OS, sign
 - Prefer isolated test IDs. Inspect existing installations before replacing a test build. Confirm the experiment state on each phone, including Orchestrator V2 when relevant. Verify the required entitlements before claiming Share or push coverage.
 - If present, inspect the build helper under test/mobile-live/build and its README for isolated Release packaging. Otherwise follow the mobile README. Avoid adding test hooks to shippable code.
 
+## Check the signed-in app on each phone
+
+Open Settings in the installed test app and check account, connection and experiment state. Reuse the current login when available. If sign-in is required, leave that phone on the sign-in screen, name the test app and device for the user and pause installs there until they finish. Never copy credentials between builds.
+
+Confirm the board populates from the expected machine or Cloud workspace. With permission, open an existing conversation, return to the board and reopen it. Check the relevant content actually renders. Opening a conversation can affect read status. Record only the observed outcome and gaps, keeping private content out of shared evidence. Recheck after restoring the regular test app.
+
 ## Design and run
 
 Name the user-visible outcome, prior failure, matched baseline and decisive measurement. Start with one real signed-in smoke path plus a synthetic control. Use disposable content for writes, account changes, deletion and send tests. Keep side effects within the user's authorization. Use a local sink for send payloads unless actual test delivery is in scope. Label instrumented builds and synthetic boundaries.
