@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1494,6 +1495,15 @@ func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversat
 	}
 }
 
+var stagedAttachmentPath = regexp.MustCompile(`^\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func validStagedPath(path string) string {
+	if stagedAttachmentPath.MatchString(path) {
+		return path
+	}
+	return ""
+}
+
 func conversationContent(req SendConversationMessageRequest) ([]ports.ChatContent, *attachmentError) {
 	spawnInputs := make([]AttachmentInput, 0, len(req.Attachments))
 	for _, attachment := range req.Attachments {
@@ -1509,8 +1519,8 @@ func conversationContent(req SendConversationMessageRequest) ([]ports.ChatConten
 	for _, attachment := range req.Attachments {
 		content = append(content, ports.ChatContent{
 			Type: "image", Data: attachment.Data,
-			MIMEType:    strings.ToLower(strings.TrimSpace(attachment.MIMEType)),
-			StagedImage: attachment.Staged,
+			MIMEType:   strings.ToLower(strings.TrimSpace(attachment.MIMEType)),
+			StagedPath: validStagedPath(attachment.StagedPath),
 		})
 	}
 	for _, resource := range req.Resources {
@@ -2213,7 +2223,10 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		if name == "" && block.Type != "image" && block.Type != "resource" && block.Type != "resource_link" {
 			name = block.Type
 		}
-		summary := ConversationContentSummaryResponse{Type: block.Type, MIMEType: block.MIMEType, Name: name, StagedImage: block.Type == "image" && block.StagedImage}
+		summary := ConversationContentSummaryResponse{Type: block.Type, MIMEType: block.MIMEType, Name: name}
+		if block.Type == "image" {
+			summary.StagedPath = validStagedPath(block.StagedPath)
+		}
 		if block.Type == "file_reference" && block.FileReference != nil {
 			ref := ConversationFileReferenceRequest(*block.FileReference)
 			summary.FileReference = &ref

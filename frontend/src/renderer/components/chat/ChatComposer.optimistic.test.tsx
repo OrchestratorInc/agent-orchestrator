@@ -788,7 +788,7 @@ describe("optimistic message delivery", () => {
 		await waitFor(() => expect(pending.onSend).toHaveBeenCalledTimes(2));
 		fetch.mockRestore();
 		expect(pending.onSend.mock.calls[1]).toEqual(pending.onSend.mock.calls[0]);
-		expect(pending.onSend.mock.calls[1][1]).toEqual([{ mimeType: "image/png", staged: true, data: "iVBORw==" }]);
+		expect(pending.onSend.mock.calls[1][1]).toEqual([{ mimeType: "image/png", stagedPath: expect.stringMatching(/^\.ao\/attachments\//), data: "iVBORw==" }]);
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
 		expect(field).toHaveTextContent("write a README");
 		expect(screen.queryByLabelText("Remove original.png")).not.toBeInTheDocument();

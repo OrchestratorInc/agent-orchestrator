@@ -153,6 +153,11 @@ func (c *SessionsController) stageMessageFiles(w http.ResponseWriter, r *http.Re
 		return nil, nil, false
 	}
 	*text = attachmentstore.AppendReferences(*text, refs, ports.AttachmentNames(files)...)
+	for i := range files {
+		if files[i].Image != nil && i < len(refs) {
+			files[i].Image.StagedPath = refs[i]
+		}
+	}
 	release := func() {
 		defer unlock()
 		// Chat acceptance commits the leases in the message transaction.

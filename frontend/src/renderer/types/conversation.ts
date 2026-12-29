@@ -261,8 +261,8 @@ export interface ConversationContentSummary {
 	mimeType?: string;
 	uri?: string;
 	name?: string;
-	/** An image block that copies a staged file the message text names. */
-	stagedImage?: boolean;
+	/** The staged file an image block copies. */
+	stagedPath?: string;
 	text?: string;
 	comment?: string;
 	sourceConversationId?: string;

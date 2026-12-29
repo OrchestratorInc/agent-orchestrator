@@ -13,7 +13,7 @@ import { LOCAL_HOST, type HostId } from "./hosts";
 export const INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 /** One attachment on its way to the daemon: inline `data`, or a `file` still to upload (`data` is then ""). */
-export type OutgoingAttachment = { mimeType: string; data: string; name?: string; file?: Blob; staged?: boolean };
+export type OutgoingAttachment = { mimeType: string; data: string; name?: string; file?: Blob; stagedPath?: string };
 
 /** What a spawn, delegate or stage request carries for one file. */
 export type WireAttachment = { mimeType: string; data?: string; uploadId?: string };

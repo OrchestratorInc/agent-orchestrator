@@ -117,9 +117,10 @@ function QueuedImagePlaceholder({ name }: { name: string }) {
 	);
 }
 
-/** Positions in content of the image blocks that no staged file in the text already shows. */
-function inlineImageIndexes(content: ConversationContentSummary[] | undefined): number[] {
-	return (content ?? []).flatMap((item, index) => (item.type === "image" && !item.stagedImage ? [index] : []));
+/** Positions in content of the image blocks whose own staged file the text does not still name. */
+function inlineImageIndexes(content: ConversationContentSummary[] | undefined, stagedImages: readonly string[]): number[] {
+	return (content ?? []).flatMap((item, index) =>
+		item.type === "image" && !(item.stagedPath && stagedImages.includes(item.stagedPath)) ? [index] : []);
 }
 
 function queuedImageURL(source: { sessionId: string; apiBaseUrl: string }, turnId: string, index: number, revision: number): string {
@@ -239,7 +240,7 @@ function QueuedMessageRowContent({
 		? { sessionId: attachmentSource.sessionId, apiBaseUrl: attachmentSource.apiBaseUrl }
 		: undefined;
 	const imageSource = images.length > 0 ? readableSource : undefined;
-	const inlineImages = (annotations ? [] : inlineImageIndexes(message.content))
+	const inlineImages = (annotations ? [] : inlineImageIndexes(message.content, images))
 		.map((contentIndex, position) => ({ contentIndex, name: imageLabel(images.length + position + 1) }));
 	// A row still being sent has no daemon turn to read its images from.
 	const inlineSource = turnId.startsWith("local:") ? undefined : readableSource;

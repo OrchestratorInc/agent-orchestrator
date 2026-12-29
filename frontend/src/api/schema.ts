@@ -11075,8 +11075,8 @@ export interface components {
             sourceConversationId?: string;
             sourceMessageId?: string;
             sourceRevision?: null | number;
-            /** @description An image block that copies a staged workspace file named in the message text. */
-            stagedImage?: boolean;
+            /** @description The staged workspace file this image block copies. */
+            stagedPath?: string;
             text?: string;
             type: string;
             uri?: string;
@@ -11151,8 +11151,8 @@ export interface components {
         ConversationImageContentRequest: {
             data: string;
             mimeType: string;
-            /** @description The same image is also attached as a staged workspace file named in the message text. */
-            staged?: boolean;
+            /** @description The staged workspace file (.ao/attachments/...) this image copies, when the message text also names it. */
+            stagedPath?: string;
         };
         ConversationMCPServerPayload: {
             error?: string;
