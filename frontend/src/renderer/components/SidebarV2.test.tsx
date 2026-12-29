@@ -31,6 +31,7 @@ import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useSessionReadStore } from "../stores/session-read-store";
 import type { BotMessagePreview } from "../lib/bot-message-preview";
+import type { BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { useUiStore } from "../stores/ui-store";
 import { buildSidebarSessionOrder, pinnedFolderId } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
@@ -232,6 +233,14 @@ vi.mock("../hooks/useSettings", () => ({
 vi.mock("../hooks/useBotLastMessage", () => ({
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? botLastMessages[homeSessionId] : undefined }),
 }));
+const { botOpenQuestions, requestChatItemFocusMock } = vi.hoisted(() => ({
+	botOpenQuestions: {} as Record<string, BotOpenQuestion | undefined>,
+	requestChatItemFocusMock: vi.fn(),
+}));
+vi.mock("../hooks/useBotOpenQuestion", () => ({
+	useBotOpenQuestion: (sessionId: string | undefined, _hostId: string | undefined, enabled: boolean) => ({ data: sessionId && enabled ? botOpenQuestions[sessionId] : undefined }),
+}));
+vi.mock("../lib/chat-item-focus", () => ({ requestChatItemFocus: requestChatItemFocusMock }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
@@ -413,7 +422,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {} });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {}, folderOrders: {}, collapsedFolders: new Set() });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -662,6 +671,53 @@ describe("Sessions and orchestrators", () => {
 		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { sessionIds: ["solo-a"] } }));
 	});
 
+	it("keeps dragged folder and session places through filing, a refused save and unpinning", async () => {
+		const solo = (id: string, day: number, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ ...adhoc.sessions[0], id, title: id, lastInteractionAt: `2026-06-0${day}T00:00:00Z`, ...extra });
+		const workspaces = [{ ...adhoc, sessions: [solo("held", 8, { isPinned: true }), solo("a", 7), solo("b", 6), solo("c", 5), solo("d", 4), solo("e", 3)] }];
+		const folder = (id: string, sessionKeys: string[]) => ({ id, name: id, sessionKeys });
+		let client!: QueryClient;
+		renderSidebar({ workspaces, seed: (seeded) => {
+			client = seeded;
+			seeded.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b"]), folder("two", ["c"])] });
+		} });
+		const order = () => buildSidebarSessionOrder({ workspaces, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId).join(" ");
+		const drop = (id: string, over: string) => act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id }, over: { id: over } }));
+		expect(order()).toBe("held a b c d e");
+
+		drop("two", "one");
+		expect(order()).toBe("held c a b d e");
+		expect(useSidebarViewStore.getState().sessionSort).toBe("recent");
+		drop("one", pinnedFolderId(STANDALONE_WORKSPACE_ID));
+		expect(order()).toBe("held c a b d e");
+
+		drop("b", "a");
+		expect(order()).toBe("held c b a d e");
+		expect(useSidebarViewStore.getState().sessionSort).toBe("manual");
+		expect(postMock).not.toHaveBeenCalled();
+
+		postMock.mockResolvedValue({});
+		drop("e", "a");
+		await waitFor(() => expect(order()).toBe("held c b e a d"));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "one", sessionIds: ["e"] } });
+
+		postMock.mockResolvedValue({ error: { message: "no" } });
+		const placed = useSidebarViewStore.getState().sessionOrders;
+		drop("e", "end:two");
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(useSidebarViewStore.getState().sessionOrders).toEqual(placed));
+
+		// A new folder has no saved place, and one deleted elsewhere leaves the rest in order.
+		act(() => { client.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b", "e"]), folder("new", ["d"])] }); });
+		await waitFor(() => expect(order()).toBe("held b e a d c"));
+
+		deleteMock.mockReturnValue(new Promise(() => {}));
+		drop("held", "a");
+		await waitFor(() => expect(deleteMock).toHaveBeenCalled());
+		await waitFor(() => expect(client.getQueryData(["session-folders", "local"])).toEqual({ [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b", "e", "held"]), folder("new", ["d"])] }));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(Object.values(useSidebarViewStore.getState().sessionOrders)[0].rest.filter((key) => "b e held a".split(" ").includes(key))).toEqual(["b", "e", "held", "a"]);
+	});
+
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
 		const pin = { ...session, id: "pin", title: "pin", isPinned: true };
 		const busy = { ...session, id: "busy", title: "busy", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-05T00:00:00Z" };
@@ -768,7 +824,7 @@ describe("Sessions and orchestrators", () => {
 		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
 	});
 
-	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
+	it("gives a detailed row's activity words their mark's tone", () => {
 		useSidebarViewStore.setState({ density: "detailed" });
 		const activeProject: WorkspaceSummary = {
 			...workspace,
@@ -788,9 +844,15 @@ describe("Sessions and orchestrators", () => {
 					displayStatus: "Fixing CI failures",
 					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
 				},
+				{ ...session, id: "proj-1-merged", title: "landed work", kanbanColumn: "ready", displayStatus: "Merged" },
+				{ ...session, id: "proj-1-ready", title: "ready work", kanbanColumn: "ready", displayStatus: "Mergeable" },
 			],
 		};
 		renderSidebar({ workspaces: [activeProject] });
+
+		const activityOf = (title: string) => screen.getByRole("button", { name: `Open ${title}` }).querySelector("[data-session-activity]");
+		expect(activityOf("landed work")).toHaveClass("text-status-merged");
+		expect(activityOf("ready work")).toHaveClass("text-status-ready");
 
 		const workingActivity = screen.getByRole("button", { name: "Open build feature" }).querySelector("[data-session-activity]");
 		expect(workingActivity).toHaveAttribute("data-session-activity", "working");
@@ -1177,6 +1239,50 @@ describe("Sessions and orchestrators", () => {
 		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
 		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
 		expect(row).toHaveAttribute("data-preview-open");
+	});
+
+	it("shows the question an orchestrator waits on in its row and hover card, and opens the chat at it", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "needs_input" };
+		const library = { type: "string", title: "Library", description: "Which chart library?", oneOf: [{ const: "recharts", title: "Recharts (Recommended)" }, { const: "visx", title: "visx" }] };
+		const theme = { type: "string", title: "Theme", description: "Follow the dark theme?", oneOf: [{ const: "yes", title: "Yes" }, { const: "no", title: "No" }] };
+		botOpenQuestions[orchestrator.id] = {
+			harness: "claude-code",
+			activity: {
+				kind: "activity", id: "ask-1", sequence: 3, revision: 1, requestId: "ao-ask-1", activityKind: "user_input", status: "pending",
+				summary: "Which chart library?", createdAt: "2026-12-17T00:00:00Z",
+				detail: { inputMode: "form", schema: { type: "object", properties: { question_0: library, question_1: theme } } },
+			},
+		};
+		botLastMessages[orchestrator.id] = { text: "A later reply", at: "2026-12-17T00:05:00Z", fromUser: false, assistantMessageTimes: [] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator] }, adhoc] });
+		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
+		expect(row.querySelector("[data-orchestrator-detail]")).toHaveTextContent("Which chart library?");
+
+		await user.hover(row.querySelector("[data-orchestrator-open]")!);
+		const question = await waitFor(() => {
+			const found = document.querySelector<HTMLElement>('[data-orchestrator-preview-question="ask-1"]');
+			expect(found).not.toBeNull();
+			return found!;
+		});
+		expect(question).toHaveTextContent("Asked you a question");
+		expect(question).toHaveTextContent("1 of 2");
+		expect(question.querySelector("[data-orchestrator-preview-question-prompt]")).toHaveTextContent("Which chart library?");
+		expect(question).not.toHaveTextContent("Recharts");
+		expect(within(question).queryByRole("button")).toBeNull();
+
+		await user.click(row.querySelector("[data-orchestrator-open]")!);
+		expect(requestChatItemFocusMock).toHaveBeenCalledWith("proj-1-orchestrator", "ask-1");
+
+		requestChatItemFocusMock.mockClear();
+		act(() => useUiStore.setState({ botChatStyles: { "proj-1": "full" } }));
+		await user.click(row.querySelector("[data-orchestrator-open]")!);
+		expect(requestChatItemFocusMock).not.toHaveBeenCalled();
+		useUiStore.setState({ botChatStyles: {} });
+		delete botOpenQuestions[orchestrator.id];
+		delete botLastMessages[orchestrator.id];
 	});
 
 	it("drops an orchestrator row's unread count once its orchestrator is open", () => {

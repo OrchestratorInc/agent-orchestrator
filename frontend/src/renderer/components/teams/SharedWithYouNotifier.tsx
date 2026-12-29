@@ -105,7 +105,7 @@ export function SharedWithYouNotifier() {
 			}
 			writeSeen(storageKey, [...seen, ...fresh.map((arrival) => arrival.key)]);
 		};
-		const matches = (key: readonly unknown[]) => key[0] === SHARED_WORKSPACES_KEY && key[1] === baseUrl;
+		const matches = (key: readonly unknown[]) => key[0] === SHARED_WORKSPACES_KEY && key[1] === baseUrl && key[2] === userId;
 		const cache = queryClient.getQueryCache();
 		for (const query of cache.findAll({ predicate: (query) => matches(query.queryKey) })) {
 			const data = query.state.data as WorkspaceSummary[] | undefined;

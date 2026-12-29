@@ -9,6 +9,7 @@ import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvata
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
+import { useOrchestratorRepoFolders } from "../../hooks/useProjectBot";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
@@ -19,6 +20,7 @@ import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { offlineReason } from "../../lib/remote-host-offline";
 import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { cloudAgentOffered } from "../../lib/cloud-agents";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
@@ -251,7 +253,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		if (session.status === "authenticated") setSignInStarted(false);
 	}, [session.status]);
 
-	// Every project of the machine it is made on, as folders to pick; never a folder Orchestrator owns.
+	// Every project of the machine it is made on, as folders to pick; for a folder Orchestrator owns, the repos in it.
 	const local = useWorkspaceQuery({ enabled: !hostId });
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && hostReady });
 	const workspaces = (hostId ? remote.data : local.data) ?? NO_WORKSPACES;
@@ -259,9 +261,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		() => workspaces.filter((workspace) => workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged),
 		[workspaces, hostId],
 	);
+	const orchestratorFolders = useOrchestratorRepoFolders(workspaces, hostId);
 	const candidates = useMemo(
-		() => botRepoCandidates([], localProjects.map((workspace) => ({ path: workspace.path, name: workspace.name })), Number.POSITIVE_INFINITY),
-		[localProjects],
+		() => botRepoCandidates([], [...localProjects.map((workspace) => ({ path: workspace.path, name: workspace.name })), ...orchestratorFolders], Number.POSITIVE_INFINITY),
+		[localProjects, orchestratorFolders],
 	);
 	// Each project's owner avatar, as the sidebar draws it.
 	const avatars = useProjectAvatars(localProjects);
@@ -377,7 +380,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
 	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
 	// One with no agent to run on is made and then can't start; a list that failed to load is not a missing agent.
-	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data);
+	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data.filter((connection) => cloudAgentOffered(connection.provider, offering.chatHarnesses)));
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key) && !(row.path && blocked[row.path]));
@@ -750,7 +753,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				<div className="mt-3">{sources.element}</div>
 			) : (
 				<>
-					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col">
+					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col first:mt-0">
 						<div className={cn(long && !adding ? "grid grid-cols-2" : "flex flex-col", "mb-1")}>
 							{adds}
 						</div>

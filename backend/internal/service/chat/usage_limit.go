@@ -415,10 +415,10 @@ func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimit
 	if source.UsageLimit.ResetsAt == nil {
 		return ErrUsageLimitResetUnknown
 	}
-	return validateUsageLimitRetry(ctx, turns, store, source, true)
+	return validateUsageLimitRetry(ctx, turns, store, source)
 }
 
-func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, events bool) error {
+func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn) error {
 	prompt, err := turns.RetryPrompt(ctx, source.ConversationID, source.ID)
 	if err != nil {
 		return err
@@ -426,7 +426,7 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 	if !prompt.ActiveLineage {
 		return ErrRetryStaleBranch
 	}
-	if prompt.Origin != domain.MessageOriginHuman && (!events || prompt.Origin != domain.MessageOriginAutomation) {
+	if prompt.Origin != domain.MessageOriginHuman && prompt.Origin != domain.MessageOriginAutomation {
 		return ErrTurnNotRetryable
 	}
 	if source.ProviderTurnID == "" {

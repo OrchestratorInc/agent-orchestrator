@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FileAnnotationSendBar } from "./WorkspaceDiffView";
 import { useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
+import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import type { ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
 import { imageCommentAnchor } from "../../shared/artifact-comments";
@@ -38,6 +39,10 @@ const linkComments = vi.hoisted(() => ({
 }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { listArtifactShareComments: linkComments.list, createArtifactShareThread: linkComments.create }, ready: true, baseUrl: "https://cp.test", userId: "u-1" }),
+}));
+vi.mock("../lib/cloud-cp/renderer-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/cloud-cp/renderer-client")>()),
+	cloudCpFetch: async () => new Response(null),
 }));
 vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady: () => true }));
 vi.mock("./office/OfficePreview", () => ({ OfficePreview: ({ kind, version }: { kind: string; version: string }) => <span data-testid="office-preview">{`${kind} ${version}`}</span> }));
@@ -123,6 +128,26 @@ describe("ArtifactFileView", () => {
 		useArtifactCommentsStore.getState().addThread(key, owner, { place, body });
 
 	const RAW_URL = "http://ao-preview-artifact.abc123.localhost:3001/notes.txt?raw=true";
+
+	it.each([
+		["demo.png", false],
+		["demo.mp4", false],
+		["demo.mp4", true],
+	])("offers %s in the file manager by session and path, unless it is a Cloud file (%s)", async (path, cloud) => {
+		const reveal = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({ id: "file-manager", name: "Finder", kind: "file_manager" });
+		fetchMock.mockImplementation(() => Promise.resolve(new Response("x")));
+		const { container } = renderWithQuery(<ArtifactFileView artifactName={path} cloud={cloud} path={path} rawUrl={cloud ? `https://cp.test/api/cloud/v1/artifact-files/a/${path}` : `http://ao-preview-artifact.abc123.localhost:3001/${path}?raw=true`} sessionId="sess-1" />);
+		await waitFor(() => expect(container.querySelector("img, video")).toBeInTheDocument());
+		fireEvent.contextMenu(container.querySelector("img, video")!);
+		expect(await screen.findByRole("menuitem", { name: /^Save/ })).toBeInTheDocument();
+		const item = screen.queryByRole("menuitem", { name: /^Show in/ });
+		if (cloud) expect(item).not.toBeInTheDocument();
+		else {
+			await userEvent.click(item!);
+			expect(reveal).toHaveBeenCalledExactlyOnceWith({ sessionId: "sess-1", path, targetId: "file-manager" });
+		}
+		reveal.mockRestore();
+	});
 
 	it.each([
 		["screenshot.png", "img"],
@@ -391,7 +416,7 @@ describe("ArtifactFileView", () => {
 		const view = (noFeedback: boolean) => (
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} noFeedback={noFeedback} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-1" />
+					<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} noFeedback={noFeedback} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-closing" />
 				</TooltipProvider>
 			</QueryClientProvider>
 		);
@@ -837,7 +862,7 @@ describe("ArtifactFileView", () => {
 		const base = { targets, status: "idle" as const, statusFor: () => "idle" as const, error: "", begin: vi.fn(), draftFor: (target: unknown) => drafts.get(target) ?? "", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(async () => {}) };
 		render(<FileAnnotationSendBar annotation={{ ...base, add }} surface="focused" />);
 		expect(screen.queryByTestId("file-feedback-bar")).not.toBeInTheDocument();
-		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, send: vi.fn(), setResolved: vi.fn(), version: "v1" };
+		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, publishedWithoutComments: false, send: vi.fn(), setResolved: vi.fn(), version: "v1" };
 		const { result } = renderHook(() => useQueuedArtifactAnnotation(base, queue));
 		await act(() => result.current.submit());
 		expect(add.mock.calls.map(([, text]) => text)).toEqual(["One", "Two"]);
@@ -846,9 +871,8 @@ describe("ArtifactFileView", () => {
 	it("says which version of the file a comment box was opened on, though the file changed since", () => {
 		const target = { path: "notes.txt", side: "file" as const, quote: "Old line", surface: "focused" as const };
 		const add = vi.fn();
-		const base = { targets: [], status: "idle" as const, statusFor: () => "idle" as const, error: "", begin: vi.fn(), draftFor: () => "", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(async () => {}) };
-		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, send: vi.fn(), setResolved: vi.fn() };
-		const { result, rerender } = renderHook(({ version }) => useQueuedArtifactAnnotation(base, { ...queue, version }), { initialProps: { version: "v1" } });
+		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, publishedWithoutComments: false, send: vi.fn(), setResolved: vi.fn() };
+		const { result, rerender } = renderHook(({ version }) => useQueuedArtifactAnnotation(useFileAnnotation("s"), { ...queue, version }), { initialProps: { version: "v1" } });
 		act(() => result.current.begin(target));
 		rerender({ version: "v2" });
 		act(() => result.current.add!(target, "Why?"));

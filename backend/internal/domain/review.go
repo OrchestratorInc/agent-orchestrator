@@ -2,7 +2,9 @@ package domain
 
 import (
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -104,7 +106,12 @@ type ReviewRun struct {
 	AutoInjectReview bool `json:"autoInjectReview"`
 	// ReviewerModel is the model the reviewer ran with for this pass; empty
 	// means the harness default.
-	ReviewerModel string `json:"-"`
+	ReviewerModel string `json:"reviewerModel" description:"Model the reviewer runs on; empty when that is the agent's default model."`
+	// ReviewerEffort is the reasoning effort the reviewer was launched with;
+	// empty means the model default, or a pass recorded before it was kept.
+	ReviewerEffort string `json:"reviewerEffort,omitempty" description:"Reasoning effort the reviewer was launched with; omitted when it is the model's default."`
+	// Instructions is the focus requested for this pass only.
+	Instructions string `json:"instructions,omitempty" description:"Focus instructions requested for this pass only."`
 	// WorkerNotice tracks the one "review done" message owed to the requesting session
 	// once this pass is final. The store marks it pending on the final status
 	// write when the session receives review feedback.
@@ -285,6 +292,19 @@ const (
 	ReviewCancelledByWorkerLifecycle ReviewCancelledBy = "worker_lifecycle"
 )
 
+// MaxReviewInstructions caps one pass's focus instructions, in characters.
+const MaxReviewInstructions = 4000
+
+// NormalizeReviewInstructions trims one pass's focus instructions and refuses
+// text that is too long to be guidance.
+func NormalizeReviewInstructions(raw string) (string, error) {
+	text := strings.TrimSpace(SanitizeControlChars(strings.ReplaceAll(raw, "\r\n", "\n")))
+	if n := utf8.RuneCountInString(text); n > MaxReviewInstructions {
+		return "", errors.Errorf("review instructions are %d characters; the limit is %d", n, MaxReviewInstructions)
+	}
+	return text, nil
+}
+
 // ReviewRunPatch carries the fields one guarded transition writes alongside
 // the new status. Nil and empty fields leave the stored value unchanged.
 type ReviewRunPatch struct {
@@ -293,6 +313,7 @@ type ReviewRunPatch struct {
 	GithubReviewID   *string
 	AutoInjectReview *bool
 	ReviewerModel    *string
+	ReviewerEffort   *string
 	FailureReason    ReviewFailureReason
 	CancelledBy      ReviewCancelledBy
 	LaunchID         string

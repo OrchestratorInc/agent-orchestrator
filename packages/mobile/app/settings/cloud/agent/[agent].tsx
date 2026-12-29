@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -212,7 +213,7 @@ export default function CloudAgentScreen() {
 
 	if (status === "signed-out") return page(<CloudSignIn />);
 	if (status === "loading" || status === "connecting") {
-		return page(<View style={[styles.fill, styles.center]}><Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" /></View>);
+		return page(<View style={[styles.fill, styles.center]}><LoadingState label="Loading Orchestrator Cloud" /></View>);
 	}
 	if (status === "error") {
 		return page(

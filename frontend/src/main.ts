@@ -275,6 +275,7 @@ import { createAwakeTrayMonitor } from "./main/awake-tray";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
+import { registerArtifactMediaIpc } from "./main/artifact-media-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
@@ -3823,23 +3824,20 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
-const wrappedStats = isDev
-	? createWrappedStatsCache({
-			file: path.join(desktopDataDir, "wrapped-stats.json"),
-			db: wrappedDatabasePath(),
-			year: 2026,
-			worker: path.join(__dirname, "wrapped-worker.js"),
-		})
-	: null;
-if (wrappedStats) {
-	ipcMain.handle("wrapped:stats", (event) => {
-		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
-		return wrappedStats.stats();
-	});
-	ipcMain.on("wrapped:prefetch", (event) => {
-		if (event.sender === getShellWebContents() && launchTimingLogged) wrappedStats.warm();
-	});
-}
+const wrappedStats = createWrappedStatsCache({
+	file: path.join(desktopDataDir, "wrapped-stats.json"),
+	// A dev build's own database is usually empty, so it reads the installed app's.
+	db: app.isPackaged ? path.join(desktopDataDir, "ao.db") : wrappedDatabasePath(),
+	year: 2026,
+	worker: path.join(__dirname, "wrapped-worker.js"),
+});
+ipcMain.handle("wrapped:stats", (event) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+	return wrappedStats.stats();
+});
+ipcMain.on("wrapped:prefetch", (event) => {
+	if (event.sender === getShellWebContents() && launchTimingLogged) wrappedStats.warm();
+});
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
@@ -4828,6 +4826,19 @@ registerChatImageIpc({
 	downloadsDirectory: () => app.getPath("downloads"),
 	appName: app.getName(),
 });
+app.once("will-quit", registerArtifactMediaIpc({
+	ipcMain,
+	dialog,
+	downloadsDirectory: () => app.getPath("downloads"),
+	appName: app.getName(),
+	isTrustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
+	apiBases: () => [
+		...(daemonStatus.state === "ready" && daemonStatus.port ? [`http://127.0.0.1:${daemonStatus.port}`] : []),
+		...remoteRegistry.apiBases(),
+	],
+	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
+	rendererOrigin: () => rendererOriginOf(rendererUrl()),
+}));
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
@@ -5091,8 +5102,8 @@ ipcMain.handle(
 		if (!notification.id || !mainWindow || !allowedWhileNotificationsOff(notification.type, notificationsEnabled)) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
-		// A cloud mention or aside reply about a session not on screen alerts
-		// even while the window has focus (`alertWhenFocused`).
+		// A cloud mention or aside reply, or any notification with the revamp
+		// preview on, alerts even while the window has focus (`alertWhenFocused`).
 		const looking = alreadyLooking(mainWindow.isFocused(), notification);
 		// Holdout (off for every type): a held-out install gets no toast, sound
 		// or bounce, only the in-app row. Decided where a toast would show.

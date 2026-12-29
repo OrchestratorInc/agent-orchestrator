@@ -465,7 +465,8 @@ type Manager struct {
 	// ownedRoots rebuilds a missing Orchestrator-owned project root at spawn.
 	ownedRoots OwnedRootRepairer
 	// forkSeeds copies a fork source's files into the fork's worktree.
-	forkSeeds forkSeedApplier
+	forkSeeds       forkSeedApplier
+	artifactScanner ArtifactScanner
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
 	// late-bound by SetClaudeSessionForker.
 	claudeSessionFork    ClaudeSessionForker
@@ -622,6 +623,9 @@ type Manager struct {
 	transitionDeliveryRunning   bool
 	transitionDeliveryWake      chan struct{}
 	transitionDeliveryAttemptMu sync.Mutex
+	// resumingMoves names the account moves whose stopped request is being
+	// resumed, so only one goroutine does it. transitionMu guards it.
+	resumingMoves map[string]bool
 	// sendConfirm bounds the best-effort post-send confirmation that the session
 	// actually became active (the agent accepted the prompt). New fills in the
 	// sendConfirm* defaults; tests in this package shrink the timings directly.
@@ -673,9 +677,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
-	// canvas reports the design canvas setting; nil is off.
-	canvasMu sync.Mutex
-	canvas   func(context.Context) bool
+	// backgroundCI reports the Background CI setting; nil is off.
+	backgroundCIMu sync.Mutex
+	backgroundCI   func(context.Context) bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -4211,6 +4215,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		return KillResult{}, errors.Errorf("kill %s: preserve attachments: %w", id, err)
 	}
 
+	if err := m.dropAccountMoveResume(ctx, id); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+	}
 	if err := m.stopSessionController(ctx, rec); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
 	}
@@ -4837,6 +4844,11 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, 
 	if rec.Activity.State == domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrAgentExited)
 	}
+	if cancelRestart {
+		if err := m.dropAccountMoveResume(ctx, id); err != nil {
+			return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
+		}
+	}
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
 	}
@@ -4896,6 +4908,11 @@ func (m *Manager) stopAgentController(ctx context.Context, rec domain.SessionRec
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
 			return ErrIncompleteHandle
+		}
+		if exiter, ok := m.chat.(interface {
+			ExitChat(context.Context, domain.SessionID) error
+		}); ok {
+			return exiter.ExitChat(ctx, rec.ID)
 		}
 		return m.chat.StopChat(ctx, rec.ID)
 	}
@@ -7463,9 +7480,9 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 		return ErrInterruptUnsupported
 	}
 	if rec.Activity.State == domain.ActivityActive {
-		busy, releaseInput := m.composerBusyCheck()(ctx, rec)
-		if busy {
-			return ErrComposerBusy
+		releaseInput, err := m.checkComposer(ctx, rec, probeStop)
+		if err != nil {
+			return err
 		}
 		if releaseInput != nil {
 			defer releaseInput()
@@ -7624,24 +7641,15 @@ func (m *Manager) sendWithConfirmationStop(
 	} else if internalReportDelivery {
 		evidence.coordinationID = coordinationID
 	}
-	// A non-empty send must not land in a composer that holds an unsent human
-	// draft (#5711), whether it is an ao send or a worker report: a refused report
-	// is deferred and retried by report.Coordinator (ErrOrchestratorBusy), so
-	// draft protection does not lose it. Only an empty message is left unchecked —
-	// it is the deliberate Enter that submits an existing draft. The check runs
-	// under the guard's held input lease, immediately before the write.
-	var composerBusy func(context.Context, domain.SessionRecord) (bool, func())
-	if strings.TrimSpace(message) != "" {
-		composerBusy = m.composerBusyCheck()
-	}
 	// A checkpoint naming this id before the write belongs to an earlier send
 	// of the same envelope, so it cannot show that this one was taken up.
 	repeated := false
-	if check := composerBusy; check != nil {
-		composerBusy = func(checkCtx context.Context, rec domain.SessionRecord) (bool, func()) {
-			repeated = semanticMessageAccepted(rec, evidence.coordinationID)
-			return check(checkCtx, rec)
+	composerBusy := func(checkCtx context.Context, rec domain.SessionRecord) (func(), error) {
+		if strings.TrimSpace(message) == "" {
+			return nil, m.probeComposer(checkCtx, rec, time.Time{}, probeEnter)
 		}
+		repeated = semanticMessageAccepted(rec, evidence.coordinationID)
+		return m.checkComposer(checkCtx, rec, probeDelivery)
 	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
@@ -7931,13 +7939,16 @@ func (e deliveryEvidence) accepted(rec domain.SessionRecord) bool {
 func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard.Guard, id domain.SessionID, evidence deliveryEvidence, inputBaseline time.Time, stop confirmationStopCheck) (bool, error) {
 	return m.confirmActiveWithNudge(ctx, id, evidence, stop, func(nudgeCtx context.Context) (sessionguard.Outcome, error) {
 		accepted := false
-		outcome, err := guard.DeliverWithComposerCheck(nudgeCtx, id, "", func(_ context.Context, rec domain.SessionRecord) (bool, func()) {
+		outcome, err := guard.DeliverWithComposerCheck(nudgeCtx, id, "", func(checkCtx context.Context, rec domain.SessionRecord) (func(), error) {
 			lastInputAt, release := m.fenceTerminalInput(rec)
 			if release == nil {
 				lastInputAt = m.lastTerminalInputAt(rec)
 			}
 			accepted = evidence.accepted(rec)
-			return lastInputAt.After(inputBaseline), release
+			if lastInputAt.After(inputBaseline) {
+				return release, ErrComposerBusy
+			}
+			return release, m.probeComposer(checkCtx, rec, time.Time{}, probeEnter)
 		}, nil)
 		if err == nil && outcome == sessionguard.SuppressedComposerBusy {
 			if accepted {
@@ -8656,6 +8667,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		Standalone: projectID == "",
 		Chat:       chat,
 		Project:    promptProjectContext(projectID, project),
+
+		BackgroundCI: m.backgroundCIEnabled(ctx),
 	}
 
 	switch kind {
@@ -8759,6 +8772,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputRoutine {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, routineWorkerPrompt)
+	}
+	if kind == domain.KindOrchestrator && cfg.BackgroundCI {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, backgroundCIOrchestratorPrompt)
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil

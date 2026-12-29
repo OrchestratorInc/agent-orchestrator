@@ -210,7 +210,7 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 		return err
 	}
 	if tracked[ref.Key()].Handled && (event == domain.PRWatchNeedsUser ||
-		(f.RequestedBy == domain.FollowUpRequestedByOrchestrator && prwatch.NeedsUserCovers(string(event)))) {
+		prwatch.FoldNeedsUser(string(event), f.RequestedBy == domain.FollowUpRequestedByOrchestrator, true, false)) {
 		if unavailable {
 			return errPRWatchUnavailable
 		}

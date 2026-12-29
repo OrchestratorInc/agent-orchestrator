@@ -2496,12 +2496,12 @@ textarea,
 	mask-image: linear-gradient(100deg, transparent 35%, rgb(0 0 0 / calc(var(--working-shimmer) * 100%)) 50%, transparent 65%);
 	mask-repeat: no-repeat;
 	mask-size: 100% 100%;
-	animation: chat-working-sweep 2.4s steps(9) infinite;
+	animation: chat-working-sweep 2.4s steps(9) var(--sweep-delay, 0s) infinite;
 }
 
 .chat-working-sweep > span {
 	display: block;
-	animation: chat-working-sweep-counter 2.4s steps(9) infinite;
+	animation: chat-working-sweep-counter 2.4s steps(9) var(--sweep-delay, 0s) infinite;
 }
 
 .chat-working-sweep > span > span {
@@ -3021,23 +3021,93 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 	--step-stroke: 1.5px;
 }
 
-/* Painted as a fill, not a border: a 1.5px border draws 1px wide. */
-html[data-new-desktop-ui] .activity-step-line {
+/* A step opened on its own, in both interfaces (each sets --step-line and
+   --step-stroke). The line drops from under the row's icon (--step-icon-x), runs
+   past the command and turns into each box with a tree rail's arm, ending in the
+   rounded elbow at the last one. The arms share one anchor name, which resolves to
+   the last of them; with no box the line runs to the end of the details.
+   Painted as a fill, not a border: a 1.5px border draws 1px wide. */
+.activity-step-line {
+	--step-text: calc(15px + var(--step-stroke) / 2);
+	--step-elbow: 5px;
+	--step-fillet: 2px;
 	position: relative;
+	anchor-scope: --step-branch;
 	margin-left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
-	padding-left: calc(15px + var(--step-stroke) / 2);
-	background: linear-gradient(var(--step-line), var(--step-line)) 0 0 / var(--step-stroke) 100% no-repeat;
+	padding-left: var(--step-text);
 }
 
-html[data-new-desktop-ui] .activity-step-line::before {
+/* It starts above the details, over any space there, cut off by their own frame. */
+.activity-step-line::before {
 	content: "";
 	position: absolute;
 	left: 0;
 	top: -12px;
+	bottom: anchor(--step-branch top, 0px);
 	width: var(--step-stroke);
-	height: 12px;
 	background: var(--step-line);
 	pointer-events: none;
+}
+
+.activity-step-line .activity-step-branch {
+	/* A box header's centre: 1px edge, then the middle of its 40px row under 4px of padding. */
+	--step-head: 23px;
+	position: relative;
+}
+
+/* With no header, the centre of the box's first line. */
+.activity-step-line .activity-step-branch[data-step-branch="plain"] {
+	--step-head: 19px;
+}
+
+/* The arm stops 2px short of the box, as a sidebar row's does. */
+.activity-step-line .activity-step-branch::before {
+	content: "";
+	position: absolute;
+	anchor-name: --step-branch;
+	top: calc(var(--step-head) + var(--step-stroke) / 2 - var(--step-elbow));
+	left: calc(-1 * var(--step-text));
+	width: calc(var(--step-text) - 2px);
+	height: var(--step-elbow);
+	background:
+		radial-gradient(
+			circle at 100% 0,
+			transparent calc(var(--step-elbow) - var(--step-stroke) - 0.5px),
+			var(--step-line) calc(var(--step-elbow) - var(--step-stroke)),
+			var(--step-line) calc(var(--step-elbow) - 0.5px),
+			transparent var(--step-elbow)
+		)
+			0 100% / var(--step-elbow) var(--step-elbow) no-repeat,
+		linear-gradient(var(--step-line), var(--step-line))
+			100% 100% / calc(100% - var(--step-elbow)) var(--step-stroke) no-repeat;
+	pointer-events: none;
+}
+
+/* A box with more below it: a straight arm, rounded above and below where it leaves the line. */
+.activity-step-line .activity-step-branch:not(:nth-last-child(1 of .activity-step-branch))::before,
+.activity-step-line [data-step-repeats] > :where([data-chat-activity-id]):has(~ .activity-step-branch, ~ * .activity-step-branch) .activity-step-branch::before {
+	top: calc(var(--step-head) - var(--step-stroke) / 2 - var(--step-fillet));
+	left: calc(var(--step-stroke) - var(--step-text));
+	width: calc(var(--step-text) - var(--step-stroke) - 2px);
+	height: calc(var(--step-stroke) + var(--step-fillet) * 2);
+	background:
+		radial-gradient(circle at 100% 0, transparent calc(var(--step-fillet) - 0.5px), var(--step-line) var(--step-fillet))
+			0 0 / var(--step-fillet) var(--step-fillet) no-repeat,
+		radial-gradient(circle at 100% 100%, transparent calc(var(--step-fillet) - 0.5px), var(--step-line) var(--step-fillet))
+			0 100% / var(--step-fillet) var(--step-fillet) no-repeat,
+		linear-gradient(var(--step-line), var(--step-line)) 0 50% / 100% var(--step-stroke) no-repeat;
+}
+
+/* The wrapper holds the spacing, so its top is the box's top. */
+.activity-step-branch > .chat-code {
+	margin-block: 0;
+}
+
+/* A step's boxes lift off the chat's canvas with a tint of the text colour, which reads
+   in light, dark and translucent windows alike. */
+.activity-step-branch > *,
+.activity-file-inset > .chat-code {
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
 }
 
 html[data-new-desktop-ui] .activity-action-lines {
@@ -3165,7 +3235,8 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="a"] { @apply text-markdown-link underline decoration-markdown-link/45 underline-offset-2; }
 .chat-md-stream [data-markdown="blockquote"] { @apply my-2.5 border-l-2 border-border-strong pl-3 text-muted-foreground; }
 .chat-md-stream [data-markdown="hr"] { @apply my-3 border-border; }
-.chat-md-stream [data-markdown="table"] { @apply my-2.5 block w-full overflow-x-auto rounded-lg border border-border text-xs; border-collapse: collapse; }
+.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-lg border border-border; }
+.chat-md-stream [data-markdown="table"] { @apply w-full border-collapse text-xs; }
 .chat-md-stream [data-markdown="thead"] { @apply bg-raised/40; }
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
@@ -3177,6 +3248,11 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
+
+/* A table fits the chat column: long links, code and words break, but never to a sliver. */
+.chat-md [data-cell-wrap="anywhere"] { @apply min-w-[16ch] wrap-anywhere; }
+.chat-md [data-cell-wrap="never"] { @apply whitespace-nowrap; }
+.chat-md :is(th, td) code { overflow-wrap: inherit; }
 
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
    shrinks with it. As specific as the timeline's own code size, which it must win over. */
@@ -3693,6 +3769,17 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	}
 }
 
+/* The connectors row's skeleton goes once the chat has filled the slot before it. */
+[data-quick-details-connectors-slot] > :not(:empty) + [data-testid="quick-details-row-skeleton"] {
+	display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-testid="quick-details-row-skeleton"] [data-slot="skeleton"] {
+		animation: none;
+	}
+}
+
 /* A docked Quick Details card reserves room on the content below the topbar
  * (never the topbar itself) while the rail is closed. It rides the card's
  * slide when toggled alone; across a handover with the right sidebar the rail
@@ -4180,26 +4267,10 @@ html:not([data-new-desktop-ui]) {
 		--thread-fillet: 2px;
 		--thread-radius: 5px;
 	}
-	/* A step opened on its own: a straight line under its icon (7px in), in the thread's
-	   stroke and colour, with its details where the step's text starts (22px). */
+	/* A step opened on its own takes the thread's stroke and colour. */
 	.activity-step-line {
-		position: relative;
-		/* Under the opened row's icon: its row sets --step-icon-x (7px for a compact row). */
-		margin-left: calc(var(--step-icon-x, 7px) - var(--thread-stroke) / 2);
-		border-left: var(--thread-stroke) solid var(--thread-line);
-		padding-left: calc(15px - var(--thread-stroke) / 2);
-	}
-	/* Like a thread's, the line starts 3px under the opened row's icon: down the rest of the
-	   row from its button, then up through any space above the details (cut off by the
-	   details' own frame, so it never reaches past the row). */
-	.activity-step-line::before {
-		content: "";
-		position: absolute;
-		left: calc(-1 * var(--thread-stroke));
-		top: -12px;
-		height: 12px;
-		border-left: var(--thread-stroke) solid var(--thread-line);
-		pointer-events: none;
+		--step-line: var(--thread-line);
+		--step-stroke: var(--thread-stroke);
 	}
 	/* The row whose details drew that line marks itself `data-step-open`. */
 	.activity-row-toggle[data-step-open] {
@@ -5486,6 +5557,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 	[data-turn-live-row] .chat-bot-row-enter {
 		animation-delay: var(--duration-quick);
+	}
+
+	.chat-bot-words-enter {
+		animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
 	}
 }
 
