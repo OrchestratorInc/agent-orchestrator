@@ -80,7 +80,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import { useSidebarLists } from "../hooks/useSidebarLists";
+import { ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -2128,6 +2128,7 @@ function ShellLayout() {
 		<ShellProvider
 			value={shellContextValue}
 		>
+			<ShownWorkspacesProvider value={sidebarLists.workspaces}>
 			<SessionLinkFallbackContext.Provider value={sessionLinkFallback}>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
@@ -2311,6 +2312,7 @@ function ShellLayout() {
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 			</SessionLinkFallbackContext.Provider>
+			</ShownWorkspacesProvider>
 		</ShellProvider>
 	);
 }

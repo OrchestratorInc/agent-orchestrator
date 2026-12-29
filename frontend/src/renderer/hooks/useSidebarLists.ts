@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useCloudSession } from "../lib/cloud-session";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { composeSidebar, keepOnlySidebarSnapshot, publishSavedRows, readSidebarSnapshot, refreshInPlace, savedSidebarScope, sidebarScope, writeSidebarSnapshot, type SidebarLists, type SourceState } from "../lib/sidebar-snapshot";
@@ -196,4 +196,12 @@ export function useSidebarLists(input: SidebarInput) {
 	}, [cloudError, hosts, shown, states]);
 
 	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, notices };
+}
+
+const ShownWorkspacesContext = createContext<WorkspaceSummary[] | undefined>(undefined);
+export const ShownWorkspacesProvider = ShownWorkspacesContext.Provider;
+
+/** This computer's and the Cloud's projects as the sidebar shows them, so a page changes in the same step; undefined outside the shell. */
+export function useShownWorkspaces(): WorkspaceSummary[] | undefined {
+	return useContext(ShownWorkspacesContext);
 }
