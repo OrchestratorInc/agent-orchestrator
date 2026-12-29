@@ -603,7 +603,13 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 	if err := os.WriteFile(filepath.Join(temporaryPath, ".git", clonePreparationMarker), []byte(preparationID+"\n"), 0o600); err != nil {
 		return ClonePreparationResult{}, apierr.Invalid("CLONE_PREPARATION_FAILED", "Orchestrator could not mark the prepared clone for cleanup.", nil)
 	}
-	if err := os.Rename(temporaryPath, target); err != nil {
+	if err := publishPreparedClone(ctx, temporaryPath, target); err != nil {
+		if ctx.Err() != nil {
+			return ClonePreparationResult{}, apierr.Invalid("GIT_CLONE_CANCELLED", "Repository cloning was cancelled.", nil)
+		}
+		if errors.Is(err, errClonePublishBusy) {
+			return ClonePreparationResult{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "Orchestrator could not move the finished clone into place. Try again.", map[string]any{"path": target})
+		}
 		return ClonePreparationResult{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "The clone destination became unavailable before the repository could be created.", map[string]any{"path": target})
 	}
 	cleanupPath = target
@@ -625,6 +631,60 @@ func transientCloneFailure(output string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	renameClone                 = os.Rename
+	cloneRenameRetryable        = isCloneRenameRetryable
+	cloneRenameAttempts         = 8
+	cloneRenameBackoff          = 25 * time.Millisecond
+	cloneRenameBackoffCap       = 200 * time.Millisecond
+	errCloneDestinationOccupied = errors.New("clone destination occupied")
+	errClonePublishBusy         = errors.New("clone publish busy")
+)
+
+// publishPreparedClone moves a finished clone into place. A Windows sharing
+// or lock error is retried inside a short cancellable window. Access denied
+// and any other error are returned at once. A destination that exists is
+// not replaced.
+func publishPreparedClone(ctx context.Context, from, to string) error {
+	backoff := cloneRenameBackoff
+	var last error
+	for attempt := 0; attempt < cloneRenameAttempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				return ctx.Err()
+			case <-timer.C:
+			}
+			if backoff *= 2; backoff > cloneRenameBackoffCap {
+				backoff = cloneRenameBackoffCap
+			}
+		} else if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(to); err == nil {
+			return errCloneDestinationOccupied
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		err := renameClone(from, to)
+		if err == nil {
+			return nil
+		}
+		last = err
+		if !cloneRenameRetryable(err) {
+			return err
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.Join(errClonePublishBusy, last)
 }
 
 func newClonePreparationID() (string, error) {

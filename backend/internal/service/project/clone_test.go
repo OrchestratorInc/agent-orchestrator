@@ -1,6 +1,14 @@
 package project
 
-import "testing"
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
 
 func TestCloneRepositoryNameDecodesURLPathOnce(t *testing.T) {
 	t.Parallel()
@@ -71,5 +79,74 @@ func TestTransientCloneFailure(t *testing.T) {
 		if got := transientCloneFailure(tt.output); got != tt.want {
 			t.Errorf("transientCloneFailure(%q) = %v, want %v", tt.output, got, tt.want)
 		}
+	}
+}
+
+func TestPublishCloneRetriesSharingViolationOnly(t *testing.T) {
+	oldRename, oldRetryable := renameClone, cloneRenameRetryable
+	t.Cleanup(func() {
+		renameClone, cloneRenameRetryable = oldRename, oldRetryable
+	})
+	sharing := errors.New("sharing violation")
+	cloneRenameRetryable = func(err error) bool { return errors.Is(err, sharing) }
+
+	parent := t.TempDir()
+	from := filepath.Join(parent, "staged")
+	to := filepath.Join(parent, "repo")
+	if err := os.Mkdir(from, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "ready"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	renameClone = func(oldpath, newpath string) error {
+		calls++
+		if calls == 1 {
+			return sharing
+		}
+		return os.Rename(oldpath, newpath)
+	}
+	if err := publishPreparedClone(context.Background(), from, to); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("renames = %d, want 2", calls)
+	}
+	if _, err := os.Stat(filepath.Join(to, "ready")); err != nil {
+		t.Fatalf("published clone: %v", err)
+	}
+	if _, err := os.Stat(from); !os.IsNotExist(err) {
+		t.Fatalf("staging still present: %v", err)
+	}
+
+	deniedFrom := filepath.Join(parent, "denied-staged")
+	deniedTo := filepath.Join(parent, "denied-repo")
+	if err := os.Mkdir(deniedFrom, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	denied := 0
+	renameClone = func(string, string) error {
+		denied++
+		return os.ErrPermission
+	}
+	if err := publishPreparedClone(context.Background(), deniedFrom, deniedTo); !errors.Is(err, os.ErrPermission) || denied != 1 {
+		t.Fatalf("access denied: err=%v calls=%d, want one unretried permission error", err, denied)
+	}
+	if _, err := os.Stat(deniedFrom); err != nil {
+		t.Fatalf("access denied discarded the clone: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	blocked := 0
+	renameClone = func(string, string) error {
+		blocked++
+		cancel()
+		return sharing
+	}
+	start := time.Now()
+	err := publishPreparedClone(ctx, deniedFrom, filepath.Join(parent, "cancelled-repo"))
+	if !errors.Is(err, context.Canceled) || blocked != 1 || time.Since(start) > 200*time.Millisecond {
+		t.Fatalf("cancelled publish: err=%v calls=%d elapsed=%s", err, blocked, time.Since(start))
 	}
 }
