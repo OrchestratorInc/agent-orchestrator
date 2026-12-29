@@ -11,7 +11,7 @@ The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that d
 
 There are two ways to get `ao`:
 
-- **CLI only.** The one-line installer downloads the headless host package for macOS, Linux or Windows (arm64 or x64) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host` and writes the `ao` launcher (`~/.local/bin/ao`, or `ao.cmd` in `%USERPROFILE%\.local\bin` on Windows). It needs no `sudo` or administrator rights and installs no desktop app. Run it again to update; add `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
+- **CLI only.** For v0.16.3, use this route on macOS and Linux (arm64 or x64). On Windows, use the [desktop app’s bundled CLI](/installation#where-the-ao-command-is). The shell installer downloads the host package, checks its SHA-256, installs it under `~/.ao/host` and writes the `~/.local/bin/ao` launcher. It needs no `sudo` and installs no desktop app. Run it again to update, adding `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
 
   ```bash
   curl -fsSL https://orchestrator.inc/cli/install.sh | sh

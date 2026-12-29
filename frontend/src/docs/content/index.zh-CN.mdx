@@ -1,7 +1,7 @@
 ---
 title: 简介
 description: 了解 Orchestrator 能做什么、适合在什么时候使用，以及从哪里开始。
-translatedFrom: bbe596d4eaad
+translatedFrom: 88807a0b0720
 ---
 
 Orchestrator 是一款用于监督 AI 编程代理的桌面应用。它为每个 worker 提供隔离的工作区，让它的对话或终端随时可用，并把 Git 工作与拉取请求、CI、代码审查和合并冲突关联起来。
@@ -9,7 +9,7 @@ Orchestrator 是一款用于监督 AI 编程代理的桌面应用。它为每个
 代码由代理编写。Orchestrator 帮你管理项目和会话、跟进工作、发送指令、审查更改，并打开浏览器预览。
 
 <Callout type="info" title="最快的上手方式">
-	下载桌面应用，添加一个仓库，然后启动一个小会话。请先阅读[安装](/installation)，再阅读[快速开始](/quickstart)。
+	[安装桌面应用](/installation)并[登录代理](/installation#install-and-sign-in-to-an-external-agent)，再通过[第一个任务](/quickstart)核对 README 标题。如果使用终端，请在目标仓库中运行 `ao setup --path . --check --json` 检查设置，然后参阅 [CLI 操作步骤](/agent-setup#start-here)。
 </Callout>
 
 <span id="what-ao-helps-you-do" />
@@ -55,7 +55,7 @@ Orchestrator 是一款用于监督 AI 编程代理的桌面应用。它为每个
 
 Connect Mobile 是一个独立的、需要主动开启的监听器，并由连接密码保护。本地配对和安全的远程配对请参阅 [Connect Mobile](/configuration/remote-access)。
 
-本手册以最新的稳定版 [v0.16.2](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.2)（2026 年 12 月 19 日发布）为准进行核对。`main` 上较新的控件可能与该版本不同。使用新控件之前，请查看[更新日志](/changelog)及其发布说明。
+[安装指南](/installation)和[第一个任务](/quickstart)的步骤适用于 2026 年 12 月 28 日发布的 [v0.16.3](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.3)。如果界面不同，请在[更新日志](/changelog)中查看你使用的版本。
 
 云端会话是一项独立的服务，对账户访问有要求。设置方法请参阅 [Cloud 指南](/guides/cloud)。
 
@@ -71,7 +71,8 @@ GitHub 和 GitLab 提供源代码管理的观察和 issue 导入。导入需要�
 
 <Cards>
 	<Card title="安装" description="下载桌面应用并连接你的工具。" href="/installation" />
-	<Card title="快速开始" description="把一个 worker 会话从任务推进到拉取请求。" href="/quickstart" />
+	<Card title="快速开始" description="添加本地仓库并核对第一个回答，无需创建 PR。" href="/quickstart" />
+	<Card title="从编程代理使用" description="注册仓库、启动任务并读取回答。" href="/agent-setup" />
 	<Card title="仪表板" description="了解桌面看板、会话视图、Chat、终端和检查器。" href="/dashboard" />
 	<Card title="云端会话" description="当你的账户可以使用 Cloud 时，设置远程项目。" href="/guides/cloud" />
 	<Card title="架构" description="了解 Go 守护进程、Electron 应用、存储和会话模式。" href="/architecture" />

@@ -1,28 +1,19 @@
 ---
 title: 快速开始
-description: 添加项目，启动一个 worker，并从任务一路跟进到拉取请求。
-translatedFrom: 3c3d3a6282e6
+description: 在桌面应用中向编程代理询问本地仓库的内容，并核对回答。
+translatedFrom: 839cdcc4ca3d
 ---
 
-本指南将带你在桌面应用中完成第一个任务：添加仓库、启动 worker、跟进它的工作，并审查结果。
+先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。完成本练习无需创建拉取请求。
 
-<Callout type="info" title="从终端或编程代理">
-	在仓库中运行 `ao setup --json`，一条命令即可启动守护进程、检查代理和 GitHub，并注册项目。然后运行 `ao task start "<brief>" --wait` 交付任务并确认它已开始，再用 `ao task status <task-id>` 跟进。请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
-</Callout>
-
-<Callout type="info" title="开始之前">
-	安装 Orchestrator；如果你使用 GitHub 项目，请用 `gh` 登录。如果你选择外部编程代理，请安装它，并在 **Settings → Agents**（**Install** 和 **Login**）中或用代理自己的登录命令完成登录。Orchestrator 把这些工具称为 harness。Unreal Agent 内置于 Orchestrator，可在 macOS 和 Linux 上用于 Chat。请参阅[安装](/installation)。
-</Callout>
+如果使用终端，请按 [CLI 操作步骤](/agent-setup#start-here)进行。也可以[将这些说明交给现有代理](/guides/agent-setup)，让它完成设置。
 
 <span id="pick-a-safe-first-task" />
 ## 选择一个稳妥的首个任务
 
-选择一个你可以创建分支和拉取请求的仓库。好的首个任务有明确的完成标准：
+选择一个可以与代理共享的 Git 仓库。在 **worker 的基准分支**（通常是远程仓库的默认分支）上查看 `README.md` 的第一个标题。如果文件仅存在于本地提交中，基于远程分支创建的 worker 就看不到它。
 
-- 修复一个能稳定复现的小缺陷。
-- 添加一个聚焦的测试。
-- 更新一篇简短的文档页面。
-- 进行一次范围小、验收标准明确的重构。
+如果没有远程仓库，请查看项目的本地默认分支。如果没有该文件，请在这个分支上选择另一个带标题的文件，并相应修改提示词中的文件名。无需推送任何内容。
 
 <span id="run-the-first-session" />
 ## 运行第一个会话
@@ -33,7 +24,18 @@ translatedFrom: 3c3d3a6282e6
 <span id="add-the-repository" />
 ### 添加仓库
 
-打开 Orchestrator，选择 **New project**，再选择 **Open a local folder**，然后选择本地仓库。要从远程仓库开始，请选择 **Import a repo**，Orchestrator 会先克隆它。桌面应用会注册项目，并保留原来的检出目录不变。
+如果项目已打开，请直接[发送提示词](#send-the-first-prompt)。如果没有弹出对话框，请点击侧边栏的 `+`，按看到的选项操作。
+
+**没有远程仓库？** **New orchestrator** 要求配置名为 `origin` 的远程仓库。如果系统建议创建 GitHub 仓库并推送代码，可选择 **Pick another repo** 拒绝。要让已有提交的仓库只保留在本地，请在仓库根目录打开终端，使用[应用自带的 CLI](/installation#where-the-ao-command-is) 运行 `ao setup --path . --json`。在 Windows 上，请按链接中的 PowerShell 示例运行应用自带的 `ao.exe`。确认 `project.path` 与目标路径一致且 `ready` 为 `true` 后，在应用中打开该项目并[发送提示词](#send-the-first-prompt)。遇到问题时，请参阅[设置结果说明](/agent-setup#start-here)。
+
+- **New project** — 如果询问运行位置，选择 **On this computer**。点击 **Open a local folder**，选择仓库根目录。如果出现 **Create and start**，请点击该按钮。要先克隆远程仓库，可选 **Import a repo**。
+- **New orchestrator** — 使用已配置 `origin` 的仓库。如果询问运行位置，选择 **On this computer**。按照界面上显示的选项操作。
+  - 在 **v0.16.3** 中，选择 **Start from scratch**，点击 **Continue**。确认名称和目标，再次点击 **Continue**，然后选择 **Add a local folder**。
+  - 如果旧版显示 **Create orchestrator**，请确认名称，点击 **Create orchestrator**，再选择 **Open a local folder**。
+
+在 **New orchestrator** 中，推荐的仓库可能已被勾选。请取消勾选其他所有仓库，只保留目标仓库，按提示选择就绪的代理并点击 **Continue**。
+
+如果已注册的项目无法确定默认分支，请打开 **Project settings**，将 **Default branch** 设为至少有一次提交的现有分支。
 
 <Annotated src="/docs/images/desktop/new-project.jpg" alt="New project 对话框：Import a repo、Open a local folder、Open a workspace 或 Start a standalone agent" width={1280} height={800} />
 
@@ -41,16 +43,18 @@ translatedFrom: 3c3d3a6282e6
 <Step>
 
 <span id="create-a-worker" />
-### 创建 worker
+<span id="send-the-first-prompt" />
+### 发送第一条提示词
 
-在项目中点击 **New task** 打开新的对话，选择一个可用的编程代理，然后发送具体的提示词。发送后会话即开始。外部代理在安装后才会出现；Unreal Agent 内置于 Orchestrator，可在受支持的 macOS 和 Linux 上用于 Chat。Orchestrator 在 Settings 的 **Agents** 下列出代理。
+要直接交给一个 worker，请从项目菜单选择 **New task**，核对输入框下方的项目和代理。这个 worker 会获得独立的分支和 Git 工作树。
 
-新会话会以 **Settings → General** 中设置的界面打开；不支持 Chat 的代理会以 Terminal UI 启动：
+如果项目编排器的对话已经打开，也可以直接在那里提问。编排器会决定是否委派给 worker。在选定的对话中只发送一次提示词。
 
-- **Chat**：适合结构化对话、活动、审批、计划和持久保存的历史。
-- **Terminal UI**：适合使用 harness 原生的交互式终端。
+发送前，请[在 worker 的基准分支上确认该文件存在](#pick-a-safe-first-task)。通过 **New orchestrator** 创建的项目会在仓库的上一级目录启动会话。在读取标题和修改文件的两条提示词中，请将 `my-repo` 替换为会话的 `REPOS.md` 中列出的目标文件夹名称。如果会话从仓库内部启动，只需写 `README.md`。
 
-在启动所选的控制器之前，Orchestrator 会为该会话创建一个隔离的 git 工作树和分支。
+```text title="Prompt"
+请原样引用 my-repo/README.md 中的第一个标题。不要编辑文件、提交、推送或创建 PR。
+```
 
 <Annotated src="/docs/images/desktop/new-task.jpg" alt="新任务：在输入框中输入提示词，并在下方选择项目" width={1900} height={600} />
 
@@ -60,9 +64,9 @@ translatedFrom: 3c3d3a6282e6
 <span id="follow-the-session" />
 ### 跟进会话
 
-在侧边栏或看板中选择该会话。主窗格显示它的 Chat 对话或实时终端。检查器显示会话详情、拉取请求状态、审查、已更改的文件和浏览器预览。
+从侧边栏或看板打开会话，在 **Chat** 中查看对话，或在 **Terminal UI** 中查看代理输出。如果收到审批请求，请先核对操作再答复。这个任务无需修改文件。
 
-Orchestrator 会把活跃、空闲、等待输入、受阻或已退出等活动状态，与拉取请求的信息结合起来，显示会话的状态。
+打开同一分支上的文件，对照第一个标题检查回答。标题应完全一致。如果有 worker 执行了任务，请在其会话的 **Files → Changes** 中检查是否有意外更改。如果代理未启动，请[检查代理状态](/troubleshooting#agents-and-sessions)。
 
 <Annotated src="/docs/images/desktop/session-chat.jpg" alt="已完成的 Chat 轮次：提示词、折叠的 Worked for 行和代理的回复" width={2160} height={1350} />
 
@@ -72,23 +76,40 @@ Orchestrator 会把活跃、空闲、等待输入、受阻或已退出等活动�
 <span id="give-feedback" />
 ### 提供反馈
 
-使用 Chat 输入框或会话的消息控件发送后续指令。修改意见要具体：
+如果回答不符，请在同一会话中追问。
 
 ```text title="Prompt"
-Keep this change limited to the API route. Do not refactor the shared client.
+你读取的是哪个文件路径和分支？请附上行号。
 ```
 
-对于 TUI 会话，当需要直接交互时，终端仍然可用。
+</Step>
+<Step>
+
+<span id="review-a-local-edit" />
+### 检查本地修改
+
+标题一致就表示只读任务已完成。要试着做一次小修改，请在该 worker 的会话中继续。如果是编排器直接回答的，请用 **New task** 启动一个 worker 来修改文件。
+
+```text title="Prompt"
+在 my-repo/README.md 的第一个标题下添加一句话，说明项目的用途。
+只使用能在仓库中核实的事实。不要修改其他文件。
+显示差异后就停下。不要提交、推送或创建 PR。
+```
+
+在 worker 会话中打开 **Files → Changes**，选择 **Uncommitted**。查看差异，确认只修改了 `README.md`，并且标题下仅新增了一句准确的说明。如需调整，在同一会话中提出。你可以到此为止，将更改保留在本地。
 
 </Step>
 <Step>
 
 <span id="review-the-pull-request" />
-### 审查拉取请求
+<span id="optional-pull-request-review" />
+### 可选的拉取请求审查
 
-在 worker 创建或认领拉取请求后，Orchestrator 会显示 CI、审查者、未解决的审查评论和可合并状态的简要概览。你可以运行审查代理、把要求的修改发回给 worker、解决评论，或在合适时进行合并。
+只有想分享修改并且有仓库推送权限时才发布。使用 GitHub 时，请先[确认登录状态](/installation#authenticate-github)。
 
-Orchestrator 绝不会强制删除有未提交更改的工作树。当无法安全移除会话工作区时，清理过程会保留用户的工作。
+在同一 worker 会话中核对目标分支和远程仓库。如果有分支操作按钮，选择 **Commit & push** 会要求代理提交所有未提交的更改并推送分支。已经提交的更改用 **Push** 即可。分支推送完成后，选择 **Create PR**。也可以在对话中请同一个 worker 发布已检查的修改并创建 PR。
+
+在关联的 PR 中[查看检查结果和评论](/dashboard#pull-requests-and-reviews)，再决定是否合并。
 
 <Annotated src="/docs/images/desktop/session-summary.jpg" alt="检查器的 Summary 标签页：检查通过、要求修改、暂不可合并的拉取请求" width={2160} height={1350} />
 
@@ -118,15 +139,16 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-CLI 是连接应用所管理的守护进程的轻量客户端。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`，并会在首次启动时尽可能把它链接到你的 `PATH`；Homebrew cask 总会这样做，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+在 Windows（x64 或 arm64）上，请使用[桌面应用自带的 `ao.exe`](/installation#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](/installation#install-the-cli-only)。[CLI 操作步骤](/agent-setup#start-here)在 `ao task start` 中加上 `--worker`，与 **New task** 一样直接交给一个 worker。省略 `--worker` 时，任务会发给项目编排器。两种方式都可以用 `--wait` 确认启动。
+
+如果已在应用中发送提示词，请查看现有会话，列表中也会包含编排器。
 
 ```bash
-ao status
-ao session ls
-ao send --session <session-id> --message "Run the focused tests before you finish."
+ao status --json
+ao session ls --all --json
 ```
 
-在 **Settings → General** 中选择默认界面。项目的代理设置用于选择编程代理、模型、推理强度和提供方执行模式。它们不会设置全局默认使用 Chat 还是 Terminal UI。
+对于通过 CLI 启动的任务，请将 `TASK_ID` 替换为返回的 `taskId`。对于 Chat，用 `ao task wait TASK_ID --until done --json` 获取结果。对于 Terminal UI，请查看 `ao task status TASK_ID --json` 和终端。
 
 <span id="next" />
 

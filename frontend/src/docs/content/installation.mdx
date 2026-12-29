@@ -7,14 +7,82 @@ For the latest stable desktop build, start at the [official Orchestrator downloa
 
 <InstallDownloads />
 
+Already installed? [Set up a coding agent](#set-up-orchestrator). On Windows x64 and arm64, use the desktop app and its [bundled `ao.exe`](#where-the-ao-command-is). On macOS and Linux, you can also [install the CLI only](#install-the-cli-only).
+
+## Prerequisites
+
+| Tool | When you need it | Why |
+| --- | --- | --- |
+| Git | Repository projects (Git 2.25 or newer) | Creates and manages isolated worktrees and branches. |
+| GitHub CLI `gh` | GitHub projects | Uses your existing authentication for repository and pull-request operations. |
+| External coding agent (called a harness in Orchestrator) | Agent sessions that use an installed CLI | Install a supported tool such as Claude Code, Codex, Cursor, Aider, or OpenCode. See the [agent catalog](/plugins/agents) for the current list and interface support. Unreal Agent is built into Orchestrator for Chat on macOS and Linux. |
+
+<span id="set-up-ao" />
+## Set up Orchestrator
+
+<Steps>
+<Step>
+
+### Install and open the desktop app
+
+On macOS, open the disk image for your chip and drag the app to Applications. On Windows, choose the x64 or arm64 installer for your processor and run it. On Linux, install the matching `.deb` or `.rpm`, or mark the AppImage executable and run it. [Check platform support](/platforms) if you’re unsure.
+
+Open **Orchestrator**. It starts the local daemon. If you see the account screen, choose **Not now** to work locally. Signing in to Orchestrator is separate from signing in to GitHub or your coding agent.
+
+</Step>
+<Step>
+
+### Authenticate GitHub
+
+For a repository with no remote, skip GitHub sign-in and [set up your agent](#install-and-sign-in-to-an-external-agent). **New orchestrator** requires an `origin` remote. To keep the repository local, [register it with the bundled CLI](/quickstart#add-the-repository) instead. You can decline the offer to create and push a GitHub repository.
+
+For GitHub, find **GitHub CLI** under **Tools** and choose **Install** or **Sign in** as needed. To use a terminal instead, [install GitHub CLI](https://cli.github.com/) and run the following commands.
+
+```bash
+gh auth login
+gh auth status
+```
+
+Use an account that can read the repository and perform the branch and pull-request actions you expect the agent to take.
+
+For GitLab, sign in with a GitLab token or `glab`. See [source-control setup](/plugins/scm).
+
+</Step>
+<Step>
+
+<span id="install-and-sign-in-to-an-agent" />
+
+### Install and sign in to an external agent
+
+During setup, find your coding agent under **Harnesses**. Use **Show all** if needed. Choose **Install** or **How to install**, then **Sign in** where offered. If you installed it separately, select **Check again**. Once at least one agent is ready, check **Default agent** and choose **Continue**.
+
+Already past setup? Open **Settings → Agents**, select the agent and use **Install** or **Open installation guide**, then **Login** if offered. After signing in, use **Health → Check again** if the status hasn’t changed.
+
+If you prefer the terminal, sign in with the agent's own command instead, for example `codex login`, or run `claude` and use `/login`. Then run `ao agent ls --refresh` so Orchestrator checks again.
+
+On macOS and Linux, the built-in Unreal Agent needs a configured provider. It runs in Chat with permissions bypassed. [Check the agent’s permission requirements](/plugins/agents#chat-versus-terminal-ui) before choosing it.
+
+Chat support depends on the harness and installed version; see the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui).
+
+</Step>
+<Step>
+
+### Add a project
+
+For **New project**, choose **Open a local folder**. In **New orchestrator** on v0.16.3, choose **Start from scratch**, then **Add a local folder** after the name and objective step. Follow the [first desktop task](/quickstart) to check the agent’s reply. If your repository is already open, [go straight to the prompt](/quickstart#send-the-first-prompt).
+
+</Step>
+</Steps>
+
+You can also start a projectless standalone task for work that needs no repository. The optional CLI form is `ao spawn --standalone --agent codex --name notes --prompt "Draft release notes"`; standalone workers cannot claim a PR or take Git/project flags.
+
 On your phone, install [Orchestrator Mobile for iPhone or iPad](https://apps.apple.com/app/ao-mobile/id6792552173) or [Orchestrator Mobile for Android](https://play.google.com/store/apps/details?id=aoagents.dev). Then use [Connect Mobile](/configuration/remote-access) in the desktop app to pair it.
 
 The desktop app is the recommended install. It runs the local daemon, needs no global `ao` command, and checks for updates on launch and while it is running. To change how it updates, open **Settings → Updates**: **Automatic updates** downloads updates in the background and installs them when you quit, **Updates channel** chooses Stable, Release Candidate, or Nightly, and **Check for updates** checks now.
 
-<span id="install-the-cli-only" />
 ## Install the CLI only
 
-On a server, a VM, or a machine where you don't want the desktop app, install just the `ao` command and its daemon. The installer supports macOS, Linux and Windows on arm64 and x64; Linux arm64 has no desktop app, so this is its only install.
+For macOS and Linux, v0.16.3 provides standalone packages for arm64 and x64. Linux arm64 requires the CLI. On Windows x64 and arm64, skip the standalone and offline installer commands below. This release has no Windows host ZIP. Use the [desktop app’s bundled CLI](#where-the-ao-command-is).
 
 On macOS and Linux:
 
@@ -33,7 +101,7 @@ The installer downloads the headless host package for your machine from the late
 | Option | Effect |
 | --- | --- |
 | `--nightly` | Install the newest nightly instead of the latest stable release. |
-| `--version X.Y.Z` | Install that release, for example `--version 0.16.1`. |
+| `--version X.Y.Z` | Install that release, for example `--version 0.16.3`. |
 | `--bundle FILE` | Install a local `ao-host-<os>-<arch>.tar.gz` without downloading. Cannot be combined with `--nightly` or `--version`. |
 | `--sha256 HEX` | With `--bundle`, refuse the file unless its SHA-256 matches. Without it, a local bundle is installed unchecked. |
 
@@ -43,7 +111,7 @@ Pass options after `sh -s --`, for example `curl -fsSL https://orchestrator.inc/
 
 To install without network access, download the installer and the package first, then run `sh install.sh --bundle ao-host-linux-x64.tar.gz --sha256 <hex>`, or on Windows `\.\install.ps1 -Bundle .\ao-host-windows-x64.zip -Sha256 <hex>`.
 
-Then run `ao setup` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux, and on Windows as a Task Scheduler task that starts at logon. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
+Then run `ao setup --path .` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux, and on Windows as a Task Scheduler task that starts at logon. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
 
 <span id="optional-macos-install-with-homebrew" />
 ## Install with a package manager
@@ -84,6 +152,15 @@ brew install --cask agent-orchestrator
 
 The desktop app bundles the `ao` CLI. You don't need it for normal desktop use, but scripts and coding agents use it to drive Orchestrator.
 
+On Windows x64 and arm64, the desktop installer does not add `ao.exe` to `PATH`. For the default per-user installation, check the bundled CLI in PowerShell.
+
+```powershell
+$ao = "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"
+& $ao version
+```
+
+For a custom or all-users installation, adjust `$ao` to the actual install folder. In the same PowerShell session, replace the leading `ao` in each example with `& $ao`. From the intended repository, run `& $ao setup --path . --json`.
+
 | How you installed | Where `ao` is |
 | --- | --- |
 | Homebrew cask (macOS) | On your `PATH` as `ao`, linked from the app bundle |
@@ -91,7 +168,6 @@ The desktop app bundles the `ao` CLI. You don't need it for normal desktop use, 
 | Windows installer or winget | `resources\daemon\ao.exe` inside the app's install folder, by default a per-user folder under `%LOCALAPPDATA%\Programs`, a folder under Program Files for an all-users install, or the folder you chose in the installer |
 | Linux `.deb` or `.rpm` | `resources/daemon/ao` inside the app's install folder |
 | CLI installer (macOS, Linux) | `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`), which runs `~/.ao/host/current/resources/daemon/ao` |
-| CLI installer (Windows) | `%USERPROFILE%\.local\bin\ao.cmd` (or `$env:AO_INSTALL_BIN_DIR\ao.cmd`), which runs `~/.ao/host/current/resources/daemon/ao.exe` |
 
 With the desktop app but without the cask, call `ao` by its full path, or add an alias to your shell profile. An alias works only in your interactive shell; scripts don't see it, so they should use the full path or a linked `ao`:
 
@@ -101,81 +177,13 @@ alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 
 To use the short `ao` name without the cask on macOS, or on Linux with a `.deb` or `.rpm` install, open **Settings → General** and choose **Install** beside **ao command**. A new install makes this link by itself on first launch, when no `ao` is on your `PATH` yet and one of `/usr/local/bin`, `/opt/homebrew/bin` (macOS), `~/.local/bin` or `~/bin` is on your `PATH` and writable without a password. When none of those folders can be used, **Install** puts the link in `~/.local/bin` and offers **Add to PATH**, which adds one line to your shell startup file (`.zshrc`, fish's `config.fish`, or `.bashrc` on Linux). On macOS, move the app to Applications first. Windows and AppImage installs do not show this row. If another `ao` comes first on your `PATH`, **Settings → General** says which version your terminal runs and offers **Use this app's ao**. See [Run the CLI](/cli#run-the-cli).
 
-Run `ao status` to confirm it works. Commands that act on projects and sessions need a running daemon: the desktop app runs one while it is open, and `ao serve` starts one without the app. To drive Orchestrator from a coding agent, see [Use Orchestrator from your coding agent](/agent-setup).
+Run `ao version` to check which CLI your shell finds. Read `state` in `ao status --json`. A stopped daemon also returns exit code 0. Open the desktop app or run `ao serve` without it to reach `ready`.
 
 ## Set up from a terminal or a coding agent
 
-Once `ao` works, one command gets a repository ready, and one more hands it a task:
+From inside the repository, run `ao setup --path . --json`. It starts or reuses the daemon, checks the coding agent and GitHub access, and registers the project. It never installs an agent or signs you in. On exit `10`, review `steps` and `next_actions` and complete the requested steps before retrying.
 
-```bash
-ao setup --json
-ao task start "<brief>" --wait
-```
-
-`ao setup` starts or reuses the daemon, checks the coding agent and GitHub access, and registers the repository that contains the current directory (or `--path <repo>`). It never installs an agent or signs anything in. When a person must act first, such as signing in to GitHub, it exits `10` and lists the exact commands in `next_actions`. `ao task start --wait` sends the brief to the project's orchestrator and returns once the task has really started. Follow it with `ao task status <task-id>`, or, for a Chat orchestrator, wait for the result with `ao task wait <task-id> --until done`. See [Use Orchestrator from your coding agent](/agent-setup).
-
-## Prerequisites
-
-| Tool | When you need it | Why |
-| --- | --- | --- |
-| Git | Repository projects (Git 2.25 or newer) | Creates and manages isolated worktrees and branches. |
-| GitHub CLI `gh` | GitHub projects | Uses your existing authentication for repository and pull-request operations. |
-| External coding agent (called a harness in Orchestrator) | Agent sessions that use an installed CLI | Install a supported tool such as Claude Code, Codex, Cursor, Aider, or OpenCode. See the [agent catalog](/plugins/agents) for the current list and interface support. Unreal Agent is built into Orchestrator for Chat on macOS and Linux. |
-
-Orchestrator uses the coding agents and sign-ins already installed on your computer. **Settings → Agents** shows each supported agent's readiness and offers **Install** and **Login** for agents that support them. Unreal Agent is a built-in Chat-only exception with its own platform and permission limits. See the [agent catalog](/plugins/agents).
-
-<span id="set-up-ao" />
-## Set up Orchestrator
-
-<Steps>
-<Step>
-
-### Install and open the desktop app
-
-Choose the download for your platform above, install it, and open **Orchestrator**. The app starts and supervises the local Go daemon automatically.
-
-</Step>
-<Step>
-
-### Authenticate GitHub
-
-For a GitHub repository, [install GitHub CLI](https://cli.github.com/) if needed, then sign in:
-
-```bash
-gh auth login
-gh auth status
-```
-
-Use an account that can read the repository and perform the branch and pull-request actions you expect the agent to take.
-
-For GitLab, sign in with a GitLab token or `glab`. See [source-control setup](/plugins/scm).
-
-</Step>
-<Step>
-
-<span id="install-and-sign-in-to-an-agent" />
-
-### Install and sign in to an external agent
-
-Open **Settings → Agents** and select the agent you want to use. If it isn't installed, choose **Install** (or **Open installation guide**). If it isn't signed in, choose **Login** and finish the sign-in that opens. The agent is ready when Settings shows it installed and signed in. An agent you already use and are signed in to is detected automatically.
-
-If you prefer the terminal, sign in with the agent's own command instead, for example `codex login`, or run `claude` and use `/login`. Then run `ao agent ls --refresh` so Orchestrator checks again.
-
-If you use the built-in Unreal Agent, skip this step and choose it for a Chat session on supported macOS or Linux.
-
-Chat support depends on the harness and installed version; see the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui).
-
-</Step>
-<Step>
-
-### Add a project
-
-In the desktop app, choose **New project**, then **Open a local folder** and select an existing local Git repository, or **Import a repo** to clone one from GitHub or a Git URL. Orchestrator registers it without moving your original checkout. Each worker session gets its own isolated worktree.
-
-</Step>
-</Steps>
-
-You can also start a projectless standalone task for work that needs no repository. The optional CLI form is `ao spawn --standalone --agent codex --name notes --prompt "Draft release notes"`; standalone workers cannot claim a PR or take Git/project flags.
+Once `ready` is true, use `project.id` in the [first CLI task](/agent-setup#start-here). `ao task start --wait` confirms startup. For Chat, use `ao task wait TASK_ID --until done --json` to read the reply. For Terminal UI, inspect `ao task status TASK_ID --json` and the terminal. Replace `TASK_ID` with the returned `taskId`.
 
 ## Legacy npm CLI
 
@@ -190,7 +198,7 @@ You can also start a projectless standalone task for work that needs no reposito
 
 <div className="ao-legacy-cli-details__content">
 
-`0.10.3` is the final npm release. The package remains a legacy bridge for existing users and will not receive new product features. Running `ao start` from that install fetches and opens the desktop build. The `ao` it leaves on your `PATH` is still `0.10.3` and doesn't match the current app, so prefer the [bundled `ao`](#where-ao-is) or the [CLI installer](#install-the-cli-only), and remove the old one with `npm uninstall -g @aoagents/ao`.
+`0.10.3` is the final npm release. The package remains a legacy bridge for existing users and will not receive new product features. Running `ao start` from that install fetches and opens the desktop build. The `ao` it leaves on your `PATH` is still `0.10.3` and doesn't match the current app, so prefer the [bundled `ao`](#where-the-ao-command-is) or the [CLI installer](#install-the-cli-only), and remove the old one with `npm uninstall -g @aoagents/ao`.
 
 If you already have it installed, run `ao start` to fetch and open the desktop build. New users should install the desktop app or the CLI directly instead.
 
@@ -206,7 +214,7 @@ All Orchestrator application state lives under `~/.ao` by default, including the
 
 <Accordions>
 	<Accordion title="No agent is available">
-		Open **Settings → Agents**, select the agent, and use **Install** or **Login**. From a terminal, sign in with the agent's own login command, then run `ao agent ls --refresh`. If a newly installed agent still doesn't appear, quit and reopen Orchestrator so its daemon picks up your updated shell `PATH`. Unreal Agent is built into Orchestrator for Chat on supported macOS and Linux; choose it directly instead of installing a CLI.
+		Open **Settings → Agents**, select the agent, and use **Install** or **Login**. From a terminal, sign in with the agent's own login command, then run `ao agent ls --refresh`. If a newly installed agent still doesn't appear, quit and reopen Orchestrator so its daemon picks up your updated shell `PATH`.
 	</Accordion>
 	<Accordion title="GitHub data is missing">
 		Run `gh auth status`. Confirm the active account can access the repository and its pull requests.
@@ -215,10 +223,10 @@ All Orchestrator application state lives under `~/.ao` by default, including the
 		Orchestrator runs each session in its own native terminal host and needs no extra terminal tool. Read the error shown when the session starts, run `ao doctor`, and confirm the agent starts in a normal terminal. See [Runtime](/plugins/runtimes).
 	</Accordion>
 	<Accordion title="The `ao` command is not found">
-		The desktop app does not require it. The app bundles `ao` and links it onto your `PATH` on first launch when it can; see [where the `ao` command is](#where-ao-is). The official Homebrew cask always links it. After the CLI installer, open a new terminal or add `~/.local/bin` to your `PATH` as the installer printed. If an older `ao` from the legacy npm package comes first on your `PATH`, `ao doctor` reports which `ao` it found, and **Settings → General** offers **Use this app's ao**.
+		The desktop app does not require it. The app bundles `ao` and links it onto your `PATH` on first launch when it can; see [where the `ao` command is](#where-the-ao-command-is). The official Homebrew cask always links it. After the CLI installer, open a new terminal or add `~/.local/bin` to your `PATH` as the installer printed. If an older `ao` from the legacy npm package comes first on your `PATH`, `ao doctor` reports which `ao` it found, and **Settings → General** offers **Use this app's ao**.
 	</Accordion>
 	<Accordion title="macOS says the developer cannot be verified">
-		In Finder, right-click Orchestrator, choose Open, then choose Open again in the confirmation dialog. On macOS 15 and later, open **System Settings → Privacy & Security** instead and choose **Open Anyway**. If macOS still blocks the app, run these diagnostics and include the output when opening an issue:
+		In Finder, right-click Orchestrator, choose Open, then choose Open again in the confirmation dialog. On macOS 15 and later, open **System Settings → Privacy & Security** instead and choose **Open Anyway**. If macOS still blocks the app, run these diagnostics and review the output locally. Remove personal details and unrelated log entries before sharing any excerpt.
 		```bash
 		sw_vers
 		codesign -dvvv "/Applications/Agent Orchestrator.app"
@@ -231,7 +239,7 @@ All Orchestrator application state lives under `~/.ao` by default, including the
 ## Next
 
 <Cards>
-	<Card title="Quickstart" description="Create a project and run the first worker." href="/quickstart" />
+	<Card title="Quickstart" description="Add a repository and verify the agent’s first reply." href="/quickstart" />
 	<Card title="Platforms" description="Review platform downloads and terminal behavior." href="/platforms" />
 	<Card title="Troubleshooting" description="Diagnose desktop, daemon, and agent problems." href="/troubleshooting" />
 </Cards>

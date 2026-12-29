@@ -19,15 +19,13 @@ export const COMMANDS_SLUGS = ["cli", "commands"];
 
 /** The commands an agent needs before it reads anything else. */
 const AGENT_QUICKSTART = [
-  "```bash",
-  "curl -fsSL https://orchestrator.inc/cli/install.sh | sh      # macOS/Linux: installs ao under ~/.ao/host, writes ~/.local/bin/ao",
-  'export PATH="$HOME/.local/bin:$PATH"                         # when ~/.local/bin is not on PATH yet; the installer only prints this line',
-  "ao setup --path /absolute/path/to/repo --json                # daemon, agent, GitHub, project; keep project.id; exit 10 = a person must run next_actions",
-  'ao task start "<brief>" --project <project-id> --wait --json # hand the task to the project orchestrator; keep taskId',
-  "ao task wait <task-id> --until done --json                   # Chat orchestrator: wait for the result; reply holds the final answer (Terminal UI: poll ao task status)",
-  "```",
+  `On Windows x64 and arm64, use the [desktop app](${COMPANY.DOCS_URL}/installation.md#where-the-ao-command-is). v0.16.3 has no Windows CLI-only ZIP. In PowerShell, replace the leading \`ao\` in each command with \`& "$env:LOCALAPPDATA\\Programs\\agent-orchestrator\\resources\\daemon\\ao.exe"\` for the default per-user install. Adjust the path for other installs. On macOS or Linux, use the bundled CLI or [install the CLI only](${COMPANY.DOCS_URL}/installation.md#install-the-cli-only). Confirm the working directory is the intended Git repository. Run each step separately.`,
   "",
-  "Exit codes shared by the commands: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit or an invalid token, 10 (ao setup) a person must act first, 65 a newer Orchestrator already migrated the database, 75 another Orchestrator process holds the data directory. With --json (refused by ao mcp, ao update, ao triage, ao completion and ao help, and by ao task, ao service and ao artifact without a subcommand), a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. A worker's PR is in `ao session get <id> --json` under session.prs[].url. `ao <command> --help` is authoritative for the installed version.",
+  "1. Run `ao version`, then `ao setup --path . --json`. Keep `--path` even with `--start`, since `AO_PROJECT_ID` otherwise takes precedence over the current directory. On exit 10, inspect `steps` and `next_actions` and have the person complete any login before retrying setup. Continue only when `ready` is true and `project.path` matches.",
+  '2. Replace PROJECT_ID with `project.id`. Check that `README.md` exists on the worker’s base branch, usually the remote default. With no remote, check the local default branch. If present, try `ao task start "Quote the first heading in README.md. Do not edit files, commit, push or open a PR." --worker --project PROJECT_ID --wait --json`. Omit `--worker` to delegate through the orchestrator. This confirms startup. Save the full `taskId`.',
+  "3. Replace TASK_ID with `taskId`. For Chat, run `ao task wait TASK_ID --until done --json` and check `status` and `reply` against the file. For Terminal UI, check `ao task status TASK_ID --json` and the session terminal.",
+  "",
+  `On exit 3, check for a question or approval. On exit 4, the wait ended without confirmation. Do not resubmit. Follow the existing task ID. See [exit codes and errors](${COMPANY.DOCS_URL}/agent-setup.md#exit-codes-and-errors).`,
 ];
 
 /** The page coding agents follow to install and drive Orchestrator; linked near the top of llms.txt. */
