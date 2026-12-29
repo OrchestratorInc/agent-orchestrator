@@ -490,13 +490,10 @@ func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effo
 	defer controller.settingsGate.unlock()
 
 	previous := controller.Settings()
-	if previous.Model == model && (effort == "" || previous.ReasoningEffort == effort) {
-		return nil
-	}
 	if lister, ok := controller.conv.(ports.ChatModelLister); ok {
 		models, err := lister.ListModels(ctx)
 		if err != nil {
-			return err
+			controller.log.Warn("change chat model without the provider's effort levels", "session", id, "error", err)
 		}
 		for _, offered := range models {
 			if offered.ID == model && !slices.Contains(offered.Efforts, effort) {
@@ -504,13 +501,21 @@ func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effo
 			}
 		}
 	}
+	if previous.Model == model && effort != "" && previous.ReasoningEffort == effort {
+		return nil
+	}
 	// "default" is applied only where the provider offers it as a choice.
 	req := SwitchAndContinueRequest{Model: model, ReasoningEffort: cmp.Or(effort, "default"), PermissionMode: previous.ApprovalMode}
-	next, err := s.validateSameAgentSwitch(ctx, record, controller, req)
-	if err != nil {
-		return err
+	if model != previous.Model {
+		if _, err := s.validateSameAgentSwitch(ctx, record, controller, req); err != nil {
+			return err
+		}
 	}
-	next.ReasoningEffort = effort
+	next := previous
+	next.Model, next.ReasoningEffort = model, effort
+	// A turn must not start on the settings between the two provider writes.
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
 	_, options, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, next)
 	if err == nil {
 		err = s.keepOfferedEffort(ctx, controller, domain.SessionConversationOwner(id), options)
@@ -525,13 +530,10 @@ func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effo
 	return nil
 }
 
-// keepOfferedEffort replaces a saved effort the provider does not offer with the
-// one it is using, so the next turn is not refused for it.
+// keepOfferedEffort replaces a saved effort the provider does not offer, or an
+// empty one, with the one it is using, so the chat reports what the next turn runs.
 func (s *Service) keepOfferedEffort(ctx context.Context, controller *Controller, owner domain.ConversationOwner, options []ports.ChatConfigOption) error {
 	settings := controller.Settings()
-	if settings.ReasoningEffort == "" {
-		return nil
-	}
 	for _, option := range options {
 		if option.Category != "thought_level" && option.ID != "effort" || option.Type != ports.ChatConfigOptionSelect {
 			continue
@@ -539,10 +541,14 @@ func (s *Service) keepOfferedEffort(ctx context.Context, controller *Controller,
 		if slices.ContainsFunc(option.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.Value == settings.ReasoningEffort }) {
 			return nil
 		}
-		settings.ReasoningEffort = option.Current.Select
-		if settings.ReasoningEffort == "default" {
-			settings.ReasoningEffort = ""
+		current := option.Current.Select
+		if current == "default" {
+			current = ""
 		}
+		if settings.ReasoningEffort == current {
+			return nil
+		}
+		settings.ReasoningEffort = current
 		_, err := s.setTurnSettingsLocked(ctx, controller, owner, settings)
 		return err
 	}
