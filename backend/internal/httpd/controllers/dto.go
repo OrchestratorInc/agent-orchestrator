@@ -4836,6 +4836,14 @@ type AskConversationQuestionsResponse struct {
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
 }
 
+// SuggestObjectiveRequest is an objective an orchestrator suggests for itself. The user's answer in the chat decides
+// whether it is saved.
+type SuggestObjectiveRequest struct {
+	Objective string `json:"objective"`
+	// PRWatch offers to watch pull requests for it.
+	PRWatch bool `json:"prWatch,omitempty"`
+}
+
 // AskConversationQuestionAnswer is the user's answers to one question.
 type AskConversationQuestionAnswer struct {
 	Question string   `json:"question"`

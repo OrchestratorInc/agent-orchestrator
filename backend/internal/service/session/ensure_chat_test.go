@@ -3,6 +3,7 @@ package session
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -869,5 +870,215 @@ func TestMoveToV2GreetsOnceWhenAnotherWakeWins(t *testing.T) {
 			case <-time.After(2 * orchestratorGreetingRetry):
 			}
 		})
+	}
+}
+
+// firstFocusStore adds the converted orchestrator's one question to the marker store.
+type firstFocusStore struct {
+	*orchestratorV2MarkerStore
+	marked chan struct{}
+}
+
+func (s *firstFocusStore) MarkFirstFocusAsked(_ context.Context, _ string) error {
+	s.marked <- struct{}{}
+	return nil
+}
+
+// A project that became an orchestrator on the move to V2 is asked what to focus on, once, only while it has no objective.
+func TestConvertedOrchestratorAsksForTodaysFocus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		identity domain.OrchestratorIdentity
+		asks     bool
+	}{
+		"to ask":           {domain.OrchestratorIdentity{Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsk}, true},
+		"asked before":     {domain.OrchestratorIdentity{Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsked}, false},
+		"has an objective": {domain.OrchestratorIdentity{Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsk, Objective: "Keep CI green."}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &tc.identity}}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+			store := &firstFocusStore{&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 1)}
+			c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+			svc := &Service{manager: c, store: store}
+			svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+			if _, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case note := <-c.notes:
+				if got := strings.Contains(note[0], "What would you like me to focus on today?"); got != tc.asks {
+					t.Fatalf("asked = %v, want %v:\n%s", got, tc.asks, note[0])
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no greeting")
+			}
+			select {
+			case <-store.marked:
+				if !tc.asks {
+					t.Fatal("marked asked without asking")
+				}
+			case <-time.After(100 * time.Millisecond):
+				if tc.asks {
+					t.Fatal("not marked asked, so it would ask again")
+				}
+			}
+		})
+	}
+}
+
+// Another computer may still be in V1 when the user answers its project's setup; the question waits for V2.
+func TestFirstFocusQuestionWaitsForV2(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{
+		Name: "Ops", SetUp: true, V2Marked: true, FirstFocus: domain.FirstFocusAsk}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &firstFocusStore{&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 4)}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	mode := domain.OrchestratorModeV1
+	svc := &Service{manager: c, store: store}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+	if _, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case note := <-c.notes:
+		t.Fatalf("asked in V1: %v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+	mode = domain.OrchestratorModeV2
+	svc.AskPendingFirstFocus(t.Context())
+	select {
+	case note := <-c.notes:
+		if !strings.Contains(note[0], "What would you like me to focus on today?") {
+			t.Fatalf("note = %q", note[0])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the question was lost")
+	}
+}
+
+// notingCommander is ensureChatCommander that also takes greetings.
+type notingCommander struct {
+	*ensureChatCommander
+	notes chan string
+}
+
+func (c *notingCommander) SendWithClientMessageID(_ context.Context, _ domain.SessionID, text, _ string) error {
+	c.notes <- text
+	return nil
+}
+
+// The first question waits for a terminal's history, so it can recap it, and is not lost by waiting.
+func TestFirstFocusQuestionWaitsForTheTerminalsHistory(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{
+		Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsk}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &firstFocusStore{&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 4)}
+	c := &notingCommander{&ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{
+		Transition: &domain.SessionInterfaceTransition{SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+			Phase: domain.SessionInterfaceTransitionActivating}}}, make(chan string, 4)}
+	svc := &Service{manager: c, store: store}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+	open := func(want EnsureChatState) {
+		t.Helper()
+		svc.GreetSetUpOrchestrator(t.Context(), "mer")
+		svc.AskPendingFirstFocus(t.Context())
+		if got, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil || got.State != want {
+			t.Fatalf("EnsureChatOrchestrator = %+v, %v; want %s", got, err, want)
+		}
+	}
+	open(EnsureChatSwitching)
+	select {
+	case note := <-c.notes:
+		t.Fatalf("asked before the history came over: %v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+	c.status = sessionmanager.InterfaceTransitionStatus{}
+	open(EnsureChatReady)
+	select {
+	case note := <-c.notes:
+		if !strings.Contains(note, "What would you like me to focus on today?") {
+			t.Fatalf("note = %q", note)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the question was lost")
+	}
+	select {
+	case note := <-c.notes:
+		t.Fatalf("asked twice: %v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// movedWorkStore also tells where the note for the work a terminal left stands.
+type movedWorkStore struct {
+	*firstFocusStore
+	noteID string
+	note   domain.OpeningQuestion
+}
+
+func (s *movedWorkStore) OpeningQuestion(_ context.Context, _, clientMessageID string) (domain.OpeningQuestion, error) {
+	if clientMessageID == s.noteID {
+		return s.note, nil
+	}
+	return domain.OpeningQuestion{MessageID: clientMessageID}, nil
+}
+
+func (s *movedWorkStore) AskFirstFocusAgain(context.Context, string) error { return nil }
+
+// Work or a question the move to Chat stopped comes before today's focus, which follows once that is settled, also after a restart.
+func TestTodaysFocusFollowsTheWorkATerminalLeft(t *testing.T) {
+	for _, kind := range []domain.OrchestratorMoveNoteKind{domain.OrchestratorMoveContinues, domain.OrchestratorMoveAsksAgain} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s restart=%v", kind, restart), func(t *testing.T) {
+				st := newFakeStore()
+				st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{
+					Name: "Ops", SetUp: true, V2Marked: true, FirstFocus: domain.FirstFocusAsk}}}
+				sess := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+				st.sessions["mer-1"] = sess
+				store := &movedWorkStore{noteID: domain.OrchestratorMoveNoteMessageID(kind, "move-1"), firstFocusStore: &firstFocusStore{
+					&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 4)}}
+				c := &notingCommander{&ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{
+					Transition: &domain.SessionInterfaceTransition{ID: "move-1", SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+						Phase: domain.SessionInterfaceTransitionActivating}}}, make(chan string, 4)}
+				start := func() *Service {
+					svc := &Service{manager: c, store: store}
+					svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+					return svc
+				}
+				svc := start()
+				svc.OrchestratorMovedToChat(t.Context(), "mer-1", true)
+				c.status.Transition.Phase = domain.SessionInterfaceTransitionCompleted
+				open := func(when string, state domain.ActivityState, note domain.OpeningQuestion, asks bool) {
+					t.Helper()
+					sess.Activity.State, store.note = state, note
+					st.sessions["mer-1"] = sess
+					if _, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil {
+						t.Fatal(err)
+					}
+					select {
+					case text := <-c.notes:
+						if !asks || !strings.Contains(text, "What would you like me to focus on today?") {
+							t.Fatalf("%s: note = %q", when, text)
+						}
+					case <-time.After(100 * time.Millisecond):
+						if asks {
+							t.Fatalf("%s: today's focus was not asked", when)
+						}
+					}
+				}
+				open("the note is on its way", domain.ActivityIdle, domain.OpeningQuestion{}, false)
+				open("before the agent took it", domain.ActivityIdle, domain.OpeningQuestion{Sent: true, Running: true}, false)
+				if restart {
+					svc = start()
+				}
+				open("question open", domain.ActivityWaitingInput, domain.OpeningQuestion{Sent: true}, false)
+				open("still working on it", domain.ActivityActive, domain.OpeningQuestion{Sent: true}, false)
+				open("settled", domain.ActivityIdle, domain.OpeningQuestion{Sent: true}, true)
+				open("opened again", domain.ActivityIdle, domain.OpeningQuestion{Sent: true}, false)
+			})
+		}
 	}
 }

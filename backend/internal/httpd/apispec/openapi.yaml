@@ -15094,6 +15094,60 @@ paths:
       summary: List the models the provider offers for a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/objective-suggestion:
+    post:
+      operationId: suggestOrchestratorObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestObjectiveRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user, in an orchestrator's chat, whether to make a suggested
+        objective its own
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/prompt-suggestion:
     post:
       operationId: suggestSessionConversationPrompt
@@ -36749,6 +36803,8 @@ components:
       properties:
         color:
           type: string
+        firstFocus:
+          type: string
         name:
           type: string
         objective:
@@ -42859,6 +42915,15 @@ components:
       required:
       - runId
       - verdict
+      type: object
+    SuggestObjectiveRequest:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+      required:
+      - objective
       type: object
     SwitchSessionAgentAccountRequest:
       properties:

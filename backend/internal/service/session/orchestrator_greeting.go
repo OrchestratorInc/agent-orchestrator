@@ -173,6 +173,14 @@ func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.P
 		// Its history is still coming over; the open page greets it once that is done.
 		return
 	}
+	if asksFirstFocus(project) {
+		if s.finishesMovedWork(ctx, project.ID, home) {
+			return
+		}
+		if _, moved := s.movedWork.LoadAndDelete(project.ID); moved {
+			s.greetedInV2.Delete(project.ID)
+		}
+	}
 	conversation, err := marker.ConversationForSession(ctx, home.ID)
 	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
 		return
@@ -183,6 +191,29 @@ func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.P
 	s.greetMovedOrchestrator(ctx, project, home, conversation.LatestSequence == 0)
 }
 
+// AskPendingFirstFocus has converted orchestrators set up while this daemon was still in V1, as another computer's may be
+// for a moment, ask their first question once it turns to V2.
+func (s *Service) AskPendingFirstFocus(ctx context.Context) {
+	lister, ok := s.store.(interface {
+		ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+	})
+	if !ok {
+		return
+	}
+	projects, err := lister.ListProjects(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("orchestrator mode: list projects for their first question", "err", err)
+		}
+		return
+	}
+	for _, project := range projects {
+		if asksFirstFocus(project) {
+			s.GreetSetUpOrchestrator(ctx, domain.ProjectID(project.ID))
+		}
+	}
+}
+
 // greetOrchestrator sends one hidden note per start. Retries share its id,
 // while a restored conversation must not deduplicate a later start.
 func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, first bool) {
@@ -191,6 +222,10 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 	}
 	s.greetedInV2.Store(project.ID, true)
 	if s.leftV2(ctx, project.ID) {
+		return
+	}
+	if asksFirstFocus(project) {
+		s.askFirstFocus(ctx, project, sess.ID, !first)
 		return
 	}
 	text := orchestratorStartupSummary(project)
@@ -208,25 +243,162 @@ func (s *Service) sendOrchestratorNote(ctx context.Context, projectID string, id
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
-		send := func() error {
-			if sender, ok := s.manager.(clientMessageSender); ok {
-				return sender.SendWithClientMessageID(bg, id, text, clientMessageID)
-			}
-			return s.manager.Send(bg, id, text, nil)
-		}
-		err := send()
-		for errors.Is(err, chatsvc.ErrNoController) {
-			select {
-			case <-bg.Done():
-				err = bg.Err()
-			case <-time.After(orchestratorGreetingRetry):
-				err = send()
-			}
-		}
-		if err != nil && s.logger != nil {
+		if err := s.deliverOrchestratorNote(bg, id, text, clientMessageID); err != nil && s.logger != nil {
 			s.logger.Warn("session: greet new orchestrator", "projectID", projectID, "sessionID", id, "error", err)
 		}
 	}()
+}
+
+func (s *Service) deliverOrchestratorNote(ctx context.Context, id domain.SessionID, text, clientMessageID string) error {
+	send := func() error {
+		if sender, ok := s.manager.(clientMessageSender); ok {
+			return sender.SendWithClientMessageID(ctx, id, text, clientMessageID)
+		}
+		return s.manager.Send(ctx, id, text, nil)
+	}
+	err := send()
+	for errors.Is(err, chatsvc.ErrNoController) {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(orchestratorGreetingRetry):
+			err = send()
+		}
+	}
+	return err
+}
+
+// askFirstFocus has a converted orchestrator ask what to focus on.
+func (s *Service) askFirstFocus(ctx context.Context, project domain.ProjectRecord, id domain.SessionID, history bool) {
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
+		defer cancel()
+		// One id until the question reached the user: a retry after a restart never asks the chat twice.
+		question, err := s.firstFocusQuestion(bg, project.ID, id)
+		if err == nil && !question.Sent {
+			err = s.deliverOrchestratorNote(bg, id, orchestratorFirstFocusPrompt(project, history), question.MessageID)
+		}
+		if marker, ok := s.store.(firstFocusMarker); err == nil && ok {
+			err = marker.MarkFirstFocusAsked(bg, project.ID)
+		}
+		if err != nil && s.logger != nil {
+			s.logger.Warn("session: ask a converted orchestrator's first question", "projectID", project.ID, "sessionID", id, "error", err)
+		}
+	}()
+}
+
+// firstFocusMarker records that a converted orchestrator asked its first question.
+type firstFocusMarker interface {
+	MarkFirstFocusAsked(ctx context.Context, id string) error
+}
+
+// firstFocusTracker finds a first question that was lost before the user saw it.
+type firstFocusTracker interface {
+	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	OpeningQuestion(ctx context.Context, conversationID, clientMessageID string) (domain.OpeningQuestion, error)
+	AskFirstFocusAgain(ctx context.Context, id string) error
+}
+
+func (s *Service) firstFocusQuestion(ctx context.Context, projectID string, session domain.SessionID) (domain.OpeningQuestion, error) {
+	question := domain.OpeningQuestion{MessageID: OrchestratorGreetingMessagePrefix + projectID + ":focus"}
+	tracker, ok := s.store.(firstFocusTracker)
+	if !ok {
+		return question, nil
+	}
+	conversation, err := tracker.ConversationForSession(ctx, session)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return question, nil
+	}
+	if err != nil {
+		return question, err
+	}
+	return tracker.OpeningQuestion(ctx, conversation.ID, question.MessageID)
+}
+
+// reopenLostFirstFocus has a converted orchestrator ask again when the app stopped before its first question was shown.
+// Right after a start the turn it was lost in may still count as running, so this follows it until it asks or ends.
+func (s *Service) reopenLostFirstFocus(ctx context.Context, projectID domain.ProjectID, session domain.SessionID) {
+	tracker, ok := s.store.(firstFocusTracker)
+	if !ok {
+		return
+	}
+	if _, following := s.firstFocusFollowed.LoadOrStore(projectID, true); following {
+		return
+	}
+	go func() {
+		defer s.firstFocusFollowed.Delete(projectID)
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
+		defer cancel()
+		question, err := s.firstFocusQuestion(bg, string(projectID), session)
+		for err == nil && question.Running {
+			select {
+			case <-bg.Done():
+				return
+			case <-time.After(orchestratorGreetingRetry):
+				question, err = s.firstFocusQuestion(bg, string(projectID), session)
+			}
+		}
+		if err == nil && question.Lost && !question.Sent {
+			if err = tracker.AskFirstFocusAgain(bg, string(projectID)); err == nil {
+				s.GreetSetUpOrchestrator(bg, projectID)
+			}
+		}
+		if err != nil && s.logger != nil {
+			s.logger.Warn("session: look for a lost first question", "projectID", projectID, "sessionID", session, "error", err)
+		}
+	}()
+}
+
+// finishesMovedWork reports whether an orchestrator still has to finish the task, or get the answer, that its terminal
+// closed on. Today's focus follows on the first open after that.
+func (s *Service) finishesMovedWork(ctx context.Context, projectID string, sess domain.Session) bool {
+	tracker, ok := s.store.(firstFocusTracker)
+	if !ok {
+		return false
+	}
+	held, moved := s.movedWork.Load(projectID)
+	var moves []string
+	if move, _ := held.(string); move != "" {
+		moves = append(moves, move)
+	}
+	if status, err := s.InterfaceTransitionStatus(ctx, sess.ID); err == nil && status.Transition != nil && status.Transition.TargetMode == domain.SessionModeChat {
+		moves = append(moves, status.Transition.ID)
+	}
+	if len(moves) == 0 {
+		return false
+	}
+	conversation, err := tracker.ConversationForSession(ctx, sess.ID)
+	if err != nil {
+		return moved
+	}
+	working := sess.Activity.State == domain.ActivityActive || sess.Activity.State.NeedsInput()
+	for _, move := range moves {
+		for _, kind := range []domain.OrchestratorMoveNoteKind{domain.OrchestratorMoveContinues, domain.OrchestratorMoveAsksAgain} {
+			note, err := tracker.OpeningQuestion(ctx, conversation.ID, domain.OrchestratorMoveNoteMessageID(kind, move))
+			if err != nil || note.Running || working && (note.Sent || note.Lost) {
+				return true
+			}
+			if note.Sent || note.Lost {
+				moved = false
+			}
+		}
+	}
+	return moved
+}
+
+// asksFirstFocus reports whether the orchestrator came from a project on the
+// move to V2 and still has to ask what to focus on.
+func asksFirstFocus(project domain.ProjectRecord) bool {
+	identity := project.Config.Identity
+	return identity != nil && identity.FirstFocus == domain.FirstFocusAsk && identity.Objective == ""
+}
+
+func orchestratorFirstFocusPrompt(project domain.ProjectRecord, history bool) string {
+	name := strings.TrimSpace(project.DisplayName)
+	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Name) != "" {
+		name = strings.TrimSpace(identity.Name)
+	}
+	return orchestratorv2.FirstFocus(orchestratorv2.FirstFocusInput{Name: name, ID: project.ID, History: history})
 }
 
 func orchestratorGreetingPrompt(project domain.ProjectRecord) string {

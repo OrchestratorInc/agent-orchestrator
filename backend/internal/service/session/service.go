@@ -250,6 +250,10 @@ type Service struct {
 	greetedInV2 sync.Map
 	// v2MarkMu keeps a move that ends and a page that opens from both writing the "V1 → V2" line.
 	v2MarkMu sync.Mutex
+	// firstFocusFollowed holds the projects whose first question is being followed until it is shown.
+	firstFocusFollowed sync.Map
+	// movedWork holds, for each project whose orchestrator took unfinished work to Chat, the move its note belongs to.
+	movedWork sync.Map
 	// userResumes counts the user's resumes under way by session id: each greets once it succeeds.
 	userResumes   map[domain.SessionID]int
 	userResumesMu sync.Mutex
