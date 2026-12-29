@@ -580,6 +580,31 @@ describe("startAutoUpdates", () => {
         await h.module.downloadUpdateNow("withdrawn");
         expect(h.module.getUpdateStatus()).toMatchObject({ state: "not-available", requestId: "withdrawn" });
         expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
+        if (selection.channel === "rc") {
+          vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("net::ERR_CONNECTION_RESET")));
+          await h.module.downloadUpdateNow("rc-failure");
+          expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", errorInfo: { phase: "check" } });
+          vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+          h.autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: "1.0.0" } });
+          await h.module.downloadUpdateNow("rc-empty");
+          expect(h.module.getUpdateStatus().state).toBe("not-available");
+        }
+        if (selection.channel === "latest") {
+          h.updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+          h.updaterEvents.get("update-available")?.({ version: "3.0.0" });
+          h.autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+            h.updaterEvents.get("update-available")?.({ version: "1.5.0" });
+            return { isUpdateAvailable: true, updateInfo: { version: "1.5.0" } };
+          });
+          await h.module.downloadUpdateNow("older-refresh");
+          expect(h.module.getUpdateStatus()).toMatchObject({ state: "downloaded", version: "2.0.0" });
+          expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
+          h.autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
+          h.autoUpdater.downloadUpdate.mockResolvedValueOnce(undefined);
+          await h.module.downloadUpdateNow("same-version-recovery");
+          expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2);
+        }
+
       }
     } finally {
       if (original) Object.defineProperty(process, "resourcesPath", original);

@@ -1025,8 +1025,8 @@ export function selectFeedRelease(
  * Failures fall back to the channel's configured provider (for RC, one that
  * offers nothing) so API rate limits or an outage never break update checks.
  */
-/** The public releases list, revalidated with its ETag; undefined on any failure. */
-async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal): Promise<GitHubReleaseSummary[] | undefined> {
+/** The public releases list, revalidated with its ETag; strict checks propagate failures. */
+async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal, strict = false): Promise<GitHubReleaseSummary[] | undefined> {
   try {
     const url = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const cached = releaseDiscoveryCache?.url === url ? releaseDiscoveryCache : undefined;
@@ -1043,15 +1043,16 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
         signal: signal ?? AbortSignal.timeout(10000),
       },
     );
-    if (response.status !== 304 && !response.ok) return undefined;
+    if (response.status !== 304 && !response.ok) throw Object.assign(new Error("Release discovery failed"), { statusCode: response.status });
     const releases = response.status === 304 ? cached?.releases : (await response.json()) as GitHubReleaseSummary[];
-    if (!Array.isArray(releases)) return undefined;
+    if (!Array.isArray(releases)) throw Object.assign(new Error("Invalid releases list"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
     if (response.status !== 304) {
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
     return releases;
-  } catch {
+  } catch (err) {
+    if (strict) throw err;
     return undefined;
   }
 }
@@ -1061,9 +1062,10 @@ async function fetchLatestCompletedPrereleaseTag(
   repo: string,
   channel: string,
   signal?: AbortSignal,
+  strict = false,
 ): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
   try {
-    const releases = await fetchPublishedReleases(owner, repo, signal);
+    const releases = await fetchPublishedReleases(owner, repo, signal, strict);
     if (releases === undefined) return undefined;
     const newest = selectFeedRelease(releases, channel);
     if (newest === undefined) return undefined;
@@ -1078,7 +1080,8 @@ async function fetchLatestCompletedPrereleaseTag(
       feedChannel: newest.feedChannel,
       ...(typeof newest.release.body === "string" ? { body: newest.release.body } : {}),
     };
-  } catch {
+  } catch (err) {
+    if (strict) throw err;
     return undefined;
   }
 }
@@ -1104,6 +1107,7 @@ function directPrereleaseChannel(
 async function configureDirectPrereleaseFeed(
   settings: UpdateSettings,
   signal?: AbortSignal,
+  strict = false,
 ): Promise<(() => void) | undefined> {
   // Cleared up front so a discovery that finds nothing newer (or bails below)
   // never leaves a stale build from a previous check readable by the caller.
@@ -1117,6 +1121,7 @@ async function configureDirectPrereleaseFeed(
     coordinates.repo,
     channel,
     signal,
+    strict && channel === "rc",
   );
   if (signal?.aborted || !release) return undefined;
   const { tag, feedChannel } = release;
@@ -3217,7 +3222,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
         if (stagingDiskShortfall) throw stagingDiskShortfall.error;
         activeUpdaterPhase = "check";
         const settings = escalationStateDir
-          ? await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir))
+          ? await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir), AbortSignal.timeout(10_000))
           : lastAppliedUpdateSettings;
         applyUpdaterPolicy(settings);
         configureFeed(settings);
@@ -3225,11 +3230,15 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
         autoUpdater.autoDownload = false;
         applyInstallOnQuitPolicy();
         broadcastUpdaterStatus({ state: "checking" });
-        const restoreFeed = await configureDirectPrereleaseFeed(settings);
+        const restoreFeed = await configureDirectPrereleaseFeed(settings, undefined, true);
         try {
           const result = await checkForUpdatesWithDeadline();
           settleCheckStatus(result);
           if (!result?.isUpdateAvailable || !result.updateInfo?.version) return;
+          if (hasStagedBuild() && result.updateInfo.version !== stagedVersion && !supersedesStagedBuild(result.updateInfo.version)) {
+            broadcastUpdaterStatus(stagedDownloadedStatus());
+            return;
+          }
           failed.phase = "download";
           activeUpdaterPhase = "download";
           pendingUpdateVersion = result.updateInfo.version;
