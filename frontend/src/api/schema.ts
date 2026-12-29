@@ -6325,6 +6325,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/pr/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List pull request event subscriptions for a session */
+        get: operations["listSessionPRSubscriptions"];
+        put?: never;
+        /** Subscribe a session to background pull request watcher events */
+        post: operations["createSessionPRSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an active pull request event subscription */
+        delete: operations["cancelSessionPRSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/preview": {
         parameters: {
             query?: never;
@@ -7391,7 +7426,7 @@ export interface paths {
         patch: operations["updateArchiveOnMerge"];
         trace?: never;
     };
-    "/api/v1/settings/canvas": {
+    "/api/v1/settings/background-ci": {
         parameters: {
             query?: never;
             header?: never;
@@ -7404,8 +7439,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Turn the design canvas (Developer mode) on or off for new chat sessions */
-        patch: operations["updateCanvas"];
+        /** Turn Background CI on or off for this machine */
+        patch: operations["updateBackgroundCI"];
         trace?: never;
     };
     "/api/v1/settings/chat-hibernation": {
@@ -8810,6 +8845,11 @@ export interface components {
             connector: components["schemas"]["ConnectorResponse"];
             proposal: components["schemas"]["ConnectorProposalResponse"];
         };
+        ArtifactFileRef: {
+            deleteToken: string;
+            id: string;
+            path: string;
+        };
         ArtifactFileResponse: {
             /** @description Hex SHA-256 of the file's content. */
             fileFingerprint: string;
@@ -9243,6 +9283,9 @@ export interface components {
             target: "panel" | "chrome";
             /** @enum {string} */
             transport: "electron-webcontents-debugger" | "chrome-extension";
+        };
+        CancelPRSubscriptionResponse: {
+            subscription: components["schemas"]["PRSubscription"];
         };
         CancelReviewResponse: {
             reviewerHandleId: string;
@@ -10360,6 +10403,8 @@ export interface components {
         };
         ControllersKillSessionRequest: {
             callerSessionId?: string;
+            /** @description Deletes only these artifact files, with their saved versions, once the session is archived, and keeps its other files. Each is a file of the session's artifactFiles, by its path, id and deleteToken, and a bundle goes only with every file in it named. If any named file is no longer at its path with that id and token, or a bundle holds a file not named, nothing is deleted and artifactsDeleted is false. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles. */
+            deleteArtifactFiles?: components["schemas"]["ArtifactFileRef"][];
             deleteArtifacts?: boolean;
         };
         ControllersListKeptArtifactsResponse: {
@@ -10683,6 +10728,8 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
+            /** @description Set when the kill route takes deleteArtifactFiles, so archiving deletes only the artifacts counted and keeps the other files in the session's artifact directory. Absent from a daemon that can only delete the whole directory. */
+            artifactDeleteKeepsOtherFiles?: boolean;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -11201,6 +11248,7 @@ export interface components {
             nativeForkAvailableAfterSequence: number;
             /** Format: int64 */
             oldestSequence?: number;
+            openQuestions?: components["schemas"]["ConversationActivityResponse"][];
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
@@ -11367,6 +11415,17 @@ export interface components {
             user?: boolean;
             /** @description Worker session the follow-up is about; required for a watch. */
             workerId?: string;
+        };
+        CreatePRSubscriptionRequest: {
+            events: string[];
+            headSha?: string;
+            note?: string;
+            pr?: string;
+        };
+        CreatePRSubscriptionResponse: {
+            currentState: components["schemas"]["PRSubscriptionCurrentState"];
+            next: string;
+            subscription: components["schemas"]["PRSubscription"];
         };
         CreateReportRequest: {
             /** @description Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition. */
@@ -12052,6 +12111,8 @@ export interface components {
             artifactsDeleted?: boolean;
             cleanupPending?: boolean;
             freed?: boolean;
+            /** @description IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete. */
+            keptArtifactIds?: string[];
             ok: boolean;
             sessionId: string;
         };
@@ -12154,6 +12215,9 @@ export interface components {
             sessionId: string;
             summary: components["schemas"]["WorkspaceSummary"];
             truncated: boolean;
+        };
+        ListPRSubscriptionsResponse: {
+            subscriptions: components["schemas"]["PRSubscription"][];
         };
         ListProjectsResponse: {
             projects: components["schemas"]["ProjectSummary"][];
@@ -12741,6 +12805,29 @@ export interface components {
             number: number;
             open: boolean;
             url: string;
+        };
+        PRSubscription: {
+            /** Format: date-time */
+            closedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            events: string[];
+            firedEvent?: string;
+            firedSummary?: string;
+            headSha?: string;
+            id: string;
+            note?: string;
+            prNumber: number;
+            prUrl: string;
+            sessionId: string;
+            /** @enum {string} */
+            status: "active" | "pending" | "fired" | "canceled";
+        };
+        PRSubscriptionCurrentState: {
+            ci: string;
+            headSha?: string;
+            mergeability: string;
+            review: string;
         };
         PackSkillRequest: {
             /** @description Absolute path of the skill folder or .zip file. */
@@ -13433,10 +13520,16 @@ export interface components {
             githubReviewId: string;
             harness: string;
             id: string;
+            /** @description Focus instructions requested for this pass only. */
+            instructions?: string;
             /** Format: date-time */
             launchingAt?: null | string;
             prUrl: string;
             reviewId: string;
+            /** @description Reasoning effort the reviewer was launched with; omitted when it is the model's default. */
+            reviewerEffort?: string;
+            /** @description Model the reviewer runs on; empty when that is the agent's default model. */
+            reviewerModel: string;
             sessionId: string;
             /** Format: date-time */
             startedAt?: null | string;
@@ -13666,6 +13759,8 @@ export interface components {
             total: number;
         };
         SessionArtifact: {
+            /** @description Opaque file identity to echo when archiving with deleteArtifactFiles. */
+            deleteToken?: string;
             id?: string;
             inlineUrl?: string;
             /** @enum {string} */
@@ -13888,6 +13983,13 @@ export interface components {
             status: "unknown" | "queued" | "in_progress" | "passed" | "failed" | "skipped" | "cancelled";
             url?: string;
         };
+        SessionPRCheckCounts: {
+            cancelled: number;
+            failed: number;
+            passed: number;
+            running: number;
+            skipped: number;
+        };
         SessionPRComment: {
             author: string;
             body: string;
@@ -13909,8 +14011,12 @@ export interface components {
             url?: string;
         };
         SessionPRFacts: {
+            additions?: number;
+            changedFiles?: number;
+            checks?: components["schemas"]["SessionPRCheckCounts"];
             /** @enum {string} */
             ci: "unknown" | "pending" | "passing" | "failing";
+            deletions?: number;
             /** @enum {string} */
             mergeability: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
             number: number;
@@ -13920,6 +14026,7 @@ export interface components {
             stackParent?: number;
             /** @enum {string} */
             state: "draft" | "open" | "merged" | "closed";
+            title?: string;
             /** Format: date-time */
             updatedAt: string;
             url: string;
@@ -14435,8 +14542,8 @@ export interface components {
             accountHandoff: boolean;
             /** @description A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions. */
             archiveOnMerge: boolean;
-            /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
-            canvas: boolean;
+            /** @description Allow PR event subscriptions and mid-turn CI feedback on this machine. */
+            backgroundCi: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
             /**
@@ -14697,6 +14804,7 @@ export interface components {
             turns: components["schemas"]["SideTurn"][];
         };
         SideTurn: {
+            artifacts?: components["schemas"]["SideTurnArtifact"][];
             clientMessageId: string;
             /** Format: date-time */
             completedAt?: null | string;
@@ -14713,6 +14821,10 @@ export interface components {
             startedAt?: null | string;
             state: string;
             text: string;
+        };
+        SideTurnArtifact: {
+            path: string;
+            status: string;
         };
         SpawnOrchestratorRequest: {
             /** @enum {string} */
@@ -15111,6 +15223,8 @@ export interface components {
             enableAutoInject?: boolean;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
+            /** @description Focus for this pass only, given to the reviewer as guidance on where to look. It does not change the reviewer's rules, its verdict or later passes. A trigger that carries it is refused rather than reusing a pass that was not given it. */
+            instructions?: string;
             /** @enum {string} */
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */
@@ -15192,7 +15306,7 @@ export interface components {
             /** @enum {null|string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
         };
-        UpdateCanvasRequest: {
+        UpdateBackgroundCIRequest: {
             enabled: null | boolean;
         };
         UpdateChatHibernationRequest: {
@@ -40210,6 +40324,183 @@ export interface operations {
             };
         };
     };
+    listSessionPRSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description Include fired and canceled subscriptions. */
+                all?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListPRSubscriptionsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createSessionPRSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePRSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatePRSubscriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelSessionPRSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description PR subscription identifier. */
+                subscriptionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelPRSubscriptionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionPreview: {
         parameters: {
             query?: never;
@@ -44490,7 +44781,7 @@ export interface operations {
             };
         };
     };
-    updateCanvas: {
+    updateBackgroundCI: {
         parameters: {
             query?: never;
             header?: never;
@@ -44499,7 +44790,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateCanvasRequest"];
+                "application/json": components["schemas"]["UpdateBackgroundCIRequest"];
             };
         };
         responses: {

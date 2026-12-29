@@ -697,6 +697,7 @@ the report. Re-running skips rows that already exist.
 | `ao project rm <id>`                | `DELETE /api/v1/projects/{id}`                 |
 | `ao agent ls`                       | `POST /api/v1/agents/readiness/ensure` (`display`) |
 | `ao agent ls --refresh`             | `POST /api/v1/agents/refresh` (forced checks) |
+| `ao agent models <agent>`           | `GET /api/v1/agents/{agent}/models`; `--refresh` uses `POST .../models/refresh` |
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
@@ -772,6 +773,10 @@ the report. Re-running skips rows that already exist.
 existing table or legacy JSON projection. The daemon alone decides whether a
 native check is needed. `--refresh` is a deprecated compatibility flag that
 forces fresh installation and authentication checks before printing.
+
+`ao agent models <agent>` prints the model catalog the app's pickers show, less
+the models of providers that are not set up and those switched off in Settings. `ao spawn --model` and
+`ao review trigger --model` are checked against the same catalog.
 
 `ao spawn` resolves project context in this order: explicit `--project`,
 `AO_PROJECT_ID`, `AO_SESSION_ID` (by fetching the current session from the

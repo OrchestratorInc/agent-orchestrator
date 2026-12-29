@@ -1515,7 +1515,8 @@ describe("merge queue", () => {
 	it("ignores a queue entry left on a PR that is no longer open", () => {
 		const entry = { state: "queued" as const, position: 1 };
 		expect(prMergeQueueEntry(summary({ state: "merged", mergeQueue: entry }))).toBeUndefined();
-		expect(prCardPresentation(summary({ state: "merged", mergeQueue: entry })).primary.label).toBe("Pull request merged");
+		expect(prCardPresentation(summary({ state: "merged", mergeQueue: entry })).primary).toMatchObject({ label: "Pull request merged", tone: "merged" });
+		expect(prCardPresentation(summary({ state: "closed", mergeQueue: entry })).primary.tone).toBe("passive");
 		expect(prMergeQueueEntry(summary({ mergeQueue: entry }))).toEqual(entry);
 	});
 

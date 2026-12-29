@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -490,17 +491,18 @@ func (m *Manager) pointForkLinksAtFork(ctx context.Context, project domain.Proje
 		m.logger.Warn("session fork: find conversation for link rewrite", "session", fork, "err", err)
 		return
 	}
-	from := "ao://sessions/" + string(project) + "/" + string(source) + "/artifacts/"
-	to := "ao://sessions/" + string(project) + "/" + string(fork) + "/artifacts/"
-	if _, err := rewriter.RewriteConversationText(ctx, conversation.ID, from, to); err != nil {
-		m.logger.Warn("session fork: point artifact links at the fork", "session", fork, "err", err)
-	}
 	// The agent's history writes pasted images as "[Image]"; take them back
-	// from the original's messages.
+	// from the original's messages first: they are matched by unchanged text.
 	if original, err := rewriter.ConversationForSession(ctx, source); err != nil {
 		m.logger.Warn("session fork: find the original's conversation", "session", source, "err", err)
 	} else if _, err := rewriter.CopyForkMessageContent(ctx, original.ID, conversation.ID); err != nil {
 		m.logger.Warn("session fork: copy images from the original", "session", fork, "err", err)
+	}
+	prefix := "ao://sessions/" + string(cmp.Or(project, domain.StandaloneLinkProject)) + "/"
+	from := prefix + string(source) + "/artifacts/"
+	to := prefix + string(fork) + "/artifacts/"
+	if _, err := rewriter.RewriteConversationText(ctx, conversation.ID, from, to); err != nil {
+		m.logger.Warn("session fork: point artifact links at the fork", "session", fork, "err", err)
 	}
 }
 

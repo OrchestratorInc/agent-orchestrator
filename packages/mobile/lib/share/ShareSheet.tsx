@@ -35,7 +35,7 @@ import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import { statusVisual, type Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
-import { duration, fontScaleCap, gutter, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { font, duration, fontScaleCap, gutter, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { useProjectAvatars } from "../useProjectAvatars";
 import { WorkerRowBody, workerRowLabel } from "../worker-list-row";
 import { filterWorkerSessions } from "../worker-search";
@@ -734,7 +734,7 @@ const makeStyles = (t: Theme) =>
 		headerBody: { flex: 1, minWidth: 0 },
 		orchHeader: { flexDirection: "row", alignItems: "center", gap: space.md },
 		orchMark: { width: 36, height: 36, borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgElevated, alignItems: "center", justifyContent: "center" },
-		orchMonogram: { fontFamily: "Geist_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600", color: t.textPrimary },
+		orchMonogram: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, fontWeight: "600", color: t.textPrimary },
 		orchName: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		orchMeta: { ...type.subheadline, color: t.textTertiary },
 		writeBody: { flex: 1 },

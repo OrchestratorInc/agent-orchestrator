@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -146,7 +147,7 @@ function PasteShareLink({ pending }: { pending?: string }) {
 	const header = <Stack.Screen options={{ title: SHARE_LINK_COPY.title }} />;
 	if (status === "signed-out") return <>{header}<CloudSignIn /></>;
 	if ((!ready && status !== "error") || autoOpening) {
-		return <>{header}<View style={styles.center}><Spinner size="large" accessibilityLabel={SHARE_LINK_COPY.opening} /></View></>;
+		return <>{header}<View style={styles.center}><LoadingState label={SHARE_LINK_COPY.opening} /></View></>;
 	}
 
 	const canOpen = ready && text.trim().length > 0 && !busy;
