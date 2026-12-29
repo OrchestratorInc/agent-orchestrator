@@ -5,6 +5,7 @@ import { CloudCpError, type CloudCpChatEventsResponse, type CloudCpClientEvent }
 import {
 	CLOUD_CHAT_NEWEST,
 	CLOUD_CHAT_READ_BACK_PAGES,
+	clearCloudChatCaches,
 	cloudChatEventsKey,
 	cloudChatHistoryKey,
 	cloudChatHistoryPartial,
@@ -158,6 +159,26 @@ describe("loadCloudChatHistory", () => {
 		await vi.advanceTimersByTimeAsync(6_500);
 		expect(cp.listChatEvents.mock.calls.length).toBeGreaterThan(2);
 		expect(sequences(observer.getCurrentResult().data)).toEqual([40]);
+	});
+
+	it("waits out a rate limit that a replaced read meets", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		cp.listChatEvents
+			.mockImplementationOnce(() => new Promise((_, reject) => { setTimeout(() => reject(new CloudCpError("slow down", { status: 429, retryAfterMs: 60_000 })), 10_000); }))
+			.mockReturnValue(new Promise(() => undefined));
+		const queryClient = new QueryClient();
+		const queryKey = cloudChatEventsKey(ORG, SESSION);
+		queryClient.setQueryData(queryKey, [event(40)]);
+		const observer = new QueryObserver(queryClient, { queryKey, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
+		onTestFinished(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(5_000);
+		void queryClient.invalidateQueries({ queryKey });
+		await vi.advanceTimersByTimeAsync(64_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(3);
 	});
 
 	it("asks again for a hung read only while the chat is open", async () => {
@@ -334,6 +355,56 @@ describe("loadOlderCloudChatEvents", () => {
 		expect(history(queryClient)).toMatchObject({ recentPending: false, loadingOlder: false, recentUnread: true });
 		await loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION);
 		expect(history(queryClient)?.recentUnread).toBeUndefined();
+	});
+
+	it("keeps the half hour pending through a rate limit, and reads it once that has passed", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const queryClient = seeded();
+		const cp = client();
+		cp.listChatEvents.mockRejectedValueOnce(new CloudCpError("slow down", { status: 429, retryAfterMs: 60_000 })).mockResolvedValue(back([event(30)], true));
+		await expect(loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true })).rejects.toThrow("slow down");
+		expect(history(queryClient)).toMatchObject({ recentPending: true, loadingOlder: false });
+		const read = loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true });
+		await vi.advanceTimersByTimeAsync(59_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(1);
+		expect(history(queryClient)).toMatchObject({ recentPending: true, loadingOlder: true });
+		await vi.advanceTimersByTimeAsync(1_000);
+		await read;
+		expect(sequences(queryClient.getQueryData(cloudChatEventsKey(ORG, SESSION)))).toEqual([30, 40, 41]);
+		expect(history(queryClient)).toMatchObject({ recentPending: false, loadingOlder: false });
+	});
+
+	it.each([
+		["limited again after one wait", 60_000, 2],
+		["told to wait an hour", 3_600_000, 1],
+	])("gives up on the half hour when %s", async (_, retryAfterMs, asks) => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const queryClient = seeded();
+		const cp = client();
+		cp.listChatEvents.mockRejectedValue(new CloudCpError("slow down", { status: 429, retryAfterMs }));
+		await expect(loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true })).rejects.toThrow("slow down");
+		const again = expect(loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true })).rejects.toThrow("slow down");
+		await vi.advanceTimersByTimeAsync(60_000);
+		await again;
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(asks);
+		expect(history(queryClient)).toMatchObject({ recentPending: false, recentUnread: true, loadingOlder: false });
+	});
+
+	it("asks for no older page after a sign-out during a rate limit", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const queryClient = seeded();
+		const cp = client();
+		cp.listChatEvents.mockRejectedValue(new CloudCpError("slow down", { status: 429, retryAfterMs: 60_000 }));
+		await expect(loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION)).rejects.toThrow("slow down");
+		const read = loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION);
+		clearCloudChatCaches(queryClient);
+		await vi.advanceTimersByTimeAsync(60_000);
+		await read;
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(1);
+		expect(history(queryClient)).toBeUndefined();
 	});
 
 	it("only clears the pending half hour when nothing older remains", async () => {
