@@ -3769,6 +3769,11 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	}
 }
 
+/* A chat's loading stand-in appears at once and holds still: no pulse. */
+[data-chat-loading] [data-slot="skeleton"] {
+	animation: none;
+}
+
 /* The connectors row's skeleton goes once the chat has filled the slot before it. */
 [data-quick-details-connectors-slot] > :not(:empty) + [data-testid="quick-details-row-skeleton"] {
 	display: none;
