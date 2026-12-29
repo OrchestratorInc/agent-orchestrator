@@ -2213,6 +2213,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "Kaldır",
 	"settings.cloudAgents.savedGitHubToken.removing": "Kaldırılıyor…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "GitHub belirteci kaldırılamadı.",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud artık {{agent}} sunmuyor. Kayıtlı oturumu yine de kaldırabilirsiniz.",
 	"settings.cloudCustomModels.refresh": "Modelleri yeniden listele",
 	"settings.cloudCustomModels.suggestionsHint": "Oturumlarınızın kullandığı model kimliklerini ekleyin. Yazarken uç noktanın kendi model listesi önerilir.",
 	"settings.cloudCustomModels.suggestions": "Uç noktanın listelediği model kimlikleri",

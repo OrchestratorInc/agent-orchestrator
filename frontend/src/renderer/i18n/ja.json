@@ -1890,6 +1890,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "削除",
 	"settings.cloudAgents.savedGitHubToken.removing": "削除中…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "GitHub トークンを削除できませんでした。",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud では {{agent}} を利用できなくなりました。保存済みのログインは削除できます。",
 	"settings.cloudAgents.signIn": "コーディングエージェントの認証情報を管理するには、Orchestrator Cloud にサインインしてください（左サイドバー）。",
 	"settings.cloudCustomModels.refresh": "モデルを再取得",
 	"settings.cloudCustomModels.suggestionsHint": "セッションで使うモデル ID を追加してください。入力中にエンドポイントのモデル一覧が候補として表示されます。",

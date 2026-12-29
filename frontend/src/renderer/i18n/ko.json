@@ -1890,6 +1890,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "제거",
 	"settings.cloudAgents.savedGitHubToken.removing": "제거 중…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "GitHub 토큰을 제거하지 못했습니다.",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud에서 더 이상 {{agent}}을(를) 제공하지 않습니다. 저장된 로그인은 제거할 수 있습니다.",
 	"settings.cloudAgents.signIn": "코딩 에이전트 자격 증명을 관리하려면 Orchestrator Cloud에 로그인하세요(왼쪽 사이드바).",
 	"settings.cloudCustomModels.refresh": "모델 다시 가져오기",
 	"settings.cloudCustomModels.suggestionsHint": "세션에서 사용할 모델 ID를 추가하세요. 입력하는 동안 엔드포인트의 모델 목록이 제안됩니다.",

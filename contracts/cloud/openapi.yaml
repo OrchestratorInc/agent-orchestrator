@@ -411,7 +411,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -498,7 +498,7 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -552,7 +552,7 @@ paths:
         each model response reports as it forwards it, so an account appears
         once a session has used it, and an account removed since is still
         listed. Counting is by the hour: since is rounded down and until up
-        to the hour. Cursor accounts never appear: Cursor's model traffic
+        to the hour. Cursor and Grok accounts never appear: their model traffic
         does not pass through the control plane. Present only on a control
         plane whose CurrentAccount reports agentAccounts. The window is
         validated, not clamped: since must be before until (after rounding),
@@ -609,7 +609,7 @@ paths:
         usage by period and session. The window is read as
         listAgentAccountTokenUsage reads it: since is rounded down and until
         up to the hour, 30 days by default, at most 400, and an invalid
-        window is refused with 400 invalid_request. Cursor sessions never
+        window is refused with 400 invalid_request. Cursor and Grok sessions never
         appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
       parameters:
         - name: since
@@ -1611,7 +1611,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -5121,7 +5121,7 @@ paths:
         The model tokens the session's coding agent used, in total and by
         model, its reviews included. The control plane counts the usage each
         model response reports as it forwards it; metered is false for a
-        coding agent whose model traffic does not pass through it (Cursor),
+        coding agent whose model traffic does not pass through it (Cursor, Grok),
         whose usage is then not counted. Available to anyone who can see the
         session. An older control plane answers 404.
       responses:
@@ -8714,7 +8714,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -14573,7 +14573,7 @@ components:
           type: boolean
           description: >-
             False when the session's coding agent sends its model traffic
-            straight to its vendor (Cursor), so its usage is not counted.
+            straight to its vendor (Cursor, Grok), so its usage is not counted.
         total:
           $ref: "#/components/schemas/CloudTokenCounts"
         byModel:
@@ -14666,7 +14666,10 @@ components:
           minimum: 0
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode, agy]
+      description: >-
+        grok is Grok Unified (v2). A control plane that runs it lists grok in
+        CurrentAccount chatHarnesses; a client offers Grok only then.
+      enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -14680,8 +14683,8 @@ components:
           description: Cursor CLI mode. Omit or use an empty string for the agent default.
         effort:
           type: string
-          enum: ["", low, medium, high, xhigh, max]
-          description: Reasoning effort for Codex or Claude Code. Claude Code does not accept xhigh.
+          enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
+          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
@@ -14709,7 +14712,9 @@ components:
       required: [harness]
       properties:
         harness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          type: string
+          description: Grok does not run as a Cloud reviewer.
+          enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
     ProjectConfig:
@@ -14731,7 +14736,7 @@ components:
           maxItems: 1
           items:
             $ref: "#/components/schemas/ProjectReviewer"
-          description: Empty or absent uses the session agent for reviews.
+          description: Empty or absent uses the session agent when it is Claude Code or Codex, and Claude Code for any other agent.
         autoReview:
           type: boolean
           description: Defaults to enabled when absent. Independent of session autoInjectReview feedback delivery.
@@ -25510,7 +25515,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false

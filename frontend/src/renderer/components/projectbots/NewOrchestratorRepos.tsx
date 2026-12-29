@@ -20,6 +20,7 @@ import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { offlineReason } from "../../lib/remote-host-offline";
 import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { cloudAgentOffered } from "../../lib/cloud-agents";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
@@ -379,7 +380,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
 	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
 	// One with no agent to run on is made and then can't start; a list that failed to load is not a missing agent.
-	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data);
+	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data.filter((connection) => cloudAgentOffered(connection.provider, offering.chatHarnesses)));
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key) && !(row.path && blocked[row.path]));

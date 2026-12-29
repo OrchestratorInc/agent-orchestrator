@@ -1890,6 +1890,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "Entfernen",
 	"settings.cloudAgents.savedGitHubToken.removing": "Wird entfernt…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Das GitHub-Token konnte nicht entfernt werden.",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud bietet {{agent}} nicht mehr an. Du kannst die gespeicherte Anmeldung weiterhin entfernen.",
 	"settings.cloudAgents.signIn": "Melde dich bei Orchestrator Cloud an (linke Seitenleiste), um Coding-Agent-Zugangsdaten zu verwalten.",
 	"settings.cloudCustomModels.refresh": "Modelle erneut abrufen",
 	"settings.cloudCustomModels.suggestionsHint": "Füge die Modell-IDs hinzu, die deine Sitzungen verwenden. Beim Tippen wird die Modellliste des Endpunkts vorgeschlagen.",
