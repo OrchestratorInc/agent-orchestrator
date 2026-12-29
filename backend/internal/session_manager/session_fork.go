@@ -725,7 +725,7 @@ func openForkFile(ctx context.Context, folder *os.Root, name string) *os.File {
 		return nil
 	}
 	defer func() { _ = parent.Close() }()
-	return openForkFileAt(parent, base)
+	return openForkFileAt(ctx, parent, base)
 }
 
 func (f *forkTranscript) fingerprint(ctx context.Context, folder *os.Root, name string) bool {
@@ -852,7 +852,7 @@ func (m *Manager) removeForkTranscript(ctx context.Context, rec domain.SessionRe
 	if !f.matches(ctx, folder, name) {
 		return
 	}
-	if err := f.claimAndRemove(ctx, folder, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := f.claimAndRemove(ctx, folder, name); err != nil {
 		m.logger.Warn("session fork: remove the agent's session copy", "session", rec.ID, "err", err)
 	}
 }
@@ -862,7 +862,7 @@ func (f forkTranscript) matches(ctx context.Context, folder *os.Root, name strin
 	return current.fingerprint(ctx, folder, name) && current.File.SameFile(f.File) && current.Digest == f.Digest
 }
 
-func (f forkTranscript) claimAndRemove(ctx context.Context, folder *os.Root, name string) error {
+func (f forkTranscript) claimAndRemove(ctx context.Context, folder *os.Root, name string) (resultErr error) {
 	source, err := folder.Open(".")
 	if err != nil {
 		return err
@@ -872,7 +872,13 @@ func (f forkTranscript) claimAndRemove(ctx context.Context, folder *os.Root, nam
 	if err := folder.Mkdir(private, 0o700); err != nil {
 		return err
 	}
-	defer removeForkClaimDir(source, private)
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := removeForkClaimDir(cleanup, source, private); err != nil && !errors.Is(err, os.ErrNotExist) {
+			resultErr = errors.Join(resultErr, errors.Errorf("remove fork claim directory %s: %w", private, err))
+		}
+	}()
 	held, err := folder.OpenRoot(private)
 	if err != nil {
 		return err
@@ -894,6 +900,9 @@ func (f forkTranscript) claimAndRemove(ctx context.Context, folder *os.Root, nam
 		return err
 	}
 	if err := fspath.RenameNoReplaceAt(source, target, name); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	if f.matches(ctx, held, name) {

@@ -3,12 +3,16 @@
 package sessionmanager
 
 import (
+	"context"
 	"os"
 
 	"golang.org/x/sys/unix"
 )
 
-func openForkFileAt(parent *os.File, name string) *os.File {
+func openForkFileAt(ctx context.Context, parent *os.File, name string) *os.File {
+	if ctx.Err() != nil {
+		return nil
+	}
 	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
 	if err != nil {
 		return nil
@@ -21,6 +25,9 @@ func openForkFileAt(parent *os.File, name string) *os.File {
 	return os.NewFile(uintptr(fd), name)
 }
 
-func removeForkClaimDir(parent *os.File, name string) {
-	_ = unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+func removeForkClaimDir(ctx context.Context, parent *os.File, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }

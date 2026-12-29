@@ -1,13 +1,17 @@
 package sessionmanager
 
 import (
+	"context"
 	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-func forkHandleAt(parent *os.File, name string, access, options uint32) (windows.Handle, error) {
+func forkHandleAt(ctx context.Context, parent *os.File, name string, access, options uint32) (windows.Handle, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	path, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return 0, err
@@ -22,15 +26,16 @@ func forkHandleAt(parent *os.File, name string, access, options uint32) (windows
 	return handle, err
 }
 
-func removeForkClaimDir(parent *os.File, name string) {
-	handle, err := forkHandleAt(parent, name, windows.DELETE, windows.FILE_DIRECTORY_FILE|windows.FILE_DELETE_ON_CLOSE)
-	if err == nil {
-		_ = windows.CloseHandle(handle)
+func removeForkClaimDir(ctx context.Context, parent *os.File, name string) error {
+	handle, err := forkHandleAt(ctx, parent, name, windows.DELETE, windows.FILE_DIRECTORY_FILE|windows.FILE_DELETE_ON_CLOSE)
+	if err != nil {
+		return err
 	}
+	return windows.CloseHandle(handle)
 }
 
-func openForkFileAt(parent *os.File, name string) *os.File {
-	handle, err := forkHandleAt(parent, name, windows.FILE_GENERIC_READ, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT)
+func openForkFileAt(ctx context.Context, parent *os.File, name string) *os.File {
+	handle, err := forkHandleAt(ctx, parent, name, windows.FILE_GENERIC_READ, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT)
 	if err != nil {
 		return nil
 	}
