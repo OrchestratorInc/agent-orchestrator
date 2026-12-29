@@ -29,7 +29,7 @@ import { formatEffortLabel } from "../settings/EffortPicker";
 import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
-import type { ArtifactRow } from "../../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
 import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
@@ -6414,7 +6414,7 @@ export function TurnArtifacts({
 								<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
-								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
+								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifactTitle(artifact.name)}</span>
 								<span className="truncate text-caption leading-4 text-passive">{t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
 							</span>
 						</>
@@ -6424,7 +6424,7 @@ export function TurnArtifacts({
 						<li key={artifact.path} className="min-w-0">
 							{onOpenArtifact ? (
 								<Pressable
-									aria-label={t(created ? "chat.turnArtifacts.openCreated" : "chat.turnArtifacts.openEdited", { name: artifact.name })}
+									aria-label={t(created ? "chat.turnArtifacts.openCreated" : "chat.turnArtifacts.openEdited", { name: artifactTitle(artifact.name) })}
 									className={tileClass}
 									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
 									onKeyDown={(event) => {

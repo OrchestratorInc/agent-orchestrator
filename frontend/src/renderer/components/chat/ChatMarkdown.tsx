@@ -44,6 +44,7 @@ import { createPortal } from "react-dom";
 import { QueryClientContext } from "@tanstack/react-query";
 import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
 import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { artifactTitle } from "../../lib/artifacts";
 import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -1485,7 +1486,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 									</span>
 									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
 										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
-										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifactTitle(artifact.name)}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
 								</Pressable>

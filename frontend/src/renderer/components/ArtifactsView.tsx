@@ -33,6 +33,7 @@ import {
 	filterArtifactGroups,
 	hostArtifactLocation,
 	pinsByArtifactId,
+	artifactTitle,
 	savedArtifactKey,
 	sharedArtifactRow,
 	type ArtifactGroup,
@@ -233,7 +234,7 @@ export function ArtifactsView() {
 			}))
 			.sort((left, right) => Number(right.pinned) - Number(left.pinned)
 				|| (sort === "name"
-					? left.row.name.localeCompare(right.row.name)
+					? artifactTitle(left.row.name).localeCompare(artifactTitle(right.row.name))
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
 	const createArtifact = useCreateArtifactSession();
@@ -412,7 +413,7 @@ export function ArtifactsView() {
 		return {
 			selected: selectedIds.has(id),
 			disabledReason: deleteBlockedReason(row),
-			label: t("artifacts.selectArtifact", { name: row.name }),
+			label: t("artifacts.selectArtifact", { name: artifactTitle(row.name) }),
 			description: `${projectName} · ${row.sessionTitle} · ${row.path}`,
 			onToggle: () => toggleSelected(id),
 		};
@@ -888,7 +889,7 @@ export function ArtifactsView() {
 				title={t("artifacts.bulkDeleteTitle", { count: selectedRows.length })}
 			>
 				<ul aria-label={t("artifacts.selection")} className="space-y-0.5 text-control text-foreground">
-					{selectedRows.slice(0, MAX_CONFIRM_NAMES).map((row) => <li key={artifactKey(row)} className="truncate">{row.name}</li>)}
+					{selectedRows.slice(0, MAX_CONFIRM_NAMES).map((row) => <li key={artifactKey(row)} className="truncate">{artifactTitle(row.name)}</li>)}
 					{selectedRows.length > MAX_CONFIRM_NAMES ? (
 						<li className="text-muted-foreground">{t("artifacts.bulkDeleteMore", { count: selectedRows.length - MAX_CONFIRM_NAMES })}</li>
 					) : null}
@@ -1080,7 +1081,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 										<Pin aria-hidden="true" className="size-icon-xs" />
 									</span>
 								) : null}
-								<span className="min-w-0 truncate text-control font-medium text-foreground">{row.name}</span>
+								<span className="min-w-0 truncate text-control font-medium text-foreground">{artifactTitle(row.name)}</span>
 							</span>
 							<span className="min-w-0 truncate text-xs text-muted-foreground">{context}</span>
 						</span>

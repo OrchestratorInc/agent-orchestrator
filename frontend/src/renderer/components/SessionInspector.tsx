@@ -25,7 +25,7 @@ import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../li
 import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
 import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
 import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
@@ -2531,7 +2531,7 @@ function ArtifactPreviewTile({
 				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />
 			</span>
 			<span className="flex min-w-0 flex-col">
-				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
+				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifactTitle(artifact.name)}</span>
 				{artifact.updatedAt || artifact.shareUrl ? (
 					<span className="flex min-w-0 items-center gap-1">
 						<ArtifactShareMark row={row} iconClassName="size-3" />
@@ -2569,7 +2569,7 @@ function ArtifactSummaryRow({
 			title={artifact.path}
 		>
 			<KindIcon aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
-			<span className="min-w-0 flex-1 truncate">{artifact.name}</span>
+			<span className="min-w-0 flex-1 truncate">{artifactTitle(artifact.name)}</span>
 			<ArtifactShareMark row={{ shareUrl: artifact.shareUrl, shareAccess: artifact.shareUrl ? shareAccess.get(artifact.shareUrl) ?? artifact.shareAccess : undefined }} iconClassName="size-icon-sm" />
 			{artifact.updatedAt ? (
 				<time

@@ -43,7 +43,7 @@ import {
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
@@ -866,7 +866,7 @@ function QuickArtifactPreviewTile({
 					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
 			</span>
 			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
-				{artifact.name}
+				{artifactTitle(artifact.name)}
 			</span>
 		</Pressable>
 	);
