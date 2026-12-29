@@ -174,20 +174,25 @@ export type CommitSelectionRequest = {
 	selectionKey: string;
 };
 
+function needsSingleCommitSelection(shas: readonly string[], manifest: WorkspaceFilesResponse | undefined, history: WorkspaceHistoryResponse | undefined, selectionSupported: boolean): boolean {
+	return Boolean(selectionSupported && manifest && !isLegacyManifest(manifest) && history?.commitsTruncated && shas.length === 1 && history.commits.some((commit) => commit.sha === shas[0] && commit.files.length === 0));
+}
+
 /**
  * The selection route's request when the picked changes need it: All commits
  * or several commits of another branch, or several commits of the worktree's
- * branch. One commit reads its own listed files. Undefined while another
+ * branch. Complete single commits use listed files. Undefined while another
  * branch's history (which carries the fence) is still loading.
  */
-export function commitSelectionRequest(branch: FilesBranchTarget, changes: FilesChanges, manifest: WorkspaceFilesResponse | undefined, history: WorkspaceHistoryResponse | undefined): CommitSelectionRequest | undefined {
+export function commitSelectionRequest(branch: FilesBranchTarget, changes: FilesChanges, manifest: WorkspaceFilesResponse | undefined, history: WorkspaceHistoryResponse | undefined, selectionSupported = true): CommitSelectionRequest | undefined {
 	if (changes.kind !== "commits") return undefined;
 	const shas = changes.shas;
+	const missingDetails = needsSingleCommitSelection(shas, manifest, history, selectionSupported);
 	if (branch.kind === "checked_out") {
-		if (shas.length < 2 || !manifest) return undefined;
+		if ((shas.length < 2 && !missingDetails) || !manifest) return undefined;
 		return { commitShas: shas, workspaceVersion: manifest.workspaceVersion, selectionKey: workspaceSelectionKey(undefined, shas) };
 	}
-	if (shas.length === 1 || !history) return undefined;
+	if ((shas.length === 1 && !missingDetails) || !history) return undefined;
 	const view = workspaceViewParams(branch, history.view);
 	return { view, commitShas: shas, selectionKey: workspaceSelectionKey(view, shas) };
 }
@@ -203,6 +208,7 @@ export function buildReviewTarget({
 	history,
 	historyError,
 	selection,
+	selectionSupported = true,
 }: {
 	branch: FilesBranchTarget;
 	/** Already normalized. */
@@ -214,6 +220,7 @@ export function buildReviewTarget({
 	historyError?: Error | null;
 	/** The selection route's state, when commitSelectionRequest asks for it. */
 	selection?: CommitSelectionState;
+	selectionSupported?: boolean;
 }): ReviewTarget {
 	const shas = changes.kind === "commits" ? changes.shas : [];
 	const view = workspaceViewParams(branch, history?.view);
@@ -234,7 +241,7 @@ export function buildReviewTarget({
 	if (changes.kind !== "commits") {
 		return manifest ? { ...base, state: "ready", files: scopeFiles(manifest, changes.kind, legacy) } : { ...base, state: "pending" };
 	}
-	if (shas.length === 1) {
+	if (shas.length === 1 && !needsSingleCommitSelection(shas, manifest, history, selectionSupported)) {
 		const commit = history?.commits.find((entry) => entry.sha === shas[0]);
 		return commit
 			? { ...base, state: "ready", files: commit.files, sha: commit.sha, subject: commit.subject }
