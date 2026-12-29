@@ -289,7 +289,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	for (const turn of turns) if (turn.hasHumanPrompt && !daemonTurns.has(turn.id)) writtenTurns.add(turn.id);
 	const lastSaid = new Map(lastReply);
 	for (const item of items) if (item.turnId && isOrchestratorMessage(item) && !isPlaceholderTell(item)) lastSaid.set(item.turnId, Math.max(item.sequence, lastSaid.get(item.turnId) ?? -1));
-	const open = new Set(turns.filter((turn) => turn.state === "running" || turn.state === "queued").map((turn) => turn.id));
+	const open = new Set(turns.filter((turn) => turn.state === "running" || turn.state === "queued" || turn.savedOpen).map((turn) => turn.id));
 	// In a turn the user wrote, a placeholder is their answer only once the turn ended with nothing said after it.
 	const isLeftOut = (item: ConversationItem) => item.kind === "message" && item.turnId !== undefined && isPlaceholderReply(item) &&
 		(item.streaming || open.has(item.turnId) || !writtenTurns.has(item.turnId) || (lastSaid.get(item.turnId) ?? -1) > item.sequence);

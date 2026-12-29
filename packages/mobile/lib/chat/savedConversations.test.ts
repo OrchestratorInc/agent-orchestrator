@@ -29,6 +29,7 @@ import {
 } from "./savedConversations";
 import { pairSavedChatMachines, resetSavedChatMachines } from "./savedChatMachines";
 import { disk, interruptedWrites, resetSavedChatFakes, savedFileNames, secrets, undeletable, unreadableSecrets } from "./savedConversations.fakes";
+import { orchestratorV2Items } from "./orchestratorChat";
 import type { ConversationPage } from "./snapshot";
 
 const page = (text: string, sessionId = "s") => ({ sessionId, conversationId: "c", latestSequence: 1, items: [{ kind: "message", id: "m", text }], turns: [] } as unknown as ConversationPage);
@@ -270,10 +271,12 @@ describe("a saved page shown before the live read", () => {
 		expect(view.items.filter((item) => item.kind === "message" && item.streaming)).toEqual([]);
 	});
 
-	it("leaves out an ellipsis from a turn that was running, not one that answered a finished turn", () => {
-		const dots = (id: string, turnId: string) => ({ kind: "message", id, turnId, role: "assistant", text: "…", streaming: false });
-		const view = savedPageView({ ...midTurn, items: [dots("answer", "t0"), dots("before-reply", "t1")] } as unknown as ConversationPage);
-		expect(view.items.map((item) => item.id)).toEqual(["answer"]);
+	it("keeps an ellipsis for the chat to judge: an orchestrator's leaves it out of a turn that was running", () => {
+		const dots = (id: string, turnId: string, sequence: number) => ({ kind: "message", id, turnId, sequence, role: "assistant", text: "…", streaming: false });
+		const turns = midTurn.turns.map((turn) => ({ ...turn, hasHumanPrompt: true }));
+		const view = savedPageView({ ...midTurn, turns, items: [dots("answer", "t0", 1), dots("before-reply", "t1", 2)] } as unknown as ConversationPage);
+		expect(view.items.map((item) => item.id)).toEqual(["answer", "before-reply"]);
+		expect(orchestratorV2Items(view.items, view.turns).map((item) => item.id)).toEqual(["answer"]);
 	});
 
 	it("is the page itself when nothing in it was live", () => {

@@ -1768,7 +1768,7 @@ function StartupStatus({ startup }: { startup: TimelineStartup }) {
 function AssistantReply({ message, conversationId, completed, above, below }: { message: ConversationMessage; conversationId: string; completed: boolean } & Joins) {
 	// What the agent has written so far, newer than `message` while only its text grows.
 	const live = useLiveReplyText(message);
-	const written = useOrchestratorChat().v2 ? withoutWakeTag(live) : live;
+	const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;
 	const text = usePacedReply(message.id, written, message.streaming);
 	const revealing = text.length < written.length;
 	const quotable = completed && !message.streaming && !revealing;

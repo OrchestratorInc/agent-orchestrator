@@ -2,7 +2,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AESEncryptionKey, AESSealedData, aesDecryptAsync, aesEncryptAsync } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
-import { isPlaceholderText } from "../../../shared/chat/wake-tags";
 import type { ConversationPage } from "./snapshot";
 import type { ConversationItem, ConversationTurn } from "./types";
 import type { HostMetadata } from "../hosts";
@@ -202,7 +201,6 @@ export function savedPageView(page: ConversationPage): ConversationPage {
 	const runningStep = (item: ConversationItem) => item.kind === "activity" && item.status === "running";
 	const streamingMessage = (item: ConversationItem) => item.kind === "message" && item.streaming;
 	const live = (turn: ConversationTurn) => turn.state === "running" || turn.state === "queued";
-	const liveTurns = new Set(page.turns.filter(live).map((turn) => turn.id));
 	const state = page.controller?.state;
 	const controllerLive = state === "busy" || state === "connecting" || state === "recovering";
 	if (!controllerLive && !page.turns.some(live) && !page.items.some((item) => openRequest(item) || runningStep(item) || streamingMessage(item))) return page;
@@ -211,11 +209,9 @@ export function savedPageView(page: ConversationPage): ConversationPage {
 		// What the agent is doing is not known until the machine answers; "ready" draws no banner or busy state.
 		controller: controllerLive ? { ...page.controller, state: "ready" } : page.controller,
 		// "recovered" is a turn whose outcome is not known: no timer, no working row.
-		turns: page.turns.map((turn) => (live(turn) ? { ...turn, state: "recovered" } : turn)),
+		turns: page.turns.map((turn) => (live(turn) ? { ...turn, state: "recovered", savedOpen: true } : turn)),
 		items: page.items.flatMap((item): ConversationItem[] => {
 			if (openRequest(item)) return [];
-			// Dots written before the reply: a finished turn would show them as the answer.
-			if (item.kind === "message" && item.role === "assistant" && item.turnId && liveTurns.has(item.turnId) && isPlaceholderText(item.text, item.streaming)) return [];
 			// A settled step draws no spinner, and claims no outcome ("failed", "stopped").
 			if (item.kind === "activity" && runningStep(item)) return [{ ...item, status: "completed" }];
 			// The words saved are all that will come until the live read: drawn as a finished reply.
