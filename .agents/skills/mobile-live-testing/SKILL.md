@@ -46,3 +46,12 @@ Restore the normal test app and prior network settings, stop only your processes
 Lead with a recommendation and the evidence that would change it. For each case record pass, fail, partial, blocked or untested. Distinguish observations, hypotheses and gaps. Include exact builds, matched results, raw sample counts, reproduction steps and source references. A local callback proves submission at that boundary only.
 
 When requested, create an offline HTML report with embedded, captioned, sanitized evidence. Decode each image and check a local browser render. Allowlist files for any archive, keep Cloud handoffs below 25 MB and verify the ZIP. Exclude account details, device IDs, tokens, provisioning profiles, private conversations and unrelated picker content. Register requested artifacts without publishing private media.
+
+## Give reviewers visual proof
+
+When publishing an authorized PR, place a short caption and the decisive evidence near the top of its description.
+
+- For behavior changes, pair baseline and candidate screenshots for each changed state on the same device, theme, viewport and fixture. Include the trigger and outcome. Use a short side-by-side recording or GIF for motion. Label still sequences and playback speed, and measure latency from original timestamps.
+- For tooling, show representative input and actual output. A diagram can explain the workflow. Include a failure and recovery when that is the point of the change.
+- Identify the revisions, device, build and any synthetic or instrumented boundaries. Explain where to look and what remains unverified. Include accessible alt text or a text equivalent.
+- Inspect every frame and log for private content. Attach sanitized media directly to the PR, keep raw captures out of Git and verify the published rendering and links. If uploads are unavailable, include a readable comparison inline and disclose the missing media.
