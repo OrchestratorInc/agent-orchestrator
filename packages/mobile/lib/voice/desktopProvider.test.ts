@@ -219,6 +219,21 @@ it.each([
 	expect(await test.provider.checkPermission()).toBe(true);
 });
 
+it("returns to the desktop once its model loads after phone permission is refused", async () => {
+	const test = setup();
+	expect(await test.provider.requestPermission()).toBe(true);
+	vi.mocked(test.device.requestPermission).mockResolvedValue(false);
+	vi.mocked(test.device.checkPermission).mockResolvedValue(false);
+	void test.provider.start(test.cb);
+	await settle();
+	Socket.all[0].onopen?.();
+	await vi.advanceTimersByTimeAsync(400);
+	expect(test.cb.onDenied).toHaveBeenCalledOnce();
+	expect(await test.provider.checkPermission()).toBe(false);
+	Socket.all[0].event({ type: "listening" });
+	expect(await test.provider.checkPermission()).toBe(true);
+});
+
 it("skips an unreachable desktop for a while, then tries it again", async () => {
 	const test = setup();
 	void test.provider.start(test.cb);
