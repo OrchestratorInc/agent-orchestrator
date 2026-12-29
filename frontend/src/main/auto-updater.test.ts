@@ -6140,6 +6140,12 @@ describe("release candidate channel", () => {
       expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "rc-check" });
       expect(h.autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     }
+    expect(h.module.getUpdateStatus()).toMatchObject({ errorInfo: { kind: "unreadable-feed", phase: "check" } });
+    fetchMock.mockRejectedValue(new Error("net::ERR_CONNECTION_RESET"));
+    await h.module.startAutoUpdates(stateDir);
+    await h.module.startAutoUpdates(stateDir);
+    await h.module.startAutoUpdates(stateDir);
+    expect(h.module.getUpdateStatus()).toMatchObject({ checksFailing: true });
     fetchMock.mockImplementation(async () => Response.json([]));
     await h.module.checkForUpdatesNow(stateDir);
     expect(h.module.getUpdateStatus()).toMatchObject({ state: "not-available" });

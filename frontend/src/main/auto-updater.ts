@@ -1044,7 +1044,7 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
     );
     if (response.status !== 304 && !response.ok) throw new Error(`Release discovery failed: HTTP ${response.status}`);
     const releases = response.status === 304 ? cached?.releases : (await response.json()) as GitHubReleaseSummary[];
-    if (!Array.isArray(releases)) throw new Error("Release discovery returned an invalid releases list");
+    if (!Array.isArray(releases)) throw Object.assign(new Error("Release discovery returned an invalid releases list"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
     if (response.status !== 304) {
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
@@ -2796,10 +2796,11 @@ async function runAutomaticUpdateCheck(
         (settings.enabled && !hasStagedBuild() && !automaticRecoveryExhausted()));
       applyInstallOnQuitPolicy();
       // Stable configuration is synchronous so check events retain their ordering.
-      const restoreFeed = directPrereleaseChannel(settings)
-        ? await configureDirectPrereleaseFeed(settings)
-        : undefined;
+      let restoreFeed: (() => void) | undefined;
       try {
+        restoreFeed = directPrereleaseChannel(settings)
+          ? await configureDirectPrereleaseFeed(settings)
+          : undefined;
         const result = await checkForUpdatesWithDeadline();
         settleCheckStatus(result);
         if (result?.downloadPromise) {
