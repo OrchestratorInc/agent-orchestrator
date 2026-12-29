@@ -7,7 +7,7 @@ import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
 import { ChatPROwners, useChatPROwners, preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { remoteProjectsQueryKey, remoteSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { queryClient } from "../../lib/query-client";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
 
 const { getMock, connected } = vi.hoisted(() => ({ getMock: vi.fn(), connected: { hosts: [] as string[] } }));
@@ -65,7 +65,7 @@ describe("pullRequestChipLabel", () => {
 		expect(pullRequestChipLabel(PR, "#13")).toBeUndefined();
 		expect(pullRequestChipLabel(PR, "other/api#12")).toBeUndefined();
 		expect(pullRequestChipLabel(PR, "the share fix")).toBeUndefined();
-		expect(pullRequestChipLabel(`${PR}/files`, "#12")).toBeUndefined();
+		expect(pullRequestChipLabel(`${PR}/files`, `${PR}/files`)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel("https://github.com/acme/api/issues/12", "#12")).toBeUndefined();
 	});
 
@@ -96,6 +96,18 @@ describe("pull request links in chat", () => {
 		const worded = screen.getByRole("link", { name: "the share fix" });
 		expect(worded.className).toContain("bg-interactive-active");
 		expect(worded.querySelector("[data-link-words]")).toHaveTextContent("the share fix");
+	});
+
+	it.each(["/files", "/commits/abc123", "?w=1", "/files?w=1#diff-1"])("chips a page under a PR as that PR, and opens the page itself: %s", async (page) => {
+		seed(PR, { state: "merged" });
+		const onPullRequestOpen = vi.fn(() => true);
+		const onLinkOpen = vi.fn();
+		render(<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}><ChatMarkdown text={`See ${PR}${page}`} /></ChatLinkProvider>);
+		const chip = screen.getByRole("link", { name: "#12, merged" });
+		expect(chip).toHaveAttribute("title", `${PR}${page}`);
+		await userEvent.click(chip);
+		expect(onPullRequestOpen).not.toHaveBeenCalled();
+		expect(onLinkOpen).toHaveBeenCalledWith(`${PR}${page}`);
 	});
 
 	it("colours a chip by its PR's state once read", () => {

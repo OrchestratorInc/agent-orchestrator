@@ -7,7 +7,7 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspace
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { labelForHost } from "../../lib/host-clients";
 import { sessionUiKey } from "../../lib/hosts";
-import { isPullRequestLink } from "../../lib/link-preload";
+import { pullRequestUrl } from "../../lib/link-preload";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { focusShownSessionPane } from "../../lib/session-pane-target";
 import { getSessionRowIndicator } from "../../lib/session-presentation";
@@ -23,11 +23,12 @@ import { Badge } from "../ui/badge";
 import { HoverCardContent } from "../ui/hover-card";
 import { Pressable } from "../ui/pressable";
 
-/** owner/name and number of a plain github.com pull request URL. */
-export function parsePullRequestLink(href: string): { repo: string; number: number } | undefined {
-	if (!isPullRequestLink(href)) return undefined;
-	const [owner, name, , number] = new URL(href).pathname.split("/").filter(Boolean);
-	return { repo: `${owner}/${name}`, number: Number(number) };
+/** The github.com pull request a link points into: its plain URL, owner/name and number. */
+export function parsePullRequestLink(href: string): { url: string; repo: string; number: number } | undefined {
+	const url = pullRequestUrl(href);
+	if (!url) return undefined;
+	const [owner, name, , number] = new URL(url).pathname.split("/").filter(Boolean);
+	return { url, repo: `${owner}/${name}`, number: Number(number) };
 }
 
 /**

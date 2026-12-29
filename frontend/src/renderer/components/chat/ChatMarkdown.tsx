@@ -90,7 +90,7 @@ import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
-import { canLoadLinkFavicon, preloadLinkFavicon } from "../../lib/link-preload";
+import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon } from "../../lib/link-preload";
 import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
@@ -117,7 +117,7 @@ import { BubbleReplies } from "./BubbleReplies";
 import { LinkedSession } from "./LinkedSession";
 import { PlaceChipContent } from "./PlaceChip";
 import { AOMascot } from "../AOMascot";
-import { ChipLabel, COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
+import { ChipLabel, COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, ComposerChipSourcesContext, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { useChatWorkspaceVideoSrc } from "./chat-image-source";
@@ -411,6 +411,12 @@ export function ChatLinkProvider({
 			? <ChatLinkWorkspacesSource key={`${sessionLinkHostId ?? ""}:${sessionLinkSourceKind ?? ""}`} hostId={sessionLinkHostId} kind={sessionLinkSourceKind} onWorkspaces={setLinkWorkspaces} onReady={setLinkWorkspacesReady} />
 			: null}
 	</ChatPathMenuContext.Provider>;
+}
+
+/** In-app links in a chat's message box and the cards on it, which sit outside its ChatLinkProvider. */
+export function ComposerLinkProvider({ children }: { children: ReactNode }) {
+	const { sessionHostId, sessionSourceKind, openSession } = useContext(ComposerChipSourcesContext);
+	return <ChatLinkProvider sessionLinkHostId={sessionHostId} sessionLinkSourceKind={sessionSourceKind} onSessionLinkOpen={openSession}>{children}</ChatLinkProvider>;
 }
 
 function chatUrlTransform(url: string, key: string): string | undefined {
@@ -992,6 +998,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// A GitHub pull request link shows the PR's card on hover; one whose text
 	// only names the PR is drawn as a chip with its state.
 	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
+	// A page under it (its files, a commit) keeps the exact address: one hover away, and where a click goes.
+	const pullRequestPage = Boolean(pullRequest && !isPullRequestLink(href!));
 	const text = labelText ?? hastLinkText(node);
 	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
 	// A session a person named in their own message keeps the chip it had in the composer.
@@ -1032,7 +1040,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && ((event) => (opensInMainView(event) ? onSessionLinkOpen(route!, { mainView: true }) : onSessionLinkOpen(route!)))} {...preview} />
 					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 				: pullRequest
-					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
+					? () => <PullRequestHoverCard url={pullRequest.url} onBrowserOpen={onLinkOpen} />
 					: markdownPreviewPath
 						? () => <MarkdownFrontmatterPreview path={markdownPreviewPath} source={markdownFileSource!} />
 					: undefined}
@@ -1056,7 +1064,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				}
 				// A PR a local session owns opens in its PR view; a modified click,
 				// or a PR no session owns, opens like any other link.
-				if (pullRequest && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
+				if (pullRequest && !pullRequestPage && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
 					event.preventDefault();
 					return;
 				}
@@ -1074,7 +1082,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			target="_blank"
 			rel="noreferrer noopener"
 			// A web chip hides the address, so it is one hover away.
-			title={(site || worded) && !pullRequest ? href : undefined}
+			title={pullRequestPage || ((site || worded) && !pullRequest) ? href : undefined}
 			data-chat-chip={fileChip || linkChip ? "" : undefined}
 			data-link-chip={linkChip ? "" : undefined}
 			data-message-token={sentSessionChip ? "session" : undefined}
@@ -1089,7 +1097,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				canReadSessions
 					? <LinkedSessionChipFace href={route} label={sentSessionChip} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 					: <ComposerChipFace kind="session" value={route} label={sentSessionChip} />
-			) : chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : site ? (
+			) : chip && pullRequest ? <PullRequestChipContent href={pullRequest.url} repo={chip.repo} number={chip.number} /> : site ? (
 				<LinkSiteChipContent url={href!}>{children}</LinkSiteChipContent>
 			) : sessionChip ? (
 				<SessionChipContent href={sessionChip} bare={bareSession}>{children}</SessionChipContent>
