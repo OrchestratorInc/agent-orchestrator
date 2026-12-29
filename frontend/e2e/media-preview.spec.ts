@@ -30,6 +30,41 @@ test("@P0 artifacts play and seek video with the app's controls", async ({ page 
 	await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeLessThan(0.1);
 });
 
+test("@P0 artifact replay presents opening frames again after each natural end", async ({ page }) => {
+	await page.goto("/e2e/media-preview/harness.html?type=video");
+	const video = page.locator("video");
+	await video.evaluate((v: HTMLVideoElement) => {
+		v.muted = true;
+		return v.play();
+	});
+	for (const action of ["play", "drag"]) {
+		await expect(video).toHaveJSProperty("ended", true);
+		const seek = page.getByRole("slider", { name: "Seek" });
+		if (action === "drag") {
+			const box = (await seek.boundingBox())!;
+			await page.mouse.move(box.x + box.width - 6, box.y + box.height / 2);
+			await page.mouse.down();
+			await page.mouse.move(box.x + 2, box.y + box.height / 2, { steps: 5 });
+			await page.mouse.up();
+			await expect(video).toHaveJSProperty("paused", true);
+			await expect(video).toHaveJSProperty("currentTime", 0);
+		}
+		await video.evaluate((v: HTMLVideoElement) => {
+			v.removeAttribute("data-replay");
+			const frame: VideoFrameRequestCallback = (_, { mediaTime }) => {
+				if (mediaTime < 0.6) v.dataset.replay = "start";
+				if (mediaTime >= 0.8 && v.dataset.replay === "start") v.dataset.replay = "playing";
+				else if (!v.ended) v.requestVideoFrameCallback(frame);
+			};
+			v.requestVideoFrameCallback(frame);
+		});
+		if (action === "play") await page.getByRole("button", { name: "Play", exact: true }).click();
+		else await seek.press("k");
+		await expect(video).toHaveAttribute("data-replay", "playing");
+		await expect(page.locator('[data-video-status="waiting"]')).toHaveCount(0);
+	}
+});
+
 test("@P0 video controls stay clickable in a 300 px preview", async ({ page }) => {
 	// The session inspector can be this narrow.
 	await page.setViewportSize({ width: 300, height: 700 });

@@ -11,10 +11,11 @@ import "../../src/renderer/styles.css";
 const samples = {
 	image: { path: "logo.png", url: "/src/renderer/assets/ao-logo.png" },
 	video: { path: "clip.webm", url: "/e2e/media-preview/clip.webm" },
+	mp4: { path: "clip.mp4", url: "/e2e/media-preview/clip.mp4" },
 	audio: { path: "notification.mp3", url: "/src/renderer/assets/notification.mp3" },
 };
 const type = new URLSearchParams(location.search).get("type");
-const sample = type === "video" || type === "audio" ? samples[type] : samples.image;
+const sample = type === "video" || type === "mp4" || type === "audio" ? samples[type] : samples.image;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 createRoot(document.getElementById("media-root")!).render(
