@@ -216,12 +216,15 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			return Status{}, fmt.Errorf("APK metadata verification failed: %w", err)
 		}
 	}
+	resolvedTestPlan := req.TestPlan
 	if ip, ok := p.(*IOSPhysicalPlatform); ok {
-		if _, err := ip.verifyXCTestRunPackage(paths, req.TestPlan); err != nil {
+		resolved, err := ip.verifyXCTestRunPackage(paths, req.TestPlan)
+		if err != nil {
 			runCancel()
 			r.removeRun(req.RequestID)
 			return Status{}, fmt.Errorf("iOS package verification failed: %w", err)
 		}
+		resolvedTestPlan = resolved
 	}
 
 	capture := parseCapture(req.DataCapture)
@@ -240,7 +243,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			rn.mu.Unlock()
 			return
 		}
-		result, err := p.RunTest(runCtx, req.DeviceID, req.TestPlan, paths)
+		result, err := p.RunTest(runCtx, req.DeviceID, resolvedTestPlan, paths)
 		rn.mu.Lock()
 		if err != nil {
 			if runCtx.Err() != nil {
@@ -356,8 +359,8 @@ func validateTestPlan(platform, testPlan string) error {
 			return fmt.Errorf("invalid Android test component %q: expected package/runner format", testPlan)
 		}
 	case "ios":
-		if !validIOSBundleID.MatchString(testPlan) {
-			return fmt.Errorf("invalid iOS test bundle identifier %q", testPlan)
+		if !validIOSTestPlan.MatchString(testPlan) {
+			return fmt.Errorf("invalid iOS test plan identifier %q", testPlan)
 		}
 	}
 	return nil
@@ -562,7 +565,7 @@ func isAllowedArtifact(cleanPath, platform string) bool {
 		if len(parts) == 1 {
 			return strings.HasSuffix(cleanPath, ".xctestrun")
 		}
-		return strings.HasSuffix(parts[0], ".app")
+		return strings.HasSuffix(parts[0], ".app") || strings.HasSuffix(parts[0], ".xctest")
 	}
 	return false
 }
@@ -946,7 +949,7 @@ func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID string, path
 	return nil
 }
 
-var validIOSBundleID = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
+var validIOSTestPlan = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]*$`)
 
 type xctestrunTarget struct {
 	Name                     string
@@ -957,68 +960,93 @@ type xctestrunTarget struct {
 }
 
 func parseXCTestRun(data []byte) ([]xctestrunTarget, error) {
-	topKeys, topValues, err := parsePlistDict(data)
+	topDict, err := parsePlistTopDict(data)
 	if err != nil {
 		return nil, fmt.Errorf("parsing xctestrun plist: %w", err)
 	}
+
+	if configs, ok := topDict["TestConfigurations"]; ok {
+		return parseFormat2Targets(configs)
+	}
+	return parseFormat1Targets(topDict)
+}
+
+func parseFormat1Targets(topDict map[string]interface{}) ([]xctestrunTarget, error) {
 	var targets []xctestrunTarget
-	for idx, key := range topKeys {
-		if key == "__xctestrun_metadata__" {
+	for key, val := range topDict {
+		if key == "__xctestrun_metadata__" || key == "TestPlan" || key == "CodeCoverageBuildableInfos" {
 			continue
 		}
-		inner, ok := topValues[idx].(map[string]string)
+		inner, ok := val.(map[string]interface{})
 		if !ok {
 			continue
 		}
-		targets = append(targets, xctestrunTarget{
-			Name:                     key,
-			TestHostBundleIdentifier: inner["TestHostBundleIdentifier"],
-			ProductModuleName:        inner["ProductModuleName"],
-			TestBundlePath:           inner["TestBundlePath"],
-			TestHostPath:             inner["TestHostPath"],
-		})
+		targets = append(targets, dictToTarget(key, inner))
 	}
 	return targets, nil
 }
 
-func parsePlistDict(data []byte) (keys []string, values []interface{}, err error) {
+func parseFormat2Targets(configsRaw interface{}) ([]xctestrunTarget, error) {
+	configs, ok := configsRaw.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("TestConfigurations is not an array")
+	}
+	var targets []xctestrunTarget
+	for _, c := range configs {
+		configDict, ok := c.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		testTargetsRaw, ok := configDict["TestTargets"]
+		if !ok {
+			continue
+		}
+		testTargets, ok := testTargetsRaw.([]interface{})
+		if !ok {
+			continue
+		}
+		for _, tt := range testTargets {
+			ttDict, ok := tt.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name, _ := ttDict["BlueprintName"].(string)
+			if name == "" {
+				continue
+			}
+			targets = append(targets, dictToTarget(name, ttDict))
+		}
+	}
+	return targets, nil
+}
+
+func dictToTarget(name string, d map[string]interface{}) xctestrunTarget {
+	str := func(k string) string { s, _ := d[k].(string); return s }
+	return xctestrunTarget{
+		Name:                     name,
+		TestHostBundleIdentifier: str("TestHostBundleIdentifier"),
+		ProductModuleName:        str("ProductModuleName"),
+		TestBundlePath:           str("TestBundlePath"),
+		TestHostPath:             str("TestHostPath"),
+	}
+}
+
+func parsePlistTopDict(data []byte) (map[string]interface{}, error) {
 	dec := xml.NewDecoder(strings.NewReader(string(data)))
-	depth := 0
-	inPlist := false
 	for {
 		tok, err := dec.Token()
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if t.Name.Local == "plist" {
-				inPlist = true
-				continue
-			}
-			if !inPlist {
-				continue
-			}
-			if t.Name.Local == "dict" && depth == 0 {
-				k, v := parseDictContents(dec)
-				return k, v, nil
-			}
-			depth++
-		case xml.EndElement:
-			if t.Name.Local == "plist" {
-				inPlist = false
-			}
-			if depth > 0 {
-				depth--
-			}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "dict" {
+			return parseDictMap(dec), nil
 		}
 	}
-	return nil, nil, fmt.Errorf("no top-level dict found in plist")
+	return nil, fmt.Errorf("no top-level dict found in plist")
 }
 
-func parseDictContents(dec *xml.Decoder) ([]string, []interface{}) {
-	var keys []string
-	var values []interface{}
+func parseDictMap(dec *xml.Decoder) map[string]interface{} {
+	m := make(map[string]interface{})
 	expectValue := false
 	var currentKey string
 	for {
@@ -1034,36 +1062,66 @@ func parseDictContents(dec *xml.Decoder) ([]string, []interface{}) {
 				currentKey = s
 				expectValue = true
 			} else if expectValue {
-				switch t.Name.Local {
-				case "string":
-					var s string
-					dec.DecodeElement(&s, &t)
-					keys = append(keys, currentKey)
-					values = append(values, s)
-				case "dict":
-					k, v := parseDictContents(dec)
-					m := make(map[string]string)
-					for i, dk := range k {
-						if sv, ok := v[i].(string); ok {
-							m[dk] = sv
-						}
-					}
-					keys = append(keys, currentKey)
-					values = append(values, m)
-				default:
-					dec.Skip()
-					keys = append(keys, currentKey)
-					values = append(values, nil)
-				}
+				m[currentKey] = parsePlistValue(dec, t)
 				expectValue = false
 			}
 		case xml.EndElement:
 			if t.Name.Local == "dict" {
-				return keys, values
+				return m
 			}
 		}
 	}
-	return keys, values
+	return m
+}
+
+func parsePlistValue(dec *xml.Decoder, se xml.StartElement) interface{} {
+	switch se.Name.Local {
+	case "string":
+		var s string
+		dec.DecodeElement(&s, &se)
+		return s
+	case "integer":
+		var s string
+		dec.DecodeElement(&s, &se)
+		n, _ := strconv.Atoi(s)
+		return n
+	case "true":
+		dec.Skip()
+		return true
+	case "false":
+		dec.Skip()
+		return false
+	case "dict":
+		return parseDictMap(dec)
+	case "array":
+		return parsePlistArray(dec)
+	default:
+		dec.Skip()
+		return nil
+	}
+}
+
+func parsePlistArray(dec *xml.Decoder) []interface{} {
+	var items []interface{}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			items = append(items, parsePlistValue(dec, t))
+		case xml.EndElement:
+			if t.Name.Local == "array" {
+				return items
+			}
+		}
+	}
+	return items
+}
+
+func resolveTestRoot(path, extractDir string) string {
+	return strings.ReplaceAll(path, "__TESTROOT__", extractDir)
 }
 
 func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan string) (string, error) {
@@ -1079,7 +1137,6 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 		return "", fmt.Errorf("xctestrun contains no test targets")
 	}
 
-	appName := filepath.Base(paths.AppPath)
 	var matched *xctestrunTarget
 	for idx := range targets {
 		t := &targets[idx]
@@ -1099,9 +1156,22 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 		return "", fmt.Errorf("test target %q has no TestBundlePath", matched.Name)
 	}
 
-	hostBase := filepath.Base(matched.TestHostPath)
-	if hostBase != appName && matched.TestHostPath != "" {
-		return "", fmt.Errorf("test target %q references host app %q but package contains %q", matched.Name, hostBase, appName)
+	extractDir := paths.ExtractedDir
+	if matched.TestHostPath != "" {
+		resolvedHost := resolveTestRoot(matched.TestHostPath, extractDir)
+		if _, err := os.Stat(resolvedHost); err != nil {
+			return "", fmt.Errorf("test target %q references host app %q which is missing from package", matched.Name, filepath.Base(matched.TestHostPath))
+		}
+		appName := filepath.Base(paths.AppPath)
+		hostBase := filepath.Base(resolvedHost)
+		if hostBase != appName {
+			return "", fmt.Errorf("test target %q references host app %q but package contains %q", matched.Name, hostBase, appName)
+		}
+	}
+
+	resolvedBundle := resolveTestRoot(matched.TestBundlePath, extractDir)
+	if _, err := os.Stat(resolvedBundle); err != nil {
+		return "", fmt.Errorf("test target %q references test bundle %q which is missing from package", matched.Name, filepath.Base(matched.TestBundlePath))
 	}
 
 	return matched.Name, nil
