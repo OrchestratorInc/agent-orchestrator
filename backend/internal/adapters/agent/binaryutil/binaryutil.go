@@ -155,7 +155,7 @@ var lookPath = searchPath
 // also tries every PATHEXT suffix after a name that already has an extension
 // ("amp.cmd.exe"), which multiplies the file lookups for a missing binary.
 func searchPath(name string) string {
-	if runtime.GOOS != "windows" || filepath.Ext(name) == "" {
+	if runtime.GOOS != "windows" || filepath.Ext(name) == "" || filepath.Base(name) != name {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			return ""

@@ -547,11 +547,13 @@ func TestSearchPathOnWindows(t *testing.T) {
 		}
 	}
 
+	direct := filepath.Join(second, "widget.cmd")
 	for name, want := range map[string]string{
 		"widget.cmd":   filepath.Join(second, "widget.cmd"),
 		"widget.exe":   "",
 		"gadget":       filepath.Join(second, "gadget.bat"),
 		"suffixed.cmd": "",
+		direct:         direct,
 	} {
 		if got := searchPath(name); !strings.EqualFold(got, want) {
 			t.Errorf("searchPath(%q) = %q, want %q", name, got, want)
