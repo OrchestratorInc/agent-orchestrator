@@ -2,22 +2,28 @@ package automation
 
 import (
 	"context"
+	"maps"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 const (
-	dueScanLimit      = 100
-	dispatchScanLimit = 100
-	spawnLease        = 2 * time.Minute
-	maxRunErrorBytes  = 512
+	dueScanLimit     = 100
+	spawnLease       = 2 * time.Minute
+	maxRunErrorBytes = 512
+	// Launches run beside the scheduler pass, so one that hangs holds one slot.
+	maxConcurrentLaunches = 4
+	// Matches the base budget of an API spawn; Setup steps extend both.
+	launchBudget = 2 * time.Minute
 
 	unfinishedRunMessage = "Did not finish before the next scheduled run"
 )
@@ -60,13 +66,15 @@ func (s *Service) schedulerStore() (schedulerStore, error) {
 	return store, nil
 }
 
-// Tick performs one bounded materialization, lifecycle projection, claim, and
-// dispatch pass. One bad definition is joined into the returned diagnostic but
-// does not prevent other definitions from progressing.
-func (s *Service) Tick(ctx context.Context, at time.Time) error {
+// StartTick performs one bounded materialization, lifecycle projection, and
+// claim pass, then launches the claimed runs without waiting for them. One bad
+// definition is joined into the returned diagnostic but does not prevent other
+// definitions from progressing. wait blocks until the launches this pass started
+// have settled and returns their errors; it is never nil. Passes must not overlap.
+func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() error, err error) {
 	store, err := s.schedulerStore()
 	if err != nil {
-		return err
+		return func() error { return nil }, err
 	}
 	now := at.UTC()
 	var problems []error
@@ -87,7 +95,7 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 	// Claim the batch before launching anything. Each spawning claim blocks its
 	// siblings, which guarantees at most one dispatch per definition this poll.
 	claims := make([]domain.AutomationRun, 0)
-	for len(claims) < dispatchScanLimit && ctx.Err() == nil {
+	for free := maxConcurrentLaunches - len(s.launchingRuns()); len(claims) < free && ctx.Err() == nil; {
 		run, ok, claimErr := store.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
 		if claimErr != nil {
 			problems = append(problems, claimErr)
@@ -98,17 +106,44 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 		}
 		claims = append(claims, run)
 	}
-	for _, run := range claims {
-		if err := s.dispatch(ctx, store, run, now); err != nil {
-			problems = append(problems, errors.Errorf("automation run %s: %w", run.ID, err))
-		} else {
+	var launches sync.WaitGroup
+	launchErrs := make([]error, len(claims))
+	for i, run := range claims {
+		s.setLaunching(run.ID, true)
+		launches.Go(func() {
+			defer sentryobs.RecoverBackground()
+			err := s.dispatch(ctx, store, run, now)
+			s.setLaunching(run.ID, false)
+			if err != nil {
+				launchErrs[i] = errors.Errorf("automation run %s: %w", run.ID, err)
+				return
+			}
 			s.wake()
-		}
+		})
 	}
 	if ctx.Err() != nil {
 		problems = append(problems, ctx.Err())
 	}
-	return errors.Join(problems...)
+	return func() error {
+		launches.Wait()
+		return errors.Join(launchErrs...)
+	}, errors.Join(problems...)
+}
+
+func (s *Service) setLaunching(id domain.AutomationRunID, active bool) {
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	if active {
+		s.launching[id] = true
+	} else {
+		delete(s.launching, id)
+	}
+}
+
+func (s *Service) launchingRuns() map[domain.AutomationRunID]bool {
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	return maps.Clone(s.launching)
 }
 
 func (s *Service) materializeDefinition(ctx context.Context, store schedulerStore, definition domain.Automation, now time.Time) error {
@@ -150,12 +185,18 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 		return errors.Join(err, releaseErr)
 	}
+	if !definition.Enabled && !run.Manual {
+		_, err := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, "Paused before launch", now)
+		return err
+	}
+	launchCtx, timedOut, release := ports.NewSpawnRequestContext(ctx, launchBudget)
+	defer release()
 	prompt := definition.Prompt
 	if run.Prompt != "" {
 		prompt = run.Prompt
 	}
-	if id, ok := s.lastRunSession(ctx, store, definition); ok {
-		if err := s.spawner.SendAutomationPrompt(ctx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
+	if id, ok := s.lastRunSession(launchCtx, store, definition); ok {
+		if err := s.spawner.SendAutomationPrompt(launchCtx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 			return errors.Join(err, markErr)
 		}
@@ -163,8 +204,8 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		return err
 	}
 	if definition.Kind == domain.KindOrchestrator {
-		if err := s.closeLastRunOrchestrator(ctx, store, definition); err != nil {
-			if run.Manual && ctx.Err() == nil {
+		if err := s.closeLastRunOrchestrator(launchCtx, store, definition); err != nil {
+			if (run.Manual || timedOut()) && ctx.Err() == nil {
 				_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 				return errors.Join(err, markErr)
 			}
@@ -172,7 +213,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 			return errors.Join(err, releaseErr)
 		}
 	}
-	session, _, _, spawnErr := s.spawner.Spawn(ctx, ports.SpawnConfig{
+	session, _, _, spawnErr := s.spawner.Spawn(launchCtx, ports.SpawnConfig{
 		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
 		EffortOverride: definition.Model != "" || definition.Effort != "",
@@ -205,8 +246,9 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		// A Run now ends on its first launch error, which stays on the run: its
 		// failures never count toward the automatic-start pause and it is never
 		// superseded, so a retry would repeat every pass and hold back the
-		// schedule. Only a scheduler that is stopping hands it back.
-		if run.Manual && ctx.Err() == nil {
+		// schedule. A launch that ran out of time would likely hang again, so it
+		// ends too. Only a scheduler that is stopping hands either back.
+		if (run.Manual || timedOut()) && ctx.Err() == nil {
 			permanent = true
 		}
 		if permanent {
@@ -311,12 +353,18 @@ func ownerChanged(definition domain.Automation, session domain.SessionRecord) bo
 }
 
 func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerStore, now time.Time) error {
+	// Read before the runs, so a launch that settles in between is only left
+	// for the next pass and never recovered from a stale row.
+	launching := s.launchingRuns()
 	runs, err := store.ListActiveAutomationRuns(ctx)
 	if err != nil {
 		return err
 	}
 	var problems []error
 	for _, run := range runs {
+		if launching[run.ID] {
+			continue
+		}
 		if run.Status == domain.AutomationRunSpawning {
 			session, ok, lookupErr := store.GetSessionByAutomationRunID(ctx, run.ID)
 			if lookupErr != nil {
