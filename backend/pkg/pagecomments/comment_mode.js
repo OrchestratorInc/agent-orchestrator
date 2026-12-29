@@ -274,7 +274,7 @@ function createCommentMode(notify, zoomOf) {
       return a && b && a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
     }
     function applyPending(quote) {
-      if (quote === null && pendingRange && !picking && select && !pressing) dismissedRange = pendingRange;
+      if (quote === null && pendingRange && !picking && select && (!pressing || selectPressControl)) dismissedRange = pendingRange;
       else if (quote !== null) dismissedRange = null;
       pendingQuote = quote;
       var target = quote === null ? undefined : picks.get(quote);
