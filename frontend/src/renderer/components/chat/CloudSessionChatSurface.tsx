@@ -2615,11 +2615,12 @@ export function CloudSessionChatSurface({
 	const historyPending = (Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown;
 	const hidesWakes = session.kind === "orchestrator" && cloud?.orchestratorV2 === true;
 	// A page can lack the prompt that marks a wake, so its hidden reply counts as shown until the older page lands.
-	const readSettled = reportsRead && chatInFront && historySettled && !historyPending;
-	const newestReply = useMemo(
-		() => (readSettled ? Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, hidesWakes))) : 0),
-		[hidesWakes, readSettled, snapshot],
-	);
+	const readSettled = reportsRead && !arrival && chatInFront && historySettled && !historyPending;
+	const newestReply = useMemo(() => {
+		if (!readSettled) return 0;
+		const start = sinceMove ? sinceMove[0]?.sequence ?? Infinity : 0;
+		return Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, hidesWakes).filter((message) => message.sequence >= start)));
+	}, [hidesWakes, readSettled, sinceMove, snapshot]);
 	useReportCloudSessionRead(session, newestReply);
 	const conversationOf = useRef({ session, me });
 	conversationOf.current = { session, me };

@@ -7056,6 +7056,34 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 		await waitFor(() => expect(cloudMocks.markSessionRead).toHaveBeenCalledTimes(1));
 		expect(cloudMocks.markSessionRead).toHaveBeenCalledWith("org-1", session.id, "2026-11-02T00:00:02.000Z");
 	});
+
+	it.each([[false, undefined], [true, "2026-11-02T00:00:04.000Z"]])("tells Cloud nothing about replies a chat moved out of its terminal leaves out (replied since: %s)", async (replied, readUpTo) => {
+		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: `2026-11-02T00:00:0${sequence}Z`, payload });
+		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue(true);
+		onTestFinished(() => attended.mockRestore());
+		cloudMocks.markSessionRead.mockClear();
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [
+			event(1, "chat.user_message", { text: "Hi", turnId: "old", authorUserId: "user-1" }),
+			event(2, "chat.assistant_delta", { turnId: "old", itemId: "a", text: "Said in the terminal." }),
+			event(3, "chat.activity", { activity: { id: "moved", kind: "system", status: "completed", summary: "x", detail: { event: "orchestrator.v2" } } }),
+			...(replied ? [event(4, "chat.assistant_delta", { turnId: "new", itemId: "b", text: "Hello from Chat." })] : []),
+		], hasMore: false, nextAfter: 4 });
+		const orchestrator = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", permissionMode: "trusted", orchestratorV2: true } } as WorkspaceSession;
+		const { botChatItems } = await import("../../lib/bot-chat");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = (arrival?: () => Promise<void>) => <QueryClientProvider client={queryClient}>
+			<CloudSessionChatSurface session={orchestrator} itemFilter={botChatItems} reportsRead arrival={arrival} movedAt="2026-11-02T00:00:03Z" />
+		</QueryClientProvider>;
+		const { rerender } = render(chat(async () => {}));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].historyPending).toBe(false));
+		await act(async () => {});
+		expect(cloudMocks.markSessionRead).not.toHaveBeenCalled();
+		rerender(chat());
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(replied ? 1 : 0));
+		await act(async () => {});
+		expect(cloudMocks.markSessionRead.mock.calls).toEqual(readUpTo ? [["org-1", session.id, readUpTo]] : []);
+	});
 });
 
 describe("CloudSessionChatSurface palette jump", () => {
