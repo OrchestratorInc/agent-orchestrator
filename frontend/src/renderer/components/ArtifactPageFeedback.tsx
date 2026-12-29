@@ -8,6 +8,8 @@ import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
+import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { cancelFileAnnotations, FileAnnotationComposer } from "./WorkspaceDiffView";
 
 /** The framed page is in another origin, so feedback is on the whole file, not a selection in it. */
@@ -32,7 +34,7 @@ export function ArtifactPageFeedback({
 	children: ReactNode;
 	feedbackRequestKey?: number;
 	hostId?: string;
-	/** The header's file menu, which takes the feedback action. */
+	/** The header's file menu, which also takes the feedback action. */
 	menuActions: ArtifactMenuActions;
 	name: string;
 	onFeedbackRequestConsumed?: (key: number) => void;
@@ -79,6 +81,18 @@ export function ArtifactPageFeedback({
 	const target = annotation.targets.find((item) => item.surface !== "review" && item.path === path && item.side === "file" && item.line == null && item.quote == null && item.element == null);
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
+			{!noFeedback ? (
+				<div className="absolute top-2 right-2 z-10" data-artifact-comment-ui="">
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button aria-label={feedbackLabel} onClick={() => begin({ path, side: "file", surface: "focused" })} size="icon-sm" type="button" variant="quiet">
+								<MessageSquarePlus aria-hidden="true" className="size-icon-sm" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{feedbackLabel}</TooltipContent>
+					</Tooltip>
+				</div>
+			) : null}
 			{target && !noFeedback ? <div data-artifact-comment-ui=""><FileAnnotationComposer annotation={annotation} target={target} /></div> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
 			<LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />
