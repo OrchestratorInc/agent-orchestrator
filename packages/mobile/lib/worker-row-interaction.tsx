@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Dimensions, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Dimensions, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
@@ -34,6 +34,19 @@ const REVEAL_START = WORKER_ACTION_REVEAL_WIDTH * 0.2;
  * row used before it drew its own swipe. Quick, with no bounce past the rail.
  */
 const SETTLE = { mass: 2, damping: 1000, stiffness: 700, overshootClamping: true, reduceMotion: ReduceMotion.System } as const;
+
+type Swipe = {
+	/**
+	 * Whether the rail is mounted for this row: from a drag's start, or an
+	 * opening, until a close has finished. A row without it has nothing to close.
+	 */
+	shown: boolean;
+	/** Where the foreground was when the drag began. */
+	origin: number;
+	/** Whether letting go now archives the row. */
+	armed: boolean;
+};
+const RESTING: Swipe = { shown: false, origin: 0, armed: false };
 
 type SwipeEvent = "drag" | "open" | "willClose" | "closed";
 
@@ -88,12 +101,8 @@ export function WorkerRowInteraction({
 	// Where the foreground sits: 0 at rest, minus the rail when open, further
 	// while a full swipe is dragged.
 	const translation = useSharedValue(0);
-	// Whether the rail is mounted for this row: from a drag's start, or an
-	// opening, until a close has finished. A row without it has nothing to close.
-	const railShown = useSharedValue(false);
-	const dragOrigin = useSharedValue(0);
-	const rowWidth = useSharedValue(0);
-	const armed = useSharedValue(false);
+	const swipe = useSharedValue(RESTING);
+	const rowWidth = menuWidth.width ?? 0;
 	const canFullSwipe = enabled && swipeable && actions.some((action) => action.id === FULL_SWIPE_ACTION);
 
 	// What the UI thread tells the row, read on the JS thread so a settle that
@@ -121,15 +130,15 @@ export function WorkerRowInteraction({
 	const settle = useCallback((to: number, velocity: number) => {
 		"worklet";
 		const opening = to !== 0;
-		if (!opening && !railShown.value) return;
-		railShown.value = true;
+		if (!opening && !swipe.value.shown) return;
+		if (!swipe.value.shown) swipe.value = { ...swipe.value, shown: true };
 		scheduleOnRN(report, opening ? "open" : "willClose");
 		translation.value = withSpring(to, { ...SETTLE, velocity }, (finished) => {
 			if (!finished || opening) return;
-			railShown.value = false;
+			swipe.value = { ...swipe.value, shown: false };
 			scheduleOnRN(report, "closed");
 		});
-	}, [railShown, report, translation]);
+	}, [swipe, report, translation]);
 	const close = useCallback(() => scheduleOnUI(settle, 0, 0), [settle]);
 	latest.current.close = close;
 
@@ -156,48 +165,45 @@ export function WorkerRowInteraction({
 			.onStart(() => {
 				// From where the row is: a finger can catch it while it settles.
 				cancelAnimation(translation);
-				dragOrigin.value = translation.value;
-				if (railShown.value) return;
-				railShown.value = true;
-				scheduleOnRN(report, "drag");
+				const { shown } = swipe.value;
+				swipe.value = { shown: true, origin: translation.value, armed: false };
+				if (!shown) scheduleOnRN(report, "drag");
 			})
 			.onUpdate((event) => {
-				translation.value = swipeOffset(dragOrigin.value, event.translationX, canFullSwipe);
+				const { origin, armed } = swipe.value;
+				translation.value = swipeOffset(origin, event.translationX, canFullSwipe);
 				if (!canFullSwipe) return;
 				// A full swipe only ever runs leftward.
-				const next = isFullSwipe(dragOrigin.value + event.translationX, rowWidth.value);
-				if (next === armed.value) return;
-				armed.value = next;
+				const next = isFullSwipe(origin + event.translationX, rowWidth);
+				if (next === armed) return;
+				swipe.value = { ...swipe.value, armed: next };
 				if (next) scheduleOnRN(arm);
 			})
 			// Only a finger lifted while armed archives. A drag the system or
 			// another handler cancels ends here too, with success false.
 			.onEnd((event, success) => {
-				if (success && armed.value) {
+				const { origin, armed } = swipe.value;
+				if (success && armed) {
 					settle(0, event.velocityX);
 					scheduleOnRN(archive);
 					return;
 				}
-				settle(swipeReleaseTarget(dragOrigin.value + event.translationX, event.velocityX), event.velocityX);
+				settle(swipeReleaseTarget(origin + event.translationX, event.velocityX), event.velocityX);
 			})
 			.onFinalize(() => {
-				armed.value = false;
+				if (swipe.value.armed) swipe.value = { ...swipe.value, armed: false };
 			});
 		return pan;
-	}, [enabled, swipeable, open, canFullSwipe, dragOrigin, railShown, report, translation, rowWidth, armed, arm, archive, settle]);
+	}, [enabled, swipeable, open, canFullSwipe, swipe, report, translation, rowWidth, arm, archive, settle]);
 	const slide = useAnimatedStyle(() => ({ transform: [{ translateX: translation.value }] }));
-	const { ref: menuSlot, onLayout: measureMenuWidth } = menuWidth;
-	const measure = useCallback((event: LayoutChangeEvent) => {
-		rowWidth.value = event.nativeEvent.layout.width;
-		measureMenuWidth(event);
-	}, [rowWidth, measureMenuWidth]);
+	const { ref: menuSlot, onLayout: measure } = menuWidth;
 
 	return (
 		<GestureDetector gesture={gesture}>
 			<View ref={menuSlot} collapsable={false} onLayout={measure} style={shellStyle}>
 				{railMounted ? (
 					<View style={styles.railSlot}>
-						<SwipeRail translation={translation} armed={armed}>
+						<SwipeRail translation={translation} swipe={swipe}>
 							{rightActions}
 						</SwipeRail>
 					</View>
@@ -244,15 +250,15 @@ export function WorkerRowInteraction({
  * reds for most of its frames, which read on Android as a muddy rail and a
  * late red. Every frame of the sweep is either the page or the real red.
  */
-function SwipeRail({ translation, armed, children }: {
+function SwipeRail({ translation, swipe, children }: {
 	translation: SharedValue<number>;
-	armed: SharedValue<boolean>;
+	swipe: SharedValue<Swipe>;
 	children: ReactNode;
 }) {
 	const t = useTheme();
 	// One progress for the whole arming, so its parts stay in step: 0 at rest,
 	// 1 once the red covers the rail.
-	const arming = useDerivedValue(() => withTiming(armed.value ? 1 : 0, { duration: ARM_DURATION, easing: ARM_EASING }));
+	const arming = useDerivedValue(() => withTiming(swipe.value.armed ? 1 : 0, { duration: ARM_DURATION, easing: ARM_EASING }));
 	const fill = useAnimatedStyle(() => ({
 		width: Math.max(WORKER_ACTION_REVEAL_WIDTH, -translation.value),
 	}));
