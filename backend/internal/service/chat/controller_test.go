@@ -8148,9 +8148,15 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 		t.Fatalf("shared card = %+v, want both PRs and no remember question yet", offer)
 	}
 	reviewer := map[string]any{"harness": "codex", "agentConfig": map[string]any{"model": "gpt-6.3-astra"}}
-	if err := h.svc.ResolveInput(ctx, testSession, card.RequestID, ports.ChatInputResponse{
-		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Review started for #2, #3", "reviewer": reviewer},
-	}); err != nil {
+	answer := func(offered ...any) error {
+		return h.svc.ResolveInput(ctx, testSession, card.RequestID, ports.ChatInputResponse{
+			Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Review started", "reviewer": reviewer, "offered": offered},
+		})
+	}
+	if err := answer(second); !errors.Is(err, chatsvc.ErrReviewQuestionChanged) {
+		t.Fatalf("an answer from before the second PR joined = %v, want it refused", err)
+	}
+	if err := answer(second, third); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-first; got.Status != askuser.StatusAnswered {
@@ -8179,6 +8185,9 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 		t.Fatal(err)
 	}
 	<-again
+	if last, answered, err := h.st.LastReviewAnswer(ctx, testProject); err != nil || !answered || last.Harness != domain.ReviewerCodex {
+		t.Fatalf("last reviewer after a skip = %+v, %v, %v, want the one chosen before it", last, answered, err)
+	}
 
 	if _, ok, err := h.st.SetProjectReviews(ctx, string(testProject), nil, false, h.now()); err != nil || !ok {
 		t.Fatalf("turn the question off: ok=%v err=%v", ok, err)
@@ -8187,15 +8196,28 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 		t.Fatalf("after skipping = %+v, want not asked", got)
 	}
 	other, _ := addWorker(5, true)
-	if _, ok, err := h.st.SetProjectReviews(ctx, string(testProject), &domain.ReviewerConfig{Harness: domain.ReviewerCodex}, true, h.now()); err != nil || !ok {
+	if _, err := h.st.SetSessionAutoReview(ctx, reviewed, true, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{reviewed, later, other} {
+		if _, err := h.st.SetSessionReviewerConfig(ctx, id, domain.ReviewerClaudeCode, domain.AgentConfig{Model: "claude-opus-5-6"}, h.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, ok, err := h.st.SetProjectReviews(ctx, string(testProject), &domain.ReviewerConfig{Harness: domain.ReviewerCodex}, true, h.now())
+	if err != nil || !ok {
 		t.Fatalf("remember for all: ok=%v err=%v", ok, err)
 	}
-	for id, want := range map[domain.SessionID]bool{later: true, other: false} {
-		if session, _, err := h.st.GetSession(ctx, id); err != nil || session.AutoReviewEnabled != want {
-			t.Fatalf("Auto review of %s = %v, %v, want %v", id, session.AutoReviewEnabled, err, want)
+	for id, want := range map[domain.SessionID]bool{reviewed: true, later: true, other: false} {
+		session, _, err := h.st.GetSession(ctx, id)
+		if err != nil || session.AutoReviewEnabled != want || (session.ReviewerHarness == "" && session.ReviewerConfig.Model == "") != want {
+			t.Fatalf("%s = Auto review %v by %q, %v, want it reviewed by the project's reviewer: %v", id, session.AutoReviewEnabled, session.ReviewerHarness, err, want)
 		}
 	}
 	project, _, err := h.st.GetProject(ctx, string(testProject))
+	if saved.ConfigRevision != project.ConfigRevision {
+		t.Fatalf("returned revision %q, stored %q", saved.ConfigRevision, project.ConfigRevision)
+	}
 	if err != nil || !project.Config.AutoReview || project.Config.ReviewQuestionOff || project.Config.Reviewers[0].Harness != domain.ReviewerCodex {
 		t.Fatalf("project config = %+v, %v", project.Config, err)
 	}

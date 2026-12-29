@@ -568,14 +568,8 @@ func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *doma
 		if !row.ArchivedAt.IsZero() {
 			return nil
 		}
-		row.Config.ReviewQuestionOff = !ask
+		row.Config = row.Config.WithReviews(reviewer, ask)
 		if reviewer != nil {
-			next := *reviewer
-			if len(row.Config.Reviewers) > 0 && row.Config.Reviewers[0].Harness == next.Harness && next.AgentConfig.Permissions == "" {
-				next.AgentConfig.Permissions = row.Config.Reviewers[0].AgentConfig.Permissions
-			}
-			row.Config.Reviewers = []domain.ReviewerConfig{next}
-			row.Config.AutoReview = true
 			if err := q.EnableProjectAutoReview(ctx, gen.EnableProjectAutoReviewParams{UpdatedAt: now, ProjectID: optionalProjectID(domain.ProjectID(id))}); err != nil {
 				return err
 			}
@@ -586,6 +580,7 @@ func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *doma
 		}
 		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
 		updated = rows > 0
+		row.ConfigRevision = projectConfigRevision(config)
 		return err
 	})
 	return row, updated, err

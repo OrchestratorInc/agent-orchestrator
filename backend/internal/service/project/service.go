@@ -1563,7 +1563,17 @@ func (m *Service) SetReviews(ctx context.Context, id domain.ProjectID, in SetRev
 			return Project{}, apierr.Invalid("INVALID_REVIEWER", err.Error(), nil)
 		}
 	}
-	row, ok, err := m.store.SetProjectReviews(ctx, string(id), in.Reviewer, in.Ask || in.Reviewer != nil, m.clock())
+	ask := in.Ask || in.Reviewer != nil
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	current, _, err := m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), current.Config.WithReviews(in.Reviewer, ask)); err != nil {
+		return Project{}, err
+	}
+	row, ok, err := m.store.SetProjectReviews(ctx, string(id), in.Reviewer, ask, m.clock())
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_REVIEWS_UPDATE_FAILED", "Failed to update project reviews")
 	}

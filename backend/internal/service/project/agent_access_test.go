@@ -89,4 +89,15 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	reviews := func(ctx context.Context, permissions domain.PermissionMode) error {
+		_, err := m.SetReviews(ctx, "web", project.SetReviewsInput{Reviewer: &domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Permissions: permissions}}})
+		return err
+	}
+	wantCode(t, reviews(agent, bypass), "ORCHESTRATOR_ACCESS_USER_ONLY")
+	if err := reviews(agent, ""); err != nil {
+		t.Fatalf("an agent's reviewer without a permission mode: %v", err)
+	}
+	if err := reviews(user, bypass); err != nil {
+		t.Fatalf("the user's reviewer permission: %v", err)
+	}
 }

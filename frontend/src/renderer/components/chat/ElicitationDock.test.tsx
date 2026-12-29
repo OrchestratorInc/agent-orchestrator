@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
-import { reviewOffer } from "../../lib/review-offer";
+import { reviewOffer, startedReviews } from "../../lib/review-offer";
 import { asksInTimeline } from "./BotQuestionCard";
 import { ChatHostId } from "./ChatTimelineItems";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
@@ -808,7 +808,7 @@ describe("Review question card", () => {
 		await press("Review");
 		expect(triggers()).toEqual([trigger(7, reviewer)]);
 		expect(host.id).toBe("remote-1");
-		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.stringMatching(/^Review started with .* for #7$/), prs: [pr(7).url], reviewer });
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.stringMatching(/^Review started with .* for #7$/), prs: [pr(7).url], offered: [pr(7).url], reviewer });
 	});
 
 	it("starts nothing on No review, and keeps the question open when the review is refused", async () => {
@@ -819,24 +819,34 @@ describe("Review question card", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Codex is not signed in");
 		expect(onResolve).not.toHaveBeenCalled();
 		await press("No review");
-		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: "No review", prs: [pr(7).url] });
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: "No review", prs: [pr(7).url], offered: [pr(7).url] });
 		expect(triggers()).toHaveLength(1);
 	});
 
-	it("reviews only the ticked PRs with one agent, and retries only the one that was refused", async () => {
+	it("reviews only the ticked PRs with one agent, and retries only the one that was refused, also after a reload", async () => {
 		const onResolve = vi.fn();
 		let signedIn = false;
 		host.POST.mockImplementation(async (path: string, { params }: { params: { path: { sessionId: string } } }) => (path.endsWith("/reviews/trigger") && params.path.sessionId === "ao-8" && !signedIn ? { error: { message: "Busy" } } : { data: {} }));
-		card({ prs: [pr(7), pr(8), pr(9)] }, onResolve);
+		const three = { prs: [pr(7), pr(8), pr(9)] };
+		const { unmount } = card(three, onResolve);
 		expect(screen.getByRole("button", { name: "Review all 3" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("checkbox", { name: "Change 9" }));
 		await press("Review 2");
 		expect(await screen.findByRole("alert")).toHaveTextContent("#8: Busy");
 		expect(onResolve).not.toHaveBeenCalled();
 		signedIn = true;
+		unmount();
+		config = { reviewers: [{ harness: "claude-code" }] };
+		card(three, onResolve);
+		expect(screen.getByRole("checkbox", { name: "Change 7" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: /reviewer agent/i })).toBeDisabled();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Change 9" }));
 		await press("Review 2");
 		expect(triggers()).toEqual([trigger(7, codex), trigger(8, codex), trigger(8, codex)]);
-		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", expect.objectContaining({ question_0: expect.stringContaining("for #7, #8"), reviewer: codex }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", {
+			question_0: expect.stringMatching(/^Review started with Codex.* for #7, #8$/), prs: [pr(7).url, pr(8).url], offered: three.prs.map(({ url }) => url), reviewer: codex,
+		});
+		expect(startedReviews("request-1")).toBeUndefined();
 	});
 
 	it.each([
@@ -848,7 +858,7 @@ describe("Review question card", () => {
 		await press(name);
 		expect(host.PATCH.mock.calls).toEqual([["/api/v1/projects/{id}/reviews", { params: { path: { id: "app" } }, body }]]);
 		expect(triggers()).toHaveLength(0);
-		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.any(String), prs: [pr(7).url], ...content });
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.any(String), prs: [pr(7).url], offered: [pr(7).url], ...content });
 	});
 
 	it("is a card in every chat, and says afterwards what came of it", () => {

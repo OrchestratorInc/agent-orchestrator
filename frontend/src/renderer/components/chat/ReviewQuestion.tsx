@@ -9,7 +9,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { clientForSessionHost } from "../../lib/host-clients";
-import type { OfferedPR, ReviewOffer } from "../../lib/review-offer";
+import { keepStartedReviews, startedReviews, type OfferedPR, type ReviewOffer } from "../../lib/review-offer";
 import { inheritedReviewerConfig, projectConfig, projectConfigQueryOptions, resolveDefaultReviewerHarness, type ReviewerModelConfig } from "../../lib/reviewer-defaults";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
 import { sessionReviewsQueryKey } from "../../lib/session-reviews";
@@ -57,14 +57,16 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 	useEnsureAgentReadiness({ hostId });
 	const project = useQuery(projectConfigQueryOptions(offer.projectId, hostId));
 	const setProjectReviews = useSetProjectReviews(offer.projectId, hostId);
-	const [picked, setPicked] = useState<{ harness: string; config: ReviewerModelConfig }>({
-		harness: offer.reviewerHarness ?? "",
-		config: offer.reviewerConfig ?? {},
-	});
+	const requestId = activity.requestId;
+	const [restored] = useState(() => startedReviews(requestId));
+	const started = useRef(restored);
+	const [picked, setPicked] = useState<{ harness: string; config: ReviewerModelConfig }>(() => ({
+		harness: restored?.reviewer.harness ?? offer.reviewerHarness ?? "",
+		config: restored?.reviewer.agentConfig ?? offer.reviewerConfig ?? {},
+	}));
 	const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set());
 	const [sending, setSending] = useState<"yes" | "no">();
 	const [error, setError] = useState<string>();
-	const started = useRef(new Set<string>());
 
 	const defaultHarness = resolveDefaultReviewerHarness(project.data, offer.harness);
 	const harness = toReviewerHarnessId(picked.harness) ?? defaultHarness;
@@ -75,13 +77,13 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 	const agentConfig: components["schemas"]["AgentConfig"] = { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) };
 	const reviewer = { harness, agentConfig };
 	const agent = [agentLabel(harness), model ? agentModelDisplayLabel(harness, model) : mode, effort].filter(Boolean).join(" · ");
-	const requestId = activity.requestId;
 	const locked = Boolean(sending) || !requestId || !onResolve;
 	const several = offer.prs.length > 1;
-	const chosen = offer.prs.filter((pr) => !left.has(pr.url));
+	const isStarted = (pr: OfferedPR) => Boolean(started.current?.urls.includes(pr.url));
+	const chosen = offer.prs.filter((pr) => isStarted(pr) || !left.has(pr.url));
 
 	async function startReview(pr: OfferedPR) {
-		if (started.current.has(pr.url)) return;
+		if (!requestId || isStarted(pr)) return;
 		const { error: refused } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
 			params: { path: { sessionId: pr.sessionId } },
 			body: { ...reviewer, prUrl: pr.url, rejectReviewedHead: true, enableAutoInject: true },
@@ -90,7 +92,8 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 			const { message } = apiErrorException(refused, t("inspector.unableStartReview"));
 			throw new Error(several ? `#${pr.number}: ${message}` : message);
 		}
-		started.current.add(pr.url);
+		started.current = { reviewer, urls: [...(started.current?.urls ?? []), pr.url] };
+		keepStartedReviews(requestId, started.current);
 		void queryClient.invalidateQueries({ queryKey: sessionReviewsQueryKey(pr.sessionId, hostId) });
 	}
 
@@ -99,14 +102,18 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		const refused = results.flatMap((result) => (result.status === "rejected" ? [result.reason instanceof Error ? result.reason.message : t("inspector.unableStartReview")] : []));
 		if (refused.length > 0) throw new Error(refused.join("\n"));
-		return t("chat.reviewQuestion.startedFor", { agent, prs: numbers(chosen) });
 	}
 
 	async function answer(yes: boolean): Promise<Record<string, unknown>> {
-		const prs = offer.prs.map((pr) => pr.url);
-		if (!offer.remember) return { question_0: yes ? await startReviews() : NO_REVIEW, prs, ...(yes ? { reviewer } : {}) };
-		await setProjectReviews(yes ? { reviewer, ask: true } : { ask: false });
-		return { question_0: yes ? t("chat.reviewQuestion.rememberOn", { agent }) : t("chat.reviewQuestion.rememberOff"), prs, remember: yes, ...(yes ? { reviewer } : {}) };
+		const offered = offer.prs.map((pr) => pr.url);
+		if (offer.remember) {
+			await setProjectReviews(yes ? { reviewer, ask: true } : { ask: false });
+			return { question_0: yes ? t("chat.reviewQuestion.rememberOn", { agent }) : t("chat.reviewQuestion.rememberOff"), prs: offered, offered, remember: yes, ...(yes ? { reviewer } : {}) };
+		}
+		if (yes) await startReviews();
+		const reviewed = offer.prs.filter(isStarted);
+		if (reviewed.length === 0) return { question_0: NO_REVIEW, prs: offered, offered };
+		return { question_0: t("chat.reviewQuestion.startedFor", { agent, prs: numbers(reviewed) }), prs: reviewed.map((pr) => pr.url), offered, reviewer };
 	}
 
 	async function send(yes: boolean) {
@@ -115,8 +122,9 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 		setError(undefined);
 		try {
 			await onResolve(requestId, "accept", await answer(yes));
+			keepStartedReviews(requestId, undefined);
 		} catch (reason) {
-			setError(reason instanceof Error ? reason.message : t("bots.question.sendFailed"));
+			setError(reason instanceof Error ? reason.message : apiErrorException(reason, t("bots.question.sendFailed")).message);
 			setSending(undefined);
 		}
 	}
@@ -142,8 +150,8 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 							<div key={pr.url} className="flex min-w-0 items-center gap-2 text-control">
 								<Pressable
 									role="checkbox"
-									aria-checked={!left.has(pr.url)}
-									disabled={locked || started.current.has(pr.url)}
+									aria-checked={chosen.includes(pr)}
+									disabled={locked || isStarted(pr)}
 									className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-(--radius-control) focus-visible:ring-2 focus-visible:ring-ring/40"
 									onClick={() => setLeft((current) => {
 										const next = new Set(current);
@@ -151,7 +159,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 										return next;
 									})}
 								>
-									<PickBox checked={!left.has(pr.url)} />
+									<PickBox checked={chosen.includes(pr)} />
 									<span className="truncate font-medium text-foreground">{pr.title || `#${pr.number}`}</span>
 								</Pressable>
 								<PullRequestNumber pr={pr} />
@@ -179,7 +187,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 							inheritedFor={(id) => inheritedReviewerConfig(project.data, id)}
 							projectId={offer.projectId}
 							hostId={hostId}
-							disabled={locked}
+							disabled={locked || Boolean(started.current)}
 							menuAlign="start"
 							onChange={(next, config) => setPicked({ harness: next, config })}
 						/>

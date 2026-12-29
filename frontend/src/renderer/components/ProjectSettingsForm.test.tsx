@@ -2946,6 +2946,22 @@ describe("ProjectSettingsForm", () => {
 	});
 
 
+	it("keeps what a review card saved while settings were open", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "pullRequests", true);
+		const question = await screen.findByRole("switch", { name: "Ask about reviewing PRs" });
+		expect(question).toBeChecked();
+		const project = projectForSync();
+		const reviewers = [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }];
+		mockProject({ ...project, config: { ...(project.config as object), reviewQuestionOff: true, autoReview: true, reviewers } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(question).not.toBeChecked());
+		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		expect(putMock.mock.calls[0][1].body.config).toMatchObject({ reviewQuestionOff: true, autoReview: true, reviewers, workersRequestReview: true });
+	});
+
 	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
 		mockProject(projectForSync());
 		applySelectionMock.mockResolvedValue("target-model");

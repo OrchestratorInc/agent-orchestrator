@@ -162,12 +162,20 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
 func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, response ports.ChatInputResponse) (bool, error) {
+	c.reviewAskMu.Lock()
 	c.mu.Lock()
 	question := c.askQuestions[requestID]
-	delete(c.askQuestions, requestID)
+	changed := question != nil && response.Action == ports.ChatInputActionAccept && question.review.hasUnseenPR(response.Content)
+	if !changed {
+		delete(c.askQuestions, requestID)
+	}
 	c.mu.Unlock()
+	c.reviewAskMu.Unlock()
 	if question == nil {
 		return false, nil
+	}
+	if changed {
+		return true, ErrReviewQuestionChanged
 	}
 	result := askuser.Response{Status: askuser.StatusSkipped, RequestID: requestID}
 	if response.Action == ports.ChatInputActionAccept {

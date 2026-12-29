@@ -22,6 +22,9 @@ const (
 // ErrReviewQuestionInvalid means a review question names no pull request the asking session may offer to review.
 var ErrReviewQuestionInvalid = errors.New("invalid review question")
 
+// ErrReviewQuestionChanged means a pull request joined the question after the card the user answered was drawn.
+var ErrReviewQuestionChanged = errors.New("another pull request joined this question; check the list and answer again")
+
 // ReviewUse is what the store knows of the user's pull requests and their reviews.
 type ReviewUse interface {
 	GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error)
@@ -150,6 +153,12 @@ func (c *Controller) joinReviewQuestion(ctx context.Context, asked askuser.Quest
 	}
 	open.questions, open.review = []askuser.Question{merged}, &joined
 	return requestID, nil
+}
+
+// hasUnseenPR reports whether o holds a pull request that the card answered with content did not list.
+func (o *reviewOffer) hasUnseenPR(content map[string]any) bool {
+	offered, ok := content["offered"].([]any)
+	return o != nil && ok && slices.ContainsFunc(o.PRs, func(pr offeredPR) bool { return !slices.Contains(offered, any(pr.URL)) })
 }
 
 func reviewInput(questions []askuser.Question, offer *reviewOffer) *ports.ChatInputRequest {

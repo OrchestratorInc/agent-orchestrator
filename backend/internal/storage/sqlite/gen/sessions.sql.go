@@ -193,9 +193,9 @@ func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBin
 }
 
 const enableProjectAutoReview = `-- name: EnableProjectAutoReview :exec
-UPDATE sessions SET auto_review_enabled = 1, updated_at = ?1
+UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = ?1
 WHERE project_id = ?2 AND kind = 'worker' AND is_terminated = 0
-  AND auto_review_enabled = 0 AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1)
 `
 
 type EnableProjectAutoReviewParams struct {

@@ -163,8 +163,11 @@ func TestMCPListsBothTools(t *testing.T) {
 			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
 		}
 	}
+	items, _ := tools[0].InputSchema.Properties["questions"]["items"].(map[string]any)
+	fields, _ := items["properties"].(map[string]any)
+	reviewPR, _ := fields["reviewPr"].(map[string]any)
 	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) ||
-		!strings.Contains(fmt.Sprint(ask.InputSchema.Properties), "reviewPr") || strings.Contains(fmt.Sprint(askuser.InputSchema()), "reviewPr") {
+		reviewPR["type"] != "string" || strings.Contains(fmt.Sprint(askuser.InputSchema()), "reviewPr") {
 		t.Errorf("ask_user = %+v", ask)
 	}
 	tools = tools[1:]

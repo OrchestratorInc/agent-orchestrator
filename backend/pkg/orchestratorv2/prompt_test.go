@@ -62,6 +62,9 @@ func TestReviewsNeedAYesForTheExactPRAndAgent(t *testing.T) {
 				t.Errorf("%s: missing %q", name, w)
 			}
 		}
+		if strings.Contains(name, "cloud") && strings.Contains(c.text, "shows which agents are ready") {
+			t.Errorf("%s: says `ao agent ls` shows ready agents, which AO Cloud's does not", name)
+		}
 		if c.asks != card && strings.Contains(c.text, "reviewPr") {
 			t.Errorf("%s: asks about a review, which only the local card may do", name)
 		}

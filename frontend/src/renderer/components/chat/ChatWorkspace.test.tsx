@@ -2903,6 +2903,33 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("radio", { name: /web/ })).toBeNull();
 	});
 
+	it.each([["bubbles", true], ["plain", false]])("keeps a review offer in the conversation after the turn that asked it ended (%s)", (_name, bubbles) => {
+		const at = "2026-08-11T10:01:00Z";
+		const pr = { sessionId: "ao-7", url: "https://github.com/acme/app/pull/7", number: 7, title: "Add a date filter", draft: false, additions: 1, deletions: 0 };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<BubbleReplies.Provider value={bubbles}>
+					<ChatWorkspace
+						snapshot={{
+							...chatFixtureEmpty, latestSequence: 3,
+							turns: [{ id: "asked", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+							items: [
+								{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Add a date filter", streaming: false, createdAt: at },
+								{
+									kind: "activity", id: "offer", turnId: "asked", sequence: 2, revision: 0, activityKind: "user_input", status: "pending", summary: "Want it reviewed?", requestId: "ao-ask-1", createdAt: at,
+									detail: { inputMode: "form", message: "Want it reviewed?", schema: { type: "object", properties: {}, _meta: { "ao/review": { projectId: "app", remember: false, harness: "codex", prs: [pr] } } } },
+								},
+								{ kind: "message", id: "reply", turnId: "asked", sequence: 3, revision: 0, role: "assistant", origin: "daemon", text: "The PR is ready.", streaming: false, createdAt: at },
+							],
+						}}
+						onResolveInput={vi.fn()}
+					/>
+				</BubbleReplies.Provider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("review-question-card")).toBeVisible();
+	});
+
 	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";

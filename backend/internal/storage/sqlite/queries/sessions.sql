@@ -589,9 +589,9 @@ UPDATE sessions SET auto_review_enabled = ?, updated_at = ? WHERE id = ?;
 
 -- Workers whose CI and review fixing are both off review someone else's PR, which Orchestrator never reviews itself.
 -- name: EnableProjectAutoReview :exec
-UPDATE sessions SET auto_review_enabled = 1, updated_at = sqlc.arg(updated_at)
+UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = sqlc.arg(updated_at)
 WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
-  AND auto_review_enabled = 0 AND (auto_inject_ci = 1 OR auto_inject_review = 1);
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1);
 
 -- name: SetSessionProvisionedWorkspace :execrows
 -- Publish the worktree the moment it exists, rather than waiting for the

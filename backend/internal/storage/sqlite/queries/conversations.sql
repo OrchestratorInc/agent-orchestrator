@@ -2087,7 +2087,7 @@ WHERE conversations.project_id = sqlc.arg(project_id)
   AND json_valid(activity.detail_json)
   AND json_extract(activity.detail_json, '$.action') = 'accept'
   AND json_type(activity.detail_json, '$.schema._meta."ao/review"') = 'object'
-ORDER BY activity.updated_at DESC
+ORDER BY json_type(activity.detail_json, '$.content.reviewer') IS NOT NULL DESC, activity.updated_at DESC
 LIMIT 1;
 
 -- name: HasPendingConversationInteractions :one

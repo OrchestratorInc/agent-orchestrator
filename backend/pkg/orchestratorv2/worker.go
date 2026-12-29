@@ -57,14 +57,18 @@ func askReview(host Host) string {
 
 // startReview is how to start a review the user agreed to with command, or, on a host that can't keep it to the PR and
 // agent they named (PromptInput.ExactReviews), who starts it instead: the user, in the Reviews tab of whose session.
-func startReview(exact bool, command, whose string) string {
+func startReview(host Host, exact bool, command, whose string) string {
 	if !exact {
 		return "This version of AO Cloud can't keep a review to one PR and one agent: `ao review trigger` and the `review_trigger` tool can review every open PR, on another agent. " +
 			"So never use either for a review the user agreed to, or ask anyone else to. Tell them they can start it in " + whose + " Reviews tab, with the agent they want."
 	}
+	agents := "`ao agent ls` shows which agents are ready. "
+	if host == Cloud {
+		agents = "`ao agent ls` lists the agents, but not which have a working account. "
+	}
 	return "With both answers, run `" + command + " --pr <url> --agent <agent>`. Always give both, with the PR's full URL: without them it can review other PRs or use another agent. " +
 		"Add `--model` and `--effort` only if the user named them, exactly as they did. The `review_trigger` tool needs the same, as `prUrl` and `agent`. " +
-		"`ao agent ls` shows which agents are ready. If the user wants the agent from their settings, find out which it is and name it. " +
+		agents + "If the user wants the agent from their settings, find out which it is and name it. " +
 		"If the review is refused, tell them why and ask; never try again with less, or with another PR, agent, model or effort. If it reports another PR or agent than you gave, tell them at once."
 }
 
@@ -78,5 +82,5 @@ func WorkerReviews(host Host, exact, asksUser bool) string {
 	}
 	return "Never start or request a review of your PR on your own, by the built-in reviewer or a subagent, including another pass after you push fixes. " +
 		"It needs the user's yes for that exact PR, and the agent they choose to run it. Look for both in your task, in what the user said, and in what the orchestrator passed on from them. " +
-		ask + " " + reviewYes + "\n\n" + startReview(exact, "ao review trigger", "this session's")
+		ask + " " + reviewYes + "\n\n" + startReview(host, exact, "ao review trigger", "this session's")
 }
