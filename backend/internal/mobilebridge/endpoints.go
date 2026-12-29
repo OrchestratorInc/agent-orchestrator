@@ -78,11 +78,7 @@ func Endpoints(in EndpointInputs) []Endpoint {
 	return out
 }
 
-// LocalEndpoints builds the advertised candidate list from the machine's
-// network interfaces. Unlike AutopickLANIP/AutopickTailscaleIP it keeps every
-// candidate, because the phone races them and a machine on both Wi-Fi and
-// Ethernet must advertise both. addrsOf is injected so callers (and tests) can
-// supply the per-interface address lookup.
+// LocalEndpoints keeps every candidate so the phone can race Wi-Fi and Ethernet.
 func LocalEndpoints(
 	ifaces []net.Interface,
 	addrsOf func(net.Interface) ([]net.Addr, error),
@@ -95,17 +91,4 @@ func LocalEndpoints(
 		Port:           port,
 		Tunnel:         tunnel,
 	})
-}
-
-// AdvertisedEndpoints is the production entry point: LocalEndpoints against
-// this machine's real interfaces. Returns an empty list when interfaces cannot
-// be read, which the phone must render as "offline" rather than as an error.
-func AdvertisedEndpoints(port int, tunnel *TunnelEndpoint) []Endpoint {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	return LocalEndpoints(ifaces, func(i net.Interface) ([]net.Addr, error) {
-		return i.Addrs()
-	}, port, tunnel)
 }

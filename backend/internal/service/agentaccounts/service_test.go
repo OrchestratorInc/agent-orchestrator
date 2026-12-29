@@ -15,13 +15,34 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
 
+type failureSink struct {
+	mu     sync.Mutex
+	events int
+}
+
+func (f *failureSink) Emit(context.Context, ports.TelemetryEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events++
+}
+
+func (f *failureSink) Close(context.Context) error { return nil }
+
+func (f *failureSink) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.events
+}
+
 // memStore guards its fields with mu: listing accounts can save a color, so a
 // List may write while another reads.
 type memStore struct {
+	onLookup func()
 	mu       sync.Mutex
 	accounts []domain.AgentAccount
 	devices  map[string]domain.AgentAccountLabel
@@ -113,6 +134,9 @@ func (m *memStore) BindSessionAgentAccount(_ context.Context, id domain.SessionI
 	return nil
 }
 func (m *memStore) GetSessionAgentAccount(_ context.Context, id domain.SessionID, _ domain.AgentAccountProvider) (string, bool, error) {
+	if m.onLookup != nil {
+		m.onLookup()
+	}
 	accountID, ok := m.bindings[id]
 	return accountID, ok, nil
 }
@@ -531,6 +555,8 @@ func TestRemovingAnAccountKeepsNewLaunchesOffIt(t *testing.T) {
 // there is none.
 func TestNewTaskOnAKnownBadDefaultStartsOnAnotherAccount(t *testing.T) {
 	ctx := context.Background()
+	failures := &failureSink{}
+	t.Cleanup(failuretelemetry.Install(failures, nil))
 	root := t.TempDir()
 	claude := &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}
 	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
@@ -560,12 +586,22 @@ func TestNewTaskOnAKnownBadDefaultStartsOnAnotherAccount(t *testing.T) {
 			if _, err := svc.List(ctx, true); err != nil {
 				t.Fatal(err)
 			}
+			before := failures.count()
+			if !svc.RunsOnComputerLogin(ctx, domain.HarnessClaudeCode, "") {
+				t.Fatal("a new task on a bad default does not run on the computer's login it starts on")
+			}
+			if _, err := svc.DefaultLaunchEnv(ctx, domain.HarnessClaudeCode); err != nil {
+				t.Fatal(err)
+			}
+			if failures.count() != before {
+				t.Fatal("a lookup that starts no session reported the unusable default")
+			}
 			id := domain.SessionID("bad-" + tc.name)
 			if err := svc.BindSession(ctx, id, domain.HarnessClaudeCode, ""); err != nil || store.bindings[id] != "device-claude" {
 				t.Fatalf("bind on a bad default: %q %v", store.bindings[id], err)
 			}
-			if !svc.RunsOnComputerLogin(ctx, domain.HarnessClaudeCode, "") {
-				t.Fatal("a new task on a bad default does not run on the computer's login it starts on")
+			if failures.count() != before+1 {
+				t.Fatal("a session start on an unusable default was not reported")
 			}
 		})
 	}
@@ -782,18 +818,84 @@ func TestDefaultSignInFollowsTheAccountNewSessionsStartOn(t *testing.T) {
 		return start.OperationID
 	}
 	b, c := add("b@example.com"), add("c@example.com")
+	revBeforeDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
 	if err := svc.SetDefault(ctx, b); err != nil {
 		t.Fatal(err)
+	}
+	revAfterDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAfterDefault <= revBeforeDefault {
+		t.Fatalf("DefaultAccountRevision after SetDefault = %d, want > %d", revAfterDefault, revBeforeDefault)
 	}
 	delete(claude.signedInAs, filepath.Join(root, "claude", b))
 	if _, err := svc.List(ctx, true); err != nil {
 		t.Fatal(err)
+	}
+	if revAfterProbe := svc.DefaultAccountRevision(domain.HarnessClaudeCode); revAfterProbe <= revAfterDefault {
+		t.Fatalf("DefaultAccountRevision after sign-out probe = %d, want > %d", revAfterProbe, revAfterDefault)
 	}
 	if identity, handled := svc.DefaultSignIn(ctx, domain.HarnessClaudeCode); !handled || !identity.SignedIn || identity.Email != "c@example.com" {
 		t.Fatalf("readiness on a signed-out default = %+v handled %v, want c@example.com signed in", identity, handled)
 	}
 	if err := svc.BindSession(ctx, "s1", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s1"] != c {
 		t.Fatalf("new task = %q %v, want %q", store.bindings["s1"], err, c)
+	}
+	now := time.Now()
+	svc.now = func() time.Time { return now }
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev == 0 {
+		t.Fatal("DefaultAccountRevision = 0 while unusable default reading is still fresh")
+	}
+	now = now.Add(freshFor + time.Second)
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev != 0 {
+		t.Fatalf("DefaultAccountRevision = %d after unusable default reading expired, want 0", rev)
+	}
+	claude.signedInAs[filepath.Join(root, "claude", b)] = "b@example.com"
+	if err := svc.BindSession(ctx, "s2", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s2"] != b {
+		t.Fatalf("new task after default re-sign-in = %q %v, want %q", store.bindings["s2"], err, b)
+	}
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev == 0 {
+		t.Fatal("DefaultAccountRevision = 0 after expired default re-signed in")
+	}
+}
+
+func TestDefaultAccountRevisionTracksEndpointPolicyChanges(t *testing.T) {
+	svc := New(&memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}, nil, t.TempDir(), fakeTerminals{}, nil)
+	var customEnabled atomic.Bool
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool {
+		return p == domain.AgentAccountProviderClaude && customEnabled.Load()
+	})
+
+	rev0 := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAgain := svc.DefaultAccountRevision(domain.HarnessClaudeCode); revAgain != rev0 {
+		t.Fatalf("unchanged revision = %d, want %d", revAgain, rev0)
+	}
+
+	customEnabled.Store(true)
+	revEnabled := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revEnabled <= rev0 {
+		t.Fatalf("revision after enabling custom endpoint = %d, want > %d", revEnabled, rev0)
+	}
+
+	svc.NotifyCustomEndpointChanged()
+	revEdited := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revEdited <= revEnabled {
+		t.Fatalf("revision after NotifyCustomEndpointChanged = %d, want > %d", revEdited, revEnabled)
+	}
+
+	customEnabled.Store(false)
+	revDisabled := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revDisabled <= revEdited {
+		t.Fatalf("revision after disabling custom endpoint = %d, want > %d", revDisabled, revEdited)
+	}
+
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	revCodex0 := svc.DefaultAccountRevision(domain.HarnessCodex)
+	cfg := "model_provider = \"proxy\"\n[model_providers.proxy]\nenv_key = \"PROXY_KEY\"\nrequires_openai_auth = false\n"
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if revCodex1 := svc.DefaultAccountRevision(domain.HarnessCodex); revCodex1 <= revCodex0 {
+		t.Fatalf("codex revision after custom model_provider = %d, want > %d", revCodex1, revCodex0)
 	}
 }
 
@@ -959,6 +1061,29 @@ func TestAReadingThatReachesTheProviderConfirmsTheLogin(t *testing.T) {
 	}
 }
 
+func TestFailedLimitsRefreshDoesNotFollowADeviceLoginAcrossOrganizations(t *testing.T) {
+	svc, claude, _, _ := newDuplicateFixture(t, "a@example.com")
+	claude.orgOf = map[string]string{"": "one"}
+	claude.windows = []domain.AgentAccountLimitWindow{{ID: "five_hour", UsedPercent: 70}}
+	id := domain.DeviceAgentAccountID(claude.Provider())
+	read := func() AccountView {
+		t.Helper()
+		views, err := svc.List(t.Context(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return viewByID(t, views, id)
+	}
+	if v := read(); v.Limits == nil || v.OrgID != "one" {
+		t.Fatalf("initial reading = %+v", v)
+	}
+	claude.orgOf[""] = "two"
+	claude.limitsErr = context.DeadlineExceeded
+	if v := read(); !v.SignedIn || v.OrgID != "two" || v.LimitsProblem != domain.AgentAccountProblemSlow || v.Limits != nil {
+		t.Fatalf("failed refresh for another organization = %+v", v)
+	}
+}
+
 func TestFailedLimitsRefreshKeepsTheLastReading(t *testing.T) {
 	ctx := context.Background()
 	claude := &fakeClaude{
@@ -985,6 +1110,15 @@ func TestFailedLimitsRefreshKeepsTheLastReading(t *testing.T) {
 	claude.signedInAs[""] = "b@example.com"
 	if view := device(); view.Limits != nil {
 		t.Fatalf("another login kept the last login's limits: %+v", view.Limits)
+	}
+
+	claude.limitsErr = nil
+	if view := device(); view.Limits == nil {
+		t.Fatalf("refresh = %+v, want fresh windows", view)
+	}
+	claude.limitsErr = ports.ErrAgentAccountNoAccess
+	if view := device(); view.LimitsErr == "" || view.Limits != nil {
+		t.Fatalf("account without limits = %+v, want the error and no old windows", view)
 	}
 }
 
@@ -1050,6 +1184,25 @@ func TestASlowCheckIsTriedAgainSoonAndARateLimitIsNot(t *testing.T) {
 	now = now.Add(retryFailedAfter + time.Second)
 	if view := device(false); view.LimitsProblem != domain.AgentAccountProblemRateLimited {
 		t.Fatalf("a refused check was asked again within a minute: %+v", view)
+	}
+}
+
+func TestRateLimitedRefreshOfEmptyWindowsKeepsNormalBackoff(t *testing.T) {
+	svc, claude, _, _ := newDuplicateFixture(t, "a@example.com")
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	if _, err := svc.List(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	claude.limitsErr = errors.New("HTTP 429")
+	if _, err := svc.List(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	claude.limitsErr = nil
+	now = now.Add(time.Minute)
+	views, err := svc.List(t.Context(), false)
+	if err != nil || len(views) != 1 || views[0].LimitsProblem != domain.AgentAccountProblemRateLimited {
+		t.Fatalf("refused request retried after one minute: %+v, %v", views, err)
 	}
 }
 
@@ -1341,6 +1494,32 @@ func (g *readPublishGate) Err() error {
 		<-g.release
 	})
 	return g.Context.Err()
+}
+
+func TestFailedReadKeepsLatestLimitsAcrossDeviceLoginChanges(t *testing.T) {
+	svc, claude, _, _ := newDuplicateFixture(t, "a@example.com")
+	account := domain.AgentAccount{Provider: claude.Provider(), ID: domain.DeviceAgentAccountID(claude.Provider())}
+	read := func(email string, used float64) {
+		claude.signedInAs[""] = email
+		claude.windows = []domain.AgentAccountLimitWindow{{ID: "5h", UsedPercent: used}}
+		svc.read(t.Context(), account)
+	}
+	read("a@example.com", 10)
+	read("b@example.com", 20)
+	gate := &readPublishGate{Context: t.Context(), entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan *reading, 1)
+	claude.onLimits = func() {
+		claude.failing = map[string]bool{"": true}
+		go func() { done <- svc.probe(gate, account) }()
+		waitRefreshSignal(t, gate.entered)
+	}
+	read("a@example.com", 30)
+	close(gate.release)
+	got := <-done
+	if got.identityProblem != domain.AgentAccountProblemSlow || got.identity.Email != "a@example.com" ||
+		got.limits == nil || got.limits.Windows[0].UsedPercent != 30 {
+		t.Fatalf("failure replaced the latest login or its limits: %+v", got)
+	}
 }
 
 func TestFailedReadKeepsMismatchPublishedAfterItsSnapshot(t *testing.T) {
@@ -1891,6 +2070,13 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 	id := domain.DeviceAgentAccountID(provider.Provider())
 	store := &memStore{bindings: map[domain.SessionID]string{"first": id, "second": id}}
 	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	startedAt := time.Unix(100, 0)
+	now := startedAt
+	svc.now = func() time.Time { return now }
+	var confirmations []time.Time
+	svc.SetLoginConfirmed(func(_ domain.AgentAccount, at time.Time) {
+		confirmations = append(confirmations, at)
+	})
 	log := &fakeLimitLog{}
 	svc.SetLimitLog(log)
 	first := make(chan struct{})
@@ -1899,17 +2085,75 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 		close(first)
 	}()
 	waitRefreshSignal(t, started)
+	now = startedAt.Add(time.Second)
 	if _, _, err := svc.SessionLimits(context.Background(), "second", domain.HarnessAgy, true); err == nil {
 		t.Fatal("later limits failure was lost")
 	}
 	latest := svc.cachedReading(id)
 	unblock()
 	waitRefreshSignal(t, first)
-	if svc.cachedReading(id) != latest || latest.limitsErr == "" {
+	got := svc.cachedReading(id)
+	if got.seq != latest.seq || got.limitsErr != latest.limitsErr || got.limitsProblem != domain.AgentAccountProblemSlow {
 		t.Fatal("older successful limits replaced the newer cache entry")
+	}
+	if got.limits == nil || len(got.limits.Windows) != 1 || got.limits.Windows[0].UsedPercent != 42 {
+		t.Errorf("missing last good reading after timeout: %v", got.limits)
+	}
+	if len(confirmations) != 1 || !confirmations[0].Equal(startedAt) {
+		t.Errorf("login confirmations = %v, want only %v", confirmations, startedAt)
 	}
 	if rows := log.all(); len(rows) != 1 || rows[0].UsedPercent != 42 || rows[0].AccountID != id {
 		t.Fatalf("history = %+v, want the successful sample", rows)
+	}
+}
+
+func TestLateLimitsDoNotConfirmAnUnverifiedDeviceLogin(t *testing.T) {
+	for _, change := range []string{"account", "organization", "unknown", "signed out", "conflict", "round trip", "reversed round trip"} {
+		t.Run(change, func(t *testing.T) {
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			id := domain.DeviceAgentAccountID(provider.Provider())
+			account := domain.AgentAccount{ID: id, Provider: provider.Provider()}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			svc.SetLoginConfirmed(func(domain.AgentAccount, time.Time) { t.Error("confirmed superseded login") })
+			first := refreshProbe(42)
+			next := refreshProbe(0)
+			next.Limits, next.LimitsErr = nil, context.DeadlineExceeded
+			switch change {
+			case "account":
+				next.Identity.Email = "other@example.com"
+			case "organization":
+				next.Identity.OrgID = "other"
+			case "unknown":
+				first.Identity.Email, next.Identity.Email = "", ""
+			case "signed out":
+				next.Identity = domain.AgentAccountIdentityCheck{}
+			case "conflict":
+				next.LimitsErr = ports.ErrAgentAccountChanged
+			}
+			provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+				final := func(context.Context, string) ports.AgentAccountProbe { return next }
+				provider.probe = final
+				if change == "round trip" || change == "reversed round trip" {
+					provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+						provider.probe = final
+						if change == "reversed round trip" {
+							svc.read(ctx, account)
+						}
+						other := next
+						other.Identity.Email = "other@example.com"
+						return other
+					}
+				}
+				svc.read(ctx, account)
+				if change == "round trip" {
+					svc.read(ctx, account)
+				}
+				return first
+			}
+			if got := svc.read(t.Context(), account); got.limits != nil || (got.limitsConflict != nil) != (change == "conflict") {
+				t.Fatalf("late usage crossed a login change: %+v", got)
+			}
+		})
 	}
 }
 

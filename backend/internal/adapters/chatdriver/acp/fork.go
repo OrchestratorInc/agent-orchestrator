@@ -57,7 +57,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		conv.discard()
 		return nil, err
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServersWithBrowserCapability(cfg.MCPServers, init.AgentCapabilities.McpCapabilities, conv.browserCapability(launchCfg.Env))
 	if err != nil {
 		conv.discard()
 		return nil, err

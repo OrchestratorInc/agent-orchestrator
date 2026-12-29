@@ -54,7 +54,7 @@ export type EndpointLoginOption = {
 	onChanged: () => void | Promise<void>;
 };
 
-export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, account, endpoint }: {
+export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, documentationUrl, account, endpoint }: {
 	agentId: AgentId;
 	/** Offers a custom base URL beside the API keys. */
 	endpoint?: EndpointLoginOption;
@@ -73,6 +73,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	onClose: (signedIn?: boolean) => void;
 	/** Hands the sign-in to a terminal; without it the panel offers none. */
 	onTerminal?: () => Promise<unknown>;
+	/** Opens setup documentation when no terminal login flow exists. */
+	documentationUrl?: string;
 }) {
 	const { t } = useTranslation();
 	const titleId = useId();
@@ -737,6 +739,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		    buttons like Log in again and Log out on the Account card. */}
 		<div className="flex flex-wrap items-center justify-end gap-2">
 			{onTerminal && !connected && (availableMethods.length === 0 || !needsTerminal) && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
+			{!onTerminal && documentationUrl && !connected && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => act(() => aoBridge.app.openExternal(documentationUrl))}><ExternalLink aria-hidden="true" />{t("settings.harness.viewDocumentation")}</Button>}
 			<div className="flex flex-wrap items-center justify-end gap-2">
 				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
 				{running && operation?.method === "native" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}

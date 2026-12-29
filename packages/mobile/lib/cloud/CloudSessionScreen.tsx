@@ -1,18 +1,23 @@
+import { LoadingState } from "../LoadingState";
 import { Stack, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
+import * as Crypto from "expo-crypto";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
+import { useRefreshActions } from "../useRefreshActions";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
-import { sessionLink } from "../chat/automationMessages";
+import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { useTurnsAgain, type TurnsAgain } from "../chat/turnRetry";
 import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
+import { useCardGlide } from "../chat/cardGlide";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
@@ -20,12 +25,15 @@ import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conv
 import { ConversationTitle } from "../chat/ConversationTitle";
 import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
+import { questionInChat } from "../chat/orchestratorQuestion";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
-import type { ChatConfigOption, ChatImage, ChatResource, MessageFile, TurnSettings } from "../chat/types";
+import { sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
+import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor } from "../chat/timelineScroll";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
 import { isAbsoluteFileReference, matchAbsoluteFile, matchBareFile } from "../chat/fileLinks";
+import { useFocusedRequest } from "../useFocusedRequest";
 import { useStillHere } from "../useStillHere";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { useBackendChangeSummary } from "../files/useChangeSummary";
@@ -47,11 +55,10 @@ import {
 	mobileInterfaceTransitionRecoveryMessage,
 	useInterfaceTransitionWith,
 } from "../session/useInterfaceTransition";
-import { Spinner } from "../Spinner";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
-import { useApp } from "../store";
+import { useAppSnapshot } from "../store";
 import type { Theme } from "../theme";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
@@ -64,12 +71,13 @@ import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
-import { useCloudSessionOrg } from "./sessionOrg";
+import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
-import { cloudErrorMessage } from "./errors";
-import { cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel } from "./plan";
+import { CloudError, cloudErrorMessage } from "./errors";
+import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
+import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
 import { useCloudPlanWatch } from "./useCloudPlanWatch";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
@@ -77,7 +85,20 @@ import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabe
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
-import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
+import { CLOUD_HOST_ID, cloudOrchestratorIdentity, cloudSessionRow } from "./mapping";
+import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
+import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
+import type { MessageSource } from "../chat/messageFinder";
+import { MessageActionsContext, useMessageActions, useSwipeToReply } from "../chat/messageActions";
+import { useReadingVisit } from "../chat/newMessages";
+import { useOnScreen } from "../chat/useChatViewLease";
+import { useForeground } from "../useForeground";
+import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
+import type { ResponseQuoteRequest } from "../chat/responseQuotes";
+import { useExperiment } from "../experiments/store";
+import { SettingUpPage } from "../orchestrator/SettingUpPage";
+import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
@@ -90,6 +111,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { trackMessageSent } from "../telemetry/messagesSent";
 import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
@@ -117,8 +139,10 @@ const PLAN_OPTION_ID = "plan";
  * between Chat and Terminal UI, as a machine session's screens do. Opening it
  * wakes a paused sandbox and keeps it awake while read.
  */
-export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
+export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = false }: {
 	sessionId: string;
+	/** Opened from the page that made its orchestrator, still showing its face. */
+	justMade?: boolean;
 	/**
 	 * The session's organization, when a link or list named it: a session
 	 * someone in another organization shared with this person lives in theirs.
@@ -132,8 +156,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const router = useRouter();
 	const openPage = useOpenPage();
 	const focused = useIsFocused();
+	const onScreen = useOnScreen();
+	const foreground = useForeground();
 	const cloud = useCloud();
-	const { kill, restore: restoreWorker, setWorkerPinned } = useApp();
+	const cloudRetry = useRefreshActions(cloud.refresh, { scope: sessionId });
+	const getAppState = useAppSnapshot();
 	const { client, org, status, sessions, projects } = cloud;
 	const where = useCloudSessionOrg(sessionId, routeOrgId);
 	const orgId = where.orgId;
@@ -149,13 +176,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// in (a shared one runs on its owner's plan).
 	const ownOrgId = !isShared && orgId && orgId === org?.id ? orgId : undefined;
 	const ownPlan = useCloudPlan(client, ownOrgId);
+	const orgRole = isShared ? undefined : (orgId === org?.id ? org : cloud.me?.organizations.find((item) => item.id === orgId))?.role;
 	const conversation = useCloudConversation({
 		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
+		managesOrg: orgRole === "owner" || orgRole === "admin",
 		entitled: ownPlan?.summary?.entitled === true,
 	});
 	// The session's live state: who else has it open, who holds its composer,
 	// and the role the control plane gives this person in it right now.
 	const live = conversation.live;
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: sessionId });
 	const me = live?.you || cloud.me?.user.id || "";
 	const liveRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
 	const sharedRole = liveRole === "viewer" || liveRole === "editor" ? liveRole : where.access?.role;
@@ -204,7 +234,19 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// The minutes only count while an agent works, so they are read again now
 	// and then rather than counted down here; a session waiting on the hour
 	// reads the plan too, so a plan chosen on the desktop wakes it.
-	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused);
+	// A wake the plan's usage limit refused, on an organization with credits,
+	// reads the plan too: credits turned on anywhere (here, the plan sheet,
+	// Settings or the desktop) wake it again, and a limit that lifted brings
+	// back Try again.
+	const limitRefused = Boolean(ownOrgId) && conversation.wake.phase === "refused"
+		&& (conversation.wake.code === "WINDOW_LIMIT_REACHED" || conversation.wake.code === "WEEKLY_LIMIT_REACHED");
+	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused || (limitRefused && cloudCredits(ownPlan?.summary) !== undefined));
+	// Still past the limit, with credits that could run past it: an owner or
+	// admin turns running on credits on.
+	const creditOverflow = useCreditOverflow(client, ownOrgId);
+	const wakeOnCredits = limitRefused && planLimitReached(ownPlan?.summary) !== undefined
+		&& canContinueOnCredits(ownPlan?.summary) && canManageCredits(org?.role);
+	useWakeOnCredits(runsOnCredits(ownPlan?.summary), limitRefused, conversation.retryWake);
 	useCloudPlanWatch(client, ownOrgId, watchPlan);
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
@@ -232,6 +274,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
+	const cardGlide = useCardGlide();
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
 	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
@@ -271,7 +314,30 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const standaloneAgent = sessionProject?.standaloneAgent === true;
 	const project = standaloneAgent ? undefined : sessionProject;
 	const harness = session?.harness ?? "";
-	const title = session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
+	// A V2 project's orchestrator, with the Orchestrator V2 experiment on: its own name and face, and a chat of its messages.
+	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
+	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
+	const nameOf = useOrchestratorNames();
+	const projectName = project ? nameOf({ hostId: CLOUD_HOST_ID, name: project.displayName, identity: cloudOrchestratorIdentity(project) }) : undefined;
+	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
+	const { scheme } = useThemeState();
+	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
+	// A new orchestrator, until its hello: its face, not a workspace's checklist.
+	const settingUp = useOrchestratorSetup(snapshot ?? undefined, { orchestrator: Boolean(orchestratorFace), starting: Boolean(startup), failed: terminated || Boolean(startup?.failed), justMade });
+	const orchestratorChat = useMemo(() => ({
+		on: orchestratorOn,
+		v2: faceName !== undefined,
+		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
+		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+		settingUp,
+	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
+	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
+	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
+	const readingId = focused ? session?.id : undefined;
+	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
+	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
+	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the
 	// session row lagging the live chat on the runtime link is not a reconnect
@@ -294,10 +360,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}, []);
 	const restore = useCallback(() => {
 		void runAction("restore", async () => {
-			await restoreWorker(sessionId, CLOUD_HOST_ID);
+			await getAppState().restore(sessionId, CLOUD_HOST_ID);
 			await conversation.refresh();
 		});
-	}, [conversation, restoreWorker, runAction, sessionId]);
+	}, [conversation, getAppState, runAction, sessionId]);
 	const retryStart = useCallback(() => {
 		// The list is read again whether or not the retry worked, so it never
 		// keeps the state from before the retry.
@@ -319,18 +385,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
 	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
 	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
-	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
-		limitedTurnId: usageLimitedTurn(snapshot)?.id,
-		resume: async (turnId) => {
-			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
-			await readSwitchedSession();
-		},
-		setAutoResume: async (turnId, enabled) => {
-			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
-			await readSwitchedSession();
-		},
-		accountLabel: () => undefined,
-	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -494,7 +548,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
-	const send = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
+	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
@@ -508,11 +562,92 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	// Each message from the composer counts once, delivered or not (messagesSent.ts).
+	const send = useCallback(
+		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
+		[sendUntracked],
+	);
+	// An orchestrator's chat shows a sent message before the Cloud has it, as a machine's does.
+	const [sendAnchor, setSendAnchor] = useState<SendAnchor | undefined>(undefined);
+	const sendClosesKeyboard = useRef(false);
+	const beginLeaseSend = lease.beginSend;
+	const noteSendStart = useCallback((closes: boolean) => {
+		sendClosesKeyboard.current = closes;
+		beginLeaseSend();
+	}, [beginLeaseSend]);
+	const hasFace = Boolean(orchestratorFace);
+	const sendFromComposer = useCallback(async (...args: Parameters<typeof send>) => {
+		if (!hasFace || !snapshot) return send(...args);
+		const [text, images, resources, excerpts] = args;
+		const shown = !images?.length && !resources?.length && !excerpts?.length && !sendWaitsInQueue(snapshot) ? text : undefined;
+		const at = Date.now();
+		const change = (next: (anchor: SendAnchor) => SendAnchor | undefined) => setSendAnchor((anchor) => anchor?.at === at ? next(anchor) : anchor);
+		setSendAnchor({ conversationId: snapshot.conversationId, after: newestSequence(snapshot.items), at, kind: "send", text: shown, closesKeyboard: sendClosesKeyboard.current });
+		try {
+			const id = await send(...args);
+			setTimeout(() => change((anchor) => ({ ...anchor, text: undefined })), OPTIMISTIC_SETTLED_MS);
+			return id;
+		} catch (error) {
+			change(() => undefined);
+			throw error;
+		}
+	}, [hasFace, send, snapshot]);
+	const canAnswer = hasFace && Boolean(snapshot) && !terminated && !readOnly && !tui && !lease.locked && !mobileInterfaceTransitionIsBusy(transition);
+	const reactTo = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
+		try {
+			const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
+			await trackMessageSent("chat", () => sendMessage(emoji, [], { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), excerpt }));
+			leaseRef.current.sent();
+		} catch (error) {
+			if (!isAbortError(error)) Alert.alert("Couldn't react", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [agentSwitchRunning, sendMessage, switchedTo]);
+	const [quoteRequest, setQuoteRequest] = useState<ResponseQuoteRequest>();
+	const requestSequence = useRef<number | undefined>(undefined);
+	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => {
+		setDismissedRequest(requestSequence.current);
+		setQuoteRequest({ id: source.id!, text, source, composerKey: sessionId });
+	}, [sessionId]);
+	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
+	const messageActions = useMessageActions({ on: hasFace, items: snapshot?.items, storageKey: `cloud.${sessionId}`, newId: Crypto.randomUUID, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
+	useSwipeToReply(canAnswer);
+	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	// A picked agent takes the next message, so a Continue to the running one would be left waiting.
+	const again = useTurnsAgain(snapshot, queuedActions.retry || queuedActions.continue);
+	const turnsAgain = useMemo<TurnsAgain>(() => ({
+		retryable: queuedActions.retry ? again.retryable : new Set(),
+		...(queuedActions.continue && !pendingSwitch ? { continuableId: again.continuableId } : {}),
+	}), [again, pendingSwitch, queuedActions.continue, queuedActions.retry]);
+	const againRef = useRef(conversation);
+	againRef.current = conversation;
+	const limitedTurnId = heldLimit && snapshot ? usageLimitedTurn(snapshot)?.id : undefined;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => orgId ? {
+		limitedTurnId,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		again: turnsAgain,
+		retry: async (turnId) => {
+			await againRef.current.retryTurn(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		},
+		continueTurn: async (turnId) => {
+			await againRef.current.continueTurn(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, limitedTurnId, orgId, readSwitchedSession, sessionId, turnsAgain]);
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
 		try {
@@ -534,13 +669,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		}
 	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
-		// A picked agent takes the next message, so it starts the switch as a send does.
+		// A picked agent takes the next message, so it starts the switch as a send does
+		// (and is counted there).
 		if (pendingSwitch) return send(text);
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
-		await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
-		leaseRef.current.sent();
-		return `${Date.now()}`;
+		return trackMessageSent("chat", async () => {
+			await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+			leaseRef.current.sent();
+			return `${Date.now()}`;
+		});
 	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
@@ -571,12 +709,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		catch (error) { Alert.alert("Couldn't answer", cloudErrorMessage(error)); }
 		finally { setDeciding(false); }
 	}, [conversation, readOnly]);
-	const resolveInput = useCallback(async () => {
-		Alert.alert("Answer on the desktop", "Orchestrator Cloud doesn't take answers to this kind of question from the phone yet.");
-	}, []);
+	const { resolveInput: sendAnswer } = conversation;
+	const resolveInput = useCallback(async (requestId: string, action: InputResponse["action"], content?: Record<string, unknown>) => {
+		if (readOnly) throw new AoError("CLOUD_CHAT_INPUT_READ_ONLY", "Only people who can write here answer.");
+		await sendAnswer(requestId, action, content);
+	}, [readOnly, sendAnswer]);
 
 	// The blocking request takes the composer's place until it is answered.
-	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false });
+	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
+	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
+	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
 	const cardShowing = Boolean(request && !requestDismissed);
@@ -586,6 +728,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}, [cardShowing, navigation]);
 
 	// "41 free min left", the desktop's chip beside the title, short enough for the bar.
+	const faceWorking = Boolean(orchestratorFace) && focused && agentWorking && !request && !chatQuestion;
 	const freeHourLeft = freeHour && !freeHourPaused ? freeHourShortLabel(freeHour.minutesLeft) : undefined;
 	useLayoutEffect(() => {
 		navigation.setOptions({
@@ -596,13 +739,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// and the dot its state (the sandbox's own steps are banners below).
 					// A shared session also says what this person may do in it, as the
 					// desktop's access tag does ("Can watch · via Platform").
-					subtitle={[standaloneAgent ? "Standalone" : project?.displayName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
+					subtitle={[standaloneAgent ? "Standalone" : orchestratorFace ? "Cloud" : projectName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
+					face={orchestratorFace?.look}
+					working={faceWorking}
 				/>
 			),
 		});
-	}, [accessLabel, freeHourLeft, harness, headerState, navigation, project?.displayName, standaloneAgent, title]);
+	}, [accessLabel, faceWorking, freeHourLeft, harness, headerState, navigation, orchestratorFace, projectName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -642,11 +787,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		canShowAgentTerminal: tui && current === "chat",
 		interfaceSwitch: canSwitch ? { to: switchTo, switching } : undefined,
 		pullRequest: prNumber === undefined ? undefined : { number: prNumber },
-		projectName: project?.displayName,
+		projectName,
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
 		canShare,
-	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, project?.displayName, switchTo, switching, terminated, tui]);
+	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {
@@ -666,10 +811,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			// Leave first, as a local chat does: the board is where its row goes.
 			{ text: ARCHIVE_CLOUD_SESSION_CONFIRM.confirm, style: "destructive", onPress: () => {
 				backOr(router);
-				void kill(sessionId, CLOUD_HOST_ID).catch((error: unknown) => Alert.alert("Couldn't archive this session", cloudErrorMessage(error)));
+				void getAppState().kill(sessionId, CLOUD_HOST_ID).catch((error: unknown) => Alert.alert("Couldn't archive this session", cloudErrorMessage(error)));
 			} },
 		]);
-	}, [kill, router, sessionId]);
+	}, [getAppState, router, sessionId]);
 
 	// Each item's work, read when it is chosen.
 	const menuActions: Partial<Record<ConversationMenuAction, () => void>> = {
@@ -684,7 +829,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			if (!project) return;
 			router.push({ pathname: "/project/[id]", params: { id: project.id, hostId: CLOUD_HOST_ID, ...(isShared ? { orgId: project.orgId } : {}) } });
 		},
-		pin: () => void setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
+		pin: () => void getAppState().setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
 			haptics.error();
 			Alert.alert("Couldn't update pin", cloudErrorMessage(error));
 		}),
@@ -717,15 +862,38 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
 	// goes to the browser, or GitHub's app for a GitHub page.
+	const beginLinkOpen = useFocusedRequest(sessionId, navigation);
 	const openLink = useCallback((url: string) => {
+		const current = beginLinkOpen();
 		const target = sessionLink(url);
 		if (target) {
 			// A session a shared one names is its organization's too.
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: CLOUD_HOST_ID, ...(isShared && orgId ? { orgId } : {}) } });
 			return;
 		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			const openArtifact = () => router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
+			if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {
+				openArtifact();
+				return;
+			}
+			void client.getSession(orgId, artifact.sessionId).then(
+				() => {
+					if (!current()) return;
+					rememberSessionOrg(artifact.sessionId, orgId);
+					openArtifact();
+				},
+				(cause) => {
+					if (!current()) return;
+					if (cause instanceof CloudError && (cause.status === 404 || cause.status === 403)) openArtifact();
+					else Alert.alert("Couldn't open this artifact", cloudErrorMessage(cause));
+				},
+			);
+			return;
+		}
 		void openGitHub(url);
-	}, [isShared, orgId, router]);
+	}, [beginLinkOpen, client, isShared, org?.id, orgId, router, sessionId]);
 	// git's totals, re-read when a turn reports edits. Only while the sandbox
 	// runs: the read goes to its worker, and would wake a paused one.
 	const lastTurn = snapshot?.turns.at(-1);
@@ -794,7 +962,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	if (status === "error" && !org) {
 		return (
 			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
-				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" onPress={() => void cloud.refresh()} />} />
+				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />} />
 			</View>
 		);
 	}
@@ -802,7 +970,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		return (
 			<View accessibilityRole={conversation.error ? "alert" : undefined} style={[styles.center, { paddingTop: headerOverlap }]}>
 				{conversation.error ? (
-					<EmptyState icon="warning" iconColor={t.red} title="Couldn't open this session" message={conversation.error} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} />
+					<EmptyState icon="warning" iconColor={t.red} title="Couldn't open this session" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />
 				) : <EmptyState busy title="Loading session…" />}
 			</View>
 		);
@@ -816,7 +984,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	});
 	// The setup checklist lives in the conversation, so only the chat shows it.
 	const checklist = current === "chat" && Boolean(startup);
-	const timelineStartup: TimelineStartup | undefined = startup ? { view: startup, visible: startupVisible(startup, snapshot ?? undefined), onRetry: retryStart, retrying: busyAction === "retry" } : undefined;
+	const timelineStartup: TimelineStartup | undefined = startup && !settingUp ? { view: startup, visible: startupVisible(startup, snapshot ?? undefined), onRetry: retryStart, retrying: busyAction === "retry" } : undefined;
 	const startingAgentName = timelineStartup?.visible && !startup?.failed ? startup?.agentName : undefined;
 	// One notice, in the order the desktop shows them (the shared model): Paused
 	// or Waking up is never hidden by a failure, which the chat's checklist shows.
@@ -828,7 +996,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const composerShown = current === "chat" && Boolean(snapshot);
 	const agentOnItsWay = sessionNotice?.kind === "waking" || sessionNotice?.kind === "retrying" || (sessionNotice?.kind === "stage" && Boolean(stageTitle));
 	const queuePlaceholder = agentOnItsWay ? `Queued until ${cloudAgentLabel(harness)} is ready` : undefined;
-	const retryAction = busyAction === "retry" ? "Retrying…" : "Retry";
+	const retryProgress = busyAction === "retry" ? "Starting session…" : undefined;
 	const failureBody = (message: string, detail: string | undefined) => [message, detail?.slice(-200)].filter(Boolean).join(" ");
 
 	const banners = (
@@ -842,8 +1010,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				// The plan refused the wake: say so and when it lifts, rather than spin.
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached"
 					// A shared session runs on its owner's plan, which only they can change, as the desktop says.
-					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [wake.message, wake.reset].filter(Boolean).join(" ")}
-					action="Try again" onPress={conversation.retryWake} />
+					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [(wakeOnCredits ? creditOverflow.error : null) ?? wake.message, wake.reset].filter(Boolean).join(" ")}
+					// Past the limit, Try again can't succeed before it resets: credits are the way on, and wake it again.
+					{...(wakeOnCredits
+						? { action: creditOverflow.pending ? "Turning on credits…" : "Continue on credits", onPress: creditOverflow.pending ? undefined : () => void creditOverflow.set(true) }
+						: { action: "Try again", onPress: conversation.retryWake })} />
 			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
 			) : freeHourPaused ? (
@@ -863,7 +1034,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				// nothing to retry, as the desktop says.
 				<InlineBanner tone="muted" icon="warning" title="This session isn't running" body={sessionNotice.problem.message ?? "Its cloud workspace is no longer running."} />
 			) : sessionNotice?.kind === "start_failed" || sessionNotice?.kind === "workspace_failed" ? (
-				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={failureBody(sessionNotice.problem.message, "detail" in sessionNotice.problem ? sessionNotice.problem.detail : undefined)} action={retryAction} onPress={busyAction ? undefined : retryStart} />
+				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={failureBody(sessionNotice.problem.message, "detail" in sessionNotice.problem ? sessionNotice.problem.detail : undefined)} action="Retry" progress={retryProgress} onPress={busyAction ? undefined : retryStart} />
 			) : sessionNotice?.kind === "retrying" ? (
 				// A first start reads as the checklist; only a retry's reason joins it.
 				checklist ? <InlineBanner tone="muted" icon="busy" title="Still starting" body={sessionNotice.problem.message} />
@@ -912,7 +1083,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
-			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" onPress={() => void conversation.refresh()} /> : null}
+			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 		</>
 	);
 
@@ -953,6 +1124,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		);
 	}
 
+	if (orchestratorFace && settingUp && !snapshot) {
+		return <SettingUpPage name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} headerOverlap={headerOverlap}>{headerItems}</SettingUpPage>;
+	}
+
 	if (!snapshot) {
 		return (
 			<View style={[styles.screen, { paddingTop: headerOverlap }]}>
@@ -961,7 +1136,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				{startup ? (
 					<View style={styles.startupLoading}><SessionStartupStatus startup={startup} onRetry={retryStart} retrying={busyAction === "retry"} /></View>
 				) : (
-					<View style={styles.center}><Spinner accessibilityLabel="Loading conversation" /></View>
+					<View style={styles.center}><LoadingState label="Loading conversation" /></View>
 				)}
 				{switchCard}
 			</View>
@@ -971,8 +1146,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
-		// Not padded for the keyboard: the timeline makes its own room, and the
-		// composer floats and rides the keys, as a local chat's do (FloatingComposerLayout).
+		<OrchestratorChatContext.Provider value={orchestratorChat}>
+		{/* Not padded for the keyboard: the timeline makes its own room, and the
+		    composer floats and rides the keys, as a local chat's do (FloatingComposerLayout). */}
 		<FloatingComposerLayout
 			keyboard={chatKeyboard}
 			style={styles.screen}
@@ -986,9 +1162,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
 							<TurnRecoveryContext.Provider value={turnRecovery}>
+							<MessageActionsContext.Provider value={messageActions}>
 							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
+								visit={visit}
 								loadingOlder={conversation.loadingOlder}
 								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
@@ -1000,17 +1178,21 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								onJumpHandled={clearJumpToSequence}
 								answeredBelow={answeredBelow}
 								startup={timelineStartup}
+								emptyHeading={orchestratorFace?.objective}
 								nextTurnId={turnLifecycle?.nextTurnId}
+								sendAnchor={sendAnchor}
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
 								insetsPending={!composerPadded}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
+								cardGlide={cardGlide}
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
 							</CloudChatScope>
+							</MessageActionsContext.Provider>
 							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
@@ -1064,15 +1246,18 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							// The strip above names the writer and the place in line:
 							// an empty placeholder keeps the field locked without repeating it.
 							: lease.locked ? ""
-							: listedWriter}
+							: listedWriter ?? (orchestratorFace && settingUp ? `Message ${orchestratorFace.name}…` : undefined)}
 					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} settingsError={conversation.settingsShareError} /> : undefined}
 					presence={presence}
 					onDraftChange={lease.noteDraft}
-					onSendStart={lease.beginSend}
+					onSendStart={noteSendStart}
+					quoteRequest={quoteRequest?.composerKey === sessionId ? quoteRequest : undefined}
+					onQuoteHandled={quoteHandled}
+					onShowMessage={showMessage}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}
-					onSend={send}
+					onSend={sendFromComposer}
 					onAcknowledgeSend={acknowledge}
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
@@ -1088,10 +1273,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					openDeficit={composerDeficit}
 					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
+					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
-					starting={agentOnItsWay}
+					starting={agentOnItsWay || settingUp}
 					queuePlaceholder={queuePlaceholder}
+					idlePlaceholder={orchestratorFace ? `Message ${orchestratorFace.name}…` : undefined}
 					fileUploads={attachmentLimit ? { maxBytes: attachmentLimit } : undefined}
 					attachmentsUnavailable={!attachmentLimit}
 					changes={changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined}
@@ -1102,6 +1289,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			}
 			overlay={switchCard}
 		/>
+		</OrchestratorChatContext.Provider>
 	);
 }
 

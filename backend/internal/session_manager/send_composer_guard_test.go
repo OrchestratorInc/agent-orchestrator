@@ -81,8 +81,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 
 	// Review finding 2: agent activity after the last keystroke does not prove the
 	// composer is empty. An interrupt's Stop hook refreshes LastActivityAt while
-	// the draft stays on screen, and keystrokes typed over a direct tmux attach
-	// never reach lastInputAt at all. The screen is the only proof.
+	// the draft stays on screen. The screen is the only proof.
 	t.Run("draft is refused even when the agent acted after the last keystroke", func(t *testing.T) {
 		m, _, _ := draftProbeManager(transitionSurfaceAgent{}, draftTerminalOutput)
 		rec := draftProbeRecord(domain.ActivityIdle)
@@ -224,7 +223,7 @@ func TestComposerHoldsDraft(t *testing.T) {
 }
 
 // hangingStyledRuntime is a runtime whose styled capture never returns until
-// its context ends, like a wedged tmux server.
+// its context ends, like a wedged terminal host.
 type hangingStyledRuntime struct{ *transitionRuntime }
 
 func (hangingStyledRuntime) GetStyledOutput(ctx context.Context, _ ports.RuntimeHandle, _ int) (string, error) {

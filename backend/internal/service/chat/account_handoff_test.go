@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -376,19 +377,19 @@ func TestAccountHandoffDoesNotPingPong(t *testing.T) {
 }
 
 func TestAccountHandoffWithdrawsRetryForNewerPrompt(t *testing.T) {
-	t.Run("human", func(t *testing.T) {
-		hh := newHandoffHarness(t, domain.HarnessClaudeCode)
-		assertHandoffRetryWithdrawn(t, hh, failUsageLimitedTurn(t, hh.harness, timedUsageLimit))
-	})
-	t.Run("Codex event", func(t *testing.T) {
-		hh := newHandoffHarness(t, domain.HarnessCodex)
-		assertHandoffRetryWithdrawn(t, hh, failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, true, hh.now())))
+	t.Run("human", func(t *testing.T) { checkHandoffWithdrawnForNewerPrompt(t, failUsageLimitedTurn) })
+	t.Run("event", func(t *testing.T) {
+		checkHandoffWithdrawnForNewerPrompt(t, func(t *testing.T, h *harness, message string) domain.ConversationTurn {
+			return failUsageLimitedEvent(t, h, "CI is failing on PR 12", message)
+		})
 	})
 }
 
-func assertHandoffRetryWithdrawn(t *testing.T, hh *handoffHarness, source domain.ConversationTurn) {
+func checkHandoffWithdrawnForNewerPrompt(t *testing.T, fail func(*testing.T, *harness, string) domain.ConversationTurn) {
 	t.Helper()
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
 	ctx := context.Background()
+	source := fail(t, hh.harness, timedUsageLimit)
 	hh.tick(t)
 	if _, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "never mind", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatal(err)
@@ -900,75 +901,55 @@ func TestAccountHandoffCancelledMoveKeepsTheQueueHeld(t *testing.T) {
 	}
 }
 
-func TestAccountHandoffContinuesCodexEventOnce(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessCodex)
-	ctx := context.Background()
-	const event = "CI is failing on PR 12"
-	source := failUsageLimitedEvent(t, hh.harness, event, usageLimitMessage(domain.HarnessCodex, false, hh.now()))
-	hh.tick(t)
-	if moves := len(hh.mover.moves()); moves != 1 || len(hh.conv.sentMessages()) != 1 {
-		t.Fatalf("before commit: moves=%d dispatches=%d, want one each", moves, len(hh.conv.sentMessages()))
-	}
-	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
-	hh.tick(t)
-	hh.tick(t)
-	sent := hh.conv.sentMessages()
-	if hh.boundAccount(t) != handoffTarget || len(sent) != 2 {
-		t.Fatalf("account=%s dispatches=%d, want the event and one continuation", hh.boundAccount(t), len(sent))
-	}
-	assertContinuedEvent(t, sent[1], event)
+func TestAccountHandoffContinuesAnEventTurnOnce(t *testing.T) {
+	for _, agentHarness := range bothAccountHarnesses {
+		t.Run(string(agentHarness), func(t *testing.T) {
+			hh := newHandoffHarness(t, agentHarness)
+			ctx := context.Background()
+			source := failUsageLimitedEvent(t, hh.harness, "CI is failing on PR 12", usageLimitMessage(agentHarness, true, hh.now()))
+			hh.tick(t)
+			hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+			hh.tick(t)
+			hh.tick(t)
+			sent := hh.conv.sentMessages()
+			if hh.boundAccount(t) != handoffTarget || len(sent) != 2 {
+				t.Fatalf("account = %s, dispatches = %d, want the event and one continue on the new account", hh.boundAccount(t), len(sent))
+			}
+			if !sent[1].Continuation || sent[1].Origin != domain.MessageOriginAutomation || !strings.Contains(sent[1].Text, "CI is failing on PR 12") {
+				t.Fatalf("sent = %+v, want a continue message quoting the event", sent[1])
+			}
+			if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "sent" {
+				t.Fatalf("handoff note retry = %q", retry)
+			}
 
-	retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
-	if err != nil || !found {
-		t.Fatalf("retry link: %v %v", found, err)
-	}
-	retry, err := hh.st.TurnByID(ctx, retryID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
-		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessCodex, true, hh.now()))})
-	failedTurnSnapshot(t, hh.harness, retryID)
-	hh.accounts.target = handoffSource
-	hh.tick(t)
-	after, err := hh.st.TurnByID(ctx, retryID)
-	if err != nil || after.UsageLimit.AutoResume || len(hh.mover.moves()) != 1 || len(hh.conv.sentMessages()) != 2 {
-		t.Fatalf("refused continuation: limit=%+v moves=%d dispatches=%d err=%v", after.UsageLimit, len(hh.mover.moves()), len(hh.conv.sentMessages()), err)
+			retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
+			if err != nil || !found {
+				t.Fatalf("retry: %v %v", found, err)
+			}
+			retry, err := hh.st.TurnByID(ctx, retryID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
+				TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(agentHarness, true, hh.now()))})
+			failedTurnSnapshot(t, hh.harness, retryID)
+			hh.accounts.target = handoffSource
+			hh.tick(t)
+			after, err := hh.st.TurnByID(ctx, retryID)
+			if err != nil || after.UsageLimit.AutoResume || len(hh.mover.moves()) != 1 || len(hh.conv.sentMessages()) != 2 {
+				t.Fatalf("refused continue: limit = %+v, moves = %d, dispatches = %d, err = %v", after.UsageLimit, len(hh.mover.moves()), len(hh.conv.sentMessages()), err)
+			}
+		})
 	}
 }
 
-func TestAccountHandoffCodexEventWithoutRoomDoesNotArmReset(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessCodex)
-	hh.accounts.target = ""
-	source := failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, true, hh.now()))
-	hh.tick(t)
-	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume {
-		t.Fatalf("source limit = %+v, %v, want no automatic reset", after.UsageLimit, err)
-	}
-}
-
-func TestAccountHandoffLeavesEventTurnsOnTheirAccount(t *testing.T) {
+func TestAccountHandoffEventTurnWithoutRoomKeepsConsentOff(t *testing.T) {
 	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	hh.accounts.target = ""
 	source := failUsageLimitedEvent(t, hh.harness, "CI is failing on PR 12", usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))
 	hh.tick(t)
-	hh.tick(t)
-	if moves := hh.mover.moves(); len(moves) != 0 {
-		t.Fatalf("moves = %+v, want none", moves)
-	}
-	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume {
-		t.Fatalf("source limit = %+v, %v, want no consent the user did not give", after.UsageLimit, err)
-	}
-	resumed, err := hh.svc.RetryTurn(context.Background(), testSession, source.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: resumed.ProviderTurnID,
-		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))})
-	failedTurnSnapshot(t, hh.harness, resumed.ID)
-	hh.tick(t)
-	hh.tick(t)
-	if moves := hh.mover.moves(); len(moves) != 0 {
-		t.Fatalf("moves after a refused continue = %+v, want none", moves)
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume || hh.accounts.calls != 1 {
+		t.Fatalf("source limit = %+v, lookups = %d, %v, want no consent the user did not give", after.UsageLimit, hh.accounts.calls, err)
 	}
 }
 
@@ -1171,5 +1152,73 @@ func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
 	}
 	if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(reset) {
 		t.Fatalf("after retry usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, reset)
+	}
+}
+
+func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		rebind        bool
+		probeErr      error
+	}{
+		{"original login recovers", handoffSource, false, ports.ErrAgentAccountLimitsUnverified},
+		{"wrong account reading", handoffTarget, false, ports.ErrAgentAccountLimitsUnverified},
+		{"binding changes during recovery", handoffSource, true, ports.ErrAgentAccountLimitsUnverified},
+		{"login changed", handoffSource, false, ports.ErrAgentAccountChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			hh := newHandoffHarness(t, domain.HarnessAgy)
+			hh.accounts.target = ""
+			svc := chatsvc.New(chatsvc.Options{Store: hh.st, Sessions: hh.st, Now: hh.now})
+			hh.wire(svc)
+			source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+			reset := hh.now().Add(2 * time.Hour)
+			wrong := reset.Add(time.Hour)
+			verified := false
+			svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(ctx context.Context, id domain.SessionID, _ domain.AgentHarness, _ bool) (string, domain.AgentAccountLimits, error) {
+				if !verified {
+					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &wrong}, fmt.Errorf("probe: %w", tc.probeErr)
+				}
+				if tc.rebind {
+					if err := hh.st.BindSessionAgentAccount(ctx, id, hh.provider, handoffTarget, hh.now()); err != nil {
+						return "", domain.AgentAccountLimits{}, err
+					}
+				}
+				return tc.account, domain.AgentAccountLimits{AutoResumeResetsAt: &reset}, nil
+			}))
+			check := func(armed bool) {
+				t.Helper()
+				got, err := hh.st.TurnByID(ctx, source.ID)
+				if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != armed ||
+					armed && (got.UsageLimit.ResetsAt == nil || !got.UsageLimit.ResetsAt.Equal(reset)) ||
+					!armed && got.UsageLimit.ResetsAt != nil || len(hh.mover.moves()) != 0 {
+					t.Fatalf("want armed=%t, got %+v, moves=%v, err=%v", armed, got.UsageLimit, hh.mover.moves(), err)
+				}
+			}
+			err := svc.HandoffUsageLimitedTurns(ctx)
+			if !errors.Is(tc.probeErr, ports.ErrAgentAccountLimitsUnverified) {
+				if err != nil || !svc.AccountHandoffIdle() {
+					t.Fatalf("changed login kept fallback pending: %v", err)
+				}
+				check(false)
+				return
+			}
+			if !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) || svc.AccountHandoffIdle() {
+				t.Fatalf("lost pending fallback: %v", err)
+			}
+			check(false)
+			verified = true
+			hh.accounts.target = handoffTarget
+			if err := svc.HandoffUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+			hh.advance(time.Minute)
+			if err := svc.HandoffUsageLimitedTurns(ctx); err != nil || !svc.AccountHandoffIdle() {
+				t.Fatalf("fallback did not settle: %v", err)
+			}
+			check(tc.account == handoffSource && !tc.rebind)
+		})
 	}
 }

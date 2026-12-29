@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -36,13 +37,14 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		ClaudeInChrome:            row.ClaudeInChrome,
 		CommitAttribution:         row.CommitAttribution,
 		SkillSharing:              row.SkillSharing,
-		Canvas:                    row.Canvas,
+		BackgroundCI:              row.BackgroundCI,
 		NotificationsRevamp:       row.NotificationsRevamp,
 		OrchestratorMode:          row.OrchestratorMode,
 		OrchestratorNotifications: row.OrchestratorNotifications,
 		SessionRetentionDays:      row.SessionRetentionDays,
 		AccountHandoff:            row.AccountHandoff,
 		ArchiveOnMerge:            row.ArchiveOnMerge,
+		StandaloneDefault:         row.StandaloneDefault,
 		UpdatedAt:                 row.UpdatedAt,
 	}, nil
 }
@@ -79,8 +81,8 @@ func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now ti
 	return s.store.SetSkillSharing(ctx, enabled, now)
 }
 
-func (s settingsStore) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
-	return s.store.SetCanvas(ctx, enabled, now)
+func (s settingsStore) SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetBackgroundCI(ctx, enabled, now)
 }
 
 func (s settingsStore) SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error {
@@ -115,3 +117,11 @@ func (s settingsStore) SetAccountHandoff(ctx context.Context, enabled bool, now 
 func (s settingsStore) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error {
 	return s.store.SetHarnessDefault(ctx, agent, value, now)
 }
+
+func (s settingsStore) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error {
+	return s.store.SetStandaloneDefault(ctx, value, now)
+}
+
+// The session manager reads default models through its SessionModeDefaults,
+// which is the settings service; this keeps that optional reader wired.
+var _ sessionmanager.SavedModelDefaults = (*settingssvc.Service)(nil)

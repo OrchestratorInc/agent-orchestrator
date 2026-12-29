@@ -42,8 +42,7 @@ type SubagentJournalReader interface {
 	Read(ctx context.Context) []acpsdk.SessionUpdate
 }
 
-// Variables so tests can shorten them.
-var (
+const (
 	subagentJournalPollEvery = 300 * time.Millisecond
 	// subagentJournalDrainFor bounds the drain from the moment the turn starts
 	// settling, the running poll's last read included.

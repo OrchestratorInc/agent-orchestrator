@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import type { WorkspaceSession } from "../types/workspace";
+import { hostMoveRunning, useHostMove, useMachineId } from "./useHostMove";
 import { useMoveSession, useMoveTargets } from "./useMoveSession";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 
@@ -28,20 +28,6 @@ export function useTransferState(session: WorkspaceSession | undefined) {
 			return res.data;
 		},
 	});
-}
-
-/** This computer's machine ID, which is how a moved session records it. */
-function useMachineId(enabled: boolean): string | undefined {
-	return useQuery({
-		queryKey: ["machine-id"],
-		enabled,
-		staleTime: Infinity,
-		queryFn: async () => {
-			const res = await apiClient.GET("/api/v1/identity");
-			if (!res.data) throw apiErrorException(res.error, "Could not read this computer's ID");
-			return res.data.hostId;
-		},
-	}).data;
 }
 
 /**
@@ -78,7 +64,9 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 	const cancelling = useRef(false);
 	// The banner already shows this session's move, with its own way to finish it.
 	const inBanner = useMoveStore((store) => Boolean(session && store.moves[moveKey(session.hostId, session.id)]));
-	if (!pending || !session || session.isTerminated || inBanner) return undefined;
+	// A move that is still running is not one that didn't finish.
+	const running = useHostMove(pending ? session : undefined);
+	if (!pending || !session || session.isTerminated || inBanner || running.isPending || hostMoveRunning(running.data)) return undefined;
 	const target = targets.find((each) => (each.hostId === LOCAL_HOST ? machineId : each.hostId) === pending.hostId && each.projectId === pending.projectId);
 	return {
 		label: pending.label,

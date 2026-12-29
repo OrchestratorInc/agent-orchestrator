@@ -1,14 +1,11 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
-import { AppSymbol } from "./AppSymbol";
-import { textSelectionColors } from "./textSelection";
-import type { Theme } from "./theme";
-import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
-import { font, iconSize, radius, space, type } from "./tokens";
+import { BackHandler, Keyboard, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { Frost, FROST_TAIL, frostStops } from "./frost";
+import { OpenSearchField } from "./worker-search-field";
+import { WORKER_SEARCH_BAR_HEIGHT, type SearchFieldHandle } from "./worker-search-field.types";
 
-/** The field's height, as the model search's. */
-const FIELD = 40;
+export { WORKER_SEARCH_BAR_HEIGHT } from "./worker-search-field.types";
 
 /** When Android asks for the keyboard: the filter menu's popup drops any ask made before it has gone. */
 export const SEARCH_KEYBOARD_RETRY_MS = [200, 800] as const;
@@ -22,7 +19,8 @@ export const SEARCH_KEYBOARD_RETRY_MS = [200, 800] as const;
 export function useWorkerSearch() {
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
-	const field = useRef<TextInputInstance>(null);
+	// The open field, whichever platform's: React Native's, SwiftUI's or Compose's.
+	const field = useRef<SearchFieldHandle>(null);
 	const raising = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const stopRaising = useCallback(() => {
 		raising.current.forEach(clearTimeout);
@@ -64,65 +62,45 @@ export function useWorkerSearch() {
 
 export type WorkerSearch = ReturnType<typeof useWorkerSearch>;
 
-/** The open search's field and Cancel, at the top of the board; `onShown` once it has laid out. */
-export function WorkerSearchField({ search, onShown }: { search: WorkerSearch; onShown: () => void }) {
-	return search.open ? <OpenSearchField search={search} onShown={onShown} /> : null;
+/**
+ * The open search's field and Cancel, pinned under the bar by the page (`style`)
+ * so it stays in view however far the results scroll: a field that scrolled
+ * away with the rows left a filtered board looking like the whole one. Each
+ * platform draws its own native field (see worker-search-field).
+ */
+export function WorkerSearchField({ search, style }: { search: WorkerSearch; style?: StyleProp<ViewStyle> }) {
+	return search.open ? <OpenSearchField search={search} style={style} /> : null;
 }
 
-function OpenSearchField({ search, onShown }: { search: WorkerSearch; onShown: () => void }) {
-	const t = useTheme();
-	const { scheme } = useThemeState();
-	const styles = useThemedStyles(makeStyles);
+/**
+ * What the pinned field floats on: the page's colour, dissolving into the rows
+ * below it, so results pass under the field and fade rather than meet a cut.
+ *
+ * One cover from the screen's top edge, under the header, through the field:
+ * starting it at the field left a hard line where the header's own cover gave
+ * way to it, with rows showing between the header and the field.
+ */
+export function WorkerSearchBackdrop({ search, top }: { search: WorkerSearch; top: number }) {
+	if (!search.open) return null;
+	const bar = top + WORKER_SEARCH_BAR_HEIGHT;
+	return <Frost from="top" stops={frostStops(bar)} style={[styles.backdrop, { top: 0, height: bar + FROST_TAIL }]} />;
+}
+
+/** Holds the pinned field's place at the top of the list; `onShown` once it has laid out. */
+export function WorkerSearchSpacer({ search, onShown }: { search: WorkerSearch; onShown: () => void }) {
+	return search.open ? <SearchSpacer onShown={onShown} /> : null;
+}
+
+function SearchSpacer({ onShown }: { onShown: () => void }) {
 	const shown = useRef(false);
 	const laidOut = () => {
 		if (shown.current) return;
 		shown.current = true;
 		onShown();
 	};
-	return (
-		<View style={styles.bar} onLayout={laidOut} testID="worker-search">
-			<View style={styles.field}>
-				<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
-				<TextInput
-					ref={search.field}
-					autoFocus={Platform.OS !== "android"}
-					value={search.query}
-					onChangeText={search.setQuery}
-					placeholder="Search workers"
-					placeholderTextColor={t.textTertiary}
-					{...textSelectionColors(t)}
-					keyboardAppearance={scheme}
-					autoCapitalize="none"
-					autoCorrect={false}
-					spellCheck={false}
-					clearButtonMode="while-editing"
-					returnKeyType="search"
-					accessibilityLabel="Search workers"
-					testID="worker-search-field"
-					style={styles.input}
-				/>
-			</View>
-			<Pressable onPress={search.end} hitSlop={space.sm} accessibilityRole="button" testID="worker-search-cancel">
-				<Text style={styles.cancel}>Cancel</Text>
-			</Pressable>
-		</View>
-	);
+	return <View style={{ height: WORKER_SEARCH_BAR_HEIGHT }} onLayout={laidOut} testID="worker-search-spacer" />;
 }
 
-const makeStyles = (t: Theme) =>
-	StyleSheet.create({
-		bar: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm },
-		field: {
-			flex: 1,
-			flexDirection: "row",
-			alignItems: "center",
-			gap: space.xs,
-			height: FIELD,
-			paddingHorizontal: space.md,
-			borderRadius: radius.md,
-			borderCurve: "continuous",
-			backgroundColor: t.bgElevated,
-		},
-		input: { flex: 1, height: FIELD, padding: 0, fontFamily: font.regular, fontSize: 17, color: t.textPrimary },
-		cancel: { ...type.body, color: t.textPrimary },
-	});
+const styles = StyleSheet.create({
+	backdrop: { position: "absolute", left: 0, right: 0 },
+});

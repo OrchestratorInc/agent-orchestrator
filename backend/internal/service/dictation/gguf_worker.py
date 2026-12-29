@@ -22,7 +22,8 @@ try:
     vad = vad_model.vad_session(n_threads=1)
 
     class Recording:
-        def __init__(self):
+        def __init__(self, language=""):
+            self.language = language or None
             vad.stream_reset()
             self.pending = array.array("f")
             self.preroll = array.array("f")
@@ -40,7 +41,7 @@ try:
 
         def batch(self, pcm):
             try:
-                return self.session.run(pcm).text.strip()
+                return self.session.run(pcm, language=self.language).text.strip()
             except (speech.OutputTruncated, speech.InputTooLong):
                 if len(pcm) <= 4000:
                     raise
@@ -53,7 +54,7 @@ try:
             if self.session is None:
                 self.session = model.session()
                 if model.capabilities.supports_streaming:
-                    self.stream = self.session.stream()
+                    self.stream = self.session.stream(language=self.language)
             if self.stream is not None:
                 if len(self.segment) > self.fed:
                     self.stream.feed(self.segment[self.fed:])
@@ -123,7 +124,12 @@ try:
         kind = command["type"]
         if kind == "start":
             reset_recording(recording)
-            recording = Recording()
+            recording = None
+            language = command.get("language") or ""
+            if language and model.capabilities.languages and language.split("-")[0] not in model.capabilities.languages:
+                emit("error", message=f"This model does not support {language}.")
+                continue
+            recording = Recording(language)
             emit("listening")
         elif kind == "audio" and recording is not None:
             block = array.array("f")

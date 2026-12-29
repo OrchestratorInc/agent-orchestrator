@@ -18,12 +18,13 @@ import (
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy"
 )
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
@@ -58,11 +59,14 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
-	shared          bool
-	workspace       string
-	shellEnv        map[string]string
-	threadID        string
-	historyParentID string
+	shared            bool
+	workspace         string
+	shellEnv          map[string]string
+	browserCapability string
+	threadID          string
+	historyParentID   string
+	// goals is the thread's goal as Codex last reported it.
+	goals goalState
 	// launchIndexes are the launches read back from each parent thread after a
 	// reattach, shared by every child recovering its chain. See launchNaming.
 	launchIndexMu   sync.Mutex
@@ -75,9 +79,9 @@ type conversation struct {
 	asyncCompaction bool
 	readOnly        bool
 	disableNetwork  bool
-	// noFileEdits pins the read-only sandbox for an orchestrator that writes only
-	// its artifacts: patches inside writableDir follow the user's mode, others
-	// are declined.
+	// noFileEdits marks an Orchestrator V2 orchestrator: it runs in the read-only
+	// sandbox, and AO answers each command and patch (localshell.Policy).
+	// writableDir is its artifacts folder.
 	noFileEdits bool
 	writableDir string
 	// turnMode is the approval mode the latest turn asked for, if any.
@@ -98,6 +102,7 @@ type conversation struct {
 	mu             sync.Mutex
 	pending        map[string]*parkedRequest
 	pendingInputs  map[string]*parkedInput
+	asyncQuestions map[string]*asyncQuestion
 	activeChildren map[string]bool
 	closed         bool
 	// backgroundStopping holds the terminals AO asked the app-server to
@@ -125,9 +130,12 @@ type conversation struct {
 
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
-	activeTurn        string
-	lastCompletedTurn string
-	reloadAfterTurn   bool
+	activeTurn               string
+	lastCompletedTurn        string
+	reloadAfterTurn          bool
+	staleAOMCP               bool
+	reconnectedBusy          bool
+	reconnectedActiveThreads map[string]struct{}
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -156,6 +164,7 @@ type conversation struct {
 	endedItem string
 	endedFrom int64
 
+	started      atomic.Bool
 	pumpDone     chan struct{}
 	eventsMu     sync.RWMutex
 	eventsClosed bool
@@ -165,6 +174,7 @@ type conversation struct {
 
 var _ ports.ChatConversation = (*conversation)(nil)
 var _ ports.ChatProviderHibernator = (*conversation)(nil)
+var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 
 // Asserted here so a refactor cannot silently drop model listing: the service
 // feature-detects this interface, and a missed method would just mean "no models"
@@ -205,6 +215,7 @@ func (c *conversation) start(threadID, model, effort string) {
 	c.threadID = threadID
 	c.threadModel = model
 	c.threadEffort = effort
+	c.started.Store(true)
 	go c.pump()
 }
 
@@ -218,6 +229,12 @@ func (c *conversation) PreservesProviderOnClose() bool { return c.proc.terminate
 // ReconnectedLive distinguishes attachment to the same initialized process from
 // native-history resume in a replacement process.
 func (c *conversation) ReconnectedLive() bool { return c.proc.reconnected }
+
+func (c *conversation) NeedsEndpointRefresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.staleAOMCP
+}
 
 // Capabilities reports what this conversation can do.
 func (c *conversation) Capabilities() ports.ChatCapabilities { return capabilities() }
@@ -237,19 +254,19 @@ func (c *conversation) pump() {
 	}()
 	retries := make(map[string]ports.ChatEvent)
 	citations := newCitationFormatter()
-	subagents := newSubagentRouter(c.scopedID)
+	subagents := codexreader.NewRouter(c.scopedID)
 	// After a live reattach, a thread no launch names may be a child whose launch
 	// went out before the detach. Its launch chain is read back off the pump, once
 	// per thread, while the router holds its events.
-	recoveries := make(chan subagentRecovery)
+	recoveries := make(chan codexreader.Recovery)
 	recoveryTried := map[string]bool{}
 	notifs := c.conn.notifs()
 	next := func() (notification, bool) {
 		for {
 			select {
 			case found := <-recoveries:
-				subagents.recovered(found)
-				c.emitRouted(subagents, subagents.release())
+				subagents.Recovered(found)
+				c.emitRouted(subagents, subagents.Release())
 			case n, ok := <-notifs:
 				return n, ok
 			}
@@ -268,6 +285,7 @@ func (c *conversation) pump() {
 		c.trackContext(n)
 		c.observeBackgroundNotification(n)
 		c.observeMCPSignIn(n)
+		c.observeGoal(n)
 		now := time.Now()
 		usageLimits.observe(n, c.threadID, now)
 		// Some normalized output events omit their thread ID. Read the native
@@ -276,35 +294,47 @@ func (c *conversation) pump() {
 			ThreadID string `json:"threadId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
-		if c.shared && scope.ThreadID != "" && scope.ThreadID != c.threadID {
-			switch n.Method {
-			case codexproto.MethodTurnStarted:
+		switch n.Method {
+		case codexproto.MethodTurnStarted:
+			if scope.ThreadID != "" && scope.ThreadID != c.threadID {
 				c.mu.Lock()
 				if c.activeChildren == nil {
 					c.activeChildren = make(map[string]bool)
 				}
 				c.activeChildren[scope.ThreadID] = true
 				c.mu.Unlock()
-			case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
-				c.mu.Lock()
-				delete(c.activeChildren, scope.ThreadID)
-				c.mu.Unlock()
 			}
+		case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
+			threadID := scope.ThreadID
+			if threadID == "" {
+				threadID = c.threadID
+			}
+			c.mu.Lock()
+			if threadID != c.threadID {
+				delete(c.activeChildren, threadID)
+			}
+			delete(c.reconnectedActiveThreads, threadID)
+			c.reconnectedBusy = false
+			c.mu.Unlock()
 		}
 		citations.observeNotification(n, c.threadID)
-		subagents.observe(n, c.threadID)
-		if c.proc.reconnected && scope.ThreadID != "" && scope.ThreadID != c.threadID && !subagents.placed(scope.ThreadID) &&
+		subagents.Observe(n, c.threadID)
+		if c.proc.reconnected && scope.ThreadID != "" && scope.ThreadID != c.threadID && !subagents.Placed(scope.ThreadID) &&
 			!recoveryTried[scope.ThreadID] && len(recoveryTried) < maxSubagentRecoveries {
 			recoveryTried[scope.ThreadID] = true
-			subagents.recover(scope.ThreadID)
-			go c.recoverLaunchChain(scope.ThreadID, subagents.placedThreads(), recoveries)
+			subagents.Recover(scope.ThreadID)
+			go c.recoverLaunchChain(scope.ThreadID, subagents.PlacedThreads(), recoveries)
 		}
 
 		// The clock is passed in rather than read inside: a rate-limit reset arrives
 		// as an absolute instant and has to become a remaining duration, and a
 		// normalizer that reads the clock itself cannot be tested deterministically.
 		refusedAt, refusal := turnCompletedAt(n)
-		for _, ev := range normalizeNotification(n, now) {
+		events := normalizeNotification(n, now)
+		if asked, ok := c.parkAsyncQuestion(n, scope.ThreadID); ok {
+			events = []ports.ChatEvent{asked}
+		}
+		for _, ev := range events {
 			if refusal && ev.Err != nil {
 				// A model this account cannot use: refuse the next session on it
 				// before it starts (#4518), dated by the provider so a turn
@@ -352,7 +382,7 @@ func (c *conversation) pump() {
 					if !completed || (ev.TurnState != domain.TurnStateFailed && ev.Err == nil) {
 						// Routed like its start, which a child thread's router may
 						// still hold: the completion must follow it, under the launch.
-						c.emitRouted(subagents, subagents.route(c.threadID, threadID, retry))
+						c.emitRouted(subagents, subagents.Route(c.threadID, threadID, retry))
 					}
 					delete(retries, key)
 				}
@@ -420,14 +450,14 @@ func (c *conversation) pump() {
 				}
 				c.mu.Unlock()
 			}
-			c.emitRouted(subagents, subagents.route(c.threadID, threadID, ev))
+			c.emitRouted(subagents, subagents.Route(c.threadID, threadID, ev))
 			if threadStatus != nil {
 				c.emit(*threadStatus)
 			}
 		}
-		c.emitRouted(subagents, subagents.release())
+		c.emitRouted(subagents, subagents.Release())
 	}
-	c.emitRouted(subagents, subagents.flush())
+	c.emitRouted(subagents, subagents.Flush())
 	// The connection ended. Say so explicitly rather than letting the stream go
 	// quiet: a silent channel close is indistinguishable from an idle agent.
 	state := ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped}
@@ -440,9 +470,9 @@ func (c *conversation) pump() {
 
 // emitRouted delivers what the subagent router returned. A piece of a child's reply
 // is as droppable as an assistant delta: its completion restates the whole reply.
-func (c *conversation) emitRouted(subagents *subagentRouter, events []ports.ChatEvent) {
+func (c *conversation) emitRouted(subagents *codexreader.Router, events []ports.ChatEvent) {
 	for _, ev := range events {
-		c.deliver(ev, subagents.replyChunk(ev))
+		c.deliver(ev, subagents.ReplyChunk(ev))
 	}
 }
 
@@ -626,6 +656,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
 	c.recordTurnReply(resp.Turn.ID)
+	if msg.Origin == domain.MessageOriginHuman {
+		c.closeAsyncQuestions()
+	}
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil
 }
 
@@ -858,7 +891,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 // trackContext folds a token-usage report into the conversation's known context
 // position.
 func (c *conversation) trackContext(n notification) {
-	used, window, ok := contextPositionFrom(n)
+	used, window, ok := codexreader.ContextPosition(n)
 	if !ok {
 		return
 	}
@@ -1122,32 +1155,21 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		return nil, errors.New("background task does not permit approval or input requests")
 	}
 
-	requestID := rawID(req.ID)
+	requestID := codexreader.RawID(req.ID)
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
-	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
-		// An orchestrator runs only ao and read-only commands, or writes into its
-		// artifacts or a temp folder; anything else is declined, not put to the user.
-		// A request whose command cannot be read is declined like a refused one.
-		var p approvalPayload
-		_ = json.Unmarshal(req.Params, &p)
-		if p.Command == "" {
-			return map[string]any{"decision": "decline"}, nil
+	if c.noFileEdits {
+		// AO decides for a V2 orchestrator and does not ask the user. Codex takes no
+		// reason with a decline, so the log has it.
+		if decision, reason := c.orchestratorDecision(req.Method, req.Params); decision != "" {
+			if reason != "" && c.log != nil {
+				c.log.Info("orchestrator tool call blocked", "method", req.Method, "reason", reason)
+			}
+			return map[string]any{"decision": decision}, nil
 		}
-		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
-			return map[string]any{"decision": "decline"}, nil
-		}
-		return map[string]any{"decision": "accept"}, nil
-	}
-	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
-		// An orchestrator writes only its artifacts: any other patch is declined,
-		// and an artifact patch follows the user's mode.
-		if !c.patchOnlyInside(req.Params) {
-			return map[string]any{"decision": "decline"}, nil
-		}
-		if c.acceptsEdits() {
-			return map[string]any{"decision": "accept"}, nil
+		if tool != nil && c.acceptsEdits() {
+			return tool.reply(ports.ChatDecision{ID: "accept"}), nil
 		}
 	}
 
@@ -1237,27 +1259,53 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 		ports.ErrChatAuthRequired, reason)
 }
 
-// patchOnlyInside reports a file-change approval whose patch writes only inside
-// the writable folder. The paths come from the item, read before the request; a
-// request that asks for a broader write root is never inside.
-func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
+// orchestratorDecision answers a V2 orchestrator's command or patch, with the
+// reason for a decline. It is empty for a request the user answers.
+func (c *conversation) orchestratorDecision(method string, params json.RawMessage) (decision, reason string) {
+	policy := localshell.Policy(c.workspace, c.writableDir)
+	switch method {
+	case codexproto.MethodItemCommandExecutionRequestApproval:
+		var p approvalPayload
+		_ = json.Unmarshal(params, &p)
+		if p.Command == "" {
+			return "decline", "the command could not be read"
+		}
+		if reason := policy.Command(p.Command, p.Cwd); reason != "" {
+			return "decline", reason
+		}
+		return "accept", ""
+	case codexproto.MethodItemFileChangeRequestApproval:
+		if reason := c.patchBlocked(params, policy); reason != "" {
+			return "decline", reason
+		}
+		if c.acceptsEdits() {
+			return "accept", ""
+		}
+	}
+	return "", ""
+}
+
+// patchBlocked says why a V2 orchestrator may not apply a patch, or "". A
+// request to write under a whole root, or one whose files are unknown, is blocked.
+func (c *conversation) patchBlocked(params json.RawMessage, policy orchestratorpolicy.Policy) string {
+	const unknown = "the patch doesn't say which files it changes"
 	var p codexproto.FileChangeRequestApprovalParams
 	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {
-		return false
+		return unknown
 	}
 	if p.GrantRoot != nil && *p.GrantRoot != "" {
-		return false
+		return "write access to a whole folder is not available to an orchestrator"
 	}
 	paths := c.conn.fileChangePaths(p.ItemID)
 	if len(paths) == 0 {
-		return false
+		return unknown
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
-			return false
+		if reason := policy.Edit(path); reason != "" {
+			return reason
 		}
 	}
-	return true
+	return ""
 }
 
 // acceptsEdits reports whether the user's mode for this turn accepts edits
@@ -1284,7 +1332,6 @@ func (c *conversation) refuseDynamicToolCall(params json.RawMessage) error {
 }
 
 const (
-	mcpNeedsSignIn   = "needs-auth"
 	mcpSignInFailed  = "signInFailed"
 	mcpSignInWait    = 10 * time.Minute
 	mcpSignInNoCause = "The sign-in did not complete."
@@ -1299,7 +1346,7 @@ func (c *conversation) SignInMCPServer(ctx context.Context, name string) (string
 	if err := c.conn.request(ctx, codexproto.MethodMcpServerOauthLogin, params, &resp); err != nil {
 		return "", errors.Errorf("%s: %w", codexproto.MethodMcpServerOauthLogin, err)
 	}
-	c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{{Name: name, Status: mcpNeedsSignIn}}})
+	c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{{Name: name, Status: codexreader.MCPNeedsSignIn}}})
 	return resp.AuthorizationURL, nil
 }
 
@@ -1317,7 +1364,7 @@ func (c *conversation) observeMCPSignIn(n notification) {
 			cause = *p.Error
 		}
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{
-			{Name: p.Name, Status: mcpNeedsSignIn, Error: cause, FailureReason: mcpSignInFailed},
+			{Name: p.Name, Status: codexreader.MCPNeedsSignIn, Error: cause, FailureReason: mcpSignInFailed},
 		}})
 		return
 	}
@@ -1424,6 +1471,7 @@ func (c *conversation) failPendingApprovals() {
 		delete(c.pendingInputs, id)
 		if !input.resolved {
 			input.result <- inputResult{err: errConversationClosed}
+			input.written <- errConversationClosed
 		}
 	}
 	c.mu.Unlock()
@@ -1435,6 +1483,9 @@ func (c *conversation) failPendingApprovals() {
 // Close releases the controller without touching provider-side history.
 func (c *conversation) Close() error {
 	c.closeOnce.Do(func() {
+		if c.conn != nil && !c.started.Load() {
+			c.conn.discardNotifications()
+		}
 		if c.proc.terminate == nil {
 			c.failPendingApprovals()
 		}
@@ -1449,6 +1500,9 @@ func (c *conversation) Close() error {
 // daemon-wide shutdown; explicit session/controller replacement calls this.
 func (c *conversation) Terminate() error {
 	c.closeOnce.Do(func() {
+		if c.conn != nil && !c.started.Load() {
+			c.conn.discardNotifications()
+		}
 		c.failPendingApprovals()
 		if c.proc.terminate != nil {
 			c.closeErr = c.proc.terminate()
@@ -1463,9 +1517,10 @@ func (c *conversation) Terminate() error {
 // a terminal running and terminating app-server also terminates those commands.
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	c.mu.Lock()
-	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != ""
+	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 ||
+		c.activeTurn != "" || c.reconnectedBusy || len(c.reconnectedActiveThreads) > 0
 	c.mu.Unlock()
-	if busy {
+	if goal, _ := c.goals.read(); busy || (goal != nil && goal.Status == ports.ChatGoalActive) {
 		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -1529,7 +1584,7 @@ func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionO
 	summary := "Approval required"
 	switch {
 	case p.Command != "":
-		summary = "Run " + commandSummary(p.Command)
+		summary = "Run " + codexreader.CommandSummary(p.Command)
 	case method == "item/fileChange/requestApproval":
 		summary = "Apply file changes"
 	case p.Reason != "":

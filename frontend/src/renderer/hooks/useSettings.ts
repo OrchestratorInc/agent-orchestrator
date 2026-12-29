@@ -10,18 +10,28 @@ import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/rea
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
-import { clientForHost } from "../lib/host-clients";
+import { backgroundCIClient, clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
+import { setOrchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
-/** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions">;
+/**
+ * `disabledModels` lists the models pickers leave out; empty or unset means every catalog model.
+ * `permissions` is the mode new sessions start in when nothing closer sets one.
+ * `defaultModel` and `defaultEffort` are what a session on the agent starts with when neither the
+ * composer nor the project role names one.
+ */
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions" | "defaultModel" | "defaultEffort">;
+
+/** The agent, model and effort a session without a project starts with; an empty agent keeps the last one used. */
+export type StandaloneDefault = Pick<components["schemas"]["StandaloneDefault"], "agent" | "model" | "effort">;
 
 export const settingsQueryKey = ["settings"] as const;
 
 export interface Settings {
 	harnessDefaults?: Record<string, HarnessDefault>;
+	standaloneDefault?: StandaloneDefault;
 	/** Applies to sessions created from now on; never to an existing one. */
 	defaultSessionMode: SessionMode;
 	/** Agents that can run in chat mode today. Empty means chat is unavailable. */
@@ -48,8 +58,7 @@ export interface Settings {
 	skillSharing?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
-	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
-	canvas?: boolean;
+	backgroundCi?: boolean;
 	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
 	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
@@ -88,10 +97,14 @@ export function settingsQueryOptions(hostId?: string) {
 			});
 			if (error) throw error;
 			// This computer's setting rides the daily ao.app.active heartbeat.
-			if (!hostId) setArchiveOnMergeSnapshot(data?.archiveOnMerge);
+			if (!hostId) {
+				setArchiveOnMergeSnapshot(data?.archiveOnMerge);
+				setOrchestratorModeSnapshot(data?.orchestratorMode);
+			}
 			return {
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
+				standaloneDefault: data?.standaloneDefault ?? {},
 				chatHarnesses: data?.chatHarnesses ?? [],
 				client: data?.client ?? "",
 				// Offering gates fail closed for cloud and open for local, so a daemon
@@ -113,7 +126,7 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
-				canvas: data?.canvas,
+				backgroundCi: data?.backgroundCi,
 				// Absent on a daemon that predates it, which has nothing to sync.
 				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
@@ -205,6 +218,24 @@ export function useUpdateHarnessDefault(hostId?: string) {
 		},
 	});
 	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+}
+
+/** Saves the default agent, model and effort for sessions without a project. */
+export function useUpdateStandaloneDefault(hostId?: string) {
+	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
+	const mutation = useMutation({
+		mutationFn: async (body: { agent: string; model?: string; effort?: string }) => {
+			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/settings/standalone-default", { body });
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: async (data) => {
+			queryClient.setQueryData<Settings>(key, (current) => current ? { ...current, standaloneDefault: data?.standaloneDefault ?? {} } : current);
+			await queryClient.invalidateQueries({ queryKey: key, exact: true });
+		},
+	});
+	return { update: mutation.mutateAsync, pending: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {
@@ -339,26 +370,20 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 	};
 }
 
-/** Switches the design canvas (Developer mode). Sessions already running keep the tools they started with. */
-export function useUpdateCanvas() {
+export function useUpdateBackgroundCI(hostId?: string) {
 	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/canvas", {
+			const { data, error } = await backgroundCIClient(hostId).PATCH("/api/v1/settings/background-ci", {
 				body: { enabled },
 			});
 			if (error) throw error;
 			return data;
 		},
-		// The daemon is the source of truth: refetch instead of assuming the write.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: key, exact: true }),
 	});
-
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
+	return { update: mutation.mutate, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];

@@ -41,7 +41,6 @@ export const TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL = "telemetry:clearRendererQ
 export const TELEMETRY_RENDERER_QUEUES_CLEARED_CHANNEL = "telemetry:rendererQueuesCleared";
 
 export type RendererTelemetryQueuePurgeRequest = { requestId: string };
-export type RendererTelemetryQueuePurgeResult = { requestId: string; ok: boolean };
 
 export type TelemetryPolicyParseResult =
 	| { ok: true; record: TelemetryPolicyDiskRecord }

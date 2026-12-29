@@ -37,8 +37,8 @@ describe("Interface affordances", () => {
 			expect(ui).toContain("listSectionToggle: { minHeight: touchTarget, paddingTop: Math.max(space.xl, touchTarget - type.footnote.lineHeight - space.xs) },");
 		});
 
-		it("pins the Button's name to its title so a spinner does not erase it", () => {
-			expect(ui).toContain("accessibilityLabel={title}");
+		it("keeps the Button's accessible name in sync with its visible label", () => {
+			expect(ui).toContain("accessibilityLabel={label}");
 			expect(ui).toContain("accessibilityState={{ disabled: disabled || loading, busy: loading }}");
 		});
 	});

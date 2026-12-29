@@ -25,15 +25,17 @@ const PLATFORMS = {
 	"darwin-arm64": { os: "darwin", arch: "arm64", runArtifact: "mac-arm64", ext: "zip" },
 	"darwin-x64": { os: "darwin", arch: "x64", runArtifact: "mac-x64", ext: "zip" },
 	"win32-x64": { os: "win32", arch: "x64", runArtifact: "win", ext: "exe" },
+	"win32-arm64": { os: "win32", arch: "arm64", runArtifact: "win-arm64", ext: "exe" },
 	"linux-x64": { os: "linux", arch: "x64", runArtifact: "linux", ext: "AppImage" },
 };
 
 // The versioned names published on stable and nightly releases (GitHub turns
 // the space in "Agent Orchestrator" into a dot), which the channel manifests
-// reference and electron-updater downloads.
+// reference and electron-updater downloads. Windows has one shared manifest for
+// every architecture, so ARM64 carries an arch token the updater can match.
 export function updaterFilename(os, arch, version) {
 	if (os === "darwin") return `Agent.Orchestrator-darwin-${arch}-${version}.zip`;
-	if (os === "win32") return `Agent.Orchestrator.Setup.${version}.exe`;
+	if (os === "win32") return `Agent.Orchestrator.Setup.${version}${arch === "x64" ? "" : `-${arch}`}.exe`;
 	if (os === "linux") return `Agent.Orchestrator-${version}.AppImage`;
 	throw new Error(`no updater filename for ${os}`);
 }

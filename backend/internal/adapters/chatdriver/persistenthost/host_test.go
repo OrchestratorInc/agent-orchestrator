@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,6 +63,22 @@ func TestProviderHelper(t *testing.T) {
 			var msg struct{ Params struct{ ThreadID string } }
 			_ = json.Unmarshal(scanner.Bytes(), &msg)
 			_, _ = fmt.Fprintf(os.Stdout, `{"method":"thread/closed","params":{"threadId":%q}}`+"\n", msg.Params.ThreadID)
+			continue
+		case "emit-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
 			continue
 		}
 		if frame.Method == "emit-later" {
@@ -391,6 +408,118 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 	}
 }
 
+func TestHostPreservesCodexAOMCPURLAndActiveTurnAcrossReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	workdir := t.TempDir()
+	cfg := Config{
+		SessionID: "codex-ao-mcp",
+		DataDir:   dataDir,
+		Workdir:   workdir,
+		Env:       append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv:      []string{os.Args[0], "-test.run=TestProviderHelper"},
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- Run(context.Background(), cfg) }()
+
+	d := awaitDescriptor(t, dataDir, cfg.SessionID)
+	reattach := func() *Transport {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			tr, err := attach(context.Background(), d, true)
+			if err == nil {
+				return tr
+			}
+			if !errors.Is(err, ErrAttached) {
+				t.Fatalf("reattach: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("host never released previous controller")
+		return nil
+	}
+
+	first, err := attach(context.Background(), d, false)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	const wantURL = "http://127.0.0.1:41001/mcp/s/codex-ao-mcp/ao"
+	if _, err := fmt.Fprintf(first.Stdin, `{"id":1,"method":"thread/start","params":{"config":{"mcp_servers":{"ao":{"url":%q}}}}}`+"\n", wantURL); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(first.Stdout)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":2,"method":"emit-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":3,"method":"emit-child-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = first.Stdin.Close()
+
+	second := reattach()
+	if second.AOMCPURL != wantURL || !second.ActiveTurn || !slices.Equal(second.ActiveTurnThreads, []string{"child-1", "t-1"}) {
+		t.Fatalf("reattach while busy: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1 t-1]",
+			second.AOMCPURL, second.ActiveTurn, second.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(second.Stdin, `{"id":4,"method":"emit-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second.Stdout)
+	for range 2 {
+		if _, err := secondReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = second.Stdin.Close()
+
+	childOnly := reattach()
+	if childOnly.AOMCPURL != wantURL || !childOnly.ActiveTurn || !slices.Equal(childOnly.ActiveTurnThreads, []string{"child-1"}) {
+		t.Fatalf("reattach with child active: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1]",
+			childOnly.AOMCPURL, childOnly.ActiveTurn, childOnly.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(childOnly.Stdin, `{"id":5,"method":"emit-child-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	childReader := bufio.NewReader(childOnly.Stdout)
+	for range 2 {
+		if _, err := childReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = childOnly.Stdin.Close()
+
+	third := reattach()
+	if third.AOMCPURL != wantURL || third.ActiveTurn || len(third.ActiveTurnThreads) != 0 {
+		t.Fatalf("reattach while idle: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, false, []",
+			third.AOMCPURL, third.ActiveTurn, third.ActiveTurnThreads, wantURL)
+	}
+	_ = third.Stdin.Close()
+	if err := Shutdown(context.Background(), dataDir, cfg.SessionID); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	select {
+	case err := <-hostDone:
+		if err != nil {
+			t.Fatalf("host exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host did not exit after shutdown")
+	}
+}
+
 func TestConnectOrStartLaunchesDetachedHost(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := Config{
@@ -584,6 +713,36 @@ func TestConnectOrStartRejectsChangedProviderOwner(t *testing.T) {
 	if _, err := ConnectOrStart(context.Background(), changed); !errors.Is(err, ErrIncompatible) {
 		t.Fatalf("changed launch error = %v, want ErrIncompatible", err)
 	}
+}
+
+func TestConnectOrStartReplacesDeadHostOfChangedProviderOwner(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := Config{SessionID: "dead-owner", DataDir: dataDir, Workdir: t.TempDir(),
+		Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}, OwnershipFingerprint: "owner"}
+	if _, err := ConnectOrStart(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDescriptor(dataDir, cfg.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.FindProcess(d.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); processalive.Alive(d.PID) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cfg.OwnershipFingerprint = "different-owner"
+	if _, err := ConnectOrStart(context.Background(), cfg); err != nil {
+		t.Fatalf("dead host blocked its replacement: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), dataDir, cfg.SessionID) })
 }
 
 func TestConnectOrStartPreparesOnlyWhenLaunchingProvider(t *testing.T) {

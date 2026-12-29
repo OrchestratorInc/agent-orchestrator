@@ -9,6 +9,21 @@ import Speech
 
 let output = DispatchQueue(label: "ao.dictation.output")
 
+/// The value after `name` on the command line, if given.
+func argument(_ name: String) -> String? {
+	guard let index = CommandLine.arguments.firstIndex(of: name), CommandLine.arguments.indices.contains(index + 1) else { return nil }
+	return CommandLine.arguments[index + 1]
+}
+
+/// A forced recognition language, or nil to follow the system.
+let forcedLanguage = argument("--language")
+let locale = forcedLanguage.map { Locale(identifier: $0) } ?? Locale.current
+
+/// macOS names locales with underscores (`de_DE`); the setting uses tags (`de-DE`).
+func sameLocale(_ candidate: Locale) -> Bool {
+	candidate.identifier.replacingOccurrences(of: "_", with: "-").caseInsensitiveCompare(locale.identifier) == .orderedSame
+}
+
 // Serialized on the output queue: the meter's levels come from the real-time
 // audio thread, which must not do this work.
 func emit(_ event: [String: Any]) {
@@ -47,8 +62,11 @@ final class Dictation {
 	private var stopping = false
 
 	func start() {
-		guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
-			fail("Speech recognition is not available for your language.")
+		if let forcedLanguage, !SFSpeechRecognizer.supportedLocales().contains(where: sameLocale) {
+			fail("macOS speech recognition does not support \(forcedLanguage). Choose another language or leave it automatic.")
+		}
+		guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
+			fail(forcedLanguage.map { "Speech recognition is not available for \($0)." } ?? "Speech recognition is not available for your language.")
 		}
 		request.shouldReportPartialResults = true
 		if #available(macOS 13, *) { request.addsPunctuation = true }

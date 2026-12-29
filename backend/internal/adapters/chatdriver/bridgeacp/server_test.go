@@ -13,6 +13,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -206,6 +207,67 @@ func TestBridgeCancelStopsTheProvider(t *testing.T) {
 	}
 }
 
+func TestBridgeCloseWaitsUntilADetachedProviderSessionStopped(t *testing.T) {
+	provider, _ := fakeProvider(t, "echo '{\"type\":\"system\",\"session_id\":\"T-1\"}'\necho '{\"type\":\"text\",\"text\":\"working\"}'\nexec sleep 30\n")
+	updates := &recordingUpdater{}
+	a := newTestAgent(t, provider, t.TempDir(), updates)
+	stopped := make(chan string, 1)
+	a.cfg.Recipe.Stop = func(_ context.Context, _, nativeID, _ string) error {
+		time.Sleep(100 * time.Millisecond)
+		stopped <- nativeID
+		return nil
+	}
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")})
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && len(updates.texts()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := a.CloseSession(context.Background(), acpsdk.CloseSessionRequest{SessionId: created.SessionId}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-stopped:
+		if id != "T-1" {
+			t.Fatalf("stopped %q", id)
+		}
+	default:
+		t.Fatal("close returned while the provider session was still running")
+	}
+}
+
+func TestBridgeReportsAProviderThatDidNotConfirmItStopped(t *testing.T) {
+	provider, _ := fakeProvider(t, "echo '{\"type\":\"system\",\"session_id\":\"T-1\"}'\necho '{\"type\":\"text\",\"text\":\"working\"}'\nexec sleep 30\n")
+	updates := &recordingUpdater{}
+	a := newTestAgent(t, provider, t.TempDir(), updates)
+	a.cfg.Recipe.Stop = func(context.Context, string, string, string) error { return errors.New("offline") }
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := make(chan error, 1)
+	go func() {
+		_, err := a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")})
+		turn <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && len(updates.texts()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, closeErr := a.CloseSession(context.Background(), acpsdk.CloseSessionRequest{SessionId: created.SessionId})
+	for name, err := range map[string]error{"close": closeErr, "prompt": <-turn} {
+		var requestErr *acpsdk.RequestError
+		if !errors.As(err, &requestErr) || requestErr.Data.(map[string]any)["details"] != acpdriver.StopUnconfirmedDetail {
+			t.Errorf("%s error = %v, want an unconfirmed stop", name, err)
+		}
+	}
+}
+
 func stringData(err *acpsdk.RequestError) string {
 	if data, ok := err.Data.(map[string]any); ok {
 		if text, ok := data["error"].(string); ok {
@@ -331,5 +393,75 @@ func TestBridgeSettlesWhenALeftoverProcessHoldsStdout(t *testing.T) {
 	}
 	if got := strings.Join(updates.texts(), ""); got != "agent:the answer\n" {
 		t.Fatalf("updates = %q", got)
+	}
+}
+
+func TestBridgeSwitchesModelAndEffortForRecipesThatListThem(t *testing.T) {
+	provider, argvLog := fakeProvider(t, `echo '{"type":"session.started","thread_id":"p1"}'`+"\n")
+	stateDir, ctx := t.TempDir(), context.Background()
+	open := func() *agent {
+		a := newTestAgent(t, provider, stateDir, &recordingUpdater{})
+		a.cfg.Recipe = perplexityRecipe
+		a.cfg.Recipe.Models = func(context.Context, string) ([]ports.AgentModelInfo, error) {
+			return []ports.AgentModelInfo{{ID: "standard", IsDefault: true}, {ID: "glm", Efforts: []string{"low", "high"}, DefaultEffort: "high"}}, nil
+		}
+		return a
+	}
+	a := open()
+	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := func(options []acpsdk.SessionConfigOption) string {
+		var out []string
+		for _, option := range options {
+			out = append(out, string(option.Select.Id)+"="+string(option.Select.CurrentValue))
+		}
+		return strings.Join(out, " ")
+	}
+	set := func(id acpsdk.SessionConfigId, value acpsdk.SessionConfigValueId) string {
+		t.Helper()
+		response, err := a.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{ValueId: &acpsdk.SetSessionConfigOptionValueId{
+			SessionId: created.SessionId, ConfigId: id, Value: value,
+		}})
+		if err != nil {
+			return "refused"
+		}
+		return shown(response.ConfigOptions)
+	}
+	send := func() {
+		t.Helper()
+		if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct{ got, want string }{
+		{shown(created.ConfigOptions), "model=standard"},
+		{set(effortOptionID, "low"), "refused"},
+		{set(modelOptionID, "unknown"), "refused"},
+		{set(modelOptionID, "glm"), "model=glm effort=high"},
+		{set(effortOptionID, "low"), "model=glm effort=low"},
+	} {
+		if step.got != step.want {
+			t.Fatalf("options = %q, want %q", step.got, step.want)
+		}
+	}
+	send()
+	a = open()
+	loaded, err := a.LoadSession(ctx, acpsdk.LoadSessionRequest{SessionId: created.SessionId})
+	if err != nil || shown(loaded.ConfigOptions) != "model=glm effort=low" {
+		t.Fatalf("restored options = %q, %v", shown(loaded.ConfigOptions), err)
+	}
+	send()
+	if got := set(modelOptionID, "standard"); got != "model=standard" {
+		t.Fatalf("options = %q", got)
+	}
+	send()
+	argv, _ := os.ReadFile(argvLog)
+	turns := strings.Split(string(argv), "--turn--")
+	for i, want := range []string{"--model glm --effort low -", "--resume p1 -", "--fork p1 --model standard -"} {
+		if i >= len(turns) || !strings.Contains(turns[i], want+" <<") {
+			t.Fatalf("turn %d argv = %q, want %q", i, turns, want)
+		}
 	}
 }

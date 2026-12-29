@@ -1,6 +1,7 @@
 package orchestratorevent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 type outcomeRig struct {
@@ -29,10 +31,17 @@ type outcomeRig struct {
 	notifyErr error
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
+	users   map[string][]string
+	// resent is the turn a stopped wake's input was sent again in, by turn id.
+	resent map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
 	turnOver *bool
 	// turnState is how those turns ended; empty means completed.
 	turnState *domain.TurnState
+	// questions are the cards turns left unanswered, by turn id.
+	questions map[string]string
+	// subagentTurns are the turns that brought a subagent's results.
+	subagentTurns map[string]bool
 	// recordErr fails the next chat message.
 	recordErr error
 }
@@ -42,6 +51,18 @@ type replyStore struct {
 	replies   map[string]string
 	turnOver  *bool
 	turnState *domain.TurnState
+	users     map[string][]string
+	resent    map[string]string
+	open      map[string]string
+	subagents map[string]bool
+}
+
+func (s replyStore) TurnFromSubagent(_ context.Context, turnID string) (bool, error) {
+	return s.subagents[turnID], nil
+}
+
+func (s replyStore) OpenQuestionText(_ context.Context, turnID string) (string, error) {
+	return s.open[turnID], nil
 }
 
 func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
@@ -54,14 +75,19 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 	return domain.TurnStateCompleted, s.replies[turnID], nil
 }
 
+func (s replyStore) WakeTurnUser(_ context.Context, turnID string) (string, bool, []string, error) {
+	said, joined := s.users[turnID]
+	return cmp.Or(s.resent[turnID], turnID), joined, said, nil
+}
+
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, questions: map[string]string{}, subagentTurns: map[string]bool{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent, open: r.questions, subagents: r.subagentTurns}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
 			if err := r.recordErr; err != nil {
 				r.recordErr = nil
@@ -432,15 +458,16 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = on })
 		res := r.endWith("[Digest]  A merged the schema change.")
-		if len(r.notes) != 0 || len(r.shown) != 0 {
-			t.Fatalf("digest on=%v: notes %+v chat %+v, want no notification", on, r.notes, r.shown)
-		}
 		digest := r.pendingDigestTexts()
 		if on && (len(digest) != 1 || digest[0] != "A merged the schema change." || res.Outcome != domain.WakeOutcomeDigest) {
 			t.Fatalf("digest on: pending %v result %+v, want the line without its marker", digest, res)
 		}
+		told := len(r.notes) == 1 && r.notes[0].Text == "A merged the schema change."
+		if on && len(r.notes) != 0 || !on && !told || len(r.alerts) != 0 {
+			t.Fatalf("digest on=%v: chat %+v alerts %+v, want it told only while there is no digest to keep it", on, r.notes, r.alerts)
+		}
 		if !on && len(digest) != 0 {
-			t.Fatalf("digest off: pending %v, want it dropped", digest)
+			t.Fatalf("digest off: pending %v, want none", digest)
 		}
 	}
 	r := newOutcomeRig(t)
@@ -449,6 +476,86 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 	}
 	if r.endWith("See [digest] below."); len(r.notes) != 1 {
 		t.Fatalf("notes = %+v, want a marker mid-reply told as written", r.notes)
+	}
+}
+
+func TestDigestReplyOutsideAWakeEndsAtOnce(t *testing.T) {
+	replied := func(r *outcomeRig, turnID, reply string, byUser ...bool) {
+		r.t.Helper()
+		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply, len(byUser) > 0 && byUser[0])
+	}
+	for _, on := range []bool{true, false} {
+		r := newOutcomeRig(t)
+		r.setDigest(on)
+		replied(r, "turn-review", "**[digest]** #12688 passed review.")
+		got := r.pendingDigestTexts()
+		if on && (len(got) != 1 || got[0] != "#12688 passed review.") {
+			t.Fatalf("digest on: pending %v, want the line without its marker, stored before any tick", got)
+		}
+		if !on && len(got) != 0 {
+			t.Fatalf("digest off: pending %v, want none", got)
+		}
+		told := len(r.shown) == 1 && r.shown[0].Text == "#12688 passed review."
+		if on && len(r.shown) != 0 || !on && !told || len(r.alerts) != 0 {
+			t.Fatalf("digest on=%v: chat %+v alerts %+v, want it told only while there is no digest", on, r.shown, r.alerts)
+		}
+	}
+
+	early := newOutcomeRig(t)
+	early.setDigest(false)
+	replied(early, "turn-early", "[digest] All green.")
+	w := openWake{Key: "k", ProjectID: "proj", SessionID: early.orchestratorID(), TurnID: "turn-early", StartedAt: early.now}
+	if _, err := early.o.endWake(early.ctx, w, "[digest] All green.", ""); err != nil || len(early.shown) != 1 {
+		t.Fatalf("chat %+v, %v; want a reply that beat its wake's registration told once", early.shown, err)
+	}
+
+	early.setPaused(true)
+	early.subagentTurns["turn-sub"] = true
+	replied(early, "turn-sub", "[digest] Use Decimal for money.")
+	if len(early.shown) != 2 || len(early.o.held) != 0 {
+		t.Fatalf("chat %+v held %+v; want a subagent's answer shown despite the pause", early.shown, early.o.held)
+	}
+
+	r := newOutcomeRig(t)
+	replied(r, "turn-bare", "[digest]")
+	replied(r, "turn-plain", "#12688 passed review.")
+	replied(r, "turn-question", "[digest] Both pass. Merge #12688 now?")
+	replied(r, "turn-ask", "\u00a0> **[Digest]** Nothing new since the merge.", true)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Nothing new since the merge." {
+		t.Fatalf("pending %v, want only the marked statement, nothing from a bare marker or an unmarked reply", got)
+	}
+	if len(r.notes) != 1 || r.notes[0].Text != "Both pass. Merge #12688 now?" || r.notes[0].TurnID != "turn-question" {
+		t.Fatalf("notes = %+v, want the question told on its turn", r.notes)
+	}
+
+	// While the user is writing, a question on a turn they did not lead is held like a wake's tell; on their own turn
+	// it is told at once.
+	r = newOutcomeRig(t)
+	r.userWrites()
+	replied(r, "turn-review-q", "[digest] Merge #12688 now?")
+	replied(r, "turn-own-q", "[digest] Which branch?", true)
+	if len(r.notes) != 1 || r.notes[0].TurnID != "turn-own-q" {
+		t.Fatalf("notes = %+v, want only the user's own turn told at once", r.notes)
+	}
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Merge #12688 now?" {
+		t.Fatalf("pending %v, want the held question's stand-in", got)
+	}
+
+	// A wake's reply is its wake's to end; one whose turn ended before it registered was already ended, and only once.
+	r = newOutcomeRig(t)
+	replied(r, "turn-1", "[digest] B picked us-east-1.")
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportBlocked, "Which region?")
+	r.afterGather()
+	r.endWakeTurn("[digest] B picked us-east-1.")
+	replied(r, "turn-1", "[digest] B picked us-east-1.")
+	r.tick(r.h)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "B picked us-east-1." {
+		t.Fatalf("pending %v, want the wake's line once", got)
 	}
 }
 
@@ -983,5 +1090,298 @@ func TestRoutineFilesLinkToTheWorkersOrchestratorNotAReplacement(t *testing.T) {
 	}
 	if got := r.o.routineFileHolder(r.ctx, "gone", "orch-replacement"); got != "orch-replacement" {
 		t.Fatalf("holder of an unknown worker = %q, want the delivery target", got)
+	}
+}
+
+func TestSubagentResultsSayHowToAnswerInV2Only(t *testing.T) {
+	for _, mode := range []domain.OrchestratorMode{domain.OrchestratorModeV2, domain.OrchestratorModeV1} {
+		r := newOutcomeRig(t)
+		r.mode = mode
+		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: domain.KindSubagent, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: r.now}, CreatedAt: r.now, UpdatedAt: r.now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.reports.FileForSubagent(r.ctx, rec, reportsvc.SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "use Decimal"}); err != nil {
+			t.Fatal(err)
+		}
+		r.afterGather()
+		r.runDue()
+		if len(r.delivery.sent) != 1 {
+			t.Fatalf("%s submissions = %+v", mode, r.delivery.sent)
+		}
+		msg := r.delivery.sent[0].message
+		if !strings.Contains(msg, "use Decimal") || strings.Contains(msg, "The user doesn't see this message or your subagents.") != (mode == domain.OrchestratorModeV2) {
+			t.Fatalf("%s subagent result:\n%s", mode, msg)
+		}
+	}
+}
+
+// A wake whose first send reached the orchestrator but reported failure is sent
+// again under the same delivery id, so it keeps the wake key it was sent with.
+func TestARetriedWakeKeepsItsWakeKey(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportStuck, "migration fails")
+	r.delivery.failNext = errors.New("prompt submission was not observed")
+	for i := 0; i < 10 && len(r.delivery.sent) < 2; i++ {
+		r.now = r.now.Add(10 * time.Minute)
+		_ = r.h.Tick(r.ctx)
+		_, _ = r.coordinator.RunDue(r.ctx)
+	}
+	if len(r.delivery.sent) != 2 {
+		t.Fatalf("submissions = %+v, want the failed wake and its retry", r.delivery.sent)
+	}
+	first, retry := r.delivery.sent[0], r.delivery.sent[1]
+	wakeKey := func(text string) string {
+		_, rest, _ := strings.Cut(text, "Wake key: ")
+		key, _, _ := strings.Cut(rest, "\n")
+		return key
+	}
+	if retry.key != first.key || wakeKey(first.message) == "" || wakeKey(retry.message) != wakeKey(first.message) {
+		t.Fatalf("retry changed the wake: %q %q vs %q %q", first.key, wakeKey(first.message), retry.key, wakeKey(retry.message))
+	}
+}
+
+// A wake delivered before the daemon restarts still reaches the user with the
+// orchestrator's reply once its turn ends after the restart.
+func TestAnOpenWakeOutlivesARestart(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportStuck, "migration fails")
+	for i := 0; i < 10 && len(r.delivery.sent) == 0; i++ {
+		r.now = r.now.Add(10 * time.Minute)
+		_ = r.h.Tick(r.ctx)
+		_, _ = r.coordinator.RunDue(r.ctx)
+	}
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want one", r.delivery.sent)
+	}
+	r.o = NewOutcomes(r.o.d)
+	r.endWakeTurn("The migration needs a new index; I asked the worker to add it.")
+	if len(r.notes) != 1 || r.notes[0].Text != "The migration needs a new index; I asked the worker to add it." {
+		t.Fatalf("tells after a restart = %+v, want the reply", r.notes)
+	}
+	r.o = NewOutcomes(r.o.d)
+	r.endWakeTurn("again")
+	if len(r.notes) != 1 {
+		t.Fatalf("an ended wake was told again after another restart: %+v", r.notes)
+	}
+}
+
+// After a restart a reopened wake still owns its turn's digest reply, so the reply reaching TurnReplied after the wake
+// ended is not digested a second time.
+func TestARestoredWakeKeepsItsTurnsDigestReply(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(true)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportStuck, "migration fails")
+	for i := 0; i < 10 && len(r.delivery.sent) == 0; i++ {
+		r.now = r.now.Add(10 * time.Minute)
+		_ = r.h.Tick(r.ctx)
+		_, _ = r.coordinator.RunDue(r.ctx)
+	}
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want one", r.delivery.sent)
+	}
+	r.o = NewOutcomes(r.o.d)
+	const reply = "[digest] The worker is adding the index."
+	r.endWakeTurn(reply)
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.o.TurnReplied(r.ctx, orchestrator, "turn-1", reply, false)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "The worker is adding the index." {
+		t.Fatalf("pending digest = %v, want the reply once", got)
+	}
+}
+
+func TestAReportReroutedFromAnExitedParentIsATrackedWake(t *testing.T) {
+	r := newOutcomeRig(t)
+	lead := r.childWorker(r.orchestratorID())
+	kid := r.childWorker(lead)
+	r.setActivity(lead, domain.ActivityExited)
+	report := r.report(kid, domain.ReportDone, "PR merged")
+	if report.TargetSessionID != lead {
+		t.Fatalf("report target = %q, want the lead", report.TargetSessionID)
+	}
+	r.afterGather()
+	r.runDue()
+	if len(r.delivery.sent) != 1 || r.delivery.sent[0].target != string(r.orchestratorID()) {
+		t.Fatalf("submissions = %+v", r.delivery.sent)
+	}
+	if msg := r.delivery.sent[0].message; !strings.Contains(msg, "Wake key: ") || !strings.Contains(msg, "PR merged") {
+		t.Fatalf("rerouted report:\n%s", msg)
+	}
+	if !r.o.OpenWakeReports()[report.ID] {
+		t.Fatalf("open wakes = %+v, want the rerouted report", r.o.OpenWakeReports())
+	}
+}
+
+// The chat already shows what a wake said once the user's message joined it, so only what it hides is told.
+func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply    string
+		said     []string
+		told     string
+		notified int
+	}{
+		"answered":                 {"All green.", []string{"All green."}, "", 0},
+		"answered, wake digested":  {"[digest] Merged #12.", []string{"All green.", "[digest] Merged #12."}, "", 0},
+		"answer marked for digest": {"[digest] All green.", []string{"[digest] All green."}, "All green.", 0},
+		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?", 0},
+		"question tagged ask":      {"[ask] Merge #12?", []string{"[ask] Merge #12?"}, "", 1},
+		"only answer is silent":    {"[silent] The deploy is still running.", []string{"[silent] The deploy is still running."}, "The deploy is still running.", 0},
+		"answered, wake silent":    {"[silent] Nothing else.", []string{"All green.", "[silent] Nothing else."}, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			worker := r.session(domain.KindWorker)
+			r.report(worker, domain.ReportBlocked, "Which region should I deploy to?")
+			r.afterGather()
+			if len(r.delivery.sent) != 1 {
+				t.Fatalf("submissions = %+v", r.delivery.sent)
+			}
+			r.users["turn-1"] = tc.said
+			r.endWakeTurn(tc.reply)
+			told := ""
+			for _, note := range r.notes {
+				told += note.Text
+			}
+			if told != tc.told || len(r.alerts) != tc.notified || len(r.o.open) != 0 {
+				t.Fatalf("told %q, alerts %+v, open %+v; want %q, %d alerts and the wake ended", told, r.alerts, r.o.open, tc.told, tc.notified)
+			}
+		})
+	}
+}
+
+// The turn end and the reply's own callback come in either order.
+func TestAWakeSentAgainKeepsItsReplyWhicheverCallbackComesFirst(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region should I deploy to?")
+	r.afterGather()
+	const reply = "[digest] All green."
+	r.users["turn-1"], r.resent["turn-1"] = []string{reply}, "turn-again"
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.o.TurnReplied(r.ctx, orchestrator, "turn-again", reply, true)
+	r.endWakeTurn(reply)
+
+	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.o.open) != 0 {
+		t.Fatalf("notes = %+v, open %+v; want the answer told once and the wake ended", r.notes, r.o.open)
+	}
+}
+
+func TestAFailedTellKeepsThatTheUserJoinedTheWake(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region should I deploy to?")
+	r.afterGather()
+	const reply = "[digest] All green."
+	r.users["turn-1"], r.resent["turn-1"], r.replies["turn-again"] = []string{reply}, "turn-again", reply
+	r.recordErr = errors.New("chat write failed")
+	r.endWakeTurn(reply)
+	r.tick(r.h)
+
+	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("notes = %+v digest = %v, want the answer told on retry", r.notes, r.pendingDigestTexts())
+	}
+}
+
+func TestASubagentResultIsAWakeItsFinalReplyDecides(t *testing.T) {
+	for name, tc := range map[string]struct{ reply, told, digest string }{
+		"shown":  {"Use Decimal for money.", "Use Decimal for money.", ""},
+		"silent": {"[digest]", "", ""},
+		"digest": {"[digest] Use Decimal for money.", "", "Use Decimal for money."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			sub, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+				ProjectID: "proj", Kind: domain.KindSubagent, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: r.now}, CreatedAt: r.now, UpdatedAt: r.now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.reports.FileForSubagent(r.ctx, sub, reportsvc.SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "use Decimal"}); err != nil {
+				t.Fatal(err)
+			}
+			r.afterGather()
+			r.runDue()
+			// The wake outlives a restart.
+			r.o = NewOutcomes(r.o.d)
+			r.endWakeTurn(tc.reply)
+			told := ""
+			for _, note := range r.notes {
+				told += note.Text
+			}
+			if digest := strings.Join(r.pendingDigestTexts(), "|"); told != tc.told || digest != tc.digest || len(r.o.open) != 0 {
+				t.Fatalf("told %q, digest %q, open %+v; want %q and %q", told, digest, r.o.open, tc.told, tc.digest)
+			}
+		})
+	}
+}
+
+func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply    string
+		card     string
+		told     string
+		notified int
+	}{
+		"now":                      {"[now] The PR is ready.", "", "The PR is ready.", 0},
+		"ask notifies":             {"**[Ask]** Merge the PR?", "", "Merge the PR?", 1},
+		"silent":                   {"[silent] The user asked to hear only of a failure.", "", "", 0},
+		"no tag is told":           {"The PR is ready.", "", "The PR is ready.", 0},
+		"unknown tag is told":      {"[later] The PR is ready.", "", "[later] The PR is ready.", 0},
+		"repeats an open question": {"**Merge PR #12 to staging or production?**", "Merge PR #12 to staging or production?\nStaging\nProduction", "", 0},
+		"asks an open card again":  {"[ask] Merge PR #12 to staging or production?", "Merge PR #12 to staging or production?\nStaging\nProduction", "", 0},
+		"news beside an open card": {"[now] The docs PR is merged.", "Merge PR #12 to staging or production?\nStaging\nProduction", "The docs PR is merged.", 0},
+		"another question":         {"[ask] Merge PR #13 too?", "Merge PR #12 to staging or production?\nStaging\nProduction", "Merge PR #13 too?", 1},
+		"same words, new question": {"[ask] Merge PR #12 to staging and production?", "Merge PR #12 to staging or production?\nStaging\nProduction", "Merge PR #12 to staging and production?", 1},
+		"untagged news":            {"PR #12 failed: the migration deleted rows.", "Merge PR #12 to staging or production?\nStaging\nProduction", "PR #12 failed: the migration deleted rows.", 0},
+		"a link is no tag":         {"[now](https://x.dev) is live.", "", "[now](https://x.dev) is live.", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+			r.afterGather()
+			r.questions["turn-1"] = tc.card
+			r.endWakeTurn(tc.reply)
+			told := ""
+			for _, note := range r.notes {
+				told += note.Text
+			}
+			if told != tc.told || len(r.alerts) != tc.notified || len(r.o.open) != 0 {
+				t.Fatalf("told %q alerts %+v open %+v, want %q and %d alerts", told, r.alerts, r.o.open, tc.told, tc.notified)
+			}
+		})
+	}
+}
+
+func TestRepeatsCardKeepsNamesApart(t *testing.T) {
+	const card = "Delete user_id?"
+	if !repeatsCard("_Delete `user_id`?_", card) || !repeatsCard("_Delete_ `user_id`?", card) || repeatsCard("Delete userid?", card) {
+		t.Fatal("want emphasis ignored and the underscore in a name kept")
+	}
+}
+
+func TestASubagentsAnswerIsNotHeldWhilePausedOrTheUserIsActive(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setPaused(true)
+	r.o.lastUser["proj"] = r.now
+	var res wakeResult
+	w := openWake{Key: "k", ProjectID: "proj", SessionID: r.orchestratorID(), TriggerKind: domain.WakeTriggerSubagent, StartedAt: r.now}
+	if err := r.o.tell(r.ctx, w, "Use Decimal for money.", &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.notes) != 1 || res.Held {
+		t.Fatalf("notes %+v result %+v, want it shown at once", r.notes, res)
 	}
 }

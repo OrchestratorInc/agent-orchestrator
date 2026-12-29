@@ -222,6 +222,18 @@ func TestValidateInitialize(t *testing.T) {
 	}
 }
 
+func TestCheckVersionOutput(t *testing.T) {
+	for _, output := range []string{"GitHub Copilot CLI 1.0.93.\nRun 'copilot update' to check for updates.", "1.0.100", "unknown"} {
+		if err := checkVersionOutput(output); err != nil {
+			t.Errorf("checkVersionOutput(%q): %v", output, err)
+		}
+	}
+	var tooOld *ports.ChatAgentVersionError
+	if err := checkVersionOutput("GitHub Copilot CLI 1.0.91.\n"); !errors.As(err, &tooOld) || tooOld.Installed != "1.0.91" || tooOld.Minimum != minimumCopilotVersion {
+		t.Fatalf("checkVersionOutput(1.0.91) = %v, want update to %s", err, minimumCopilotVersion)
+	}
+}
+
 func TestFailureOriginStack(t *testing.T) {
 	err := validateInitialize(acpsdk.InitializeResponse{})
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/copilotacp")

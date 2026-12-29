@@ -11,10 +11,11 @@
 // place.
 
 import { EXPERIMENT_IDS } from "../experiments/registry";
+import { JOURNEY_SCREENS } from "./journeys";
 import { LAUNCH_EVENT } from "./launchTiming";
 import { NOTIFICATION_TYPES } from "./notificationOpened";
 import { SURFACES } from "./surfaces";
-import { ERROR_KINDS, ERROR_PRESENTATIONS, SESSION_OPEN_SOURCES, UI_EVENTS } from "./uiUsage";
+import { ERROR_KINDS, ERROR_PRESENTATIONS, SESSION_ENTRY_POINTS, SESSION_KINDS, SESSION_OPEN_SOURCES, UI_EVENTS } from "./uiUsage";
 import { perfPropertyNames } from "./uiPerformance";
 
 export const MOBILE_EVENTS = {
@@ -40,11 +41,19 @@ export const MOBILE_EVENTS = {
 
 	// A push notification opened the app. The retention signal.
 	notificationOpened: "mobile.app.notification_opened",
+	// The app's own ask before the OS prompt was answered: `allow` spends the
+	// OS prompt, `granted` is what the person chose there. `from` is where it
+	// was asked: the onboarding screen or the alert after the first task.
+	pushPromptAnswered: "mobile.app.push_prompt_answered",
 
 	// A core action was taken (spawn, merge, kill, ...). Drives "most-used
 	// feature". Screen-view tracking was dropped by product decision: feature
 	// events answer the usage question without a second per-navigation stream.
 	featureUsed: "mobile.app.feature_used",
+	// One message the person sent into a session from a chat or terminal
+	// composer, and whether it went through (messagesSent.ts). Its own name, so
+	// the client's per-name cap never drops a spawn or kill for it.
+	messageSent: "mobile.messages.sent",
 
 	// The phone stopped being signed in to its Orchestrator account: the person
 	// signed out, or WorkOS ended the session (an expired session, which the app
@@ -58,6 +67,8 @@ export const MOBILE_EVENTS = {
 	surfaceViewed: UI_EVENTS.viewed,
 	usageSummary: UI_EVENTS.summary,
 	errorShown: UI_EVENTS.errorShown,
+	// Each screen in the order it was visited, from a share of phones (journeys.ts).
+	journeyStep: UI_EVENTS.journeyStep,
 	launchTimed: LAUNCH_EVENT,
 	// Responsiveness per usage window, the counterpart of ao.usage.ui_performance.
 	uiPerformance: UI_EVENTS.performance,
@@ -101,6 +112,10 @@ const SUMMARY_RULES: Record<string, PropRule> = {
 	error_shown_count: COUNT,
 	session_open_count: COUNT,
 	...Object.fromEntries(SESSION_OPEN_SOURCES.map((source) => [`session_open_from_${source}_count`, COUNT])),
+	...Object.fromEntries(SESSION_KINDS.flatMap((kind) => [
+		[`${kind}_open_count`, COUNT],
+		...SESSION_ENTRY_POINTS.map((entry) => [`${kind}_open_from_${entry}_count`, COUNT]),
+	])),
 	...Object.fromEntries(SURFACES.flatMap((surface) => [[`surface_${surface}_seconds`, COUNT], [`surface_${surface}_opens`, COUNT]])),
 };
 
@@ -126,8 +141,18 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		outcome: { oneOf: ["connected", "unreachable", "backgrounded", "failed"] },
 		waited_ms: COUNT,
 	},
+	// Which composer and whether it went through: never the message itself.
+	[MOBILE_EVENTS.messageSent]: {
+		mode: { oneOf: ["chat", "tui"] },
+		outcome: { oneOf: ["succeeded", "failed"] },
+	},
 	[MOBILE_EVENTS.onboardingStarted]: {},
 	[MOBILE_EVENTS.onboardingCompleted]: {},
+	[MOBILE_EVENTS.pushPromptAnswered]: {
+		choice: { oneOf: ["allow", "not_now"] },
+		granted: { flag: true },
+		from: { oneOf: ["onboarding", "first_task"] },
+	},
 	[MOBILE_EVENTS.notificationOpened]: {
 		// notificationView maps a push to a small set of destinations; `cloud` is
 		// an Orchestrator Cloud notification, opened on its Cloud page.
@@ -164,6 +189,11 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		presentation: { oneOf: ERROR_PRESENTATIONS },
 		error_kind: { oneOf: ERROR_KINDS },
 		surface: { oneOf: SURFACES },
+	},
+	[MOBILE_EVENTS.journeyStep]: {
+		screen: { oneOf: JOURNEY_SCREENS },
+		previous_screen: { oneOf: JOURNEY_SCREENS },
+		step_number: COUNT,
 	},
 	[MOBILE_EVENTS.uiPerformance]: {
 		...Object.fromEntries(perfPropertyNames().map((name) => [name, COUNT])),

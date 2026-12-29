@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 import { useEffect, useSyncExternalStore } from "react";
 import { NativeModules, Platform } from "react-native";
 import {

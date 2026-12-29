@@ -71,6 +71,19 @@ export function humanVisibleText(text: string): string {
 	return reportStart < 0 ? text : text.slice(0, reportStart);
 }
 
+const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+
+/** The user's own message shared from their chat with another orchestrator, and that orchestrator's name. */
+export const sharedFrom = cachedBy((item): { name: string; body: string } | null => {
+	const [raw, sender] = item.kind === "message"
+		? item.role === "user" && item.origin === "automation" && item.authoredByUser && !item.senderSessionId ? [item.text, item.senderDisplayName] : []
+		: item.detail?.event === "steer" && !item.detail.senderSessionId ? [item.detail.text ?? item.summary, item.detail.senderDisplayName] : [];
+	if (raw === undefined || !sender?.trim()) return null;
+	const text = humanVisibleText(raw);
+	const via = VIA_PREFIX.exec(text);
+	return via ? { name: sender.trim(), body: text.slice(via[0].length) } : null;
+});
+
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	return text.replace(new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`), "");
@@ -610,6 +623,9 @@ export function inlineRuns(text: string): InlineRun[] {
 	return runs;
 }
 
+/** A session linked under a title. An escaped bracket matches alone, so a title never starts at one and the search stays linear. */
+export const SESSION_LINK = /\\[[\]\\]|\[((?:\\.|[^[\]\\\n])+)\]\((ao:\/\/sessions\/[^\s()]+)\)/g;
+
 /** The project and session an `ao://sessions/<project>/<session>` link names. */
 export function sessionLink(href: string): { projectId: string; sessionId: string } | undefined {
 	const match = /^ao:\/\/sessions\/([^/?#\s]+)\/([^/?#\s]+)\/?$/.exec(href);
@@ -619,6 +635,25 @@ export function sessionLink(href: string): { projectId: string; sessionId: strin
 	} catch {
 		return undefined;
 	}
+}
+
+/** The artifact an `ao://sessions/{project}/{session}/artifacts/{path}` link names, read as the desktop's parseArtifactLink reads it. */
+export function artifactLink(href: string): { projectId: string; sessionId: string; path: string } | undefined {
+	if (!href.startsWith("ao://sessions/") || /[?#]/.test(href)) return undefined;
+	const segments = href.slice("ao://sessions/".length).split("/");
+	if (segments.length < 4 || segments[2] !== "artifacts") return undefined;
+	const decoded: string[] = [];
+	for (const segment of segments) {
+		let value: string;
+		try {
+			value = decodeURIComponent(segment);
+		} catch {
+			return undefined;
+		}
+		if (!value.trim() || value === "." || value === ".." || /[/\\]/.test(value)) return undefined;
+		decoded.push(value);
+	}
+	return { projectId: decoded[0]!, sessionId: decoded[1]!, path: decoded.slice(3).join("/") };
 }
 
 /**

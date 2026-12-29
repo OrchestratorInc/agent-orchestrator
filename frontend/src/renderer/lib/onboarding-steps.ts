@@ -4,7 +4,7 @@
  * append new steps where they sit in the flow and never reorder shipped ones
  * without noting it in docs/telemetry.md ("Desktop onboarding funnel").
  *
- * - dependencies: the blocking startup dialog for git, tmux or a coding agent
+ * - dependencies: the blocking startup dialog for git or a coding agent
  * - welcome: the first page and its story (not sent since the welcome page
  *   was removed; the flow opens on tools, or the first page with something to do)
  * - sign_in: the optional AO Cloud account page (the last page since the

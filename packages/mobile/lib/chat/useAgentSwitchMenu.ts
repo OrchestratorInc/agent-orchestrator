@@ -3,18 +3,18 @@ import { rankAgents } from "../agentPicker";
 import { AUTOMATIC_MODEL, agentSwitchTargets, type AgentFastModels, type AgentSwitchTarget } from "../agentSwitch";
 import { getAgentModels, getAgents, getSettings } from "../api";
 import type { ServerConfig } from "../config";
-import { useExperiment } from "../experiments/store";
 import { createReadMemo } from "../reuseOnReturn";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
-import { MENU_MODEL_LIMIT, menuModels } from "../spawnModel";
+import { MENU_MODEL_LIMIT, menuModels, wholeMenuModels } from "../spawnModel";
 
 export type AgentSwitchMenu = {
 	/** The agents the session can be handed to; never the running one. */
 	agents: AgentSwitchTarget[];
 	/** Each agent's models as the new task's menu lists them. */
 	models: Readonly<Record<string, SpawnAgentModels>>;
-	allModels?: Readonly<Record<string, SpawnAgentModels>>;
+	/** Each agent's every model, built when asked for (wholeMenuModels). */
+	allModels?: Readonly<Record<string, () => SpawnAgentModels>>;
 	/** Each agent's models with a Fast mode, so a switch to one can start in it. */
 	fast?: Readonly<Record<string, AgentFastModels>>;
 };
@@ -34,16 +34,15 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 }): AgentSwitchMenu | undefined {
 	const [agents, setAgents] = useState<AgentSwitchTarget[]>();
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
-	const [allModels, setAllModels] = useState<Record<string, SpawnAgentModels>>({});
+	const [allModels, setAllModels] = useState<Record<string, () => SpawnAgentModels>>({});
 	const [fast, setFast] = useState<Record<string, AgentFastModels>>({});
 	const catalogProject = projectId && projectId !== STANDALONE_PROJECT ? projectId : undefined;
 	// What each agent list and model list read returned, by key (reuseOnReturn.ts).
 	const [readAgents] = useState(() => createReadMemo<AgentSwitchTarget[]>());
 	const [readModels] = useState(() => createReadMemo<SpawnAgentModels>());
-	const [readAllModels] = useState(() => createReadMemo<SpawnAgentModels>());
+	const [readAllModels] = useState(() => createReadMemo<() => SpawnAgentModels>());
 	// Which of an agent's models have a Fast mode, kept and recalled with its list.
 	const [readFast] = useState(() => createReadMemo<AgentFastModels>());
-	const pickerOn = useExperiment("model-picker");
 
 	useEffect(() => {
 		if (!enabled || !current) { setAgents(undefined); return; }
@@ -98,14 +97,14 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 				if (keptAll) setAllModels((current) => current[id] === keptAll.value ? current : { ...current, [id]: keptAll.value });
 				const keptFast = readFast.recall(key);
 				if (keptFast) setFast((current) => current[id] === keptFast.value ? current : { ...current, [id]: keptFast.value });
-				if (keptAll || !pickerOn) continue;
+				if (keptAll) continue;
 			}
 			void getAgentModels(cfg, id, catalogProject, abort.signal)
 				.then((catalog) => {
 					if (cancelled) return;
-					const listed = menuModels(catalog?.models ?? [], AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id);
-					const all = pickerOn ? menuModels(catalog?.models ?? [], AUTOMATIC_MODEL, Number.POSITIVE_INFINITY, id) : undefined;
 					const reported = catalog?.models ?? [];
+					const listed = menuModels(reported, AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id);
+					const all = () => wholeMenuModels(reported, AUTOMATIC_MODEL, id);
 					const fastModels: AgentFastModels = {
 						models: reported.filter((model) => model.supportsFast).map((model) => model.id),
 						byDefault: Boolean(reported.find((model) => model.isDefault)?.supportsFast),
@@ -114,11 +113,11 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 					// on the next return rather than showing "Automatic" alone for minutes.
 					if (catalog?.refreshState !== "error" && catalog?.models?.length) {
 						readModels.mark(key, listed);
-						if (all) readAllModels.mark(key, all);
+						readAllModels.mark(key, all);
 						readFast.mark(key, fastModels);
 					}
 					setModels((current) => ({ ...current, [id]: listed }));
-					if (all) setAllModels((current) => ({ ...current, [id]: all }));
+					setAllModels((current) => ({ ...current, [id]: all }));
 					setFast((current) => ({ ...current, [id]: fastModels }));
 				}, () => {
 					if (cancelled) return;
@@ -126,7 +125,7 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 				});
 		}
 		return () => { cancelled = true; abort.abort(); };
-	}, [catalogProject, cfg, targets, readModels, readAllModels, readFast, pickerOn]);
+	}, [catalogProject, cfg, targets, readModels, readAllModels, readFast]);
 
 	// Never the running agent, even one listed before the chat moved to it while
 	// the connection was away (and the list could not be read again).

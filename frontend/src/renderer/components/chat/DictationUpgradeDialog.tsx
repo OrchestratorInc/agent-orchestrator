@@ -13,6 +13,7 @@ import {
 	installDictationModel,
 	publishDictationStatus,
 } from "../../lib/dictation-install";
+import { dictationLanguage } from "../../lib/dictation-preferences";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogTitle } from "../ui/dialog";
 import { CloseButton } from "../ui/close-button";
 import { cn } from "../../lib/utils";
@@ -25,14 +26,18 @@ import {
 
 export const dictationUpgradeKey = dictationChooserKey;
 const recommendedModel = "phonon-2.5";
-const accurateModel = "handy-computer/parakeet-tdt-0.6b-v3-gguf";
+const englishModel = "phonon-2.5-en";
+const whisperModel = "handy-computer/whisper-small-gguf";
+const bestOverallModel = "handy-computer/parakeet-tdt-0.6b-v3-gguf";
 const nativeModel = "native-macos";
 const modelNames: Record<string, string> = {
 	[recommendedModel]: "Phonon 2.5",
-	[accurateModel]: "Parakeet TDT 0.6B v3",
+	[englishModel]: "Phonon 2.5 English",
+	[whisperModel]: "Whisper Small",
+	[bestOverallModel]: "Parakeet TDT 0.6B v3",
 };
 
-type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number };
+type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number; languages?: string[] };
 
 function DictationRow({
 	icon,
@@ -42,6 +47,7 @@ function DictationRow({
 	action,
 	disabled,
 	chevron,
+	preselected,
 	onClick,
 }: {
 	icon: ReactNode;
@@ -51,12 +57,16 @@ function DictationRow({
 	action: string;
 	disabled?: boolean;
 	chevron?: boolean;
+	/** The first-use default: focused when the chooser opens. */
+	preselected?: boolean;
 	onClick: () => void;
 }) {
 	return (
 		<Pressable
 			className="group flex w-full items-center gap-4 rounded-lg bg-interactive-hover px-4 py-3 text-left hover:bg-interactive-active disabled:pointer-events-none disabled:opacity-50"
 			aria-label={action}
+			aria-current={preselected ? "true" : undefined}
+			autoFocus={preselected}
 			disabled={disabled}
 			onClick={onClick}
 		>
@@ -86,9 +96,10 @@ export function useDictationUpgrade(ownerKey?: string) {
 	const [open, setOpen] = useState(false);
 	// Set while the daemon or the macOS prompts are being waited on, so a second choice cannot start.
 	const [busy, setBusy] = useState(false);
-	const [options, setOptions] = useState<{ native: boolean; models: Record<string, ModelOption> }>({
+	const [options, setOptions] = useState<{ native: boolean; models: Record<string, ModelOption>; platformReason: string }>({
 		native: false,
 		models: {},
+		platformReason: "",
 	});
 	const [error, setError] = useState<string>();
 	const start = useRef<() => void>(() => {});
@@ -135,7 +146,10 @@ export function useDictationUpgrade(ownerKey?: string) {
 				return;
 			}
 			const models: Record<string, ModelOption> = {};
-			for (const id of [recommendedModel, accurateModel]) {
+			// Read after publishing the status, which can bring a different language from the daemon.
+			const english = dictationLanguage().toLowerCase().startsWith("en");
+			const phonon = english && data.models.some((model) => model.id === englishModel) ? englishModel : recommendedModel;
+			for (const id of [phonon, whisperModel, bestOverallModel]) {
 				const found = data.models.find((model) => model.id === id);
 				if (found)
 					models[id] = {
@@ -143,11 +157,13 @@ export function useDictationUpgrade(ownerKey?: string) {
 						available: found.available,
 						unavailableReason: found.unavailableReason,
 						bytes: found.downloadBytes ?? 0,
+						languages: found.languages,
 					};
 			}
 			setOptions({
 				native: nativeDictationAvailable() && data.models.some((model) => model.id === nativeModel && model.available),
 				models,
+				platformReason: data.platformReason ?? "",
 			});
 			start.current = onStart;
 			setError(undefined);
@@ -227,6 +243,22 @@ export function useDictationUpgrade(ownerKey?: string) {
 		setBusy(false);
 		setOpen(false);
 	};
+	// What Enter would pick: macOS speech when it is there (no download), else the
+	// first engine that can actually run here and speak the wanted language.
+	const wanted = dictationLanguage().split("-")[0]?.toLowerCase() ?? "";
+	const speaks = (id: string) => {
+		const languages = options.models[id]?.languages;
+		return !languages || languages.length === 0 || languages.includes(wanted);
+	};
+	const preferred = options.native
+		? nativeModel
+		: ([englishModel, recommendedModel, bestOverallModel, whisperModel].find((id) => options.models[id]?.available && speaks(id)) ?? "");
+	const badge = (id: string) => {
+		if (id === preferred) return t("dictation.upgrade.recommended");
+		if (id === whisperModel) return t("dictation.upgrade.mostLanguages");
+		if (id === bestOverallModel) return t("dictation.upgrade.bestOverall");
+		return undefined;
+	};
 	return {
 		requestStart,
 		dialog: (
@@ -253,68 +285,54 @@ export function useDictationUpgrade(ownerKey?: string) {
 						{t("dictation.upgrade.description")}
 					</DialogDescription>
 					<div className={cn(onboardingPanelBodyClass, "gap-3")}>
+						{options.platformReason ? (
+							<p className="text-caption leading-4 text-warning" role="alert">
+								{options.platformReason}
+							</p>
+						) : null}
 						<div className="space-y-2">
 							{options.native && (
 								<DictationRow
 									icon={<Laptop className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />}
 									label={t("dictation.upgrade.nativeName")}
+									badge={badge(nativeModel)}
 									hint={t("dictation.upgrade.nativeDetail")}
 									action={t("dictation.upgrade.native")}
 									disabled={busy}
+									preselected={preferred === nativeModel}
 									onClick={() => void choose(nativeModel)}
 								/>
 							)}
-							{options.models[recommendedModel] && (
+							{Object.entries(options.models).map(([id, model]) => (
 								<DictationRow
-									icon={modelIcon(options.models[recommendedModel])}
-									label="Phonon 2.5"
-									badge={t("dictation.upgrade.recommended")}
+									key={id}
+									icon={modelIcon(model)}
+									label={modelNames[id]}
+									badge={badge(id)}
 									hint={
-										!options.models[recommendedModel].available && options.models[recommendedModel].unavailableReason
-											? options.models[recommendedModel].unavailableReason
-											: t(
-													options.models[recommendedModel].installed
-														? "dictation.upgrade.installed"
-														: "dictation.upgrade.download",
-													{ size: Math.round(options.models[recommendedModel].bytes / 1_000_000) },
-												)
+										!model.available && model.unavailableReason
+											? model.unavailableReason
+											: t(model.installed ? "dictation.upgrade.installed" : "dictation.upgrade.download", {
+													size: Math.round(model.bytes / 1_000_000),
+												})
 									}
-									action={t("dictation.upgrade.install")}
-									disabled={busy || !options.models[recommendedModel].available}
-									onClick={() => void choose(recommendedModel)}
+									action={t("dictation.upgrade.useModel", { model: modelNames[id] })}
+									disabled={busy || !model.available}
+									preselected={preferred === id}
+									onClick={() => void choose(id)}
 								/>
-							)}
-							{options.models[accurateModel] && (
-								<DictationRow
-									icon={modelIcon(options.models[accurateModel])}
-									label="Parakeet TDT 0.6B v3"
-									badge={t("dictation.upgrade.accurate")}
-									hint={
-										!options.models[accurateModel].available && options.models[accurateModel].unavailableReason
-											? options.models[accurateModel].unavailableReason
-											: t(
-													options.models[accurateModel].installed
-														? "dictation.upgrade.installed"
-														: "dictation.upgrade.download",
-													{ size: Math.round(options.models[accurateModel].bytes / 1_000_000) },
-												)
-									}
-									action={t("dictation.upgrade.useAccurate")}
-									disabled={busy || !options.models[accurateModel].available}
-									onClick={() => void choose(accurateModel)}
-								/>
-							)}
+							))}
 							<DictationRow
 								chevron
 								icon={<Search className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />}
-								label={t("dictation.upgrade.explore")}
+								label={t("dictation.advancedModels")}
 								hint={t("dictation.upgrade.exploreDetail")}
-								action={t("dictation.upgrade.explore")}
+								action={t("dictation.advancedModels")}
 								disabled={busy}
 								onClick={() => {
 									acknowledgeDictationChoice();
 									dismiss();
-									useUiStore.getState().openGlobalSettings("dictation");
+									useUiStore.getState().openGlobalSettings("dictation", { showDictationModels: true });
 								}}
 							/>
 						</div>

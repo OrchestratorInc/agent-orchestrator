@@ -182,6 +182,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	return {
 		...actual,
 		useNavigate: () => navigateMock,
+		useRouter: () => ({
+			state: {
+				get location() {
+					return { pathname: mockLocation.pathname };
+				},
+			},
+		}),
 		useParams: () => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
@@ -538,7 +545,7 @@ async function openLocalProjectSources(user: ReturnType<typeof userEvent.setup>)
 }
 
 function fireDrag(
-	type: "dragStart" | "dragOver" | "drop",
+	type: "dragStart" | "dragOver" | "drop" | "dragEnd",
 	element: Element,
 	props: { clientY?: number },
 ) {
@@ -572,7 +579,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -756,6 +762,16 @@ describe("Sidebar", () => {
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
+
+	it("offers Move to cloud for a running worker on a remote host", async () => {
+		renderSidebar({
+			workspaces: [],
+			remoteHosts: [{ hostId: "box-a", label: "Host A", url: "http://box-a:3001", status: "connected" }],
+			remoteWorkspaces: [{ ...workspace, hostId: "box-a", sessions: [{ ...session, hostId: "box-a", title: "Task on A" }] }],
+		});
+		fireEvent.contextMenu(within(screen.getByTestId("sidebar-projects-scroller")).getByTestId("remote-session-row"));
+		expect(await screen.findByRole("menuitem", { name: "Move to cloud…" })).toBeInTheDocument();
 	});
 
 	it("shows the cloud sign-in entry point while signed out", () => {
@@ -1278,14 +1294,30 @@ describe("Sidebar", () => {
 				},
 			],
 		});
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
-
 		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
 
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
+	it("replaces /new and bumps newChatResetNonce when opening a new task while already on /new", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+		mockLocation.pathname = "/new";
+		const resetBefore = useUiStore.getState().newChatResetNonce;
+
+		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
+
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: true,
+		});
+		expect(useUiStore.getState().newChatResetNonce).toBe(resetBefore + 1);
 	});
 
 	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
@@ -1559,7 +1591,11 @@ describe("Sidebar", () => {
 		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("collapses the Scratchpad section from its header", async () => {
@@ -2172,20 +2208,28 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("menuitem", { name: "Leave project" })).toBeTruthy();
 	});
 
-	it("offers no Leave project on the person's own projects, a local one, or a project only some of whose sessions are shared", async () => {
+	it("offers no Leave project on the person's own projects or a local one", async () => {
 		const ownCloud: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] };
-		const sessionsOnly: WorkspaceSummary = {
-			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
-			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
-			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } }],
-		};
-		for (const candidate of [workspace, ownCloud, sessionsOnly]) {
+		for (const candidate of [workspace, ownCloud]) {
 			renderSidebar({ workspaces: [candidate], expandedProjectIds: ["proj-1"] });
 			fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
 			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
 			expect(screen.queryByRole("menuitem", { name: "Leave project" })).toBeNull();
 			cleanup();
 		}
+	});
+
+	it("offers Leave project on a project only some of whose sessions are shared", async () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const sessionsOnly: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		renderSidebar({ workspaces: [sessionsOnly], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toEqual({ kind: "project", orgId: "org-elsewhere", projectId: "proj-1", name: "Project One" });
 	});
 
 	it("hides Leave project once the control plane has said it can't leave shares", async () => {
@@ -2206,9 +2250,9 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("offers Leave session on a session shared on its own, and not on one its whole project's share reaches", async () => {
+	it("offers Leave session on a session shared on its own, and on one its whole project's share reaches", async () => {
 		useUiStore.setState({ leaveShareTarget: null });
-		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } };
+		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true } };
 		const shared: WorkspaceSummary = {
 			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
 			shared: { sessions: { [session.id]: { byName: "Alice" } } }, sessions: [own],
@@ -2224,9 +2268,11 @@ describe("Sidebar", () => {
 			...shared, shared: { wholeProject: { byName: "Alice" }, sessions: {} },
 			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
 		};
+		useUiStore.setState({ leaveShareTarget: null });
 		renderSidebar({ workspaces: [viaProject], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		expect(screen.queryByRole("menuitem", { name: "Leave session" })).toBeNull();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave session" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "session", sessionId: session.id, projectId: "proj-1" });
 	});
 
 	it("keeps the owner's project actions on a project of their own", () => {
@@ -4065,7 +4111,7 @@ describe("Sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
 		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
 
-		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(tabs.result.current).toMatchObject({ sidebar: { url: sidebarPR().url }, open: [] });
 		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
 		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
@@ -4087,7 +4133,7 @@ describe("Sidebar", () => {
 		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
-		expect(tabs.result.current.open).toEqual([]);
+		expect(tabs.result.current.sidebar).toBeUndefined();
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
@@ -5094,28 +5140,22 @@ describe("Sidebar", () => {
 		]);
 	});
 
-	it.each(["light", "dark"] as const)("uses a visible project drop indicator in the %s theme", (theme) => {
-		document.documentElement.classList.toggle("dark", theme === "dark");
-		try {
-			renderSidebar({
-				workspaces: [
-					{ ...workspace, id: "alpha", name: "Alpha" },
-					{ ...workspace, id: "bravo", name: "Bravo" },
-				],
-			});
+	it("shows the shared drop line over a project drop target until the drag ends", () => {
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, id: "alpha", name: "Alpha" },
+				{ ...workspace, id: "bravo", name: "Bravo" },
+			],
+		});
 
-			const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
-			const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
-			fireDrag("dragStart", bravoRow, {});
-			fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
+		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
+		fireDrag("dragStart", bravoRow, {});
+		fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		expect(document.querySelector(".drop-line")).not.toBeNull();
 
-			const indicator = document.querySelector("[data-project-drop-line]");
-			expect(indicator).not.toBeNull();
-			expect(indicator).toHaveClass("bg-foreground");
-			expect(indicator).not.toHaveClass("bg-white");
-		} finally {
-			document.documentElement.classList.remove("dark");
-		}
+		fireDrag("dragEnd", bravoRow, {});
+		expect(document.querySelector(".drop-line")).toBeNull();
 	});
 });
 

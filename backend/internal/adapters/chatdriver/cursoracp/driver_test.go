@@ -70,8 +70,8 @@ func TestConfigureMapsEveryCursorPermissionMode(t *testing.T) {
 	}{
 		{name: "default", mode: ports.PermissionModeDefault, want: []string{"acp"}},
 		{name: "accept edits", mode: ports.PermissionModeAcceptEdits, want: []string{"acp"}},
-		{name: "auto review", mode: ports.PermissionModeAuto, want: []string{"--auto-review", "acp"}},
-		{name: "bypass", mode: ports.PermissionModeBypassPermissions, want: []string{"--force", "acp"}},
+		{name: "auto", mode: ports.PermissionModeAuto, want: []string{"acp"}},
+		{name: "bypass", mode: ports.PermissionModeBypassPermissions, want: []string{"acp"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,8 +107,8 @@ func TestCursorPermissionPolicyImplementsAdvertisedModes(t *testing.T) {
 		{name: "default parks", mode: ports.PermissionModeDefault, kind: &edit},
 		{name: "accept edits allows edit once", mode: ports.PermissionModeAcceptEdits, kind: &edit, wantID: "allow-once", handled: true},
 		{name: "accept edits parks execute", mode: ports.PermissionModeAcceptEdits, kind: &execute},
-		{name: "auto parks classifier escalation", mode: ports.PermissionModeAuto, kind: &execute},
-		{name: "bypass prefers persistent allow", mode: ports.PermissionModeBypassPermissions, kind: &execute, wantID: "allow-always", handled: true},
+		{name: "auto allows once", mode: ports.PermissionModeAuto, kind: &execute, wantID: "allow-once", handled: true},
+		{name: "bypass allows once", mode: ports.PermissionModeBypassPermissions, kind: &execute, wantID: "allow-once", handled: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,30 +122,19 @@ func TestCursorPermissionPolicyImplementsAdvertisedModes(t *testing.T) {
 	}
 }
 
-func TestValidateTurnSettingsRejectsCursorProcessModeTransitions(t *testing.T) {
-	tests := []struct {
-		name    string
-		initial ports.PermissionMode
-		turn    ports.PermissionMode
-		wantErr bool
-	}{
-		{name: "empty preserves auto launch", initial: ports.PermissionModeAuto},
-		{name: "same auto is valid", initial: ports.PermissionModeAuto, turn: ports.PermissionModeAuto},
-		{name: "default to accept edits is dynamic", initial: ports.PermissionModeDefault, turn: ports.PermissionModeAcceptEdits},
-		{name: "accept edits to default is dynamic", initial: ports.PermissionModeAcceptEdits, turn: ports.PermissionModeDefault},
-		{name: "default to auto needs restart", initial: ports.PermissionModeDefault, turn: ports.PermissionModeAuto, wantErr: true},
-		{name: "auto to default needs restart", initial: ports.PermissionModeAuto, turn: ports.PermissionModeDefault, wantErr: true},
-		{name: "default to bypass needs restart", initial: ports.PermissionModeDefault, turn: ports.PermissionModeBypassPermissions, wantErr: true},
-		{name: "bypass to accept edits needs restart", initial: ports.PermissionModeBypassPermissions, turn: ports.PermissionModeAcceptEdits, wantErr: true},
+func TestValidateTurnSettingsAllowsAllPermissionTransitions(t *testing.T) {
+	modes := []ports.PermissionMode{
+		ports.PermissionModeDefault,
+		ports.PermissionModeAcceptEdits,
+		ports.PermissionModeAuto,
+		ports.PermissionModeBypassPermissions,
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			err := validateTurnSettings(test.initial, ports.ChatTurnSettings{Approval: test.turn})
-			if (err != nil) != test.wantErr {
-				t.Fatalf("validateTurnSettings(%q, %q) error = %v, wantErr %v",
-					test.initial, test.turn, err, test.wantErr)
+	for _, initial := range modes {
+		for _, turn := range append([]ports.PermissionMode{""}, modes...) {
+			if err := validateTurnSettings(initial, ports.ChatTurnSettings{Approval: turn}); err != nil {
+				t.Fatalf("validateTurnSettings(%q, %q) = %v, want nil", initial, turn, err)
 			}
-		})
+		}
 	}
 }
 
@@ -387,6 +376,6 @@ func TestConfigureRemovesTheOldPluginFolders(t *testing.T) {
 }
 
 func TestFailureOriginStack(t *testing.T) {
-	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions})
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: "claude-opus-4-6[fast=maybe]"})
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/cursoracp")
 }

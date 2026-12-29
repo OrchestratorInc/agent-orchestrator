@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,24 @@ func (f *fakeStore) GetReport(_ context.Context, id string) (domain.ReportRecord
 }
 func (f *fakeStore) ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error) {
 	return append([]domain.ReportRecord(nil), f.reports...), nil
+}
+
+func (f *fakeStore) ListReportsBySession(_ context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
+	return slices.DeleteFunc(slices.Clone(f.reports), func(r domain.ReportRecord) bool { return r.SessionID != id }), nil
+}
+
+func TestListProjectOfNamedSessions(t *testing.T) {
+	at := time.Date(2026, 9, 15, 1, 2, 3, 0, time.UTC)
+	st := &fakeStore{reports: []domain.ReportRecord{
+		{ID: "late", SessionID: "w1", ProjectID: "ao", CreatedAt: at.Add(time.Second)},
+		{ID: "early", SessionID: "w2", ProjectID: "ao", CreatedAt: at},
+		{ID: "other-worker", SessionID: "w3", ProjectID: "ao", CreatedAt: at},
+		{ID: "other-project", SessionID: "w4", ProjectID: "else", CreatedAt: at},
+	}}
+	got, err := New(Deps{Store: st}).ListProject(context.Background(), "ao", "w1", "w4", "w2", "w1")
+	if err != nil || len(got) != 2 || got[0].ID != "early" || got[1].ID != "late" {
+		t.Fatalf("reports = %+v, err = %v", got, err)
+	}
 }
 
 func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {

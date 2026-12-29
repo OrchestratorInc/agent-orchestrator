@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"hash/fnv"
 	"io"
 	"io/fs"
@@ -16,7 +17,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -67,6 +70,9 @@ type Store struct {
 	dataDir string
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
+	deliveryLocks   sync.Map // [session, delivery handle] -> completion channel
+	spaceMu         sync.Mutex
+	reserved        int64
 }
 
 func (s *Store) projectionLock(id domain.SessionID) *sync.Mutex {
@@ -119,7 +125,7 @@ func (s *Store) PutSource(ctx context.Context, id domain.SessionID, workspacePat
 		return rollback(errors.Errorf("open canonical attachment: %w", err))
 	}
 	defer func() { _ = canonical.Close() }()
-	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, canonical, false, noLimit); err != nil {
+	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, canonical, false); err != nil {
 		return rollback(errors.Errorf("write workspace attachment: %w", err))
 	}
 	return nil
@@ -399,6 +405,24 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 	return nil
 }
 
+// HasCanonical reports whether id has a canonical attachment directory on disk.
+func (s *Store) HasCanonical(id domain.SessionID) (bool, error) {
+	if s == nil || s.dataDir == "" {
+		return false, nil
+	}
+	if err := validateSessionID(id); err != nil {
+		return false, err
+	}
+	_, err := os.Stat(filepath.Join(s.dataDir, durableDir, string(id)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("stat canonical attachment root: %w", err)
+	}
+	return true, nil
+}
+
 // MaterializeWorkspace projects every canonical attachment into a restored
 // worktree before its controller is relaunched. beforeWrite runs once, only
 // when a file exists, and must succeed before any file becomes visible there.
@@ -456,7 +480,7 @@ func (s *Store) MaterializeWorkspace(ctx context.Context, id domain.SessionID, w
 			}
 			prepared = true
 		}
-		copyErr := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), entry.Name(), file, true, noLimit)
+		copyErr := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), entry.Name(), file, true)
 		closeErr := file.Close()
 		if copyErr != nil {
 			return false, errors.Errorf("materialize attachment %q: %w", entry.Name(), copyErr)
@@ -756,7 +780,7 @@ func validNamePart(part string, allowDot bool) bool {
 }
 
 // writeReaderAtomicUnder is writeReaderAtomicRoot for a directory path.
-func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, source io.Reader, replace bool, maxBytes int64) error {
+func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, source io.Reader, replace bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -765,7 +789,7 @@ func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, sou
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return writeReaderAtomicRoot(ctx, root, dir, name, source, replace, maxBytes)
+	return writeReaderAtomicRoot(ctx, root, dir, name, source, replace, noLimit)
 }
 
 // writeReaderAtomicRoot streams source into dir/name through a temporary file.
@@ -858,7 +882,7 @@ func openRegularFile(ctx context.Context, root *os.Root, name string, maxBytes i
 	if !info.Mode().IsRegular() {
 		return nil, nil, fs.ErrNotExist
 	}
-	file, err := root.Open(name)
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -884,4 +908,38 @@ func (r contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.reader.Read(p)
+}
+
+// ValidDisplayName mirrors stagedReference in messageAttachments.ts.
+// An unsuitable label must not prevent the generated path from being used.
+func ValidDisplayName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") &&
+		strings.IndexFunc(name, unicode.IsControl) < 0 &&
+		strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }) != ""
+}
+
+// AppendReferences adds the workspace paths used by chat and opening prompts.
+// An agent has no composer to remember original file names. Include only
+// the basename as a quoted label, separate from the path the agent opens.
+func AppendReferences(prompt string, refs []string, names ...string) string {
+	if len(refs) == 0 {
+		return prompt
+	}
+	var b strings.Builder
+	b.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Attached files (read these files in the workspace for context):")
+	for i, ref := range refs {
+		b.WriteString("\n- ")
+		b.WriteString(ref)
+		if i < len(names) && ValidDisplayName(names[i]) {
+			label, _ := json.Marshal(names[i])
+			b.WriteString(" (name ")
+			b.Write(label)
+			b.WriteByte(')')
+		}
+	}
+	return b.String()
 }

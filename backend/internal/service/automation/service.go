@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
@@ -471,7 +472,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 // left for the run to check.
 func checkEffort(harness domain.AgentHarness, effort string) error {
 	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
-		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+		refusal := apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+		refusal.Cause = sentryobs.ErrCallerInput
+		return refusal
 	}
 	return nil
 }

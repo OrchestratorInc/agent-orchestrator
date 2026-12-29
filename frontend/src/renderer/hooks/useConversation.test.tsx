@@ -1,5 +1,5 @@
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -1883,6 +1883,32 @@ describe("controller recovery", () => {
 		});
 	});
 
+	it("switches stale merged chat records to archived when resume reports termination", async () => {
+		const client = new QueryClient();
+		apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
+		const session = { id: "ao-1", status: "merged", isTerminated: false };
+		const stale = [{ sessions: [session] }];
+		client.setQueryData(workspaceQueryKey, stale);
+		client.setQueryData(["session", session.id], session);
+		const pending = deferred<typeof session>();
+		const read = client.fetchQuery({ queryKey: ["session", session.id], queryFn: () => pending.promise, staleTime: 0 }).catch(() => undefined);
+		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: workspaceQueryKey, queryFn: async () => stale, staleTime: Infinity });
+			return useConversationCommands(session.id);
+		}, {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => {
+			await expect(result.current.resumeAgent()).rejects.toMatchObject({ code: "SESSION_TERMINATED" });
+		});
+		pending.resolve(session);
+		await read;
+		const archived = { ...session, isTerminated: true };
+		expect(client.getQueryData(workspaceQueryKey)).toEqual([{ sessions: [archived] }]);
+		expect(client.getQueryData(["session", session.id])).toEqual(archived);
+	});
+
 	it("restores a terminated session, which the daemon refuses to resume", async () => {
 		postMock.mockResolvedValue({ data: {}, error: undefined, response: { status: 200 } });
 
@@ -1962,6 +1988,34 @@ describe("controller recovery", () => {
 		expect(postMock.mock.calls.filter(([path]) => path === MESSAGES)).toHaveLength(1);
 		await waitFor(() => expect(result.current.localEchos).toMatchObject([{ clientMessageId: "m1", turnId: "turn-1" }]));
 		expect(result.current.localEchos[0]?.delivery).toBeUndefined();
+	});
+
+	it("resumes a stopped agent before sending, showing the message meanwhile", async () => {
+		const RESUME = "/api/v1/sessions/{sessionId}/resume-agent";
+		const MESSAGES = "/api/v1/sessions/{sessionId}/conversation/messages";
+		const resumed = deferred<{ data: object; error: undefined; response: { status: number } }>();
+		postMock.mockImplementation(async (path: string) => path === RESUME
+			? resumed.promise
+			: { data: { turnId: "turn-1", state: "running" }, error: undefined, response: { status: 200 } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(conversationQueryKey("ao-1"), { pages: [toSnapshot({ ...WIRE, controller: "stopped" } as never)], pageParams: [undefined] });
+		const { result } = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		const posted = () => postMock.mock.calls.map(([path]) => path).filter((path) => path === RESUME || path === MESSAGES);
+
+		let sending: Promise<unknown> = Promise.resolve();
+		act(() => {
+			sending = result.current.send({ text: "wake up", clientMessageId: "m1" });
+		});
+		await waitFor(() => expect(result.current.localEchos).toMatchObject([{ clientMessageId: "m1" }]));
+		expect(posted()).toEqual([RESUME]);
+
+		await act(async () => {
+			resumed.resolve({ data: {}, error: undefined, response: { status: 200 } });
+			await sending;
+		});
+		expect(posted()).toEqual([RESUME, MESSAGES]);
 	});
 
 	describe("sending to an archived chat", () => {
@@ -2394,7 +2448,7 @@ describe("toSnapshot", () => {
 		if (expectedAction) expect(item.inputResponse?.content).toEqual(content);
 	});
 
-	it("keeps the sender's clientMessageId on a user message so its echo can be matched", () => {
+	it("keeps the client ID and routing when a queued message replaces its echo", () => {
 		const snapshot = toSnapshot({
 			conversationId: "c1",
 			sessionId: "s1",
@@ -2402,7 +2456,7 @@ describe("toSnapshot", () => {
 			mode: "chat",
 			controller: "ready",
 			latestSequence: 1,
-			turns: [],
+			turns: [{ id: "t1", state: "queued", requestedAt: "2026-10-08T00:00:00Z", switchTo: "codex", resetContext: true }],
 			messages: [
 				{
 					kind: "message",
@@ -2424,6 +2478,7 @@ describe("toSnapshot", () => {
 
 		const message = snapshot.items.find((item) => item.kind === "message");
 		expect(message).toMatchObject({ id: "m1", clientMessageId: "client-1" });
+		expect(snapshot.turns[0]).toMatchObject({ id: "t1", switchTo: "codex", resetContext: true });
 	});
 });
 
@@ -3218,5 +3273,29 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 			expect(latest.commands?.sendPending).toBe(false);
 			expect(latest.commands?.busy).toBe(false);
 		});
+	});
+
+	it("preserves command callback and retryControl identities across streaming rerenders", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result, rerender } = renderHook(
+			({ activeTurnId }) => useConversationCommands("ao-stable", undefined, false, true, activeTurnId),
+			{ initialProps: { activeTurnId: "turn-1" }, wrapper },
+		);
+		const first = result.current;
+		rerender({ activeTurnId: "turn-1" });
+		const second = result.current;
+
+		expect(second.compact).toBe(first.compact);
+		expect(second.chooseSettings).toBe(first.chooseSettings);
+		expect(second.interrupt).toBe(first.interrupt);
+		expect(second.resumeAgent).toBe(first.resumeAgent);
+		expect(second.rollback).toBe(first.rollback);
+		expect(second.retryControl).toBe(first.retryControl);
+		expect(second.localEchos).toBe(first.localEchos);
 	});
 });
