@@ -40,8 +40,8 @@ function fakeAbortTimeout() {
 
 describe("offeredCloudAgents", () => {
 	it("keeps the server's order and drops unknown, repeated and org-denied agents", () => {
-		const agents = [profile("codex"), profile("future-agent"), profile("claude-code", "denied"), profile("codex"), profile("agy")];
-		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "agy"], notReady: {} });
+		const agents = [profile("codex"), profile("future-agent"), profile("claude-code", "denied"), profile("grok"), profile("codex"), profile("agy")];
+		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "grok", "agy"], notReady: {} });
 	});
 
 	it("tells an agent Cloud cannot run from one that is only signed out", () => {

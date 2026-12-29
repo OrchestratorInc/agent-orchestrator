@@ -1907,7 +1907,7 @@ export interface CloudCpTerminalTicketResponse {
 // Provider connections (`provider_handlers.go`)
 // ---------------------------------------------------------------------------
 
-/** One coding agent Cloud offers, from GET /orgs/{orgId}/agents. Any id may be served; the app keeps those it knows (isCloudAgent). */
+/** One coding agent Cloud offers, from GET /orgs/{orgId}/agents. Any id may be served; the app keeps those it knows. */
 export type CloudCpAgentProfileEntry = AgentProfile;
 
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */

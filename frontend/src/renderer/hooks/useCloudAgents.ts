@@ -65,7 +65,7 @@ export function refreshCloudAgents(queryClient: QueryClient, baseUrl: string, us
 }
 
 export function useCloudAgents(orgId: string | undefined): (CloudAgentList | { agents: undefined; notReady?: undefined }) & { error: unknown } {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const queryKey = [...cloudAgentsQueryKey, baseUrl, userId, orgId];
 	const query = useQuery({

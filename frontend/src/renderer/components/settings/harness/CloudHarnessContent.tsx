@@ -105,6 +105,9 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 	const unresolved = (agentId: CloudHarness) => source === undefined && !offered(agentId) && !loginOpen(agentId);
 	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	const [focusMissing, setFocusMissing] = useState(false);
+	// Whether Cloud offers a listed agent may still be loading: the request waits for that answer, unless a login opens first.
+	const focusUnknown = !targetAgentId && source === undefined && agents.some((agentId) => agentId === focusAgentId);
+	const focusPending = focusUnknown && !offeringFailed && !loginAgent && !pendingLoginAgent;
 	// A harness with its login open stays listed, as on the local side, so a
 	// search never closes a login (and abandons a browser sign-in) mid-way.
 	const rows = listed.filter((agentId) =>
@@ -134,17 +137,17 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 		else if (selectedAgentId !== null) closeDetail();
 	});
 	useEffect(() => {
-		if (focusHandledRef.current || !focusAgentId) return;
+		if (focusHandledRef.current || !focusAgentId || focusPending) return;
 		focusHandledRef.current = true;
 		if (!targetAgentId) {
 			// Used up here: opening it once a later list has it could cancel a login started meanwhile.
-			setFocusMissing(isCloudAgent(focusAgentId));
+			setFocusMissing(!focusUnknown && isCloudAgent(focusAgentId));
 			return;
 		}
 		focusPrimaryAction(targetAgentId);
 		openDetail(targetAgentId);
 		highlight(targetAgentId);
-	}, [focusAgentId, targetAgentId]);
+	}, [focusAgentId, focusPending, focusUnknown, targetAgentId]);
 
 	const selectedConnected = selected ? isLoggedIn(selected) : false;
 	const selectedNotReady = selected ? notReady[selected] : undefined;
@@ -219,7 +222,7 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 				};
 			}}
 			selectedAgentId={selected}
-			onOpen={(agentId) => { setFocusMissing(false); openDetail(agentId); }}
+			onOpen={(agentId) => { focusHandledRef.current = true; setFocusMissing(false); openDetail(agentId); }}
 			onBack={closeDetail}
 			notice={selected && selectedNotReady && (selectedNotReady.signedOut ? selectedNotReady.reason && !selectedOnEndpoint : true) ? <p className="settings-thin-scrollbar max-h-20 shrink-0 overflow-y-auto wrap-anywhere whitespace-pre-line text-sm text-settings-muted">
 				{selectedNotReady.signedOut ? null : `${t("settings.harness.cloud.unavailableDetail", { agent: agentLabel(selected) })} `}{selectedNotReady.reason}
