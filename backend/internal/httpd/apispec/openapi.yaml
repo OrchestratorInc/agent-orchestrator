@@ -8879,6 +8879,52 @@ paths:
         first, and hand issue intake over; loopback only
       tags:
       - projects
+  /api/v1/projects/{id}/needs-you:
+    get:
+      operationId: listProjectNeedsYou
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListNeedsYouResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List what waits for the user in an orchestrator's project, without
+        what they already answered in its chat
+      tags:
+      - projects
   /api/v1/projects/{id}/orchestrator/ensure-chat:
     post:
       operationId: ensureChatOrchestrator
@@ -33298,6 +33344,8 @@ components:
           type: string
         usageLimit:
           $ref: '#/components/schemas/ConversationUsageLimitResponse'
+        userPrompted:
+          type: boolean
       required:
       - id
       - state
@@ -35657,6 +35705,15 @@ components:
       required:
       - followUps
       type: object
+    ListNeedsYouResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/NeedsYouItem'
+          type: array
+      required:
+      - items
+      type: object
     ListNotificationsResponse:
       properties:
         nextCursor:
@@ -36761,6 +36818,53 @@ components:
           $ref: '#/components/schemas/MoveRequest'
       required:
       - request
+      type: object
+    NeedsYouItem:
+      properties:
+        activityId:
+          description: The chat item that shows a question or permission request.
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - permission
+          - question
+          - review
+          - merge
+          - failed
+          - stuck
+          type: string
+        more:
+          description: How many further questions the question card has.
+          type: integer
+        prUrl:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        since:
+          description: When it began to wait for the user. Missing when that is not
+            known.
+          format: date-time
+          type:
+          - "null"
+          - string
+        text:
+          description: The whole text the title is taken from, without a question's
+            choices.
+          type: string
+        title:
+          description: 'One short line: a question''s header or first sentence, a
+            PR''s title or what went wrong. Empty when nothing says more than the
+            kind.'
+          type: string
+      required:
+      - id
+      - kind
+      - sessionId
+      - sessionName
       type: object
     NotificationEnvelope:
       properties:

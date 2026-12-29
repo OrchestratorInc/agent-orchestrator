@@ -764,7 +764,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			if (!reveal) return;
 			// The chat comes forward at once; the match waits for its conversation.
 			onSelectChat?.();
-			setHeldReveal({ owner: uiSessionId, reveal });
+			if (!reveal.docked) setHeldReveal({ owner: uiSessionId, reveal });
 		};
 		// The target that opened the session, then every later one: picking another
 		// result in this session keeps the surface mounted, so this effect does not
