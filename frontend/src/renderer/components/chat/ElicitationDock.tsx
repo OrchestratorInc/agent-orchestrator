@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -79,7 +79,7 @@ export function ElicitationDock({
 			tabIndex={-1}
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
+			className="elicitation-dock select-text outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
@@ -827,14 +827,13 @@ function FormField({
 									onChange={() =>
 										onChange(multi ? toggleValue(Array.isArray(value) ? value : [], option.value) : option.value)
 									}
-									// Invisible but laid over the whole row, so a pointer on the row
-									// lands on the real radio rather than on its label.
-									className="absolute inset-0 m-0 size-full opacity-0"
+									// Lets the pointer through to the label, so its text can be selected and a click still picks it.
+									className="pointer-events-none absolute inset-0 m-0 size-full opacity-0"
 								/>
 								<span className="mt-0.5">
 									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
 								</span>
-								<span className="min-w-0 flex-1">
+								<span className="min-w-0 flex-1" onClick={pickUnlessSelecting}>
 									<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
 									{option.description ? (
 										<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
@@ -876,7 +875,7 @@ function FormField({
 						onChange={(event) => onChange(event.target.checked)}
 						className="size-3 shrink-0 accent-[var(--logo-accent)]"
 					/>
-					<span className="min-w-0 flex-1">
+					<span className="min-w-0 flex-1" onClick={pickUnlessSelecting}>
 						<span className="block text-xs leading-relaxed text-foreground">{label}</span>
 						{description ? (
 							<span className="mt-0.5 block text-caption leading-relaxed text-muted-foreground">
@@ -1020,6 +1019,15 @@ function FormField({
 			) : null}
 		</label>
 	);
+}
+
+function pickUnlessSelecting(event: MouseEvent<HTMLElement>) {
+	// Chromium drops a label click once a slip of the pointer selects a letter, so pick here.
+	event.preventDefault();
+	if (String(window.getSelection()).trim().length > 2) return;
+	const control = event.currentTarget.closest("label")?.control;
+	control?.focus();
+	control?.click();
 }
 
 function ChoiceMark({ kind, checked }: { kind: "radio" | "checkbox"; checked: boolean }) {

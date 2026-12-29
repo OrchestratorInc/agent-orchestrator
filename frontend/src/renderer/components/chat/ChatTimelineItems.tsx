@@ -6041,8 +6041,8 @@ export function ApprovalCard({
 			aria-describedby={lockedReason ? `${subjectId} ${lockedReasonId}` : subjectId}
 			className={
 				embedded
-					? "flex flex-col gap-1.5 outline-none"
-					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
+					? "flex select-text flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel select-text rounded-lg border border-border px-3 py-2.5"
 			}
 			onKeyDownCapture={(event) => {
 				if (event.key === "Enter" && event.repeat) {
