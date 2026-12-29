@@ -7,6 +7,7 @@ import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifac
 import { artifactDraftKeys, discardArtifactDraft, keepArtifactDraft } from "../stores/artifact-drafts-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
+import { artifactTitle } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { apiClient } from "../lib/api-client";
 import { isMacPlatform } from "../lib/platform";
@@ -487,7 +488,7 @@ describe("SessionArtifactsView", () => {
 			: index === 1 ? { ...file, shareUrl: "https://viewer.test/artifact/report" } : file);
 		renderView(<SessionArtifactsView session={session(files)} />);
 		const card = (name: RegExp) => screen.getByRole("button", { name }).closest("li")!;
-		const privateMark = within(card(/^notes\.md/)).getByRole("img", { name: "Shared privately" });
+		const privateMark = within(card(/^Notes/)).getByRole("img", { name: "Shared privately" });
 		expect(privateMark).toHaveClass("text-status-in-review");
 		expect(privateMark.querySelector("svg")).toHaveClass("icon-link");
 		const publicMark = within(card(/^report\.html/)).getByRole("img", { name: "Published" });
@@ -554,11 +555,11 @@ describe("SessionArtifactsView", () => {
 		const view = renderView(<SessionArtifactsView request={{ key: 1, path: "draft.md" }} session={session(before)} />);
 		expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument();
 		view.rerender(<SessionArtifactsView request={{ key: 1, path: "draft.md" }} session={session(after)} />);
-		expect(screen.getByRole("button", { name: "summary.md" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Summary" })).toBeInTheDocument();
 		view.unmount();
 
 		renderView(<SessionArtifactsView request={{ key: 2, path: "draft.md" }} session={session(after)} />);
-		expect(screen.getByRole("button", { name: "summary.md" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Summary" })).toBeInTheDocument();
 	});
 
 	it("keeps a page's unsent comments with it through a rename", async () => {
@@ -647,9 +648,9 @@ describe("SessionArtifactsView", () => {
 		renderView(<SessionArtifactsView session={session()} />);
 
 		expect(within(screen.getByRole("list")).getAllByRole("listitem").map((item) => within(item).getAllByRole("button")[0].textContent)).toEqual([
-			expect.stringContaining("report.html"),
-			expect.stringContaining("notes.md"),
-			expect.stringContaining("plan.md"),
+			expect.stringContaining("Report"),
+			expect.stringContaining("Notes"),
+			expect.stringContaining("Plan"),
 		]);
 	});
 
@@ -1133,8 +1134,8 @@ describe("SessionArtifactsView", () => {
 		await userEvent.keyboard("{Escape}");
 
 		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
-		await userEvent.click(screen.getByRole("button", { name: /^bundle\.zip/ }));
-		await userEvent.click(screen.getByRole("button", { name: /^bundle\.zip/ }));
+		await userEvent.click(screen.getByRole("button", { name: /^Bundle/ }));
+		await userEvent.click(screen.getByRole("button", { name: /^Bundle/ }));
 		expect(screen.queryByRole("menuitem", { name: "Version history" })).not.toBeInTheDocument();
 	});
 
@@ -1634,7 +1635,7 @@ describe("SessionArtifactsView", () => {
 		const currentSession = { ...session([artifact]), ...(cloud ? { cloud: { orgId: "org-1" } } : {}) } as WorkspaceSession;
 		renderView(<SessionArtifactsView hostId={hostId} request={{ key: 1, path }} session={currentSession} />);
 
-		await userEvent.click(screen.getByRole("button", { name: path }));
+		await userEvent.click(screen.getByRole("button", { name: artifactTitle(path) }));
 		const menu = screen.getByRole("menu");
 		// A media file's versions are reachable locally, or on a host that says it serves them.
 		const hasHistory = !(path.endsWith(".png") && (cloud || hostId));
@@ -1667,7 +1668,7 @@ describe("SessionArtifactsView", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Plan" }));
 		await userEvent.click(screen.getByRole("menuitem", { name: "Delete artifact" }));
 		const dialog = await screen.findByRole("dialog");
-		expect(dialog).toHaveTextContent("This permanently deletes plan.md");
+		expect(dialog).toHaveTextContent("This permanently deletes Plan");
 		expect(deleteArtifactMock).not.toHaveBeenCalled();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete artifact" }));
 
@@ -1802,7 +1803,7 @@ describe("SessionArtifactsView comments", () => {
 		{ why: "a shared project's session", files: published(), path: "notes.md", cloud: { orgId: "org-1", shared: true } },
 	])("shows no link's comments for $why", async ({ files, path, cloud }) => {
 		const { commentsClient: client } = renderWithComments(<SessionArtifactsView request={{ key: 1, path }} session={{ ...session(files), ...(cloud ? { cloud } : {}) } as WorkspaceSession} />);
-		await screen.findByRole("button", { name: path.split("/").pop()! });
+		await screen.findByRole("button", { name: artifactTitle(path) });
 		expect(screen.queryByRole("button", { name: /Comments, \d+ open/ })).not.toBeInTheDocument();
 		expect(client.list).not.toHaveBeenCalled();
 		// Without a link of its own, the file's comments are kept here.
@@ -1986,7 +1987,7 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		const renamed = artifacts.map((artifact) => artifact.path === "notes.md" ? { ...artifact, name: "minutes.md", path: "docs/minutes.md", previousPaths: ["notes.md"] } : artifact);
 		renderView(<SessionArtifactsView session={session(renamed)} />);
 		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:docs/minutes.md");
-		expect(screen.getByRole("button", { name: "minutes.md" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Minutes" })).toBeInTheDocument();
 	});
 
 	it("shows the list when the file left open was deleted meanwhile, and stays there if it comes back", async () => {
@@ -2131,7 +2132,7 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		expect(messages[scrollIndex]?.params?.scrollTo).toEqual({ x: 0, y: 840 });
 
 		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
-		await userEvent.click(screen.getByRole("button", { name: /^other\.html/ }));
+		await userEvent.click(screen.getByRole("button", { name: /^Other/ }));
 		const otherFrame = document.querySelector('iframe[title="other.html"]') as HTMLIFrameElement;
 		const otherPostMessage = vi.spyOn(otherFrame.contentWindow!, "postMessage");
 		act(() => { otherFrame.dispatchEvent(new Event("load")); });

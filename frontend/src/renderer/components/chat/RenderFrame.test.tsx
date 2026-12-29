@@ -851,7 +851,7 @@ describe("artifact activity", () => {
 	const sessionArtifact = (path: string): SessionArtifact => ({ kind: "html", name: "Q3 (final).html", path, previewUrl, inlineUrl, size: 9, updatedAt: "2026-10-08T10:00:00Z" });
 	// What a local session lists for the row's file.
 	const listed = [sessionArtifact("q3/Q3 (final).html")];
-	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final)" });
+	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final) Page" });
 
 	function renderArtifact(artifacts: SessionArtifact[] | undefined = listed, hostId?: string) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });

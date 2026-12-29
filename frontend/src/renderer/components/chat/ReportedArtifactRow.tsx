@@ -66,7 +66,7 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 				<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 				<span className="shrink-0 font-medium text-muted-foreground">{t("chat.artifact.label")}</span>{" "}
 				<span className="min-w-0 shrink truncate text-muted-foreground">{artifactTitle(artifact.name)}</span>
-				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>{" "}
 				<span className="shrink-0 text-muted-foreground">{type}</span>
 				{unavailable ? (
 					<>
@@ -104,7 +104,7 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 			<span className="shrink-0 font-medium text-foreground">{t("chat.artifact.label")}</span>
 			{/* A flex row never draws this space; it keeps the name "Artifact <name>". */}{" "}
 			<span className="min-w-0 truncate text-muted-foreground group-hover:text-foreground">{artifactTitle(artifact.name)}</span>
-			<span aria-hidden="true" className="shrink-0 text-passive">·</span>
+			<span aria-hidden="true" className="shrink-0 text-passive">·</span>{" "}
 			<span className="shrink-0 text-muted-foreground">{type}</span>
 		</Pressable>
 	);

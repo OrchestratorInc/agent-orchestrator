@@ -9,7 +9,7 @@ import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactsView } from "./ArtifactsView";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
-import { artifactKey, savedArtifactKey } from "../lib/artifacts";
+import { artifactKey, artifactTitle, savedArtifactKey } from "../lib/artifacts";
 import { readOpenedArtifacts, recordArtifactOpened } from "../lib/opened-artifacts";
 import type { CloudCpSharedArtifact } from "../lib/cloud-cp";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
@@ -533,7 +533,7 @@ describe("ArtifactsView", () => {
 		expect(screen.getAllByText("On this machine · Yours")).toHaveLength(2);
 		await user.click(screen.getByRole("button", { name: "List view" }));
 		expect(screen.getAllByRole("listitem")).toHaveLength(2);
-		expect(screen.getAllByText("On this machine · Yours")).toHaveLength(2);
+		expect(screen.getAllByText("Document · On this machine · Yours")).toHaveLength(2);
 	});
 
 	it("lists a remote machine's artifacts under its own location, and deletes them on that machine", async () => {
@@ -608,7 +608,7 @@ describe("ArtifactsView", () => {
 
 		await user.click(screen.getByRole("button", { name: "Delete" }));
 		const dialog = screen.getByRole("dialog", { name: "Delete 2 artifacts?" });
-		expect(within(dialog).getByRole("list", { name: "Selected artifacts" })).toHaveTextContent("pricing.mdcaching-options.md");
+		expect(within(dialog).getByRole("list", { name: "Selected artifacts" })).toHaveTextContent("PricingCaching options");
 		await user.click(within(dialog).getByRole("button", { name: "Delete 2 artifacts" }));
 
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -1092,8 +1092,8 @@ describe("ArtifactsView", () => {
 		cloud.cloud = { orgId: "org-1", createdByUserId: "me-1" };
 		mocks.workspaces = [{ id: "cloud-project", name: "Cloud project", path: "", kind: CLOUD_PROJECT_KIND, cloudOrgId: "org-1", sessions: [cloud] }];
 		renderView();
-		await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
-		const dialog = screen.getByRole("dialog", { name });
+		await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${artifactTitle(name)}`) }));
+		const dialog = screen.getByRole("dialog", { name: artifactTitle(name) });
 		// A cloud session's file is shared as a local one is.
 		expect(within(dialog).getByRole("button", { name: `Publish: ${name}` })).toBeInTheDocument();
 		if (kind === "html") {
@@ -1131,7 +1131,7 @@ describe("ArtifactsView", () => {
 		mocks.workspaces = [{ ...withArtifacts[0], sessions: [withArtifacts[0].sessions[0], published] }, withArtifacts[1]];
 		useArtifactsViewStore.setState({ view: "list" });
 		renderView();
-		const row = (name: string) => within(artifactList()).getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")}`) }).closest("li")!;
+		const row = (name: string) => within(artifactList()).getByRole("button", { name: new RegExp(`^${artifactTitle(name)}`) }).closest("li")!;
 		expect(within(row("pricing.md")).getByRole("img", { name: "Published" })).toBeInTheDocument();
 		expect(within(row("caching-options.md")).queryByRole("img", { name: "Published" })).not.toBeInTheDocument();
 
@@ -1169,7 +1169,7 @@ describe("ArtifactsView", () => {
 		mocks.workspaces = [{ ...withArtifacts[0], sessions: [published] }];
 		useArtifactsViewStore.setState({ view });
 		renderView();
-		const item = (name: string) => within(artifactList()).getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")}`) }).closest("li")!;
+		const item = (name: string) => within(artifactList()).getByRole("button", { name: new RegExp(`^${artifactTitle(name)}`) }).closest("li")!;
 		const shared = within(item("pricing.md")).getByRole("img", { name: "Shared privately" });
 		expect(shared).toHaveClass("text-status-in-review");
 		expect(shared.querySelector("svg")).toHaveClass("icon-link");
@@ -1448,7 +1448,7 @@ describe("ArtifactsView", () => {
 		await waitFor(() => expect(container.querySelectorAll("iframe")).toHaveLength(4));
 		const rows = within(artifactList()).getAllByRole("listitem");
 		expect(rows).toHaveLength(7);
-		expect(rows[0].textContent).toContain("page-0.html");
+		expect(rows[0].textContent).toContain("Page 0");
 		expect(rows[0].querySelector("iframe")).not.toBeNull();
 		for (const frame of container.querySelectorAll("iframe")) {
 			expect(frame.src).toMatch(/^https:\/\/cp.test\/artifact-files\/token\/page-\d.html\?v=/);
@@ -1559,8 +1559,8 @@ describe("ArtifactsView", () => {
 		]);
 		// Named like every other artifact: its machine, then whose it is.
 		expect(project.getAllByText("On this machine · Yours")).toHaveLength(3);
-		await user.click(project.getByRole("button", { name: /^weekly-status\.html/ }));
-		await user.click(within(screen.getByRole("dialog", { name: "weekly-status.html" })).getByRole("button", { name: "Open in session" }));
+		await user.click(project.getByRole("button", { name: /^Weekly status/ }));
+		await user.click(within(screen.getByRole("dialog", { name: "Weekly status" })).getByRole("button", { name: "Open in session" }));
 
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "ao", sessionId: "ao-48" } });
 	});
@@ -1693,7 +1693,7 @@ describe("ArtifactsView", () => {
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	};
-	const fileButton = (name: string) => within(artifactList()).getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")}`) });
+	const fileButton = (name: string) => within(artifactList()).getByRole("button", { name: new RegExp(`^${artifactTitle(name)}`) });
 
 	it.each([
 		{ state: "live", live: true },
@@ -1712,7 +1712,7 @@ describe("ArtifactsView", () => {
 
 		for (const [name, slug] of [["draft.md", ""], ["pricing.md", "pricing"]] as const) {
 			await user.click(fileButton(name));
-			const dialog = within(screen.getByRole("dialog", { name }));
+			const dialog = within(screen.getByRole("dialog", { name: artifactTitle(name) }));
 			expect(dialog.getByRole("button", addComment)).toBeInTheDocument();
 			const preview = dialog.getByTestId("artifact-file-preview");
 			expect(preview).toHaveAttribute("data-published-slug", slug);
@@ -1748,7 +1748,7 @@ describe("ArtifactsView", () => {
 
 		for (const [name, slug] of [["draft.md", ""], ["pricing.md", "pricing"]] as const) {
 			await user.click(fileButton(name));
-			const dialog = within(screen.getByRole("dialog", { name }));
+			const dialog = within(screen.getByRole("dialog", { name: artifactTitle(name) }));
 			expect(dialog.queryByRole("button", addComment)).not.toBeInTheDocument();
 			const preview = dialog.getByTestId("artifact-file-preview");
 			expect(preview).toHaveAttribute("data-published-slug", slug);
@@ -1782,7 +1782,7 @@ describe("ArtifactsView", () => {
 		Object.assign(renamed.artifactFiles![0]!, { id: "art-draft", previousPaths: ["draft.md"], rawUrl: "http://127.0.0.1:3002/final.md?raw=true" });
 		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [renamed] }];
 		view.refresh();
-		expect(await screen.findByRole("dialog", { name: "final.md" })).toBeInTheDocument();
+		expect(await screen.findByRole("dialog", { name: "Final" })).toBeInTheDocument();
 	});
 
 	it("takes comments on another member's cloud session file, live or not, sending them only while it is live", async () => {
@@ -1927,8 +1927,8 @@ describe("ArtifactsView", () => {
 		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [file] }];
 		renderView();
 
-		await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
-		const preview = within(screen.getByRole("dialog", { name })).getByTestId("artifact-file-preview");
+		await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${artifactTitle(name)}`) }));
+		const preview = within(screen.getByRole("dialog", { name: artifactTitle(name) })).getByTestId("artifact-file-preview");
 		expect(preview).toHaveAttribute("data-path", name);
 		expect(preview).toHaveAttribute("data-raw-url", file.artifactFiles![0].rawUrl);
 		expect(preview).toHaveAttribute("data-read-only", "true");

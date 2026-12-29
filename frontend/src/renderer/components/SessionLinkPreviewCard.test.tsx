@@ -268,9 +268,9 @@ describe("ArtifactLinkPreviewCard", () => {
 
 		renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/plans/plan.md" />);
 
-		expect(await screen.findByRole("status", { name: "Plan" })).toBeInTheDocument();
+		expect((await screen.findByText("artifact links")).tagName).toBe("STRONG");
+		expect(screen.getByRole("status", { name: "Plan" })).toBeInTheDocument();
 		expect(screen.queryByText(/^# Plan/)).not.toBeInTheDocument();
-		expect(screen.getByText("artifact links").tagName).toBe("STRONG");
 		expect(screen.getByText("docs")).not.toHaveAttribute("href");
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
 		expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["one", "two"]);

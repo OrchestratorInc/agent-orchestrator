@@ -516,7 +516,7 @@ describe("SessionInspector tabs", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     await openPanel("artifacts");
     expect(screen.getByText("Direct")).toBeInTheDocument();
-    expect(screen.getByText("chart.html")).toBeInTheDocument();
+    expect(screen.getByText("Chart")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
   });
 

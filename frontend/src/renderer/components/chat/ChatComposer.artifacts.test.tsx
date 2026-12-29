@@ -231,7 +231,7 @@ describe("ChatComposer artifact picker", () => {
 		);
 		const view = render(ui("visible"));
 		// Picked one at a time, so each read lands as its own deferred batch.
-		for (const name of [/broken\.md/, /notes\.md/]) {
+		for (const name of [/^Broken/, /^Notes/]) {
 			await userEvent.click(screen.getByRole("button", { name: "Add" }));
 			await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 			await userEvent.click(await screen.findByRole("menuitem", { name }));

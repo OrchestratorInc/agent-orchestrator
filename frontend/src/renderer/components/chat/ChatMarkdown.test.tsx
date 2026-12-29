@@ -1293,7 +1293,7 @@ describe("ChatMarkdown", () => {
 			);
 			await userEvent.click(screen.getByRole("button", { name: /^Plan/ }));
 			expect(openSession).toHaveBeenCalledWith(workerLink);
-			await userEvent.click(screen.getByRole("button", { name: "Open plan.md, created in this turn" }));
+			await userEvent.click(screen.getByRole("button", { name: "Open Plan, created in this turn" }));
 			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
 		} finally {
 			vi.unstubAllGlobals();
