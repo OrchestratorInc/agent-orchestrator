@@ -310,7 +310,7 @@ func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
 				ClaudeFingerprint: func(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
 					return claudecode.ProviderCatalogFingerprint(ctx, request.Binary, request.WorkingDir, request.Env)
 				},
-				ClaudeCurrentLogin: func(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+				ClaudeCurrentLogin: func(ctx context.Context, request ports.AgentModelDiscoveryRequest) (string, bool) {
 					return claudecode.CurrentStoredLogin(ctx, request.WorkingDir, request.Env)
 				},
 			}
@@ -353,9 +353,9 @@ func TestRenewedLoginCheckSkipsASignedOutDefault(t *testing.T) {
 		ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
 			return []ports.AgentModelInfo{{ID: "model", Label: "model"}}, nil
 		},
-		ClaudeCurrentLogin: func(context.Context, ports.AgentModelDiscoveryRequest) string {
+		ClaudeCurrentLogin: func(context.Context, ports.AgentModelDiscoveryRequest) (string, bool) {
 			looks++
-			return ""
+			return "", false
 		},
 	}
 	binary := filepath.Join(t.TempDir(), "claude")
@@ -380,6 +380,66 @@ func TestRenewedLoginCheckSkipsASignedOutDefault(t *testing.T) {
 		if ran := choices != 0 || looks != 0; ran == signedOut {
 			t.Fatalf("default signed out = %v: account choices = %d, login reads = %d", signedOut, choices, looks)
 		}
+	}
+}
+
+// A failed listing is retried on a timer for up to 21 minutes. A retry that
+// falls due close to the token's renewal could run the Claude CLI and race a
+// session for the refresh token, so it must not start.
+func TestClaudeRetryTimerStaysClearOfARenewal(t *testing.T) {
+	previousDelay := modelCatalogRetryDelays[0]
+	modelCatalogRetryDelays[0] = 50 * time.Millisecond
+	t.Cleanup(func() { modelCatalogRetryDelays[0] = previousDelay })
+	for _, renewalDue := range []bool{false, true} {
+		t.Run(fmt.Sprintf("renewal due %v", renewalDue), func(t *testing.T) {
+			var listings atomic.Int32
+			looked, retried := make(chan struct{}, 1), make(chan struct{}, 1)
+			discoverer := modelcatalog.Discoverer{
+				ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+					if listings.Add(1) == 1 {
+						return nil, errors.New("the provider returned HTTP 500")
+					}
+					retried <- struct{}{}
+					return []ports.AgentModelInfo{{ID: "model", Label: "model"}}, nil
+				},
+				ClaudeCurrentLogin: func(context.Context, ports.AgentModelDiscoveryRequest) (string, bool) {
+					looked <- struct{}{}
+					return "", renewalDue
+				},
+			}
+			binary := filepath.Join(t.TempDir(), "claude")
+			writeExecutable(t, binary, "#!/bin/sh\n")
+			svc := newService([]agentregistry.HarnessAgent{{
+				Harness:  domain.HarnessClaudeCode,
+				Manifest: adapters.Manifest{ID: "claude-code", Name: "Claude Code"},
+				Agent:    executableAgent{path: binary},
+			}}, &fakeModelCache{}, discoverer)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			svc.ctx = ctx
+			if _, err := svc.Models(context.Background(), "claude-code", "", true); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-looked:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the retry timer did not look at the login")
+			}
+			wait := 5 * time.Second
+			if renewalDue {
+				wait = 200 * time.Millisecond
+			}
+			select {
+			case <-retried:
+				if renewalDue {
+					t.Fatal("the retry ran while a renewal was due")
+				}
+			case <-time.After(wait):
+				if !renewalDue {
+					t.Fatal("the retry did not run")
+				}
+			}
+		})
 	}
 }
 

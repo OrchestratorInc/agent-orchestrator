@@ -383,26 +383,12 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 // that was renewed since the last look. An expired token cannot list models, so
 // a renewal nobody opened a picker for would otherwise leave no usable list.
 func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
-	source, ok := s.discoverer.(interface {
-		CurrentClaudeLogin(context.Context, ports.AgentModelDiscoveryRequest) string
-	})
-	if !ok {
-		return
-	}
-	// Choosing another account could run the CLI on a login about to expire.
-	if s.savedDefaultUnusable != nil && s.savedDefaultUnusable(ctx, domain.HarnessClaudeCode) {
-		return
-	}
 	agentID := string(domain.HarnessClaudeCode)
 	cached, ok, err := s.cachedCatalog(ctx, agentID, "")
 	if err != nil || !ok {
 		return
 	}
-	request, err := s.modelDiscoveryRequest(ctx, agentID, "", "")
-	if err != nil {
-		return
-	}
-	login := source.CurrentClaudeLogin(ctx, request)
+	login, _ := s.currentClaudeLogin(ctx, "")
 	if login == "" || login == s.observedClaudeLogin {
 		return
 	}
@@ -416,6 +402,27 @@ func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
 		return
 	}
 	s.observedClaudeLogin = login
+}
+
+// currentClaudeLogin reads the stored Claude login without running the CLI.
+// avoidCLI reports that timed work must not run it either: the CLI could renew
+// a token about to expire and race a session for the single-use refresh token.
+func (s *Service) currentClaudeLogin(ctx context.Context, projectID string) (login string, avoidCLI bool) {
+	source, ok := s.discoverer.(interface {
+		CurrentClaudeLogin(context.Context, ports.AgentModelDiscoveryRequest) (string, bool)
+	})
+	if !ok {
+		return "", false
+	}
+	// Choosing another account could itself run the CLI on such a login.
+	if s.savedDefaultUnusable != nil && s.savedDefaultUnusable(ctx, domain.HarnessClaudeCode) {
+		return "", true
+	}
+	request, err := s.modelDiscoveryRequest(ctx, string(domain.HarnessClaudeCode), projectID, "")
+	if err != nil {
+		return "", true
+	}
+	return source.CurrentClaudeLogin(ctx, request)
 }
 
 // Models returns one normalized model catalog, stamped with when this user last
@@ -1694,6 +1701,12 @@ func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog
 			record, ok, err := s.cache.GetAgentModelCatalog(s.ctx, catalog.AgentID, previous.ProjectID)
 			if err != nil || !ok || record.Generation != generation || record.RefreshState != "error" || !record.RetryAt.Equal(retryAt) {
 				return
+			}
+			// A renewed login is listed by the monitor; any other catalog by its next read.
+			if catalog.AgentID == string(domain.HarnessClaudeCode) {
+				if _, avoidCLI := s.currentClaudeLogin(s.ctx, previous.ProjectID); avoidCLI {
+					return
+				}
 			}
 			_, _ = s.revalidateModels(s.ctx, catalog.AgentID, previous.ProjectID)
 		})

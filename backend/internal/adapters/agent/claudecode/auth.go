@@ -627,7 +627,8 @@ func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, 
 		reported = strings.TrimSpace(resolved.report.APIProvider)
 	}
 	// The CLI is not asked about an expired login, so fill in what it reports for the same login while valid.
-	if reported == "" && resolved.providerOK && resolved.provider == agentcreds.ProviderFirstParty {
+	// Other credentials keep the empty value, which lists already saved for them carry.
+	if reported == "" && resolved.provider == agentcreds.ProviderFirstParty && resolved.credential.Renewable {
 		reported = string(agentcreds.ProviderFirstParty)
 	}
 	credential := ""
@@ -641,14 +642,18 @@ func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, 
 const currentLoginMargin = 10 * time.Minute
 
 // CurrentStoredLogin returns the fingerprint of the stored subscription login
-// while its access token is valid, or "". It only reads the login: it never
-// runs the CLI, which could renew a token near its expiry.
-func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]string) string {
+// while its access token is valid, or "". renewalDue reports a login whose token
+// has expired or is about to. It only reads the login: it never runs the CLI,
+// which could renew a token near its expiry.
+func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]string) (login string, renewalDue bool) {
 	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, claudeResolveOptions(ctx, workingDir, env))
-	if !found || !credential.Renewable || !claudeNow().Add(currentLoginMargin).Before(credential.ExpiresAt) {
-		return ""
+	if !found || !credential.Renewable || credential.ExpiresAt.IsZero() {
+		return "", false
 	}
-	return credential.Fingerprint()
+	if !claudeNow().Add(currentLoginMargin).Before(credential.ExpiresAt) {
+		return "", true
+	}
+	return credential.Fingerprint(), false
 }
 
 // ProviderModels returns the Claude model IDs the configured provider actually
