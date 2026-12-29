@@ -1,5 +1,6 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { isLongReply } from "../../../../../packages/shared/chat/long-reply";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -37,7 +38,8 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	if (lead.kind !== "message" || !isWorkerLead(lead) || (isTaskTitleUpdate(lead) && !renamedTitle(items))) return "yours";
 	if (items.some((item) => item !== lead && item.kind === "message" && item.role === "user" && !isWorkerLead(item))) return "up";
 	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return "up";
-	if (asksUser(finalReply(items))) return "up";
+	const closing = finalReply(items);
+	if (asksUser(closing) || (!opensWithHiddenTag(closing) && items.some(isLongAnswer))) return "up";
 	if (plan?.steps.length && plan.steps.every((step) => step.status === "completed")) return "up";
 	if (state === "failed") return accountFailure(outcome) ? "background" : "failed";
 	return settled ? "background" : "up";
@@ -75,6 +77,8 @@ function withoutRepeatedQuestion(items: readonly ConversationItem[], answered: b
 	const asked = joined ? undefined : openQuestionAt(items);
 	return asked === undefined ? items : items.filter((item) => item.sequence < asked || !isSpoken(item));
 }
+
+export const isLongAnswer = (item: ConversationItem) => isLongReply(item) && !isDigestReply(item);
 
 /** A mentioned bot's notices that a later one replaced: only the newest shows, and its answer or failure replaces them all. */
 export function replacedBotNotices(items: readonly ConversationItem[]): ReadonlySet<string> {

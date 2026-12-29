@@ -1343,6 +1343,44 @@ describe("background turns in the orchestrator chat", () => {
 	});
 });
 
+describe("a long answer in the orchestrator chat", () => {
+	const answer = "The export audit is finished. Two of the nine exports stopped after the schema change on Monday, because the mapping still named the old column. The mapping is fixed on its own branch, both exports ran again, and their row counts match the week before. Reviewing that branch is the only step left before the release can go out.";
+	const said = (id: string, turnId: string | undefined, sequence: number, text: string): ConversationMessage => ({
+		...reply("x", Math.floor(sequence / 10), text), id, turnId, sequence,
+	});
+	const note = (turnId: string, minute: number): ConversationItem[] => [automation(turnId, minute, "[from proj-187] Rebased #5051 cleanly."), reply(turnId, minute, "Noted.")];
+	const workerSteer: ConversationActivity = {
+		kind: "activity", id: "worker-steer", turnId: "t1", sequence: 13, revision: 0, activityKind: "system", status: "completed",
+		summary: "Rebased.", createdAt: at(1), detail: { event: "steer", senderSessionId: "proj-7", senderDisplayName: "Menus", text: "Rebased." },
+	};
+	const step: ConversationActivity = { ...command("t1", 1, "ao session ls"), sequence: 13 };
+	const done = report("t1", 1, "[done] [Exports](ao://sessions/proj/proj-286)\nExports checked.");
+	const asked = human("t1", 1, "How did the export audit go?");
+
+	it.each<[string, ConversationItem[]]>([
+		["a report turn", [done, said("a", "t1", 12, answer)]],
+		["a worker message turn", [automation("t1", 1, "[from proj-7] Exports checked."), said("a", "t1", 12, answer)]],
+		["a report turn that went on working", [done, said("a", "t1", 12, answer), step, said("b", "t1", 14, "Closed the worker.")]],
+		["the user's turn", [asked, said("a", "t1", 12, answer)]],
+		["the user's turn that went on working", [asked, said("a", "t1", 12, answer), step, said("b", "t1", 14, "Posted the page.")]],
+		["the user's turn that a worker's message joined", [asked, said("a", "t1", 12, answer), workerSteer, said("b", "t1", 14, "Noted.")]],
+		["a background task's notification, which has no turn", [asked, reply("t1", 1, "Started the audit."), said("a", undefined, 15, answer)]],
+	])("stays in view in %s once it settles and worker turns follow", (_, items) => {
+		renderOrchestrator([...items, ...note("t2", 3), ...note("t3", 4)]);
+		expect(screen.getByText(answer)).toBeVisible();
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^2 background updates/);
+	});
+
+	it.each([
+		["a short note that is long only by its link targets", `Merged ${[1, 2, 3, 4, 5].map((n) => `[#505${n}](https://github.com/example/project/pull/505${n})`).join(", ")} after CI went green.`],
+		["a reply marked for the digest", `[digest] ${answer}`],
+	])("still folds %s", (_, text) => {
+		renderOrchestrator([done, said("a", "t1", 12, text)]);
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update/);
+		expect(screen.queryByText("The export audit is finished.", { exact: false })).not.toBeInTheDocument();
+	});
+});
+
 describe("agent messages around the user's turns", () => {
 	const steer = (id: string, sequence: number, text: string, sender?: string): ConversationActivity => ({
 		kind: "activity", id, turnId: "h", sequence, revision: 0, activityKind: "system", status: "completed", summary: text, createdAt: at(Math.floor(sequence / 10)),

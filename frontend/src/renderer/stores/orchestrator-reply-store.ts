@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import { accountFailure, ownTurnPlans, turnStanding } from "../components/chat/background-turns";
+import { accountFailure, daemonTurnIds, ownTurnPlans, shownWakeItems, turnStanding } from "../components/chat/background-turns";
 import { indexWorkerUpdates, placeBatchedReports } from "../components/chat/WorkerUpdates";
 import { fetchRecentConversation } from "../hooks/useConversation";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
@@ -54,7 +54,7 @@ type Check = { standsOut: boolean | "unsure"; yoursWaiting: boolean };
 
 const checks = new Map<string, Promise<Check>>();
 
-function settledTurnsStandOut(id: string, sessionId: string, hostId: string | undefined, since: number, until: number): Promise<Check> {
+function settledTurnsStandOut(id: string, sessionId: string, hostId: string | undefined, since: number, until: number, v2: boolean): Promise<Check> {
 	let check = checks.get(id);
 	if (!check) {
 		check = fetchRecentConversation(sessionId, hostId).then((snapshot): Check => {
@@ -67,12 +67,15 @@ function settledTurnsStandOut(id: string, sessionId: string, hostId: string | un
 			const settled = snapshot.turns.filter((turn) => turn.state !== "cancelled" && Date.parse(turn.completedAt ?? "") >= from);
 			const ids = new Set(settled.map((turn) => turn.id));
 			const plans = ownTurnPlans(snapshot);
+			const hiddenTurns = v2 ? daemonTurnIds(snapshot) : undefined;
 			const drained = (snapshot.batchedDeliveries ?? []).filter((delivery) => ids.has(delivery.deliveredWithTurnId));
 			const standsOut = [...settled, ...drained.map((delivery) => ({ id: delivery.turnId, state: "completed", hasHumanPrompt: false }))].some((turn) => {
 				if (turn.hasHumanPrompt || accountFailure(turn)) return true;
 				const items = snapshot.items.filter((item) => item.turnId === turn.id);
 				if (items.length === 0 && !ids.has(turn.id)) return false;
-				const standing = turnStanding(items, turn, index, under, plans.get(turn.id));
+				const shown = hiddenTurns ? shownWakeItems(items, turn, hiddenTurns) : items;
+				if (hiddenTurns && shown.length === 0) return false;
+				const standing = turnStanding(shown, turn, index, under, plans.get(turn.id));
 				return standing !== "background" && standing !== "replaced";
 			});
 			const started = snapshot.turns.some((turn) => {
@@ -133,7 +136,7 @@ export function useOrchestratorReplyState({ projectId, hostId, orchestrator, vie
 			return;
 		}
 		const checkedFrom = Date.now();
-		void settledTurnsStandOut(`${key}:${at}:${prev.since}`, orchestrator.id, hostId, prev.since, at).then(({ standsOut, yoursWaiting }) => {
+		void settledTurnsStandOut(`${key}:${at}:${prev.since}`, orchestrator.id, hostId, prev.since, at, v2).then(({ standsOut, yoursWaiting }) => {
 			if (!yoursWaiting) useOrchestratorReplyStore.getState().markHandled(key, lastUserAt);
 			const now = previous.current;
 			if (standsOut === "unsure" && now?.id === orchestrator.id && now.working) {
@@ -145,7 +148,7 @@ export function useOrchestratorReplyState({ projectId, hostId, orchestrator, vie
 			replies.recordReply(key, at);
 			if (viewedAt.current >= checkedFrom) replies.markSeen(key, at);
 		});
-	}, [activityState, hostId, key, lastActivityAt, lastUserAt, orchestrator, quiet, viewing, working]);
+	}, [activityState, hostId, key, lastActivityAt, lastUserAt, orchestrator, quiet, v2, viewing, working]);
 	useEffect(() => {
 		if (viewing && key && replyAt > seenAt) useOrchestratorReplyStore.getState().markSeen(key, replyAt);
 	}, [key, replyAt, seenAt, viewing]);
