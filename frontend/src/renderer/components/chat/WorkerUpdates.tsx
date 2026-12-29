@@ -1570,9 +1570,12 @@ function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** The worker an action names, under that action's row: a link to it, or plain text in its own chat. */
-export function ActionWorkerRow({ sessionId, name, harness, href }: { sessionId?: string; name: string; harness?: string; href?: string }) {
-	const provider = useWorkerSession(sessionId)?.provider ?? harness;
-	const avatar = provider ? <AgentAvatar provider={provider} className="size-icon-sm shrink-0" /> : null;
+export function ActionWorkerRow({ sessionId, name: recordedName, harness, href }: { sessionId?: string; name?: string; harness?: string; href?: string }) {
+	const session = useWorkerSession(sessionId);
+	const provider = session?.provider ?? harness;
+	const name = recordedName || session?.title || sessionId;
+	const avatar = provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm shrink-0" /> : null;
+	if (!name) return null;
 	return (
 		<div className="flex min-h-7 min-w-0 max-w-full items-center text-control font-medium text-foreground">
 			{href ? (

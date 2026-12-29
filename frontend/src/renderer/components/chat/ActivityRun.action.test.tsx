@@ -42,7 +42,7 @@ describe("AO action batching", () => {
 						},
 						action("3", "session.spawned", { displayName: "Reviewer", harness: "codex", href: "ao://sessions/mer/child" }),
 						action("4", "session.spawned", { displayName: "Worker", harness: "claude" }),
-						action("5", "session.terminated"),
+						action("5", "session.terminated", { targetSessionId: "child-2", href: "ao://sessions/mer/child-2" }),
 						action("6", "pull_request.claimed", { prNumber: 7, prTitle: "Readable", href: "https://github.com/acme/repo/pull/7" }),
 						action("7", "pull_request.created", { prNumber: 8, href: "https://github.com/acme/repo/pull/8" }),
 					]}
@@ -55,6 +55,7 @@ describe("AO action batching", () => {
 		expect(screen.getByRole("link", { name: /Reviewer/ })).toHaveAttribute("href", "ao://sessions/mer/child");
 		expect(screen.getByText("Worker").closest("a")).toBeNull();
 		expect(screen.queryByText("codex")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "child-2" })).toHaveAttribute("href", "ao://sessions/mer/child-2");
 		expect(screen.queryByText("Completed")).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: /#7/ })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7");
 		expect(screen.queryByText("Readable")).not.toBeInTheDocument();

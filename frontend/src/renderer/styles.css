@@ -3008,6 +3008,11 @@ html[data-new-desktop-ui] .chat-tree > :first-child:last-child::before {
 	height: calc(var(--chat-tree-head) + var(--chat-tree-stroke) / 2);
 }
 
+/* An action's lines touch, so the spine has no gap to cross between them. */
+html[data-new-desktop-ui] .chat-tree.activity-action-thread {
+	--chat-tree-gap: 0px;
+}
+
 /* Background updates: the spine drops from the header's 14px icon, and each
    row's 28px header takes the arm. */
 html[data-new-desktop-ui] .chat-tree.chat-tree-updates {

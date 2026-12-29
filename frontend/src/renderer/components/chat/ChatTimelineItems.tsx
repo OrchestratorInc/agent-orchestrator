@@ -3206,7 +3206,8 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const pullRequest = details.pullRequest;
 	// "Terminated an agent" in that agent's own chat says all there is.
 	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed" && !workerHref;
-	const threaded = !bare && Boolean(details.worker || pullRequest || details.notes.length > 0);
+	const namesWorker = Boolean(details.worker || workerHref);
+	const threaded = !bare && Boolean(namesWorker || pullRequest || details.notes.length > 0);
 	const running = descriptor?.state === "running";
 	const action = activity.detail?.action;
 	const ActionIcon = action === "session.restored" ? RotateCw : action === "pull_request.claimed" ? Hand : CircleDot;
@@ -3214,7 +3215,10 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 		<div className="flex min-w-0 max-w-full flex-col">
 			<div data-thread-parent={threaded ? "" : undefined} className="flex min-h-7 min-w-0 items-center gap-2 py-0.5 pr-1">
 				{running ? (
-					<SpinningIcon aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-passive" icon={Loader2} />
+					<>
+						<SpinningIcon aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-passive" icon={Loader2} />
+						<span className="sr-only">{t("chat.action.status.running")}</span>
+					</>
 				) : (
 					<ActionIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 				)}
@@ -3227,8 +3231,8 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 				) : null}
 			</div>
 			{threaded ? (
-				<ActivityRail className="chat-tree flex flex-col">
-					{details.worker ? (
+				<ActivityRail className="chat-tree activity-action-thread flex flex-col">
+					{namesWorker ? (
 						<ActionWorkerRow
 							sessionId={activity.detail?.targetSessionId}
 							name={details.worker}
@@ -3249,7 +3253,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						</div>
 					) : null}
 					{details.notes.map((note, index) => (
-						<div key={index} className="flex min-h-7 min-w-0 items-center py-1 text-xs text-muted-foreground">{note}</div>
+						<div key={index} className="flex min-h-7 min-w-0 items-center py-1 text-xs text-muted-foreground"><span className="min-w-0 break-words">{note}</span></div>
 					))}
 				</ActivityRail>
 			) : null}
