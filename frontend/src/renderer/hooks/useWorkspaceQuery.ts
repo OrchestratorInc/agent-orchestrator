@@ -95,12 +95,16 @@ function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRe
 		reviewComments: pr.reviewComments,
 		updatedAt: pr.updatedAt,
 		...(pr.stackParent ? { stackParent: pr.stackParent } : {}),
+		...(pr.title ? { title: pr.title } : {}),
+		...(pr.changedFiles ? { additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changedFiles: pr.changedFiles } : {}),
+		...(pr.checks ? { checks: pr.checks } : {}),
 	};
 }
 
 export function toSessionArtifact(artifact: components["schemas"]["SessionArtifact"]): SessionArtifact {
 	return {
 		...(artifact.id ? { id: artifact.id } : {}),
+		...(artifact.deleteToken ? { deleteToken: artifact.deleteToken } : {}),
 		kind: artifact.kind,
 		name: artifact.name,
 		path: artifact.path,
@@ -202,6 +206,7 @@ export function toWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...(session.artifactDeleteKeepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 	};
 }
 
@@ -224,6 +229,14 @@ export async function markSessionArchived(queryClient: QueryClient, sessionId: s
 	if (!hostId) {
 		queryClient.setQueryData<WorkspaceSession>(["session", sessionId], (session) => session && archive(session));
 	}
+}
+
+/** Rereads the lists a session's artifacts are shown from, after a file was saved to them. */
+export async function refreshSessionArtifacts(queryClient: QueryClient, sessionId: string, hostId?: string): Promise<void> {
+	await Promise.all([
+		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
+		!hostId && queryClient.invalidateQueries({ queryKey: ["session", sessionId], exact: true }),
+	]);
 }
 
 const lastRemoteHealthRecheck = new Map<string, number>();
@@ -338,6 +351,7 @@ export function toLocalWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...(session.artifactDeleteKeepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 	};
 }
 
@@ -1224,11 +1238,11 @@ async function withSharedArtifactFiles(
  * files, so a guest sees them as the owner does.
  */
 export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	return useQuery({
-		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl],
-		enabled: options.enabled !== false && ready,
+		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl, userId],
+		enabled: options.enabled !== false && ready && Boolean(userId),
 		subscribed: options.subscribed,
 		retry: 1,
 		refetchInterval: 15_000,
@@ -1480,12 +1494,15 @@ export function useCloudSessionQuery(
 	// rather than the list's row (a session opened before the list has it):
 	// otherwise its lifecycle stays where it was when the view opened.
 	poll = false,
+	linked = false,
 ) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: linked });
 	const queryClient = useQueryClient();
 	const projects = useCloudProjectsQuery({ enabled });
 	const lookup = useQuery({
-		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId],
+		// Creates and mention prefetches can seed the ordinary key. Linked
+		// sessions require a read under the account that followed the link.
+		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId, ...(linked ? [userId] : [])],
 		enabled: enabled && ready && orgId !== undefined && sessionId !== "",
 		// A session the control plane does not have (deleted) is not asked for
 		// again.

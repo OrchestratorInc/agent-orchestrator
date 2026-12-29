@@ -7,11 +7,12 @@ import { EmptyState } from "../EmptyState";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { rankPersonas } from "./personas";
 import template from "./template.html?raw";
 import { useWrapped, WRAPPED_UNREACHED } from "./useWrapped";
 
 function pageFor({ links: _links, ...stats }: WrappedStats): string {
-	const data = JSON.stringify(stats).replace(/</g, "\\u003c");
+	const data = JSON.stringify({ ...stats, personas: rankPersonas(stats) }).replace(/</g, "\\u003c");
 	return template.replace("/*DATA*/null", () => data);
 }
 

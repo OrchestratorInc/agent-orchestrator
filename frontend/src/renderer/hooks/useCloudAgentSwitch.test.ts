@@ -57,7 +57,7 @@ describe("useCloudAgentSwitch", () => {
 		mocks.meUserId = "user-1";
 	});
 
-	const terminalAgents = ["claude-code", "codex", "cursor", "agy", "opencode"] as const;
+	const terminalAgents = ["claude-code", "codex", "cursor", "agy", "opencode", "grok"] as const;
 	it.each(terminalAgents.flatMap((source) => terminalAgents.filter((target) => source !== target).map((target) => ({ source, target }))))(
 		"switches idle terminals from $source to $target with only the requested options", async ({ source, target }) => {
 			mocks.agentSwitchHarnesses = [...terminalAgents];

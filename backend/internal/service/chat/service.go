@@ -1548,6 +1548,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.endpointRefresh = s.requestEndpointRefresh
 		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
+		controller.artifactTurns = s.sides.sessionArtifactTurns(cfg.SessionID)
+		controller.artifactTurns.endMain()
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
@@ -2723,6 +2725,8 @@ type Snapshot struct {
 	AfterSequence int64
 	// BatchedDeliveries links queued turns AO batched into another turn's input.
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	// OpenQuestions are pending questions older than a page's oldest row.
+	OpenQuestions []domain.ConversationActivity
 	// Usage and RateLimits are current state carried on the snapshot the client
 	// already polls, rather than timeline entries or a second request. Both are nil
 	// until the provider has reported, so a client can tell "not known yet" from a
@@ -2771,6 +2775,8 @@ type ConversationRows struct {
 	AfterSequence                    int64
 	// BatchedDeliveries links queued turns AO batched into another turn's input.
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	// OpenQuestions are pending questions older than the page's oldest row.
+	OpenQuestions []domain.ConversationActivity
 }
 
 // idleControllerState is what a session with no live controller reports. A
@@ -3005,6 +3011,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		HasMoreBefore:                    rows.HasMoreBefore,
 		AfterSequence:                    rows.AfterSequence,
 		BatchedDeliveries:                rows.BatchedDeliveries,
+		OpenQuestions:                    rows.OpenQuestions,
 		Capabilities:                     caps,
 		Usage:                            rows.Conversation.Usage,
 		RateLimits:                       rows.Conversation.RateLimits,
@@ -4254,6 +4261,17 @@ func relayedTurnID(turn domain.ConversationTurn, err error) (string, error) {
 
 // StopChat releases a session's controller.
 func (s *Service) StopChat(ctx context.Context, id domain.SessionID) error {
+	return s.Stop(ctx, id)
+}
+
+// ExitChat is StopChat for a session that stays: what an account move left
+// queued behind a usage-limited request is still there when its agent starts again.
+func (s *Service) ExitChat(ctx context.Context, id domain.SessionID) error {
+	if controller, err := s.Controller(id); err == nil {
+		controller.mu.Lock()
+		controller.agentExit = true
+		controller.mu.Unlock()
+	}
 	return s.Stop(ctx, id)
 }
 

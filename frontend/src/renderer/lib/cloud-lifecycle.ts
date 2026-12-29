@@ -190,6 +190,8 @@ export const START_REQUEST_TIMEOUT_MS = 45_000;
 /** The code of a start request that got no answer within {@link START_REQUEST_TIMEOUT_MS}. */
 export const START_REQUEST_TIMEOUT_CODE = "START_REQUEST_TIMEOUT";
 
+type ResumeScope = { baseUrl: string; userId: string };
+
 const startRequestsInFlight = new Map<string, Promise<unknown>>();
 const startRequestListeners = new Set<() => void>();
 
@@ -197,8 +199,9 @@ function notifyStartRequests() {
 	for (const listener of startRequestListeners) listener();
 }
 
-function shareStartRequest<T>(kind: CloudSessionStartRequest, orgId: string, sessionId: string, send: () => Promise<T>): Promise<T> {
-	const key = `${kind}:${orgId}/${sessionId}`;
+function shareStartRequest<T>(kind: CloudSessionStartRequest, orgId: string, sessionId: string, send: () => Promise<T>, scope?: ResumeScope): Promise<T> {
+	const owner = scope ? JSON.stringify([scope.baseUrl, scope.userId]) : "";
+	const key = `${kind}:${owner}:${orgId}/${sessionId}`;
 	const pending = startRequestsInFlight.get(key);
 	if (pending) return pending as Promise<T>;
 	let sent: Promise<T>;
@@ -247,8 +250,8 @@ export function subscribeCloudSessionStartRequests(listener: () => void): () => 
  * in flight for it: opening a session asks from both its view and its Chat,
  * and one request wakes it. Other sessions resume in parallel.
  */
-export function resumeCloudSession(client: Pick<CloudCpClient, "resumeSession">, orgId: string, sessionId: string): Promise<unknown> {
-	return shareStartRequest("resume", orgId, sessionId, () => client.resumeSession(orgId, sessionId));
+export function resumeCloudSession(client: Pick<CloudCpClient, "resumeSession">, orgId: string, sessionId: string, scope?: ResumeScope): Promise<unknown> {
+	return shareStartRequest("resume", orgId, sessionId, () => client.resumeSession(orgId, sessionId), scope);
 }
 
 /**

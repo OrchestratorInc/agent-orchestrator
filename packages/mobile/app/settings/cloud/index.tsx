@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, StyleSheet, View } from "react-native";
@@ -14,7 +15,6 @@ import { useCloudPlan, type CloudPlanState } from "../../../lib/cloud/planStore"
 import type { CloudGitHubInstallation, CloudOffering, CloudProviderConnection } from "../../../lib/cloud/types";
 import { haptics } from "../../../lib/haptics";
 import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
-import { Spinner } from "../../../lib/Spinner";
 import { useTheme } from "../../../lib/ThemeProvider";
 import { rowIconWidth } from "../../../lib/tokens";
 import { Button, EmptyState } from "../../../lib/ui";
@@ -193,7 +193,7 @@ export default function CloudSettingsScreen() {
 	if (status !== "ready" || !org) {
 		return (
 			<View style={[styles.fill, styles.center, { backgroundColor: t.bgBase }]}>
-				<Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" />
+				<LoadingState label="Loading Orchestrator Cloud" />
 			</View>
 		);
 	}

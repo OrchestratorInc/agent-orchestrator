@@ -911,15 +911,15 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch).toMatchObject({ disabled: false, cloudOrgId: "org-1", harnessView: "cloud" });
 		});
 
-		const chatAgents = ["claude-code", "codex", "cursor", "agy"] as const;
+		const chatAgents = ["claude-code", "codex", "cursor", "agy", "grok"] as const;
 		it.each(chatAgents.flatMap((source) => chatAgents.filter((target) => target !== source).map((target) => ({ source, target }))))(
 			"keeps the $source → $target choice through confirmation, a conflicting default and reopening", async ({ source, target }) => {
 				cloudSetup.agentSwitchHarnesses = [...chatAgents, "opencode"];
 				cloudSetup.chatHarnesses = [...chatAgents];
 				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: chatAgents.map((provider) => ({ provider, label: "default", validationState: "valid" })) });
-				const models = { "claude-code": claudeModel, codex: codexModel, cursor: claudeModel, agy: "gemini-3-pro-high" };
+				const models = { "claude-code": claudeModel, codex: codexModel, cursor: claudeModel, agy: "gemini-3-pro-high", grok: "grok-4.6" };
 				const model = models[target];
-				const effort = target === "cursor" || target === "agy" ? {} : { reasoningEffort: "high" };
+				const effort = target === "claude-code" || target === "codex" ? { reasoningEffort: "high" } : {};
 				const pick = { harness: target, model, ...(target === "agy" ? { shownEffort: "high" } : { effort: effort.reasoningEffort }) };
 				localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:${source}`, JSON.stringify({ model: models[source], reasoningEffort: "low", fastMode: true }));
 				const surface = (provider: typeof source) => <QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={{ ...cloudSession, provider }} /></QueryClientProvider>;
@@ -937,7 +937,7 @@ describe("CloudSessionChatSurface", () => {
 				view.unmount();
 				render(surface(target));
 				await waitFor(() => expect(chat().snapshot.settings.model).toBe(model));
-				if (target !== "cursor") await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+				if (target !== "cursor" && target !== "grok") await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
 				expect(chat().snapshot.settings.reasoningEffort).toBe(effort.reasoningEffort);
 				await act(async () => { await chat().onSend("Again", undefined, "again"); });
 				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toStrictEqual({ text: "Again", model, ...effort });
@@ -1156,6 +1156,7 @@ describe("CloudSessionChatSurface", () => {
 		});
 
 		it.each([true, false])("keeps one marker above the optimistic message with the switch event loaded=%s", async (loaded) => {
+			cloudSetup.features = ["mentions", "mentions.orchestrators"];
 			const client = new QueryClient();
 			const surface = <QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>;
 			const view = render(surface);
@@ -1163,15 +1164,17 @@ describe("CloudSessionChatSurface", () => {
 			const pick = { harness: "claude-code", model: claudeModel, effort: "high" };
 			act(() => chat().agentSwitch.onPendingChange(pick));
 			const pending = chat();
-			const text = "Continue";
-			act(() => pending.onPrepareSend("switch", { text, files: [] }));
+			const text = "@Helper continue";
+			const mentions = [{ kind: "bot", id: "project-2", name: "Helper" }];
+			act(() => pending.onPrepareSend("switch", { text, files: [], mentions }));
 			const rows = () => chat().snapshot.items.map((item: { kind: string; status: string }) => item.kind === "message" ? item.kind : item.status);
 			await waitFor(() => expect(rows()).toEqual(["running", "message"]));
+			expect(chat().snapshot.items[1].mentions).toEqual([{ kind: "orchestrator", id: "project-2", name: "Helper" }]);
 			cloudMocks.sendSessionMessage.mockResolvedValueOnce({ event: { sequence: 4, type: "chat.user_message", payload: { text, turnId: "late" } } });
 			const started = Promise.withResolvers<{ transition: typeof transition }>();
 			cloudMocks.startInterfaceTransition.mockReturnValueOnce(started.promise);
 			let delivered: Promise<unknown>;
-			act(() => { delivered = pending.onSend(text, undefined, "switch"); });
+			act(() => { delivered = pending.onSend(text, undefined, "switch", undefined, undefined, undefined, mentions); });
 			await waitFor(() => expect(cloudMocks.startInterfaceTransition).toHaveBeenCalled());
 			const event = { type: "chat.agent_switched", sessionId: session.id, createdAt: session.updatedAt, sequence: 1, payload: { ...transition, transitionId: transition.id } };
 			const history = loaded ? [event] : [];
@@ -1186,6 +1189,10 @@ describe("CloudSessionChatSurface", () => {
 			await act(async () => { started.resolve({ transition }); await delivered; });
 			await waitFor(() => expect(rows()).toEqual(["completed", "message"]));
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+			expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).toMatchObject({
+				mentions: [{ kind: "orchestrator", projectId: "project-2" }],
+				expectedAgentSwitch: { transitionId: transition.id, harness: pick.harness },
+			});
 			const slowRead = Promise.withResolvers<{ session: { harness: string } }>();
 			const check = vi.fn(() => slowRead.promise);
 			cloudMocks.getSession.mockImplementation(check);

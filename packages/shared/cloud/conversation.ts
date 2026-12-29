@@ -217,6 +217,33 @@ function cloudOrchestratorMessage(raw: unknown): OrchestratorMessageDetail | und
 	const lines = kind === "digest" && Array.isArray(items) ? items.filter((item): item is string => typeof item === "string" && item !== "") : [];
 	return { kind, text, ...(typeof detail === "string" && detail ? { detail } : {}), ...(lines.length > 0 ? { items: lines } : {}) };
 }
+type BotReplyDetail = {
+	name: string;
+	projectId: string;
+	sessionId: string;
+	status: "answered" | "needs_input" | "failed";
+	text: string;
+	mention: string;
+	reason?: "not_delivered";
+	private?: boolean;
+};
+/** What became of an orchestrator this chat mentioned, or undefined when it is not one. */
+function cloudBotReply(raw: unknown): BotReplyDetail | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const { name, projectId, sessionId, status, text, mention, reason, private: hidden } = raw as Record<string, unknown>;
+	if (typeof name !== "string" || !name || typeof projectId !== "string" || typeof mention !== "string" || !mention) return undefined;
+	if (status !== "answered" && status !== "needs_input" && status !== "failed") return undefined;
+	return {
+		name,
+		projectId,
+		sessionId: typeof sessionId === "string" ? sessionId : "",
+		status,
+		text: typeof text === "string" ? text : "",
+		mention,
+		...(reason === "not_delivered" ? { reason } : {}),
+		...(hidden === true ? { private: true } : {}),
+	};
+}
 export function cloudUsage(detail: Record<string, unknown>): ConversationUsage | undefined {
 	const raw = detail.usage;
 	if (!raw || typeof raw !== "object") return undefined;
@@ -1040,7 +1067,7 @@ export function cloudConversationSnapshot(
 			}
 			continue;
 		}
-		// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
 		if (event.type === "chat.activity") {
 			const value = (payload.activity ?? {}) as {
 				id?: unknown;
@@ -1049,6 +1076,7 @@ export function cloudConversationSnapshot(
 				detail?: {
 					event?: unknown;
 					orchestratorMessage?: unknown;
+					botReply?: unknown;
 					action?: unknown;
 					subagent?: unknown;
 				};
@@ -1056,7 +1084,8 @@ export function cloudConversationSnapshot(
 			const started = value.kind === "ao_action" && value.detail?.action === "session.spawned" && value.detail.subagent === true;
 			const told = value.kind === "system" && value.detail?.event === "orchestrator_message" ? cloudOrchestratorMessage(value.detail.orchestratorMessage) : undefined;
 			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
-			if ((told || switched || started) && typeof value.id === "string") {
+			const answered = value.kind === "system" && value.detail?.event === "bot_reply" ? cloudBotReply(value.detail.botReply) : undefined;
+			if ((told || answered || switched || started) && typeof value.id === "string") {
 				const key = `${turnID ?? "session"}:${value.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
@@ -1068,7 +1097,7 @@ export function cloudConversationSnapshot(
 					activityKind: started ? "ao_action" : "system",
 					status: "completed",
 					summary: told?.text ?? (typeof value.summary === "string" ? value.summary : ""),
-					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched },
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched },
 					createdAt: event.createdAt,
 				};
 				activities.set(key, activity);

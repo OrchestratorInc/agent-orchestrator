@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1410,6 +1411,328 @@ func TestPlainProviderSwitchAddsNoUnfinishedRequestSection(t *testing.T) {
 	}
 }
 
+// limitedChatWithQueue is a chat whose request, stopped at its usage limit, has a
+// message from origin queued behind it. With unsent, an earlier resume saved the
+// request's retry and could not send it.
+func limitedChatWithQueue(t *testing.T, origin domain.MessageOrigin, unsent bool) (*harness, *undispatchedStore, *editDriverState, string) {
+	t.Helper()
+	var broken *undispatchedStore
+	h, _, driver := newEditHarnessWithStore(t, false, func(st *store.Store) chatsvc.Store {
+		broken = &undispatchedStore{Store: st}
+		return broken
+	})
+	ctx := t.Context()
+	limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "stopped request", Origin: domain.MessageOriginAutomation, ClientMessageID: "stopped"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: limited.ProviderTurnID})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued note", Origin: origin, ClientMessageID: "note"}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: limited.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, h, limited.ID)
+	if unsent {
+		broken.fail.Store(true)
+		if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{}); !errors.Is(err, chatsvc.ErrResumeQueued) {
+			t.Fatalf("resume that cannot be sent = %v", err)
+		}
+		broken.fail.Store(false)
+	}
+	return h, broken, driver, limited.ID
+}
+
+func (s *editDriverState) switchTarget() *fakeConversation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fresh
+}
+
+func (s *editDriverState) starts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.startCalls
+}
+
+// shownOrder is the chat's prompts in the order the client draws them.
+func shownOrder(t *testing.T, h *harness) []string {
+	t.Helper()
+	snapshot := loadTestSnapshot(t, h)
+	type row struct {
+		text string
+		at   float64
+	}
+	var rows []row
+	for _, message := range snapshot.Messages {
+		at := float64(message.Sequence)
+		for _, turn := range snapshot.Turns {
+			if turn.ID == message.TurnID && turn.ReleasedRank > 0 {
+				at = float64(turn.ReleasedAfterSequence) + float64(turn.ReleasedRank)/float64(turn.ReleasedRank+1)
+			}
+		}
+		rows = append(rows, row{message.Text, at})
+	}
+	slices.SortStableFunc(rows, func(a, b row) int { return cmp.Compare(a.at, b.at) })
+	texts := make([]string, 0, len(rows))
+	for _, row := range rows {
+		texts = append(texts, row.text)
+	}
+	return texts
+}
+
+func TestResumeOnAnotherAgentSendsTheRequestOnceAndFirst(t *testing.T) {
+	for _, origin := range []domain.MessageOrigin{domain.MessageOriginHuman, domain.MessageOriginAutomation} {
+		for _, unsent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s queue, earlier resume unsent %v", origin, unsent), func(t *testing.T) {
+				h, _, driver, limited := limitedChatWithQueue(t, origin, unsent)
+				ctx := t.Context()
+				request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first", ResumeTurnID: limited}
+				result, err := h.svc.ResumeOnAgent(ctx, testSession, request)
+				if err != nil || !result.Switched || result.State == nil || result.State.Harness != domain.HarnessClaudeCode {
+					t.Fatalf("resume on another agent = %+v, %v", result, err)
+				}
+				target := driver.switchTarget()
+				if got := target.sentTexts(); len(got) != 1 || strings.Count(got[0], "stopped request") != 1 || strings.Contains(got[0], "queued note") {
+					t.Fatalf("the new agent received %q, want the stopped request alone, once", got)
+				}
+
+				for name, again := range map[string]func() error{
+					"on the new agent": func() error {
+						_, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{})
+						return err
+					},
+					"on a third agent": func() error {
+						request.TargetHarness = domain.HarnessOpenCode
+						_, err := h.svc.ResumeOnAgent(ctx, testSession, request)
+						return err
+					},
+				} {
+					if err := again(); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+						t.Fatalf("resume again %s = %v, want it refused", name, err)
+					}
+				}
+
+				completeFakeProviderTurn(target, result.Turn.ProviderTurnID)
+				got := awaitSentTexts(target, 2)
+				if len(got) != 2 || !strings.Contains(got[1], "queued note") || strings.Contains(got[1], "stopped request") {
+					t.Fatalf("the new agent received %q, want the queued message next, on its own", got)
+				}
+				shown := shownOrder(t, h)
+				if len(shown) != 3 || shown[0] != "stopped request" || shown[2] != "queued note" {
+					t.Fatalf("the chat shows %q, want the resumed request before the queued message", shown)
+				}
+			})
+		}
+	}
+}
+
+func TestResumeOnAnotherAgentThatIsNotDelivered(t *testing.T) {
+	restart := func(t *testing.T, h *harness) (*chatsvc.Service, *fakeConversation) {
+		if err := h.st.SettleOrphanedTurns(t.Context(), testSession, h.ctrl.ConversationID(), h.now()); err != nil {
+			t.Fatal(err)
+		}
+		conv := newFakeConversation()
+		conv.providerConversationID = "thread-fresh"
+		conv.turnSeq = 500
+		restarted := newRestartedEditService(t, h, fakeDriver{conv: conv}, "undelivered-resume")
+		if _, err := restarted.Start(t.Context(), chatsvc.StartConfig{
+			SessionID: testSession, ProjectID: testProject, Kind: domain.KindWorker,
+			Harness: domain.HarnessClaudeCode, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-fresh",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return restarted, conv
+	}
+	for _, tc := range []struct {
+		name             string
+		unclear, restart bool
+	}{
+		{"not sent", false, false},
+		{"not sent, then a restart", false, true},
+		{"unclear", true, false},
+		{"unclear, then a restart", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, broken, driver, limited := limitedChatWithQueue(t, domain.MessageOriginHuman, false)
+			ctx := t.Context()
+			broken.fail.Store(!tc.unclear)
+			broken.failBind.Store(tc.unclear)
+			result, err := h.svc.ResumeOnAgent(ctx, testSession, domain.ProviderSwitchRequest{
+				TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first", ResumeTurnID: limited,
+			})
+			if err == nil || !result.Switched || errors.Is(err, chatsvc.ErrResumeQueued) == tc.unclear {
+				t.Fatalf("undelivered resume = switched %v, %v", result.Switched, err)
+			}
+			broken.fail.Store(false)
+			broken.failBind.Store(false)
+
+			svc, agent, sent := h.svc, driver.switchTarget(), 0
+			if tc.unclear {
+				sent = 1
+			}
+			if got := agent.sentTexts(); len(got) != sent {
+				t.Fatalf("the new agent received %q, want %d inputs", got, sent)
+			}
+			if tc.restart {
+				svc, agent = restart(t, h)
+				sent = 0
+			}
+			if err := svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			if got := agent.sentTexts(); !tc.unclear && len(got) != 0 {
+				t.Fatalf("the queue ran ahead of the unsent request: %q", got)
+			}
+			_, err = svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{})
+			if tc.unclear {
+				if !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) || slices.ContainsFunc(agent.sentTexts()[sent:], func(text string) bool { return strings.Contains(text, "stopped request") }) {
+					t.Fatalf("resume after an unclear delivery = %v, agent received %q", err, agent.sentTexts())
+				}
+				return
+			}
+			if got := agent.sentTexts(); err != nil || len(got) != 1 || strings.Count(got[0], "stopped request") != 1 || strings.Contains(got[0], "queued note") {
+				t.Fatalf("resume of the unsent request = %v, agent received %q", err, got)
+			}
+		})
+	}
+}
+
+func TestARefusedResumeOnAnotherAgentKeepsTheRequestHeld(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(*testing.T, *harness, *editDriverState)
+	}{
+		{"an approval waits", func(t *testing.T, h *harness, _ *editDriverState) {
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalRequested, RequestID: "approve-1", Summary: "run the migration"})
+			h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+				return slices.ContainsFunc(snapshot.Activities, func(activity domain.ConversationActivity) bool {
+					return activity.RequestID == "approve-1" && activity.Status == domain.ActivityStatusPending
+				})
+			})
+		}},
+		{"the new agent is signed out", func(_ *testing.T, _ *harness, driver *editDriverState) {
+			driver.startErr = ports.ErrChatAuthRequired
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, driver, limited := limitedChatWithQueue(t, domain.MessageOriginAutomation, false)
+			ctx := t.Context()
+			tc.stop(t, h, driver)
+			result, err := h.svc.ResumeOnAgent(ctx, testSession, domain.ProviderSwitchRequest{
+				TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "refused", ResumeTurnID: limited,
+			})
+			if err == nil || result.Switched {
+				t.Fatalf("resume = switched %v, %v; want it refused", result.Switched, err)
+			}
+			record, found, err := h.st.GetSession(ctx, testSession)
+			if err != nil || !found || record.Harness != domain.HarnessCodex {
+				t.Fatalf("session = %s, %v; want it left on Codex", record.Harness, err)
+			}
+			if turn, err := h.svc.UsageLimitedTurn(ctx, testSession); err != nil || turn.ID != limited {
+				t.Fatalf("held request = %q, %v", turn.ID, err)
+			}
+			if pending, err := h.svc.ResumePending(ctx, testSession, limited); err != nil || !pending || queuedTurns(t, h) != 1 {
+				t.Fatalf("pending = %v, %d queued, %v", pending, queuedTurns(t, h), err)
+			}
+			if tc.name == "an approval waits" {
+				if open, err := h.st.HasPendingConversationInteractions(ctx, h.ctrl.ConversationID()); err != nil || !open {
+					t.Fatalf("the approval is still open = %v, %v", open, err)
+				}
+			}
+		})
+	}
+}
+
+func TestAResumeOnAnotherAgentThatStopsAgainRunsOnceMore(t *testing.T) {
+	h, _, driver, limited := limitedChatWithQueue(t, domain.MessageOriginAutomation, false)
+	ctx := t.Context()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}); err != nil {
+		t.Fatal(err)
+	}
+	held := limited
+	for i, agent := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCode} {
+		result, err := h.svc.ResumeOnAgent(ctx, testSession, domain.ProviderSwitchRequest{
+			TargetHarness: agent, IdempotencyKey: string(agent), ResumeTurnID: held,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := driver.switchTarget()
+		if mode := lastStart(driver).Permissions; mode != ports.PermissionModeAcceptEdits {
+			t.Fatalf("%s started in %q, want the chat's own approval mode", agent, mode)
+		}
+		// The old agent's failure is reported again, late.
+		if err := h.st.SettleTurn(ctx, h.ctrl.ConversationID(), "provider-turn-1", domain.TurnStateFailed, timedUsageLimit, h.now()); err != nil {
+			t.Fatal(err)
+		}
+		if turn, err := h.st.TurnByID(ctx, result.Turn.ID); err != nil || turn.State != domain.TurnStateRunning || turn.RetryOfTurnID != held {
+			t.Fatalf("resumed turn after a late failure = %+v, %v", turn, err)
+		}
+		if got := target.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "stopped request") || strings.Contains(got[0], "queued note") {
+			t.Fatalf("%s received %q", agent, got)
+		}
+		if i > 0 {
+			return
+		}
+		target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: result.Turn.ProviderTurnID},
+			ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: result.Turn.ProviderTurnID,
+				TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+		failedTurnSnapshot(t, h, result.Turn.ID)
+		held = result.Turn.ID
+	}
+}
+
+func TestResumeOnAnotherAgentLeavesASavedRetryAlone(t *testing.T) {
+	onCodex := func(t *testing.T, h *harness, driver *editDriverState) {
+		t.Helper()
+		record, found, err := h.st.GetSession(t.Context(), testSession)
+		if err != nil || !found || record.Harness != domain.HarnessCodex || driver.starts() != 1 {
+			t.Fatalf("a refused resume moved the chat: %s, %d starts, %v", record.Harness, driver.starts(), err)
+		}
+	}
+	t.Run("a cancelled one refuses the switch", func(t *testing.T) {
+		h, broken, driver, limited := limitedChatWithQueue(t, domain.MessageOriginHuman, true)
+		retryID, _, err := broken.RetryTurnIDForSource(t.Context(), h.ctrl.ConversationID(), limited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.svc.CancelQueuedTurn(t.Context(), testSession, retryID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.svc.ResumeOnAgent(t.Context(), testSession, domain.ProviderSwitchRequest{
+			TargetHarness: domain.HarnessClaudeCode, ResumeTurnID: limited,
+		}); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+			t.Fatalf("resume after its retry was cancelled = %v", err)
+		}
+		onCodex(t, h, driver)
+	})
+	t.Run("a queued one is not sent beside the app's own message", func(t *testing.T) {
+		h, _, driver, limited := limitedChatWithQueue(t, domain.MessageOriginHuman, true)
+		request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "app", ResumeTurnID: limited}
+		if _, err := h.svc.SwitchProviderAndSend(t.Context(), testSession, request, ports.ChatUserMessage{
+			Text: "carry on", Origin: domain.MessageOriginHuman, ClientMessageID: "app",
+		}); !errors.Is(err, chatsvc.ErrResumeQueued) {
+			t.Fatalf("switch and send beside a queued retry = %v", err)
+		}
+		onCodex(t, h, driver)
+		request.ResumeTurnID = ""
+		if err := errors.Join(h.svc.SwitchProvider(t.Context(), testSession, request), h.svc.DrainQueued(t.Context(), testSession)); err != nil {
+			t.Fatal(err)
+		}
+		target := driver.switchTarget()
+		awaitSentTexts(target, 1)
+		running, err := h.st.ListVisibleRunningTurnProviderIDs(t.Context(), h.ctrl.ConversationID())
+		if err != nil || len(running) != 1 {
+			t.Fatalf("running turns = %v, %v", running, err)
+		}
+		completeFakeProviderTurn(target, running[0])
+		if got := awaitSentTexts(target, 2); len(got) != 2 || strings.Count(strings.Join(got, "\n"), "stopped request") != 1 {
+			t.Fatalf("the new agent received %q, want the stopped request once", got)
+		}
+	})
+}
+
 // Resume names the turn it resumes. When that is no longer the chat's latest, the
 // switch refuses before anything stops, as the Resume button is no longer offered.
 func TestResumeOnAnotherAgentRefusesATurnThatIsNotTheLimitedOne(t *testing.T) {
@@ -1880,7 +2203,8 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 }
 
 func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
-	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond))
+	restoreLimit := chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond)
+	t.Cleanup(restoreLimit)
 	h, _, _ := newEditHarness(t, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1888,6 +2212,7 @@ func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
 	h.conv.closeStarted = make(chan struct{})
 	released := h.conv.closeStarted
 	h.conv.onSend = func(string) { <-released }
+	h.conv.onClose = restoreLimit
 	h.conv.mu.Unlock()
 	sent := make(chan error, 1)
 	go func() {
