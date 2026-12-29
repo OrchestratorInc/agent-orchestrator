@@ -26,6 +26,7 @@ type switchContinueFakeConversation struct {
 	cfgMu             sync.Mutex
 	options           []ports.ChatConfigOption
 	validateSwitchErr error
+	modeErr           error // returned once by a mode change; a deadline means it was applied
 	interruptCalls    int
 	interruptMode     string // "interrupt" | "already_completed" | "no_active_turn"
 	onInterruptHook   func(turnID string)
@@ -63,6 +64,13 @@ func (c *switchContinueFakeConversation) ListConfigOptions(context.Context) ([]p
 func (c *switchContinueFakeConversation) SetConfigOption(_ context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
 	c.cfgMu.Lock()
 	defer c.cfgMu.Unlock()
+	var modeErr error
+	if id == "mode" {
+		modeErr, c.modeErr = c.modeErr, nil
+		if modeErr != nil && !errors.Is(modeErr, context.DeadlineExceeded) {
+			return nil, modeErr
+		}
+	}
 	for i := range c.options {
 		if c.options[i].ID == id {
 			c.options[i].Current = value
@@ -73,7 +81,7 @@ func (c *switchContinueFakeConversation) SetConfigOption(_ context.Context, id s
 		opt.Choices = slices.Clone(opt.Choices)
 		out[i] = opt
 	}
-	return out, nil
+	return out, modeErr
 }
 
 func (c *switchContinueFakeConversation) ValidateModelSwitch(_ context.Context, model string) error {
@@ -670,6 +678,29 @@ func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
 	}
 
 	sessions.fail = false
+	conv.cfgMu.Lock()
+	conv.modeErr = context.DeadlineExceeded
+	conv.cfgMu.Unlock()
+	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); !errors.Is(err, context.DeadlineExceeded) || providerMode() != "default" {
+		t.Fatalf("after a lost reply: %v, provider mode = %q; want default", err, providerMode())
+	}
+
+	turn, err := svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.cfgMu.Lock()
+	conv.modeErr = errors.New("mode refused")
+	conv.cfgMu.Unlock()
+	if _, err := svc.SwitchAndContinue(ctx, rec.ID, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID, IdempotencyKey: "refused", PermissionMode: domain.PermissionModeAcceptEdits,
+	}); err == nil || !strings.Contains(err.Error(), "mode refused") {
+		t.Fatalf("switch the provider refused: %v", err)
+	}
+	if refused, _, err := sessions.GetSession(ctx, rec.ID); err != nil || refused.Metadata.RaisedPermissions != "" || ctrl.Settings().ApprovalMode != before.ApprovalMode {
+		t.Fatalf("after a refused switch: saved raise = %q, mode = %q, %v; want neither raised", refused.Metadata.RaisedPermissions, ctrl.Settings().ApprovalMode, err)
+	}
+
 	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); err != nil {
 		t.Fatal(err)
 	}

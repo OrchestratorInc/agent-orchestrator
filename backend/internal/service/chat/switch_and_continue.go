@@ -146,7 +146,7 @@ func (s *Service) SwitchAndContinue(
 	if targetHarness != record.Harness {
 		res, err = s.switchAgentAndContinue(ctx, id, conversation, req, targetHarness, clientMessageID)
 	} else {
-		res, err = s.switchModelAndContinueSameAgent(ctx, id, record, conversation, req, clientMessageID)
+		res, err = s.switchModelAndContinueSameAgent(ctx, id, conversation, req, clientMessageID)
 	}
 	if err != nil || res.Continued {
 		return res, err
@@ -356,7 +356,6 @@ func (s *Service) switchAgentAndContinue(
 func (s *Service) switchModelAndContinueSameAgent(
 	ctx context.Context,
 	id domain.SessionID,
-	record domain.SessionRecord,
 	conversation domain.ConversationRecord,
 	req SwitchAndContinueRequest,
 	clientMessageID string,
@@ -371,6 +370,10 @@ func (s *Service) switchModelAndContinueSameAgent(
 		return SwitchAndContinueResult{}, err
 	}
 	defer controller.settingsGate.unlock()
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return SwitchAndContinueResult{}, err
+	}
 
 	pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 	if err != nil {
@@ -424,9 +427,10 @@ func (s *Service) switchModelAndContinueSameAgent(
 	if controller.busy() {
 		return SwitchAndContinueResult{}, ErrTurnRunning
 	}
+	previousMode := controller.Settings().ApprovalMode
 	updatedSettings, updatedOpts, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, nextSettings)
 	if err != nil {
-		return SwitchAndContinueResult{}, err
+		return SwitchAndContinueResult{}, s.undoFailedModePick(ctx, record, controller, previousMode, err)
 	}
 
 	queuedCount := s.countQueuedTurns(ctx, conversation.ID)
@@ -586,6 +590,22 @@ func (s *Service) validateSameAgentSwitch(
 	}
 	_ = owner
 	return next, nil
+}
+
+// undoFailedModePick puts back the mode and limit a failed switch had already saved, before queued turns run.
+func (s *Service) undoFailedModePick(ctx context.Context, record domain.SessionRecord, controller *Controller, mode domain.PermissionMode, cause error) error {
+	settings := controller.Settings()
+	if settings.ApprovalMode == mode {
+		return cause
+	}
+	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	settings.ApprovalMode = mode
+	cause = errors.Join(cause, controller.SetSettings(undoCtx, settings))
+	if record.Metadata.Permissions == domain.PermissionModeAsk {
+		cause = errors.Join(cause, s.saveRaisedMode(undoCtx, record.ID, record.Metadata.RaisedPermissions))
+	}
+	return cause
 }
 
 func (s *Service) applySameAgentSwitchSettings(

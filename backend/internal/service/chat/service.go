@@ -3590,6 +3590,10 @@ func (s *Service) setConfigOptionLocked(
 		options, err = configurer.ListConfigOptions(ctx)
 	} else {
 		options, err = configurer.SetConfigOption(ctx, configID, value)
+		if err != nil && previousMode != "" && (ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) {
+			// The agent may have taken a pick whose reply never arrived.
+			err = undoModePick(err)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -4143,13 +4147,17 @@ func (s *Service) recordPickedMode(ctx context.Context, controller *Controller, 
 	if !found || record.Metadata.Permissions != domain.PermissionModeAsk || record.Metadata.RaisedPermissions == raised {
 		return nil
 	}
+	return s.saveRaisedMode(ctx, controller.sessionID, raised)
+}
+
+func (s *Service) saveRaisedMode(ctx context.Context, id domain.SessionID, raised domain.PermissionMode) error {
 	recorder, ok := s.sessions.(interface {
 		SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error
 	})
 	if !ok {
 		return errors.New("save the picked permission mode: session store is read only")
 	}
-	if err := recorder.SetSessionRaisedPermissions(ctx, controller.sessionID, raised); err != nil {
+	if err := recorder.SetSessionRaisedPermissions(ctx, id, raised); err != nil {
 		return errors.Errorf("save the picked permission mode: %w", err)
 	}
 	return nil
