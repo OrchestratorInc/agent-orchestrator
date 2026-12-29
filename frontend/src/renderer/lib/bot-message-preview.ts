@@ -11,7 +11,7 @@
  * Markdown, HTML or link targets, only its first sentence.
  */
 import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, hidesReply, isOrchestratorMessage, isPlaceholderTell, promptedTurnIds, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
+import { daemonTurnIds, hidesReply, isOrchestratorMessage, isPlaceholderTell, replacedBotNotices, shownWakeItems, turnFacts } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { findBlocks } from "./chat-find";
@@ -56,7 +56,7 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
 	}
 	const replaced = replacedBotNotices(snapshot.items);
-	const hidden = hidesReply(snapshot.items, daemonTurns, promptedTurnIds(snapshot.turns));
+	const hidden = hidesReply(snapshot.items, daemonTurns, turnFacts(snapshot.turns));
 	const messages: PreviewableMessage[] = [];
 	for (const recorded of snapshot.items) {
 		if (replaced.has(recorded.id)) continue;

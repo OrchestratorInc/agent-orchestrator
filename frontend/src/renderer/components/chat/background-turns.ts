@@ -62,20 +62,24 @@ export function isPlaceholderTell(item: ConversationItem): boolean {
 	return told !== undefined && isEmptyTell(orchestratorTellText(told.text, told.detail));
 }
 
-/** The turns the user wrote, as their records say it: a turn's prompt can be on a page not loaded yet. */
-export const promptedTurnIds = (turns: readonly ConversationTurn[]): ReadonlySet<string> =>
-	new Set(turns.filter((turn) => turn.hasHumanPrompt && !turn.hasEventPrompt).map((turn) => turn.id));
+type TurnFacts = { prompted: ReadonlySet<string>; open: ReadonlySet<string> };
+
+/** The turns the user wrote, whose prompt can be on a page not loaded yet, and the ones that have not ended. */
+export const turnFacts = (turns: readonly ConversationTurn[]): TurnFacts => ({
+	prompted: new Set(turns.filter((turn) => turn.hasHumanPrompt && !turn.hasEventPrompt).map((turn) => turn.id)),
+	open: new Set(turns.filter((turn) => turn.state === "running" || turn.state === "queued").map((turn) => turn.id)),
+});
 
 /**
  * The replies Orchestrator V2 hides in `turnItems`: one tagged for the digest or as silent, and a placeholder, unless
- * the user wrote its turn and it ended with nothing said after it: then it is their answer.
+ * the user wrote its turn and that ended with nothing said after it: then it is their answer.
  */
-export function hidesReply(turnItems: readonly ConversationItem[], daemonTurns: ReadonlySet<string>, prompted: ReadonlySet<string> = new Set()): (item: ConversationItem) => boolean {
+export function hidesReply(turnItems: readonly ConversationItem[], daemonTurns: ReadonlySet<string>, { prompted, open }: TurnFacts = turnFacts([])): (item: ConversationItem) => boolean {
 	const written = new Set(turnItems.flatMap((item) => (item.turnId && (isUserQueuePrompt(item) || prompted.has(item.turnId)) && !daemonTurns.has(item.turnId) ? [item.turnId] : [])));
 	const lastSaid = new Map<string, number>();
 	for (const item of turnItems) if (item.turnId && saysSomething(item)) lastSaid.set(item.turnId, Math.max(item.sequence, lastSaid.get(item.turnId) ?? -1));
 	return (item) => isDigestReply(item) || (item.kind === "message" && item.turnId !== undefined && isPlaceholderReply(item) &&
-		(item.streaming || !written.has(item.turnId) || (lastSaid.get(item.turnId) ?? -1) > item.sequence));
+		(item.streaming || open.has(item.turnId) || !written.has(item.turnId) || (lastSaid.get(item.turnId) ?? -1) > item.sequence));
 }
 
 const untagged = new WeakMap<ConversationItem, ConversationItem>();
@@ -259,10 +263,10 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * One the user's message joined shows what it says from that message on.
  * A reply tagged for the digest or as silent never shows, whoever opened its turn, nor does any tag.
  * A reply or tell that is only an ellipsis shows only as the whole answer in a turn the user wrote.
- * `answered`: the user answered a question while the turn ran, which the items may leave out. `prompted`: `promptedTurnIds`.
+ * `answered`: the user answered a question while the turn ran, which the items may leave out.
  */
-export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, prompted?: ReadonlySet<string>): readonly ConversationItem[] {
-	const hidden = hidesReply(items, daemonTurns, prompted);
+export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, facts?: TurnFacts): readonly ConversationItem[] {
+	const hidden = hidesReply(items, daemonTurns, facts);
 	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map(withoutTag);
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;

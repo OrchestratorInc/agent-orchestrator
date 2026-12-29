@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
 import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, drawnText, promptedTurnIds, shownWakeItems, userAwaits } from "./background-turns";
+import { daemonTurnIds, drawnText, shownWakeItems, turnFacts, userAwaits } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -128,8 +128,9 @@ describe("a reply of only an ellipsis", () => {
 		expect(shown([feedback, say("ci", "Merging it…")])).toEqual(["ci-lead", "ci-Merging it…"]);
 		const typed = [lead("you", { origin: "human", text: "Reply with only an ellipsis." }), say("you", "…")];
 		expect(shownWakeItems(typed, { state: "completed" }, new Set())).toBe(typed);
-		const prompted = promptedTurnIds([{ id: "you", state: "completed", hasHumanPrompt: true, requestedAt: "2026-12-20T00:00:00Z" }]);
-		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, prompted)).toEqual(typed.slice(1));
+		const facts = (state: "running" | "completed") => turnFacts([{ id: "you", state, hasHumanPrompt: true, requestedAt: "2026-12-20T00:00:00Z" }]);
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, facts("completed"))).toEqual(typed.slice(1));
+		expect(shownWakeItems(typed, undefined, new Set(), false, facts("running"))).toEqual(typed.slice(0, 1));
 	});
 
 	it("does not answer the user's message that joined a wake, which keeps its working row until a real reply", () => {

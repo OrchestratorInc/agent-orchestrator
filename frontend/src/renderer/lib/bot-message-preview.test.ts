@@ -165,6 +165,8 @@ describe("shownChatMessages", () => {
 		expect(read(unprompted, true)).toEqual({ text: "PR #12 is deployed.", unread: 0 });
 		const texts = shownChatMessages({ items: [...chat, item(5, "typed", "user", "human", "Reply with only an ellipsis."), item(6, "typed", "assistant", "provider", "…")], turns }, true);
 		expect(texts.at(-1)?.text).toBe("…");
+		const running = [{ ...turns[0]!, id: "typed", state: "running" as const }];
+		expect(shownChatMessages({ items: [item(5, "typed", "user", "human", "Which database?"), item(6, "typed", "assistant", "provider", "…")], turns: running }, true).map((message) => message.text)).toEqual(["Which database?"]);
 		const answered = [item(5, "typed", "user", "human", "Which database?"), item(6, "typed", "assistant", "provider", "…"), item(7, "typed", "assistant", "provider", "Use Postgres.")];
 		expect(shownChatMessages({ items: answered, turns }, true).map((message) => message.text)).toEqual(["Which database?", "Use Postgres."]);
 	});

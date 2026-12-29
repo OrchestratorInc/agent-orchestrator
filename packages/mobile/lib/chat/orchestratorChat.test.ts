@@ -151,7 +151,7 @@ describe("orchestratorV2Items", () => {
 		const shown = orchestratorV2Items([ask, dots, reply], [turn("t1")]);
 		expect(ids(shown)).toEqual(ids([ask, reply]));
 		expect(shown.at(-1)).toMatchObject({ text: "Use Postgres." });
-		expect(ids(orchestratorV2Items([ask, { ...dots, streaming: true }], [turn("t1", { state: "running" })]))).toEqual(ids([ask]));
+		for (const streaming of [true, false]) expect(ids(orchestratorV2Items([ask, { ...dots, streaming }], [turn("t1", { state: "running" })]))).toEqual(ids([ask]));
 		const told = (text: string, detail: string) => activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } }, "t2");
 		const wake = message("user", "daemon", "Why you woke", "t2");
 		const recorded = told("…", "Nightly is green.");
