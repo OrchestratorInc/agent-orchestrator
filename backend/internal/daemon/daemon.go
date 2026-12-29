@@ -1124,7 +1124,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if githubRepos != nil {
 		sessionSvc.SetGitHubRepositoryResolver(githubRepos)
 	}
-	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.LoadOrchestratorMode})
+	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, Greeter: sessionSvc, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.LoadOrchestratorMode})
+	chatSvc.SetObjectiveSuggestions(projectSvc)
 	sessMgr.SetOwnedRootRepairer(projectSvc)
 	// Neither project creation nor session start saves an uninstalled fallback:
 	// when no launchable agent is found, empty roles stay empty so the next
@@ -1307,12 +1308,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
 	sessMgr.SetOrchestratorMode(settingsSvc.LoadOrchestratorMode)
-	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
+	settingsSvc.SetOrchestratorModeChanged(func(_ context.Context, mode domain.OrchestratorMode) {
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			if err := sessMgr.RefreshOrchestratorPrompts(refreshCtx, ""); err != nil {
 				log.Warn("refresh orchestrator prompts after a mode switch", "err", err)
+			}
+			if mode == domain.OrchestratorModeV2 {
+				sessionSvc.AskPendingFirstFocus(refreshCtx)
 			}
 		}()
 	})
@@ -1756,6 +1760,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
+		ActiveWorkers: func(ctx context.Context) ([]string, error) {
+			ids, err := sessMgr.ActiveWorkerIDs(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]string, len(ids))
+			for i, id := range ids {
+				out[i] = string(id)
+			}
+			return out, nil
+		},
 
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
@@ -2209,7 +2224,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 	})
 
-	shutdownFields := map[string]any{"stopAgents": srv.StopAgentsRequested()}
+	shutdownFields := map[string]any{
+		"stopAgents":       srv.StopAgentsRequested(),
+		"forceStopWorkers": srv.ForceStopWorkersRequested(),
+	}
 	if cause := context.Cause(ctx); cause != nil && ctx.Err() != nil {
 		shutdownFields["cause"] = "signal"
 		shutdownFields["signal"] = cause.Error()
@@ -2277,18 +2295,42 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
 	chatStopTimeout := cfg.ShutdownTimeout
-	if srv.StopAgentsRequested() {
+	if srv.StopAgentsRequested() || srv.ForceStopWorkersRequested() || srv.ExplicitStopRequested() {
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
 	}
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
-	if srv.StopAgentsRequested() {
+	switch {
+	case srv.ForceStopWorkersRequested():
+		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
+			pid, startedAt, ok := persistenthost.HostPIDWithStart(cfg.DataDir, string(id))
+			if !ok {
+				return ports.ProcessRoot{}, false
+			}
+			return ports.ProcessRoot{PID: pid, StartedBy: startedAt}, true
+		}); err != nil {
+			log.Error("force stop worker shutdown", "err", err)
+		}
+		if err := sessMgr.StopOrchestratorsForQuit(chatStopCtx); err != nil {
+			log.Error("force stop orchestrator shutdown", "err", err)
+		}
+		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
+			log.Error("force stop chat shutdown", "err", err)
+		}
+	case srv.StopAgentsRequested():
 		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
 			log.Error("desktop quit agent shutdown", "err", err)
 		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("desktop quit chat shutdown", "err", err)
 		}
-	} else {
+	case srv.ExplicitStopRequested():
+		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
+			log.Error("daemon stop agent shutdown", "err", err)
+		}
+		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
+			log.Error("daemon stop chat shutdown", "err", err)
+		}
+	default:
 		chatSvc.StopAll(chatStopCtx)
 	}
 	chatCancel()

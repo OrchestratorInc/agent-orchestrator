@@ -178,6 +178,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
 	r.Post("/sessions/{sessionId}/conversation/secrets", c.requestSecret)
+	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
 	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
@@ -1678,6 +1679,30 @@ func (c *ConversationsController) requestSecret(w http.ResponseWriter, r *http.R
 		files = append(files, ConversationSecretFile(file))
 	}
 	envelope.WriteJSON(w, http.StatusOK, RequestConversationSecretResponse{Status: answer.Status, RequestID: answer.RequestID, Files: files})
+}
+
+func (c *ConversationsController) suggestObjective(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/objective-suggestion")
+		return
+	}
+	var req SuggestObjectiveRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	err := svc.SuggestObjective(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), strings.TrimSpace(req.Objective), req.PRWatch)
+	if errors.Is(err, chatsvc.ErrNotOrchestrator) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Request) {

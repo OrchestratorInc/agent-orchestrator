@@ -22,6 +22,16 @@ type askQuestion struct {
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
+	// settle acts on the user's answer before the question closes; an error keeps it open. Nil for the
+	// agent's own questions.
+	settle func(ctx context.Context, answers []askuser.Answer) error
+}
+
+func (question *askQuestion) form() (string, map[string]any) {
+	if question.secret != nil {
+		return secretrequest.Form(question.secret.request)
+	}
+	return askuser.Form(question.questions)
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -43,26 +53,20 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 // A question still open after that stays in the chat, and its answer reaches
 // the agent as the user's next message.
 func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Question, wait time.Duration) (askuser.Response, error) {
-	questions, err := askuser.Validate(questions)
+	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
+	requestID, err := c.showQuestion(ctx, askRequestPrefix, question)
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	message, schema := askuser.Form(questions)
-	return c.askAndWait(ctx, &askQuestion{questions: questions}, message, schema, wait)
+	return c.awaitAnswer(ctx, requestID, question, wait), nil
 }
 
-func (c *Controller) askAndWait(ctx context.Context, question *askQuestion, message string, schema map[string]any, wait time.Duration) (askuser.Response, error) {
-	requestID := askRequestPrefix + c.newID()
-	question.answered, question.waiting = make(chan askuser.Response, 1), true
-	if err := c.showAskQuestion(ctx, requestID, question, message, schema); err != nil {
-		return askuser.Response{}, err
-	}
-
+func (c *Controller) awaitAnswer(ctx context.Context, requestID string, question *askQuestion, wait time.Duration) askuser.Response {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case response := <-question.answered:
-		return response, nil
+		return response
 	case <-timer.C:
 	case <-ctx.Done():
 	}
@@ -70,11 +74,11 @@ func (c *Controller) askAndWait(ctx context.Context, question *askQuestion, mess
 	defer c.mu.Unlock()
 	select {
 	case response := <-question.answered:
-		return response, nil
+		return response
 	default:
 	}
 	question.waiting = false
-	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
+	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}
 }
 
 // AskReport asks the user, in a worker's chat, what its blocked report says. The answer is the worker's next message.
@@ -86,12 +90,11 @@ func (s *Service) AskReport(ctx context.Context, id domain.SessionID, reportID, 
 	if err != nil {
 		return err
 	}
-	questions := []askuser.Question{{Question: text}}
-	message, schema := askuser.Form(questions)
-	return controller.showAskQuestion(ctx, domain.ReportQuestionPrefix+reportID, &askQuestion{questions: questions, announced: true}, message, schema)
+	return controller.showAskQuestion(ctx, domain.ReportQuestionPrefix+reportID, &askQuestion{questions: []askuser.Question{{Question: text}}, announced: true})
 }
 
-func (c *Controller) showAskQuestion(ctx context.Context, requestID string, question *askQuestion, message string, schema map[string]any) error {
+func (c *Controller) showAskQuestion(ctx context.Context, requestID string, question *askQuestion) error {
+	message, schema := question.form()
 	c.mu.Lock()
 	if c.state == ports.ChatControllerStopped {
 		c.mu.Unlock()
@@ -145,6 +148,17 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 	}
 }
 
+// showQuestion draws question as a pending question in the chat and returns its request id.
+func (c *Controller) showQuestion(ctx context.Context, idPrefix string, question *askQuestion) (string, error) {
+	questions, err := askuser.Validate(question.questions)
+	if err != nil {
+		return "", err
+	}
+	question.questions = questions
+	requestID := idPrefix + c.newID()
+	return requestID, c.showAskQuestion(ctx, requestID, question)
+}
+
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
@@ -167,6 +181,12 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 			result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: answers}
 		}
 	}
+	if question.settle != nil && result.Status == askuser.StatusAnswered {
+		if err := question.settle(ctx, result.Answers); err != nil {
+			c.reopenQuestion(requestID, question)
+			return true, err
+		}
+	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	message := ""
 	if result.Status == askuser.StatusAnswered {
@@ -177,9 +197,7 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 
 func (c *Controller) answerQuestion(ctx context.Context, requestID string, question *askQuestion, detail string, result askuser.Response, message string) error {
 	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, detail, c.now()); err != nil {
-		c.mu.Lock()
-		c.askQuestions[requestID] = question
-		c.mu.Unlock()
+		c.reopenQuestion(requestID, question)
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.mu.Lock()
@@ -196,6 +214,12 @@ func (c *Controller) answerQuestion(ctx context.Context, requestID string, quest
 		return &ports.ChatInputAnswerMessage{Text: message}
 	}
 	return nil
+}
+
+func (c *Controller) reopenQuestion(requestID string, question *askQuestion) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.askQuestions[requestID] = question
 }
 
 func anyAnswerGiven(answers []askuser.Answer) bool {
