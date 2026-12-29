@@ -1500,7 +1500,7 @@ func (c *SessionsController) listWorkspaceFilePaths(w http.ResponseWriter, r *ht
 	if paths.Paths == nil {
 		paths.Paths = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
+	writeJSONWithETag(w, r, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
 }
 
 func (c *SessionsController) getWorkspaceManifest(w http.ResponseWriter, r *http.Request) {
