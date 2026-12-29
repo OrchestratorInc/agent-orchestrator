@@ -723,21 +723,23 @@ func TestChatRowsFramesKeepTheClientEqualToAFreshRead(t *testing.T) {
 		outputLimit int64
 	}{{"capped", 512}, {"uncapped", 0}} {
 		for _, mode := range []string{"whole", "append"} {
-			patches := 0
 			t.Run(shape.name+"/"+mode, func(t *testing.T) {
-				for seed := int64(1); seed <= 40; seed++ {
+				const seeds = 40
+				patches, ran := 0, 0
+				for seed := int64(1); seed <= seeds; seed++ {
 					t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+						ran++
 						patches += checkChatRowsAgainstFreshReads(t, seed, shape.outputLimit, mode == "append")
 					})
 				}
+				if mode == "append" && ran == seeds && patches == 0 {
+					t.Fatal("no frame carried a patch")
+				}
+				if mode == "whole" && patches != 0 {
+					t.Fatalf("a stream that did not ask for patches got %d", patches)
+				}
+				t.Logf("%d patches", patches)
 			})
-			if mode == "append" && patches == 0 {
-				t.Fatalf("%s: no frame carried a patch", shape.name)
-			}
-			if mode == "whole" && patches != 0 {
-				t.Fatalf("%s: a stream that did not ask for patches got %d", shape.name, patches)
-			}
-			t.Logf("%s/%s: %d patches", shape.name, mode, patches)
 		}
 	}
 }

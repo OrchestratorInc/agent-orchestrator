@@ -10,7 +10,7 @@ import { sessionFoldersQueryKey } from "../hooks/useSessionFolders";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
-import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, type ConversationRowsFrame, conversationRowsHave, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepsConversationCached, type LiveChatDelta, LOCAL_INITIAL_PAGE_SIZE, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, remoteConversationReading } from "../hooks/useConversation";
+import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, type ConversationRowsFrame, conversationRowsHave, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepConversationRowsSentFor, keepsConversationCached, type LiveChatDelta, LOCAL_INITIAL_PAGE_SIZE, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, remoteConversationReading } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -556,6 +556,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const openStream = (planned = false) => {
 					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false, current: new Set(), lastFrameAt: performance.now() };
 					connection.stream = stream;
+					keepConversationRowsSentFor(queryClient, hostId, stream.requested);
 					const after = planned && connection.lastEventId ? connection.lastEventId : "latest";
 					connection.close = probeRemoteSse(
 					remoteEventsUrl(hostId, base, after, stream.requested),
@@ -702,6 +703,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
 					stopRemoteTimers(connection);
+					keepConversationRowsSentFor(queryClient, hostId, []);
 					remoteSources.delete(hostId);
 				}
 				for (const hostId of active) connectRemote(hostId);
@@ -1150,6 +1152,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					// other daemon ignores the extra parameters.
 					const stream: LocalStream = { requested: useCursor ? followedLocalChats() : [], sawFirst: false };
 					localStream = stream;
+					keepConversationRowsSentFor(queryClient, "", stream.requested);
 					source = new EventSource(useCursor ? localEventsUrl(streamUrl, planned ? resumeAfter : "latest", stream.requested) : `${streamUrl}?deltas=1`);
 					const connectedSource = source;
 					let opened = false;

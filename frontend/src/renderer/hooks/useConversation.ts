@@ -2145,6 +2145,14 @@ export function patchWireRow<T extends object>(row: T, patch: ConversationRowPat
 	return root as unknown as T;
 }
 
+/** Drops what the stream sent for a host's chats that its stream no longer follows. */
+export function keepConversationRowsSentFor(queryClient: QueryClient, hostId: string, followed: readonly string[]): void {
+	const chats = conversationRowsSent.get(queryClient);
+	if (!chats) return;
+	const keep = new Set(followed.map((sessionId) => rereadChatKey(hostId, sessionId)));
+	for (const key of [...chats.keys()]) if (key.startsWith(rereadChatKey(hostId, "")) && !keep.has(key)) chats.delete(key);
+}
+
 /**
  * Keeps the copies of what the stream sent in step with a frame, and turns its
  * patches into whole rows. Answers the frame with them in place, and whether a
