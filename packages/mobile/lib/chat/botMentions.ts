@@ -67,8 +67,9 @@ export function ambiguousMention(text: string, bots: readonly ComposerBot[] = []
 		const words = new Set<string>();
 		const opening = `@${name.toLowerCase()} (`;
 		for (let at = lower.indexOf(opening); at >= 0; at = lower.indexOf(opening, at + 1)) {
-			const end = at + opening.length + "3f2a91bc)".length;
-			if (lower.slice(at + opening.length - 2, end).search(PROJECT_MARK) === 0) words.add(text.slice(at + 1, end));
+			const from = at + opening.length - 2;
+			const mark = lower.slice(from, from + " (3f2a91bc)".length);
+			if (mark.search(PROJECT_MARK) === 0) words.add(name + mark);
 		}
 		return [...words];
 	};
