@@ -364,22 +364,20 @@ func (p *Plugin) RevokeWorkspaceTrust(ctx context.Context, cfg ports.WorkspaceHo
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return nil
 	}
-	if err := p.CleanupWorkspace(ctx, cfg); err != nil {
-		return err
-	}
+	cleanupErr := p.CleanupWorkspace(ctx, cfg)
 	root, err := filepath.Abs(cfg.WorkspacePath)
 	if err != nil {
-		return errors.Errorf("resolve workspace: %w", err)
+		return errors.Join(cleanupErr, errors.Errorf("resolve workspace: %w", err))
 	}
 	projects := filepath.Join(cursorDataDir(cfg.DataDir), cursorProjectsDir)
 	entries, err := os.ReadDir(projects)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return cleanupErr
 	}
 	if err != nil {
-		return errors.Errorf("read %s: %w", projects, err)
+		return errors.Join(cleanupErr, errors.Errorf("read %s: %w", projects, err))
 	}
-	var errs []error
+	errs := []error{cleanupErr}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), cursorWorkspaceProjectName(root)) {
 			errs = append(errs, removeCursorWorkspaceTrustAt(filepath.Join(projects, entry.Name(), cursorTrustedFile), root))
