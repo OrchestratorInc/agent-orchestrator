@@ -97,9 +97,9 @@ func New(d Deps) *Manager {
 // already covers. It must not block. Set it before the first Notify.
 func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
 
-// OrchestratorWaiting reads the question source asks, and for a V2 orchestrator's session its name too.
+// OrchestratorWaiting reads what source asks, and for a V2 orchestrator's session its name too.
 // muted keeps it out of the app and the phone; ok is false for any other session, whose question still counts.
-type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool)
+type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name string, asks domain.PendingInteraction, muted, ok bool)
 
 // SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.
 func (m *Manager) SetOrchestratorWaiting(read OrchestratorWaiting) { m.orchestrator.Store(&read) }
@@ -128,10 +128,14 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 			intent.SessionID, intent.SessionDisplayName = id, name
 		}
 	}
+	questionID := ""
 	if read := m.orchestrator.Load(); read != nil && intent.Type == domain.NotificationNeedsInput {
-		name, question, muted, ok := (*read)(ctx, intent.SessionID, source)
-		if ok || question != "" {
-			intent.Body = domain.NotificationLine(question)
+		name, asks, muted, ok := (*read)(ctx, intent.SessionID, source)
+		if ok || asks.Summary != "" {
+			intent.Body = domain.NotificationLine(asks.Summary)
+		}
+		if asks.Kind == domain.ActivityKindUserInput && source == intent.SessionID {
+			questionID = asks.ID
 		}
 		if ok {
 			intent.SessionDisplayName = name
@@ -165,7 +169,7 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 	if m.publisher == nil {
 		return created, true, nil
 	}
-	created.ChatRequestID, created.ChatRequestSessionID = intent.ChatRequestID, source
+	created.ChatRequestID, created.ChatRequestSessionID, created.QuestionID = intent.ChatRequestID, source, questionID
 	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationCreated, Record: created}); err != nil {
 		return created, true, errors.Errorf("notify publish: %w", err)
 	}

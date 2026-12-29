@@ -28,20 +28,20 @@ func (o orchestratorNotifications) v2(ctx context.Context, rec domain.SessionRec
 	return rec.Kind == domain.KindOrchestrator && rec.ProjectID != "" && o.settings.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
 }
 
-func (o orchestratorNotifications) waiting(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool) {
+func (o orchestratorNotifications) waiting(ctx context.Context, id, source domain.SessionID) (name string, asks domain.PendingInteraction, muted, ok bool) {
 	rec, found, err := o.store.GetSession(ctx, id)
 	if err != nil || !found {
-		return "", "", false, false
+		return "", asks, false, false
 	}
 	if pending, err := o.store.PendingInteractions(ctx, source); err == nil && len(pending) > 0 {
-		question = pending[len(pending)-1].Summary
+		asks = pending[len(pending)-1]
 	}
 	if !o.v2(ctx, rec) {
-		return "", question, false, false
+		return "", asks, false, false
 	}
 	project, _, err := o.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
-		return "", question, false, false
+		return "", asks, false, false
 	}
-	return cmp.Or(project.DisplayName, "Orchestrator"), question, !o.settings.OrchestratorNotifications(ctx).NeedsYou, true
+	return cmp.Or(project.DisplayName, "Orchestrator"), asks, !o.settings.OrchestratorNotifications(ctx).NeedsYou, true
 }

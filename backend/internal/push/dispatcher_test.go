@@ -866,3 +866,20 @@ func TestDispatchSkipsWhatThePhoneMuted(t *testing.T) {
 		t.Fatalf("messages = %+v, want only the phone that wants pr_merged", sender.gotMsgs)
 	}
 }
+
+func TestOnlyWhatTakesAWrittenAnswerOffersReply(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rec  domain.NotificationRecord
+		want string
+	}{
+		"finished reply":       {domain.NotificationRecord{Type: domain.NotificationTurnFinished}, "reply"},
+		"orchestrator message": {domain.NotificationRecord{Type: domain.NotificationOrchestratorMessage}, "reply"},
+		"question":             {domain.NotificationRecord{Type: domain.NotificationNeedsInput, QuestionID: "q1"}, "reply"},
+		"approval":             {domain.NotificationRecord{Type: domain.NotificationNeedsInput}, ""},
+		"pull request":         {domain.NotificationRecord{Type: domain.NotificationReadyToMerge}, ""},
+	} {
+		if got := messageFor(tc.rec, wording{}, mobilebridge.PushDevice{}, "host").CategoryID; got != tc.want {
+			t.Errorf("%s: category %q, want %q", name, got, tc.want)
+		}
+	}
+}

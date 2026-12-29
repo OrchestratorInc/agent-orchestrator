@@ -50,7 +50,7 @@ func TestOrchestratorWaitingNotificationNamesItAndItsQuestion(t *testing.T) {
 		if muted != tc.muted || ok != tc.ok {
 			t.Errorf("%s: muted %v ok %v", name, muted, ok)
 		}
-		if ok && (name1 != "Storefront" || question != "Use Postgres?") {
+		if ok && (name1 != "Storefront" || question.Summary != "Use Postgres?") {
 			t.Errorf("%s: name %q question %q", name, name1, question)
 		}
 	}
