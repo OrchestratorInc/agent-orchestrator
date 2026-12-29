@@ -317,6 +317,7 @@ describe("macOS differential update policy", () => {
       macDifferentialUpdates: true,
     });
     await module.checkForUpdatesNow(stateDir);
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     autoUpdater.disableDifferentialDownload = false;
 
     await module.downloadUpdateNow();
@@ -532,6 +533,61 @@ describe("startAutoUpdates", () => {
     vi.resetModules();
   });
 
+  it("refreshes manual downloads on the selected feed and refuses stale offers when refresh fails or withdraws them", async () => {
+    const resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-download-freshness-"));
+    const original = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    writeFileSync(nodePath.join(resourcesPath, "app-update.yml"), "provider: github\nowner: OrchestratorInc\nrepo: agent-orchestrator\n");
+    Object.defineProperty(process, "resourcesPath", { configurable: true, value: resourcesPath });
+    try {
+      for (const selection of [
+        { channel: "latest", feature: null, suffix: "" },
+        { channel: "nightly", feature: null, suffix: "-nightly.1" },
+        { channel: "rc", feature: null, suffix: "-rc.1" },
+        { channel: "nightly", feature: { pr: 123 }, suffix: "-pr123.1" },
+      ] as const) {
+        let latest = `2.0.0${selection.suffix}`;
+        const feedChannel = selection.feature ? "pr123" : selection.channel;
+        vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+          { tag_name: `v${latest}`, draft: false, prerelease: selection.channel !== "latest",
+            assets: [{ name: `${feedChannel}-linux.yml` }] },
+        ])));
+        const h = await importAutoUpdater({ enabled: false, channel: selection.channel, nightlyAck: true, feature: selection.feature });
+        h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+          expect(h.autoUpdater.autoDownload).toBe(false);
+          if (selection.channel !== "latest") {
+            expect(h.autoUpdater.setFeedURL).toHaveBeenLastCalledWith(expect.objectContaining({
+              provider: "generic", channel: feedChannel, url: expect.stringContaining(`/v${latest}`),
+            }));
+          }
+          h.updaterEvents.get("update-available")?.({ version: latest });
+          return { isUpdateAvailable: true, updateInfo: { version: latest } };
+        });
+        await h.module.checkForUpdatesNow(stateDir);
+        latest = `3.0.0${selection.suffix}`;
+        h.autoUpdater.downloadUpdate.mockImplementation(async () => {
+          expect(h.module.getUpdateStatus()).toMatchObject({ state: "downloading", version: latest, requestId: "fresh-download" });
+        });
+        await h.module.downloadUpdateNow("fresh-download");
+        expect(h.module.getUpdateStatus()).toMatchObject({ state: "downloading", version: latest });
+        expect(h.autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
+        expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
+        h.autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_CONNECTION_RESET"));
+        h.updaterEvents.get("update-available")?.({ version: latest });
+        await h.module.downloadUpdateNow("failed-refresh");
+        expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "failed-refresh", errorInfo: { phase: "check" } });
+        expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
+        h.autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: "1.0.0" } });
+        await h.module.downloadUpdateNow("withdrawn");
+        expect(h.module.getUpdateStatus()).toMatchObject({ state: "not-available", requestId: "withdrawn" });
+        expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
+      }
+    } finally {
+      if (original) Object.defineProperty(process, "resourcesPath", original);
+      else Reflect.deleteProperty(process, "resourcesPath");
+      rmSync(resourcesPath, { recursive: true, force: true });
+    }
+  });
+
   it("recovers a macOS ShipIt missing-file failure instead of retaining a ready update", async () => {
     const restore = stubProcess("darwin", "/usr/local/bin/node");
     try {
@@ -600,6 +656,7 @@ describe("startAutoUpdates", () => {
     try {
       const { module, autoUpdater } = await importAutoUpdater();
       await module.checkForUpdatesNow(stateDir);
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
       autoUpdater.downloadUpdate.mockRejectedValue(new Error(
         "ditto: /cache/app.ShipIt/update.abc/AO.app/Contents/Resources/._app.asar__: No such file or directory",
       ));
@@ -656,6 +713,7 @@ describe("startAutoUpdates", () => {
     try {
       const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
       await module.checkForUpdatesNow(stateDir);
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.2.0" } });
       const failure = new Error("ditto: /cache/app.ShipIt/update.abc/AO.app/Contents/Resources/._app.asar__: No such file or directory");
       autoUpdater.downloadUpdate.mockImplementation(async () => {
         updaterEvents.get("update-downloaded")?.({ version: "2.2.0" });
@@ -1846,6 +1904,7 @@ describe("startAutoUpdates", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const automaticCheck = deferred();
     const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     const err = new Error("manual download failed");
     autoUpdater.checkForUpdates.mockReturnValueOnce(automaticCheck.promise);
     autoUpdater.downloadUpdate.mockImplementationOnce(() => {
@@ -1864,6 +1923,7 @@ describe("startAutoUpdates", () => {
     await Promise.all([startPromise, downloadPromise]);
 
     expect(module.getUpdateStatus()).toEqual({
+      checkedAt: expect.any(Number),
       state: "error",
       message: "manual download failed",
     });
@@ -1906,6 +1966,7 @@ describe("startAutoUpdates", () => {
   it("broadcasts friendly error on manifest 404 event during manual download", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     const err = new Error(
       'Cannot find latest-mac.yml in the latest release artifacts (https://github.com/AgentWrapper/agent-orchestrator/releases/download/v0.10.1/latest-mac.yml):\nHttpError: 404 "method: GET url: https://github.com/AgentWrapper/agent-orchestrator/releases/download/v0.10.1/latest-mac.yml"',
     );
@@ -1917,6 +1978,7 @@ describe("startAutoUpdates", () => {
     await module.downloadUpdateNow();
 
     expect(module.getUpdateStatus()).toEqual({
+      checkedAt: expect.any(Number),
       state: "error",
       message: "Download failed — the update file was not found on the server.",
       errorInfo: { kind: "not-found", phase: "download" },
@@ -1944,6 +2006,7 @@ describe("startAutoUpdates", () => {
   it("broadcasts friendly error on rejected downloadUpdateNow with manifest 404", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { module, autoUpdater } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     const err = new Error(
       'Cannot find latest-mac.yml in the latest release artifacts (https://github.com/AgentWrapper/agent-orchestrator/releases/download/v0.10.1/latest-mac.yml):\nHttpError: 404 "method: GET url: https://github.com/AgentWrapper/agent-orchestrator/releases/download/v0.10.1/latest-mac.yml"',
     );
@@ -1952,6 +2015,7 @@ describe("startAutoUpdates", () => {
     await module.downloadUpdateNow();
 
     expect(module.getUpdateStatus()).toEqual({
+      checkedAt: expect.any(Number),
       state: "error",
       message: "Download failed — the update file was not found on the server.",
       errorInfo: { kind: "not-found", phase: "download" },
@@ -2124,6 +2188,7 @@ describe("startAutoUpdates", () => {
     try {
       const { module, autoUpdater } = await importAutoUpdater();
       await module.checkForUpdatesNow(stateDir);
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
       autoUpdater.downloadUpdate.mockRejectedValue(new Error("net::ERR_CONNECTION_RESET"));
 
       await module.downloadUpdateNow("failed-download");
@@ -3374,6 +3439,7 @@ describe("startAutoUpdates", () => {
   it("cancels a download that stops advancing and offers a retry", async () => {
     vi.useFakeTimers();
     const { module, autoUpdater, updaterEvents, statusMessages } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     const cancel = vi.fn();
     autoUpdater.downloadUpdate.mockImplementation((token: { cancel?: () => void } | undefined) => {
       if (token) token.cancel = cancel;
@@ -3400,6 +3466,7 @@ describe("startAutoUpdates", () => {
   it("keeps a slow but advancing download alive", async () => {
     vi.useFakeTimers();
     const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     const cancel = vi.fn();
     autoUpdater.downloadUpdate.mockImplementation((token: { cancel?: () => void } | undefined) => {
       if (token) token.cancel = cancel;
@@ -3419,6 +3486,7 @@ describe("startAutoUpdates", () => {
   it("does not replace the stall message with a cancellation error", async () => {
     vi.useFakeTimers();
     const { module, autoUpdater, updaterEvents, statusMessages } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     autoUpdater.downloadUpdate.mockImplementation((token: { cancel?: () => void } | undefined) => {
       if (token) token.cancel = () => undefined;
       return new Promise(() => undefined);
@@ -4556,6 +4624,7 @@ describe("quitAndInstallUpdate", () => {
     try {
       const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(undefined, { nativeReadyManually: true });
       await module.startAutoUpdates(stateDir);
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
       autoUpdater.downloadUpdate
         .mockImplementationOnce(async () => { updaterEvents.get("update-downloaded")?.({ version: "2.1.0" }); })
         .mockImplementationOnce(async () => { updaterEvents.get("update-downloaded")?.({ version: "2.2.0" }); });
@@ -4570,6 +4639,7 @@ describe("quitAndInstallUpdate", () => {
       expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
       autoUpdater.autoDownload = false;
       updaterEvents.get("update-available")?.({ version: "2.2.0" });
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.2.0" } });
       const replacement = module.downloadUpdateNow();
       await flushMicrotasks();
       expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2);
@@ -5524,14 +5594,15 @@ describe("live download-to-install flow", () => {
   it("publishes starting immediately and refuses duplicate download requests", async () => {
     const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
     await module.checkForUpdatesNow(stateDir);
+    autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
     updaterEvents.get("update-available")?.({ version: "2.0.0" });
     let finish!: () => void;
     autoUpdater.downloadUpdate.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
     const download = module.downloadUpdateNow();
-    expect(module.getUpdateStatus()).toMatchObject({ state: "downloading", version: "2.0.0" });
+    expect(module.getUpdateStatus()).toMatchObject({ state: "checking" });
     expect(module.getUpdateStatus().percent).toBeUndefined();
     await module.downloadUpdateNow();
-    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
     updaterEvents.get("download-progress")?.({ percent: 42.8, transferred: 428, total: 1000 });
     expect(module.getUpdateStatus()).toMatchObject({ state: "downloading", percent: 42, transferred: 428, total: 1000 });
     finish();

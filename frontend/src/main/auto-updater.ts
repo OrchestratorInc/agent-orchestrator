@@ -3183,10 +3183,9 @@ export async function returnToHome(
   }
 }
 
-// downloadUpdateNow starts downloading the update found by checkForUpdatesNow.
+// downloadUpdateNow refreshes the selected feed before downloading its offer.
 export async function downloadUpdateNow(requestId?: string): Promise<void> {
   if (manualDownloadPending || lastStatus.state === "downloading" || lastStatus.state === "preparing") return;
-  const version = lastStatus.version;
   wireUpdaterEvents();
   forgetInstallRejections();
 	if (!app.isPackaged) {
@@ -3208,23 +3207,41 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     return;
   }
   manualDownloadPending = true;
-  broadcast({ state: "downloading", version, requestId });
+  const failed: { phase: UpdatePhase } = { phase: "check" };
+  broadcast({ state: "checking", requestId });
   try {
     await runSerializedUpdaterOperation(
       "manual-download",
       async () => {
-        // Manual downloads get no provider token, so make one: without it the
-        // watchdog could report a stall but never release the request.
-        const token = new CancellationToken();
         if (lastStatus.state === "downloaded" || lastStatus.state === "preparing") return;
         if (stagingDiskShortfall) throw stagingDiskShortfall.error;
-        pendingUpdateVersion = lastStatus.version ?? version;
-        broadcastUpdaterStatus({ state: "downloading", version: pendingUpdateVersion });
-        activeDownloadCancellation = token;
-        applyUpdaterPolicy(lastAppliedUpdateSettings);
-        transferObservation = { eligible: differentialEligible, attemptedDifferential: false, fallback: false, transferred: undefined };
-        armDownloadStallWatchdog();
-        await autoUpdater.downloadUpdate(token);
+        activeUpdaterPhase = "check";
+        const settings = escalationStateDir
+          ? await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir))
+          : lastAppliedUpdateSettings;
+        applyUpdaterPolicy(settings);
+        configureFeed(settings);
+        if (stagedBuildIsStale(settings)) discardStagedBuild();
+        autoUpdater.autoDownload = false;
+        applyInstallOnQuitPolicy();
+        broadcastUpdaterStatus({ state: "checking" });
+        const restoreFeed = await configureDirectPrereleaseFeed(settings);
+        try {
+          const result = await checkForUpdatesWithDeadline();
+          settleCheckStatus(result);
+          if (!result?.isUpdateAvailable || !result.updateInfo?.version) return;
+          failed.phase = "download";
+          activeUpdaterPhase = "download";
+          pendingUpdateVersion = result.updateInfo.version;
+          broadcastUpdaterStatus({ state: "downloading", version: pendingUpdateVersion });
+          const token = new CancellationToken();
+          activeDownloadCancellation = token;
+          transferObservation = { eligible: differentialEligible, attemptedDifferential: false, fallback: false, transferred: undefined };
+          armDownloadStallWatchdog();
+          await autoUpdater.downloadUpdate(token);
+        } finally {
+          restoreFeed?.();
+        }
       },
       requestId,
     );
@@ -3236,10 +3253,10 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
       return;
     }
     console.error("update download failed:", err);
-    reportUpdateFailure(err, "download");
+    reportUpdateFailure(err, failed.phase);
     broadcast({
       state: "error",
-      ...updateErrorFields(err, "download"),
+      ...updateErrorFields(err, failed.phase),
       requestId,
     });
   } finally {
