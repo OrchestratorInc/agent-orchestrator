@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -64,6 +66,40 @@ func TestResolveWindowsShellFindsGitBashFromGitInstall(t *testing.T) {
 	want := []string{bashPath, "--login", "-i"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
+	}
+}
+
+func TestCustomShellPathPrefersTheEarlierAbsoluteDirectory(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "first")
+	later := filepath.Join(root, "later")
+	cwd := filepath.Join(root, "cwd")
+	writeTestExecutable(t, filepath.Join(first, "nu.com"))
+	writeTestExecutable(t, filepath.Join(first, "nu.exe"))
+	writeTestExecutable(t, filepath.Join(later, "nu.exe"))
+	writeTestExecutable(t, filepath.Join(cwd, "nu.com"))
+	t.Chdir(cwd)
+
+	pathEnv := strings.Join([]string{first, ".", later}, string(os.PathListSeparator))
+	got, err := lookBareShellOnPath("nu", pathEnv, ".COM;.EXE;.BAT;.CMD")
+	want := filepath.Join(first, "nu.com")
+	if err != nil || got != want {
+		t.Fatalf("lookBareShellOnPath = %q, %v; want %q", got, err, want)
+	}
+	if got, err := lookBareShellOnPath("nu", ".", ".COM;.EXE"); err == nil {
+		t.Fatalf("cwd-only PATH = %q, want no implicit current-directory executable", got)
+	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	t.Setenv("PATH", pathEnv)
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	if got, err := CheckShellPath("nu"); err != nil || got != want {
+		t.Fatalf("CheckShellPath = %q, %v; want %q", got, err, want)
+	}
+	argv, fallback := resolveWindowsShell("nu")
+	if fallback || len(argv) != 1 || argv[0] != want {
+		t.Fatalf("resolveWindowsShell = %#v fallback %v, want [%s]", argv, fallback, want)
 	}
 }
 

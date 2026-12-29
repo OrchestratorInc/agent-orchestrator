@@ -71,6 +71,13 @@ func CheckShellPath(candidate string) (string, error) {
 	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 		return "", errors.New("this is a folder, not an executable")
 	}
+	if bareCommandName(candidate) && runtime.GOOS == "windows" {
+		found, err := lookBareShellOnPath(candidate, os.Getenv("PATH"), os.Getenv("PATHEXT"))
+		if err != nil {
+			return "", errors.New("no executable found at this path")
+		}
+		return found, nil
+	}
 	path, err := exec.LookPath(candidate)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
@@ -79,6 +86,70 @@ func CheckShellPath(candidate string) (string, error) {
 		return "", errors.New("this file is not executable")
 	}
 	return path, nil
+}
+
+func bareCommandName(candidate string) bool {
+	return !strings.ContainsAny(candidate, `:\/`)
+}
+
+func lookBareShellOnPath(name, pathEnv, pathExt string) (string, error) {
+	exts := windowsPathExtensions(pathExt)
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if found := executableInDir(dir, name, exts); found != "" {
+			return found, nil
+		}
+	}
+	return "", errors.New("no executable found at this path")
+}
+
+func windowsPathExtensions(pathExt string) []string {
+	if pathExt == "" {
+		return []string{".com", ".exe", ".bat", ".cmd"}
+	}
+	var exts []string
+	for _, ext := range strings.Split(strings.ToLower(pathExt), ";") {
+		if ext == "" {
+			continue
+		}
+		if ext[0] != '.' {
+			ext = "." + ext
+		}
+		exts = append(exts, ext)
+	}
+	return exts
+}
+
+func executableInDir(dir, name string, exts []string) string {
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	names := make([]string, 0, len(exts)+1)
+	if commandHasExt(name) {
+		names = append(names, name)
+	}
+	for _, ext := range exts {
+		names = append(names, name+ext)
+	}
+	for _, base := range names {
+		candidate := filepath.Join(dir, base)
+		if !filepath.IsAbs(candidate) {
+			continue
+		}
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		return candidate
+	}
+	return ""
+}
+
+func commandHasExt(file string) bool {
+	dot := strings.LastIndex(file, ".")
+	if dot < 0 {
+		return false
+	}
+	return strings.LastIndexAny(file, `:\/`) < dot
 }
 
 func readEtcShells(file string) []string {
