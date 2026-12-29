@@ -34,6 +34,9 @@ import { ShareArtifactButton, useArtifactShareFile, useShareAvailable } from "./
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
+import { SlideDeckView } from "./SlideDeckView";
+import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { isSlideDeckPath } from "../lib/slide-deck";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { SharedArtifactFrame, type SharedViewAccount } from "./SharedArtifactFrame";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
@@ -211,6 +214,8 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 	const pinned = usePinnedArtifactUrl(cloud ? access.data : undefined, cloud ? artifact.path : undefined, artifact.updatedAt);
 	const { client: cloudClient } = useCloudCp(cloud);
 	const page = artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
+	const moreArtifacts = useMoreArtifacts();
+	const slides = moreArtifacts && isSlideDeckPath(artifact.path);
 	const contentUrl = artifactContentUrl(artifact.sessionId, artifact.path, artifact.rawUrl);
 	// Comments follow the file by its identity, as in its session's viewer.
 	const renamed = useMemo(() => artifactRenameContext(artifact, listArtifactPaths(sessionArtifacts ?? [artifact])), [artifact, sessionArtifacts]);
@@ -252,6 +257,9 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {
 		return withPageComments(<CloudArtifactFrame cacheGroup={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}`} cacheKey={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${artifact.rawUrl}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path, hostId: artifact.hostId }} source="host" title={artifact.name} url={artifact.rawUrl} />);
+	}
+	if (page && slides) {
+		return withPageComments(<SlideDeckView key={page} name={artifact.name} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
 	}
 	if (page) {
 		return withPageComments(<ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />);

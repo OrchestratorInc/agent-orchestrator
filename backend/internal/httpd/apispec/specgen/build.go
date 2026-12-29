@@ -255,6 +255,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
+	"ControllersUpdateMoreArtifactsRequest":                "UpdateMoreArtifactsRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersUpdateBrowserScriptsRequest":               "UpdateBrowserScriptsRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
@@ -2617,6 +2618,16 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/commit-attribution", id: "updateCommitAttribution", tag: "settings",
 			summary: "Choose whether new sessions credit Orchestrator on their commits and PRs (beta)",
 			reqBody: controllers.UpdateCommitAttributionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		}, {
+			method: http.MethodPatch, path: "/api/v1/settings/more-artifacts", id: "updateMoreArtifacts", tag: "settings",
+			summary: "Switch the More Artifacts preview, which edits slides in the artifact viewer",
+			reqBody: controllers.UpdateMoreArtifactsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

@@ -1,10 +1,8 @@
 import { Pencil } from "@/components/app-icons";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { fetchArtifactSource, updateSessionArtifactFile, type ArtifactSource } from "../hooks/useSessionWorkspaceFiles";
-import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { SAME_ESCAPE_MS } from "../lib/artifact-escape";
 import { applyArtifactTextChanges, type ArtifactTextChange } from "../lib/artifact-text-edits";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
@@ -15,7 +13,6 @@ import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const MAX_CHANGES = 2000;
-const MAX_UNDO = 20;
 /** Turning editing off finishes the open edit, whose report comes just after. */
 const LAST_REPORT_MS = 1000;
 
@@ -29,18 +26,13 @@ function readChanges(params: Record<string, unknown>): ArtifactTextChange[] | nu
 	return valid ? changes as ArtifactTextChange[] : null;
 }
 
-function isStale(error: unknown): boolean {
-	const failure = error as { cause?: { code?: string }; code?: string } | null;
-	return (failure?.code ?? failure?.cause?.code) === "ARTIFACT_FILE_STALE";
-}
-
 /**
  * Editing a local HTML artifact's text on its page: with the header's Edit text
  * button on, a click on text edits it there (text_edit.js), and each finished
  * edit is written into the page's source and saved. The page is not reloaded
  * for what was typed on it, only for what changed elsewhere.
  */
-export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revision, sessionId, toolbarHost }: {
+export function ArtifactPageTextEditor({ children, path, rawUrl, revision, sessionId, ...props }: {
 	/** The page, shown at the given revision. */
 	children: (revision: string) => ReactNode;
 	enabled: boolean;
@@ -50,131 +42,49 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 	sessionId: string;
 	toolbarHost: HTMLElement | null;
 }) {
+	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
+	return <ArtifactPageTextEditing edits={edits} {...props}>{children(edits.shown)}</ArtifactPageTextEditing>;
+}
+
+/** The Edit text button and what it turns on, for the first page among its children. */
+export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost }: {
+	children: ReactNode;
+	edits: ArtifactPageEdits;
+	enabled: boolean;
+	toolbarHost: HTMLElement | null;
+}) {
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
+	const { change, hold, setTyping, stepHistory } = edits;
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const frame = useFrameIn(wrapperRef);
 	const frameRef = useRef(frame);
 	frameRef.current = frame;
 	const [wanted, setWanted] = useState(false);
 	const on = wanted && enabled;
-	const [typing, setTyping] = useState(false);
-	// Once editing was on, the file's revision the page shows: one it made itself is not a new one.
-	const [held, setHeld] = useState<string | null>(null);
-	const [reloads, setReloads] = useState(0);
-	const target = `${held ?? revision}${reloads ? `#${reloads}` : ""}`;
-	const [shown, setShown] = useState(target);
-	// A reload would drop what is being typed: it waits for that edit to finish.
-	if (!typing && shown !== target) setShown(target);
-
-	// The fingerprint of the content the page shows.
-	const seen = useRef<string | null>(null);
-	// The fingerprint the next shown page will have, while the page shown is out of date.
-	const nextSeen = useRef<string | null>(null);
-	const generation = useRef(0);
-	useLayoutEffect(() => {
-		generation.current += 1;
-		if (nextSeen.current === null) return;
-		seen.current = nextSeen.current;
-		nextSeen.current = null;
-	}, [shown]);
-	const past = useRef<string[]>([]);
-	const future = useRef<string[]>([]);
-	const work = useRef<Promise<void>>(Promise.resolve());
-	const enqueue = useCallback((step: () => Promise<void>) => {
-		work.current = work.current.then(step).catch((error: unknown) => {
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, "error");
-		});
-	}, [t]);
-	const read = useCallback(() => fetchArtifactSource(sessionId, path, rawUrl, t("files.error.loadArtifact")), [path, rawUrl, sessionId, t]);
-	const write = useCallback(async (source: ArtifactSource, content: string) => {
-		const saved = await updateSessionArtifactFile({ content, expectedFileFingerprint: source.fingerprint, path, sessionId });
-		seen.current = saved.fileFingerprint;
-		void queryClient.invalidateQueries({ queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path] });
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() });
-	}, [path, queryClient, rawUrl, sessionId]);
 
 	const setEditing = useCallback((next: boolean) => {
 		setWanted(next);
 		if (!next) return;
 		useArtifactCommentsStore.getState().setPicking(null);
-		setHeld((current) => current ?? revision);
-		enqueue(async () => {
-			seen.current ??= (await read()).fingerprint;
-		});
-	}, [enqueue, read, revision]);
+		hold();
+	}, [hold]);
 	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
 	useEffect(() => {
 		if (commenting) setWanted(false);
 	}, [commenting]);
 
-	useEffect(() => {
-		if (held === null || held === revision) return;
-		let current = true;
-		enqueue(async () => {
-			const { fingerprint } = await read();
-			if (!current || fingerprint === (nextSeen.current ?? seen.current)) return;
-			nextSeen.current = fingerprint;
-			past.current = [];
-			future.current = [];
-			setHeld(revision);
-		});
-		return () => { current = false; };
-	}, [enqueue, held, read, revision]);
-
-	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], from: number) => {
+	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[]) => {
 		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
-		const refuse = () => {
-			revert();
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
-		};
-		const attempt = async (retry: boolean): Promise<void> => {
-			if (from !== generation.current || nextSeen.current !== null) return refuse();
-			const source = await read();
-			if (from !== generation.current || nextSeen.current !== null) return refuse();
-			if (source.fingerprint !== seen.current) {
-				nextSeen.current = source.fingerprint;
-				past.current = [];
-				future.current = [];
-				setReloads((count) => count + 1);
-				return refuse();
-			}
-			const content = applyArtifactTextChanges(source.content, changes);
-			if (content === null) {
+		change({
+			apply: (source) => applyArtifactTextChanges(source, changes),
+			shown: () => frameRef.current === page,
+			onRefused: () => {
 				revert();
 				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
-				return;
-			}
-			try {
-				await write(source, content);
-			} catch (error) {
-				if (retry && isStale(error)) return attempt(false);
-				throw error;
-			}
-			past.current = [...past.current, source.content].slice(-MAX_UNDO);
-			future.current = [];
-			if (frameRef.current !== page) setReloads((count) => count + 1);
-		};
-		enqueue(() => attempt(true).catch((error: unknown) => {
-			revert();
-			throw error;
-		}));
-	}, [enqueue, read, t, write]);
-
-	const stepHistory = useCallback((redo: boolean) => enqueue(async () => {
-		const [from, to] = redo ? [future, past] as const : [past, future] as const;
-		const content = from.current.at(-1);
-		if (content === undefined) return;
-		const source = await read();
-		if (source.fingerprint !== seen.current) {
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.undoUnavailable"), undefined, "error");
-			return;
-		}
-		await write(source, content);
-		from.current = from.current.slice(0, -1);
-		to.current = [...to.current, source.content];
-		setReloads((count) => count + 1);
-	}), [enqueue, read, t, write]);
+			},
+			onFailed: revert,
+		});
+	}, [change, t]);
 
 	const onRef = useRef(on);
 	const offAt = useRef(Number.NEGATIVE_INFINITY);
@@ -182,8 +92,8 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 		if (onRef.current && !on) offAt.current = performance.now();
 		onRef.current = on;
 		if (!on) setTyping(false);
-	}, [on]);
-	useEffect(() => setTyping(false), [frame]);
+	}, [on, setTyping]);
+	useEffect(() => setTyping(false), [frame, setTyping]);
 
 	useEffect(() => {
 		if (!frame || !on) return;
@@ -207,7 +117,7 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 			const values = params as Record<string, unknown>;
 			if (method === "ao/textEdit") {
 				const changes = readChanges(values);
-				if (changes && (onRef.current || performance.now() - offAt.current < LAST_REPORT_MS)) applyChanges(frame, values.id, changes, generation.current);
+				if (changes && (onRef.current || performance.now() - offAt.current < LAST_REPORT_MS)) applyChanges(frame, values.id, changes);
 			} else if (!onRef.current) return;
 			else if (method === "ao/textEditTyping") setTyping(values.active === true);
 			else if (method === "ao/textEditHistory") stepHistory(values.redo === true);
@@ -230,7 +140,7 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 			window.removeEventListener("message", onMessage);
 			window.removeEventListener("keydown", onKeyDown, true);
 		};
-	}, [applyChanges, frame, stepHistory]);
+	}, [applyChanges, frame, setTyping, stepHistory]);
 
 	// The same keys with focus outside the page: on the button that turned editing on, or nowhere after a reload.
 	useEffect(() => {
@@ -253,7 +163,7 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 	const label = t(on ? "artifacts.editText.off" : "artifacts.editText.on");
 	return (
 		<div className="contents" ref={wrapperRef}>
-			{children(shown)}
+			{children}
 			{enabled && toolbarHost ? createPortal(
 				<Tooltip>
 					<TooltipTrigger asChild>

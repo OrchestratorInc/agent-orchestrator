@@ -401,6 +401,7 @@ var shippedMigrations = map[int64]string{
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
 	20261230195522143: "20261230195522143_conversation_turns_auth_completed.sql",
+	20261231111049027: "20261231111049027_more_artifacts_setting.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -457,7 +458,10 @@ func burnedVersion(v int64) bool {
 		v == 20261217180000000 || v == 20261218054600000 ||
 		// Draft numbers of the Freebuff harness migration.
 		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
-		v == 20261219191000000 || v == 20261219201000000
+		v == 20261219191000000 || v == 20261219201000000 ||
+		// 20261229123620967 was more_artifacts_setting's number before main's
+		// 20261230195522143_conversation_turns_auth_completed.sql landed above it.
+		v == 20261229123620967
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

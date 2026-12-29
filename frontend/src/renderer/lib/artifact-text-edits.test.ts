@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyArtifactTextChanges } from "./artifact-text-edits";
+import { changeSlide, readSlideDeck } from "./slide-deck";
 
 const page = `<!doctype html>
 <html><head><title>a > b</title><style>p > b { content: "<p>Hi</p>" }</style></head>
@@ -34,5 +35,36 @@ describe("applyArtifactTextChanges", () => {
 
 	it("refuses text the markup does not hold", () => {
 		expect(applyArtifactTextChanges(page, [{ path: "body>p:1", turn: 0, before: "Hi", after: "Bye" }])).toBeNull();
+	});
+});
+
+describe("changeSlide", () => {
+	const one = '<section data-slide id="a" class="dark"><h1>One</h1><section>inner</section></section>';
+	const two = "<section data-slide><h1>Two</h1></section>";
+	const three = "<section data-slide><h1>Three</h1></section>";
+	const deckOf = (...slides: string[]) => `<!doctype html>\n<style>section { color: red }</style>\n<body>\n  <!-- <section data-slide> -->${slides.map((slide) => `\n  ${slide}`).join("")}\n</body>\n`;
+	const deck = deckOf(one, two, three);
+
+	it("moves, copies, adds and deletes one slide and keeps the rest of the source as written", () => {
+		expect(readSlideDeck(deck)?.slides).toEqual([one, two, three]);
+		expect(changeSlide(deck, 2, three, { kind: "move", by: -2 })).toEqual({ source: deckOf(three, one, two), index: 0 });
+		expect(changeSlide(deck, 1, two, { kind: "duplicate" })).toEqual({ source: deckOf(one, two, two, three), index: 2 });
+		expect(changeSlide(deck, 1, two, { kind: "delete" })).toEqual({ source: deckOf(one, three), index: 1 });
+		const added = changeSlide(deck, 0, one, { kind: "add", title: "A & B", text: "Text" });
+		expect(readSlideDeck(added!.source)?.slides[1]).toBe('<section data-slide class="dark">\n    <h1>A &amp; B</h1>\n    <p>Text</p>\n  </section>');
+		expect(changeSlide(added!.source, 1, readSlideDeck(added!.source)!.slides[1]!, { kind: "delete" })?.source).toBe(deck);
+	});
+
+	it("finds the slide the person meant after the file changed, or changes nothing", () => {
+		expect(changeSlide(deckOf(three, one, two), 1, two, { kind: "delete" })?.source).toBe(deckOf(three, one));
+		expect(changeSlide(deckOf(one, three), 1, two, { kind: "delete" })).toBeNull();
+		expect(changeSlide(deckOf(one, two, two), 0, two, { kind: "delete" })).toBeNull();
+		expect(changeSlide(deckOf(one), 0, one, { kind: "delete" })).toBeNull();
+	});
+
+	it("refuses a page whose slides are not where the source has them", () => {
+		expect(readSlideDeck("<body><p>No slides</p></body>")).toBeNull();
+		expect(readSlideDeck("<body><div><section data-slide>In a box</section></div></body>")).toBeNull();
+		expect(readSlideDeck("<body><section data-slide>Open</body>")).toBeNull();
 	});
 });

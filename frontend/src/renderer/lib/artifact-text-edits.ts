@@ -39,10 +39,38 @@ function endAfter(source: string, text: string, from: number): number {
 	return at < 0 ? source.length : at + text.length;
 }
 
+type SourceTag = { start: number; end: number; name: string; closing: boolean };
+
+/** The source's tags, comments and declarations in order. One whose content is not markup, such as a script, runs to the end of its closing tag. */
+export function* sourceTags(source: string): Generator<SourceTag> {
+	const lower = source.toLowerCase();
+	let at = source.indexOf("<");
+	while (at >= 0) {
+		const next = source[at + 1] ?? "";
+		const closing = next === "/";
+		if (!/[a-z!?]/i.test(next) && !(closing && /[a-z]/i.test(source[at + 2] ?? ""))) {
+			at = source.indexOf("<", at + 1);
+			continue;
+		}
+		let end: number;
+		let name = "";
+		if (next === "!" || next === "?") end = source.startsWith("<!--", at) ? endAfter(source, "-->", at + 4) : endAfter(source, ">", at);
+		else {
+			end = tagEnd(source, at + 1);
+			name = /^[^\s/>]+/.exec(lower.slice(at + (closing ? 2 : 1), at + 20))?.[0] ?? "";
+			if (!closing && RAW_ELEMENTS.has(name)) {
+				const close = lower.indexOf(`</${name}`, end);
+				end = close < 0 ? source.length : tagEnd(source, close + 2);
+			}
+		}
+		yield { start: at, end, name, closing };
+		at = source.indexOf("<", end);
+	}
+}
+
 /** Every stretch of text between the source's tags that is more than whitespace. */
 function sourceTexts(source: string): SourceText[] {
 	const texts: SourceText[] = [];
-	const lower = source.toLowerCase();
 	let textStart = 0;
 	const endText = (end: number) => {
 		const raw = source.slice(textStart, end);
@@ -54,25 +82,9 @@ function sourceTexts(source: string): SourceText[] {
 			end,
 		});
 	};
-	let at = source.indexOf("<");
-	while (at >= 0) {
-		const next = source[at + 1] ?? "";
-		const closing = next === "/";
-		if (!/[a-z!?]/i.test(next) && !(closing && /[a-z]/i.test(source[at + 2] ?? ""))) {
-			at = source.indexOf("<", at + 1);
-			continue;
-		}
-		endText(at);
-		if (next === "!" || next === "?") textStart = source.startsWith("<!--", at) ? endAfter(source, "-->", at + 4) : endAfter(source, ">", at);
-		else {
-			textStart = tagEnd(source, at + 1);
-			const name = /^[^\s/>]+/.exec(lower.slice(at + 1, at + 20))?.[0] ?? "";
-			if (!closing && RAW_ELEMENTS.has(name)) {
-				const close = lower.indexOf(`</${name}`, textStart);
-				textStart = close < 0 ? source.length : tagEnd(source, close + 2);
-			}
-		}
-		at = source.indexOf("<", textStart);
+	for (const tag of sourceTags(source)) {
+		endText(tag.start);
+		textStart = tag.end;
 	}
 	endText(source.length);
 	return texts;
@@ -122,7 +134,7 @@ function pageTexts(source: string): PageText[] {
 	return found;
 }
 
-function escapeText(text: string): string {
+export function escapeText(text: string): string {
 	return text.replaceAll("\0", "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\u00a0/g, "&nbsp;");
 }
 

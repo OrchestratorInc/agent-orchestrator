@@ -680,6 +680,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// moreArtifacts reports the More Artifacts preview; nil is off.
+	moreArtifactsMu sync.Mutex
+	moreArtifacts   func(context.Context) bool
 	// backgroundCI reports the Background CI setting; nil is off.
 	backgroundCIMu sync.Mutex
 	backgroundCI   func(context.Context) bool
@@ -8867,6 +8870,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
+		if !v2Orchestrator && m.moreArtifactsEnabled(ctx) {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt)
+		}
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
@@ -9164,6 +9170,26 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Run `ao artifact add <path>` once per finished deliverable, registering only the entry file (revisions overwrite the existing file). " +
 		"Saving or attaching a file does not authorize publishing it: run `ao artifact share <path>` only when the user asks for a link or project rules require one (it makes a private link; only the user makes a link public). " +
 		"Read the `commands/artifact.md` guide before creating, revising, or sharing artifacts."
+}
+
+// slidesPrompt is added while the More Artifacts preview is on.
+const slidesPrompt = "## Slides\n\n" +
+	"When the user asks for slides, a deck or a presentation, read the `commands/slides.md` guide and write it as one `<name>.slides.html` artifact: the user sees it as slides and edits them by hand. " +
+	"Make a PowerPoint or PDF file only when they ask for that format."
+
+// SetMoreArtifactsEnabled supplies the More Artifacts preview switch. Sessions
+// already running keep the instructions they started with.
+func (m *Manager) SetMoreArtifactsEnabled(enabled func(context.Context) bool) {
+	m.moreArtifactsMu.Lock()
+	defer m.moreArtifactsMu.Unlock()
+	m.moreArtifacts = enabled
+}
+
+func (m *Manager) moreArtifactsEnabled(ctx context.Context) bool {
+	m.moreArtifactsMu.Lock()
+	enabled := m.moreArtifacts
+	m.moreArtifactsMu.Unlock()
+	return enabled != nil && enabled(ctx)
 }
 
 // artifactOutputPrompt is added for a session spawned with the artifact output
