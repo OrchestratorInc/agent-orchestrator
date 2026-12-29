@@ -253,8 +253,8 @@ func TestPlanApprovalAlwaysShowsWhatIsApproved(t *testing.T) {
 	if got := shownPlan(t, ask(createPlanRequest{Todos: []planTodo{{Content: "Fix"}, {Content: "Verify"}}})); got != "- Fix\n- Verify" {
 		t.Errorf("a plan of steps only shows %q", got)
 	}
-	long := shownPlan(t, ask(createPlanRequest{Plan: strings.Repeat("é", maxShownPlanBytes)}))
-	if !strings.HasPrefix(long, "éé") || !strings.HasSuffix(long, planCutNotice) || strings.ContainsRune(long, '\uFFFD') {
+	long := shownPlan(t, ask(createPlanRequest{Plan: "a" + strings.Repeat("é", maxShownPlanBytes)}))
+	if !strings.HasPrefix(long, "aéé") || !strings.HasSuffix(long, planCutNotice) || strings.ContainsRune(long, '\uFFFD') {
 		t.Errorf("a long plan ends %q", long[len(long)-80:])
 	}
 }
