@@ -40,8 +40,7 @@ type AgentInstallTarget = Exclude<InstallTarget, "gh">;
 const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }> = [
 	{ target: "claude", label: "Claude Code" },
 	{ target: "codex", label: "Codex" },
-	{ target: "opencode", label: "opencode" },
-	{ target: "opencode-v2", label: "OpenCode 2" },
+	{ target: "opencode-v2", label: "OpenCode" },
 	{ target: "copilot", label: "Copilot CLI" },
 ];
 

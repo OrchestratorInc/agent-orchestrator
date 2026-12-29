@@ -86,11 +86,18 @@ func (*Plugin) InterruptInput() string { return interruptKeys }
 func (*Plugin) InterruptKey() string { return interruptKeys }
 
 var binarySpec = binaryutil.BinarySpec{
-	Label:            adapterID,
-	Names:            []string{"perplexity"},
-	WinNames:         []string{"perplexity.exe"},
-	UnixPaths:        []string{"/usr/local/bin/perplexity", "/opt/homebrew/bin/perplexity"},
-	UnixHomePaths:    [][]string{{".local", "bin", "perplexity"}},
+	Label:     adapterID,
+	Names:     []string{"perplexity"},
+	WinNames:  []string{"perplexity.exe"},
+	UnixPaths: []string{"/usr/local/bin/perplexity", "/opt/homebrew/bin/perplexity"},
+	UnixHomePaths: [][]string{
+		{".local", "bin", "perplexity"},
+		{".local", "share", "perplexity", "cli", "current", "perplexity"},
+	},
+	WinPaths: []binaryutil.WinPath{
+		{Base: binaryutil.WinLocalAppData, Parts: []string{"perplexity", "cli", "current", "perplexity.exe"}},
+		{Base: binaryutil.WinHome, Parts: []string{".local", "bin", "perplexity.exe"}},
+	},
 	ValidateIdentity: isPerplexityBinary,
 }
 

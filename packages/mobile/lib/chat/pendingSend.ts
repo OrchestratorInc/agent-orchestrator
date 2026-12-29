@@ -1,5 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
+import type { BotMention } from "./botMentions";
 import type { ChatExcerpt } from "./types";
 import type { ProviderSwitchInput } from "./api";
 import { excerptDraftText, isChatExcerpt } from "./responseQuotes";
@@ -22,6 +24,8 @@ export type PendingSendRecord = {
 	 * other resources, which only the phone held.
 	 */
 	attachmentsStaged?: boolean;
+	replacesAttachment?: true;
+	pastedIds?: string[];
 	/** Which files the send carried (attachmentFingerprint); absent on older records. */
 	attachmentsKey?: string;
 	excerpts?: ChatExcerpt[];
@@ -31,6 +35,8 @@ export type PendingSendRecord = {
 	orSend?: boolean;
 	/** A send that also switches the chat's agent (desktop's pending switch). */
 	providerSwitch?: ProviderSwitchInput;
+	/** The orchestrators the message mentions, sent again with a retry. */
+	botMentions?: BotMention[];
 };
 
 export function pendingSendKey(host: string, conversation: string): string {
@@ -41,9 +47,9 @@ export function needsAttachmentRecovery(restored: boolean, hasAttachments: boole
 	return restored && hasAttachments && !payloadAvailable;
 }
 
-const draftWrites = new Map<string, Promise<void>>();
+const draftWrites = new Map<string, Promise<unknown>>();
 
-export function afterDraftWrites(key: string, write: () => Promise<void>): Promise<void> {
+export function afterDraftWrites<T>(key: string, write: () => Promise<T>): Promise<T> {
 	const next = (draftWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(write);
 	draftWrites.set(key, next);
 	void next.finally(() => { if (draftWrites.get(key) === next) draftWrites.delete(key); }).catch(() => {});
@@ -51,20 +57,43 @@ export function afterDraftWrites(key: string, write: () => Promise<void>): Promi
 }
 
 export async function readPendingSend(key: string): Promise<PendingSendRecord | null> {
-	const raw = await AsyncStorage.getItem(key);
-	if (!raw) return null;
-	const saved = JSON.parse(raw) as PendingSendRecord;
-	if (!saved.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
+	return (await readPendingSends(key))[0] ?? null;
+}
+
+export function readPendingSends(key: string): Promise<PendingSendRecord[]> {
+	return afterDraftWrites(key, async () => (await loadPendingSends(key)).map(({ record }) => record));
+}
+
+const concurrentKey = (key: string) => key + ".concurrent";
+
+async function loadPendingSends(key: string) {
+	const entries: { slot: string; record: PendingSendRecord }[] = [];
+	for (const slot of [key, concurrentKey(key)]) {
+		const raw = await AsyncStorage.getItem(slot);
+		if (raw) entries.push({ slot, record: validatePendingSend(JSON.parse(raw)) });
+	}
+	return entries;
+}
+
+function validatePendingSend(saved: PendingSendRecord & { captionOnly?: boolean }): PendingSendRecord {
+	if (!saved?.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
+		(saved.pastedIds !== undefined && (!Array.isArray(saved.pastedIds) || !saved.pastedIds.every((id) => typeof id === "string"))) ||
+		(saved.replacesAttachment !== undefined && saved.replacesAttachment !== true) ||
 		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
 		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
 		(saved.orSend !== undefined && typeof saved.orSend !== "boolean") ||
 		(saved.typedDraft !== undefined && typeof saved.typedDraft !== "string") ||
 		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || !saved.excerpts.every(isChatExcerpt))) ||
+		(saved.botMentions !== undefined && !Array.isArray(saved.botMentions)) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||
 			(saved.providerSwitch.model !== undefined && typeof saved.providerSwitch.model !== "string") ||
 			(saved.providerSwitch.resumeTurnId !== undefined && typeof saved.providerSwitch.resumeTurnId !== "string")))) {
 		throw new Error("The previous message's retry record is damaged. Discard it before sending another message.");
+	}
+	if (saved.replacesAttachment && saved.captionOnly === true) {
+		const { captionOnly, attachmentsStaged, ...caption } = saved;
+		return { ...caption, hasAttachments: false };
 	}
 	return saved;
 }
@@ -89,8 +118,8 @@ export function retriedDraft(record: Pick<PendingSendRecord, "draftText" | "type
  * when it is the same send and reuses the earlier one's id.
  */
 export function pendingSendConflict(
-	existing: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch">,
-	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments">,
+	existing: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions">,
+	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments">,
 ): string | undefined {
 	if ((existing.kind ?? "send") !== (candidate.kind ?? "send") || existing.draftText !== candidate.draftText) {
 		return "Resolve the previous message before sending another one.";
@@ -106,28 +135,44 @@ export function pendingSendConflict(
 	if (resumeTurn(existing.providerSwitch) !== resumeTurn(candidate.providerSwitch)) {
 		return "Resolve the previous message first. It was resuming a different request.";
 	}
+	if (mentioned(existing.botMentions) !== mentioned(candidate.botMentions)) {
+		return "Resolve the previous message first. It mentioned different orchestrators.";
+	}
 	if (candidate.hasAttachments) {
 		return "Resolve the previous message first. Retrying with new attachments could silently discard them.";
 	}
 	return undefined;
 }
 
-export async function reservePendingSend(key: string, candidate: PendingSendRecord): Promise<PendingSendRecord> {
-	const existing = await readPendingSend(key);
-	if (existing) {
-		const conflict = pendingSendConflict(existing, candidate);
-		if (conflict) throw new Error(conflict);
-		return existing;
-	}
-	// The record lets a send cut short by the app closing be retried under the
-	// same id after it reopens. A phone whose storage is full or failing cannot
-	// keep it, and that must not stop the message: it still goes, and this
-	// session's retry (which keeps the send in memory) still works. Only the
-	// retry after a relaunch is lost.
-	try {
-		await AsyncStorage.setItem(key, JSON.stringify(candidate));
-	} catch { /* sent without the relaunch record */ }
-	return candidate;
+export function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }, waitingWith?: string): Promise<PendingSendRecord> {
+	return afterDraftWrites(key, async () => {
+		const records = await loadPendingSends(key);
+		if (records.length > 1) throw new AoError("CHAT_PENDING_SENDS_UNRESOLVED", "Resolve the previous messages before sending another one.");
+		const existing = records[0]?.record;
+		const together = existing && existing.id === waitingWith && existing.id !== candidate.id && (existing.kind ?? "send") !== (candidate.kind ?? "send") && !replace;
+		if (existing && !together) {
+			if (!replace) {
+				const conflict = pendingSendConflict(existing, candidate);
+				if (conflict) throw new Error(conflict);
+				return existing;
+			}
+			if (existing.id !== replace.id) throw new AoError("CHAT_PENDING_SEND_UNRESOLVED", "Resolve the previous message before sending another one.");
+		}
+		replace?.stillHere();
+		try {
+			const slot = records[0]?.slot ?? key;
+			const target = together ? (slot === key ? concurrentKey(key) : key) : slot;
+			// Older apps check receipts only for attachments and replay only staged text on a miss.
+			// Keep that recovery path for the original ID, with just the caption as replayable text.
+			const record = candidate.replacesAttachment && !candidate.hasAttachments
+				? { ...candidate, captionOnly: true, hasAttachments: true, attachmentsStaged: true }
+				: candidate;
+			await AsyncStorage.setItem(target, JSON.stringify(record));
+		} catch (cause) {
+			if (existing) throw cause;
+		}
+		return candidate;
+	});
 }
 
 /** A switch's target and model as one comparable value; none for a plain send. */
@@ -137,6 +182,10 @@ function switchTarget(providerSwitch: ProviderSwitchInput | undefined): string {
 
 function resumeTurn(providerSwitch: ProviderSwitchInput | undefined): string {
 	return providerSwitch?.resumeTurnId ?? "";
+}
+
+function mentioned(botMentions: readonly BotMention[] | undefined): string {
+	return (botMentions ?? []).map((bot) => bot.projectId).sort().join("\u0000");
 }
 
 /**
@@ -158,23 +207,41 @@ export async function attachmentFingerprint(images?: readonly { mimeType: string
 
 /**
  * Whether a new send is the failed one the machine already received: same
- * kind and text, same agent or model, and the same files. Only then does the
+ * kind and text, same agent or model, same orchestrators mentioned, and the same files. Only then does the
  * new send stand for it instead of going out; a record from an older build
  * that had files has no fingerprint, so it never matches one with files.
  */
 export function receivedAsSameMessage(
-	failed: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">,
-	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">,
+	failed: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">,
+	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">,
 ): boolean {
 	if ((failed.kind ?? "send") !== (candidate.kind ?? "send") || failed.draftText !== candidate.draftText) return false;
 	if (switchTarget(failed.providerSwitch) !== switchTarget(candidate.providerSwitch)) return false;
 	if (resumeTurn(failed.providerSwitch) !== resumeTurn(candidate.providerSwitch)) return false;
+	if (mentioned(failed.botMentions) !== mentioned(candidate.botMentions)) return false;
 	if (!failed.hasAttachments && !candidate.hasAttachments) return true;
 	return Boolean(failed.attachmentsKey) && failed.attachmentsKey === candidate.attachmentsKey;
 }
 
+/** Preserve a legacy match before cleanup can change the set of saved pastes. */
+export function savePendingPasteIds(key: string, id: string, fingerprint: string, pastedIds: string[]): Promise<void> {
+	return afterDraftWrites(key, async () => {
+		const entry = (await loadPendingSends(key)).find(({ record }) => record.id === id && record.attachmentsKey === fingerprint);
+		if (!entry) throw new AoError("CHAT_PENDING_SEND_CHANGED", "The saved message changed. Reopen this chat.");
+		await AsyncStorage.setItem(entry.slot, JSON.stringify({ ...entry.record, pastedIds }));
+	});
+}
+
 export async function clearPendingSend(key: string, id: string): Promise<void> {
-	if ((await readPendingSend(key))?.id === id) await AsyncStorage.removeItem(key);
+	await afterDraftWrites(key, async () => {
+		const records = await loadPendingSends(key);
+		const entry = records.find(({ record }) => record.id === id);
+		if (entry) await AsyncStorage.removeItem(entry.slot);
+	});
+}
+
+export function deliveryUncertain(cause: unknown): boolean {
+	return typeof cause === "object" && cause !== null && "deliveryUncertain" in cause && cause.deliveryUncertain === true;
 }
 
 /**

@@ -5,7 +5,6 @@ import {
 	dockInsertIndex,
 	dockMoverFor,
 	parseDockDragKey,
-	partTabs,
 	registerDockMover,
 	resolveDockDrop,
 	sidebarDragKey,
@@ -46,24 +45,6 @@ describe("dock geometry", () => {
 		expect(dockSlotRect({ hit: rect(0, 0, 800, 36), tabs: [], start: 120 }, 0)).toEqual(rect(120, 0, 0, 36));
 	});
 
-	it("parts a strip's tabs from the landing spot on, and puts them back", () => {
-		const items = document.createElement("div");
-		const tabs = ["a", "b", "c"].map((key) => {
-			const tab = document.createElement("div");
-			tab.setAttribute("data-terminal-tab-key", key);
-			Object.defineProperty(tab, "offsetWidth", { value: 90 });
-			items.appendChild(tab);
-			return tab;
-		});
-		const undo = partTabs(items, 1, 120);
-		expect(tabs.map((tab) => tab.hasAttribute("data-dock-shift"))).toEqual([false, true, true]);
-		expect(tabs[1]!.style.getPropertyValue("--dock-shift")).toBe("120px");
-		expect(items.style.marginInlineEnd).toBe("120px");
-		undo();
-		expect(tabs.some((tab) => tab.hasAttribute("data-dock-shift"))).toBe(false);
-		expect(items.style.marginInlineEnd).toBe("");
-	});
-
 	it("lands a center tab between the sidebar's tabs, or last when dropped on its body", () => {
 		const onStrip = resolveDockDrop(layout(), "center", 935, 10);
 		expect(onStrip).toMatchObject({ to: "sidebar", index: 2, before: "browser", kind: "insert", zone: "strip" });
@@ -96,7 +77,6 @@ describe("dock movers and drop target", () => {
 		expect(dockMoverFor("file:a.ts", "center")).toBeUndefined();
 		const target = createDockDropTarget({
 			sidebarOpen: () => true,
-			labels: () => ({ toSidebar: "Move to sidebar", toCenter: "Open as a tab" }),
 			root: emptyRoot(),
 		});
 		expect(target.canDrag("pr:u")).toBe(true);

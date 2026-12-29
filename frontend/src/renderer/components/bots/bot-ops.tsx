@@ -4,6 +4,8 @@ import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
+import { useNeedsYou, type NeedsYouItem } from "../../hooks/useNeedsYou";
+import { type OrchestratorFollowUps, useOrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sameRepository } from "../../lib/cloud-project-repos";
@@ -85,6 +87,10 @@ export type BotOps = {
 		/** The routines whose pause is being saved. */
 		pausing?: readonly string[];
 	};
+	/** A project orchestrator's reminders and watches, shown in the panel and under the replies that set them up. */
+	followUps?: OrchestratorFollowUps;
+	/** What a project orchestrator's workers wait on the user for, for the overview card. */
+	needsYou?: NeedsYouItem[];
 };
 
 /** A routine as the panel shows it. */
@@ -194,6 +200,11 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		// A guest can't read them, and only a V2 orchestrator has any in Cloud.
 		enabled: readRoutines && (!cloudOrgId || (!readOnly && workspace.cloudOrchestratorMode === "v2")),
 	});
+	const followUps = useOrchestratorFollowUps(projectId, target, {
+		enabled: readRoutines && (!cloudOrgId || workspace.cloudOrchestratorMode === "v2"),
+		readOnly,
+	});
+	const needsYou = useNeedsYou(projectId, target, workspace.sessions, readRoutines && !readOnly);
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
 	const pauseKey = ["project-routine-pause", routinesScope, projectId];
@@ -330,6 +341,8 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				...(readOnly ? {} : { setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }) }),
 				pausing,
 			},
+			followUps,
+			needsYou,
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, followUps, homeSessionId, hostId, hostLabel, needsYou, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }

@@ -38,6 +38,8 @@ type Server struct {
 	shutdownOnce      sync.Once
 	shutdownIntent    atomic.Bool
 	stopAgents        atomic.Bool
+	forceStopWorkers  atomic.Bool
+	explicitStop      atomic.Bool
 }
 
 // NewWithDeps constructs a Server with API dependencies supplied by the daemon
@@ -80,6 +82,9 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		RequestShutdown:       srv.requestShutdown,
 		MarkShutdownRequested: func() { srv.shutdownIntent.Store(true) },
 		RequestAgentShutdown:  srv.requestAgentShutdown,
+		RequestForceStop:      srv.requestForceStop,
+		RequestExplicitStop:   srv.requestExplicitStop,
+		ActiveWorkers:         deps.ActiveWorkers,
 		IPv6Loopback:          srv.listen6 != nil,
 	})
 	srv.http = &http.Server{
@@ -427,3 +432,13 @@ func (s *Server) requestAgentShutdown(appRunID string) bool {
 
 // StopAgentsRequested distinguishes desktop exit from daemon replacement.
 func (s *Server) StopAgentsRequested() bool { return s.stopAgents.Load() }
+
+func (s *Server) requestForceStop() { s.forceStopWorkers.Store(true) }
+
+// ForceStopWorkersRequested reports whether forced worker termination was requested.
+func (s *Server) ForceStopWorkersRequested() bool { return s.forceStopWorkers.Load() }
+
+func (s *Server) requestExplicitStop() { s.explicitStop.Store(true) }
+
+// ExplicitStopRequested reports whether an explicit CLI daemon stop was requested.
+func (s *Server) ExplicitStopRequested() bool { return s.explicitStop.Load() }

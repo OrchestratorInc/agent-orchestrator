@@ -146,7 +146,7 @@ func (q *Queries) ListRegisteredSessionArtifactPaths(ctx context.Context, sessio
 }
 
 const listSessionArtifacts = `-- name: ListSessionArtifacts :many
-SELECT a.id, a.session_id, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at,
+SELECT a.id, a.session_id, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at, a.saved_at,
     CAST(EXISTS (
         SELECT 1 FROM session_artifact_versions AS v
         WHERE v.artifact_id = a.id
@@ -184,6 +184,7 @@ func (q *Queries) ListSessionArtifacts(ctx context.Context, sessionID domain.Ses
 			&i.SessionArtifact.FileMtime,
 			&i.SessionArtifact.PreviousPaths,
 			&i.SessionArtifact.CreatedAt,
+			&i.SessionArtifact.SavedAt,
 			&i.HasVersions,
 		); err != nil {
 			return nil, err
@@ -200,7 +201,7 @@ func (q *Queries) ListSessionArtifacts(ctx context.Context, sessionID domain.Ses
 }
 
 const listSessionArtifactsForSessions = `-- name: ListSessionArtifactsForSessions :many
-SELECT a.id, a.session_id, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at,
+SELECT a.id, a.session_id, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at, a.saved_at,
     CAST(EXISTS (
         SELECT 1 FROM session_artifact_versions AS v
         WHERE v.artifact_id = a.id
@@ -236,6 +237,7 @@ func (q *Queries) ListSessionArtifactsForSessions(ctx context.Context, jsonEach 
 			&i.SessionArtifact.FileMtime,
 			&i.SessionArtifact.PreviousPaths,
 			&i.SessionArtifact.CreatedAt,
+			&i.SessionArtifact.SavedAt,
 			&i.HasVersions,
 		); err != nil {
 			return nil, err
@@ -249,6 +251,23 @@ func (q *Queries) ListSessionArtifactsForSessions(ctx context.Context, jsonEach 
 		return nil, err
 	}
 	return items, nil
+}
+
+const markSessionArtifactSaved = `-- name: MarkSessionArtifactSaved :exec
+UPDATE session_artifacts
+SET saved_at = COALESCE(saved_at, ?1)
+WHERE session_id = ?2 AND path = ?3
+`
+
+type MarkSessionArtifactSavedParams struct {
+	SavedAt   sql.NullTime
+	SessionID domain.SessionID
+	Path      string
+}
+
+func (q *Queries) MarkSessionArtifactSaved(ctx context.Context, arg MarkSessionArtifactSavedParams) error {
+	_, err := q.db.ExecContext(ctx, markSessionArtifactSaved, arg.SavedAt, arg.SessionID, arg.Path)
+	return err
 }
 
 const moveSessionArtifact = `-- name: MoveSessionArtifact :execrows
@@ -291,6 +310,22 @@ func (q *Queries) MoveSessionArtifact(ctx context.Context, arg MoveSessionArtifa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const registerSavedSessionArtifacts = `-- name: RegisterSavedSessionArtifacts :exec
+UPDATE session_artifacts
+SET registered_at = ?1
+WHERE session_id = ?2 AND saved_at IS NOT NULL AND registered_at IS NULL
+`
+
+type RegisterSavedSessionArtifactsParams struct {
+	RegisteredAt sql.NullTime
+	SessionID    domain.SessionID
+}
+
+func (q *Queries) RegisterSavedSessionArtifacts(ctx context.Context, arg RegisterSavedSessionArtifactsParams) error {
+	_, err := q.db.ExecContext(ctx, registerSavedSessionArtifacts, arg.RegisteredAt, arg.SessionID)
+	return err
 }
 
 const registerSessionArtifact = `-- name: RegisterSessionArtifact :exec

@@ -13,10 +13,16 @@ type ChatSettler interface {
 	ChatSettled(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
+func (m *Manager) chatStartPending(rec domain.SessionRecord) bool {
+	m.asyncChatSpawnsMu.Lock()
+	defer m.asyncChatSpawnsMu.Unlock()
+	return rec.ProvisionState.IsProvisioning() || m.asyncChatSpawns[rec.ID] != nil
+}
+
 // HoldsArchive counts a failed probe as busy.
 func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 	rec, err := m.getRecord(ctx, id)
-	if err != nil {
+	if err != nil || m.chatStartPending(rec) {
 		return true
 	}
 	if store, ok := m.store.(interface {
