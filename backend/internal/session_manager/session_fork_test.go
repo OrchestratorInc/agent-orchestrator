@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -239,10 +240,11 @@ func TestForkPromptSurvivesRestore(t *testing.T) {
 	}
 }
 
-// transcriptAgent keeps each native session as <dir>/<id>.jsonl.
+// transcriptAgent keeps one JSONL per native session in its project folder.
 type transcriptAgent struct {
 	fakeAgent
-	dir string
+	dir     string
+	project string
 }
 
 func (a transcriptAgent) NativeSessionConfigDir(context.Context, map[string]string) (string, error) {
@@ -250,25 +252,40 @@ func (a transcriptAgent) NativeSessionConfigDir(context.Context, map[string]stri
 }
 
 func (a transcriptAgent) LocateTranscript(_ context.Context, ref ports.NativeSessionRef) (string, bool, error) {
-	path := filepath.Join(ref.ConfigDir, ref.NativeSessionID+".jsonl")
+	path := filepath.Join(ref.ConfigDir, a.project, ref.NativeSessionID+".jsonl")
 	if _, err := os.Stat(path); err != nil {
 		return "", false, nil //nolint:nilerr // a missing transcript is not found
 	}
 	return path, true, nil
 }
 
+func forkTranscriptDir(t *testing.T, m *Manager, workspace string) string {
+	t.Helper()
+	key, err := nativetransfer.ClaudeProjectDirName(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := transcriptAgent{dir: t.TempDir(), project: filepath.Join("projects", key)}
+	native := filepath.Join(agent.dir, agent.project)
+	if err := os.MkdirAll(native, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.agents = singleAgent{agent: agent}
+	return native
+}
+
 func forkDeleteManager(t *testing.T, harness domain.AgentHarness) (*Manager, string) {
 	t.Helper()
 	m, st, _, _ := newManager()
 	m.dataDir = t.TempDir()
-	native := t.TempDir()
-	m.agents = singleAgent{agent: transcriptAgent{dir: native}}
+	workspace := t.TempDir()
+	native := forkTranscriptDir(t, m, workspace)
 	m.store = lineageStore{fakeStore: st, forks: map[domain.SessionID]domain.SessionFork{
 		"mer-5": {ForkSessionID: "mer-5", SourceSessionID: "mer-0"},
 	}}
 	for _, id := range []domain.SessionID{"mer-0", "mer-5"} {
 		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Kind: domain.KindWorker, Harness: harness, IsTerminated: true,
-			Mode: domain.SessionModeChat, Metadata: domain.SessionMetadata{ProviderConversationID: "native-" + string(id), WorkspacePath: "/ws/" + string(id)}}
+			Mode: domain.SessionModeChat, Metadata: domain.SessionMetadata{ProviderConversationID: "native-" + string(id), WorkspacePath: workspace}}
 		if st.cleanupFacts == nil {
 			st.cleanupFacts = map[domain.SessionID]domain.SessionCleanupRecord{}
 		}
@@ -286,6 +303,13 @@ func forkDeleteManager(t *testing.T, harness domain.AgentHarness) (*Manager, str
 func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
 	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
 		m, native := forkDeleteManager(t, harness)
+		fork := m.store.(lineageStore).sessions["mer-5"]
+		m.recordForkTranscript(t.Context(), fork, "mer-0", fork.Metadata.ProviderConversationID, fork.Metadata.WorkspacePath, nil)
+		fork.Metadata.ProviderConversationID = "native-mer-0"
+		m.store.(lineageStore).sessions[fork.ID] = fork
+		if err := os.Remove(fork.Metadata.WorkspacePath); err != nil {
+			t.Fatal(err)
+		}
 		if err := m.DeleteSession(context.Background(), "mer-5", false); err != nil {
 			t.Fatal(err)
 		}
@@ -298,6 +322,95 @@ func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(native, "native-mer-0.jsonl")); err != nil {
 			t.Fatalf("%s: source's native session removed: %v", harness, err)
 		}
+	}
+}
+
+func TestDeletingForkPreservesUnverifiedTranscripts(t *testing.T) {
+	for _, scenario := range []string{"legacy", "corrupt", "source", "replaced", "rewritten", "symlink"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
+			st := m.store.(lineageStore)
+			fork := st.sessions["mer-5"]
+			path := filepath.Join(native, "native-mer-5.jsonl")
+			source := filepath.Join(native, "native-mer-0.jsonl")
+			if scenario == "source" {
+				fork.Metadata.ProviderConversationID = "native-mer-0"
+				st.sessions[fork.ID] = fork
+			}
+			if scenario != "legacy" {
+				m.recordForkTranscript(t.Context(), fork, "mer-0", fork.Metadata.ProviderConversationID, fork.Metadata.WorkspacePath, nil)
+			}
+			switch scenario {
+			case "corrupt":
+				if err := os.WriteFile(m.forkTranscriptRecord(fork.ID), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced", "symlink":
+				if err := os.Rename(path, path+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "symlink" {
+					if err := os.Symlink(source, path); err != nil {
+						t.Skip(err)
+					}
+				} else if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "rewritten":
+				if err := os.WriteFile(path, []byte("replaced\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.DeleteSession(t.Context(), fork.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{source, path} {
+				if _, err := os.Stat(file); err != nil {
+					t.Fatalf("unverified transcript removed: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestDeletingTerminalForkAfterResume(t *testing.T) {
+	m, st, _, ws := newManager()
+	m.dataDir, ws.path = t.TempDir(), t.TempDir()
+	native := forkTranscriptDir(t, m, ws.path)
+	source := domain.SessionRecord{ID: "mer-0", Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{AgentSessionID: "original"}}
+	st.sessions[source.ID] = source
+	for _, id := range []string{"original", "personal"} {
+		if err := os.WriteFile(filepath.Join(native, id+".jsonl"), []byte(id), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyPath := filepath.Join(native, "child.jsonl")
+	fork, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		Fork: &ports.SpawnFork{SourceSessionID: source.ID, StartPoint: "abc", PrepareTerminal: func(context.Context, ports.ForkTarget) (ports.ForkTerminalLaunch, error) {
+			return ports.ForkTerminalLaunch{Argv: []string{"sh"}, AgentSessionID: "child"}, os.WriteFile(copyPath, []byte("fork\n"), 0o600)
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copyPath, []byte("fork\nnext turn\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fork.IsTerminated, fork.Metadata.AgentSessionID = true, "personal"
+	st.sessions[fork.ID] = fork
+	st.cleanupFacts = map[domain.SessionID]domain.SessionCleanupRecord{fork.ID: {SessionID: fork.ID, WorkspaceDisposition: domain.DispositionRemoved}}
+	m.store = lineageStore{fakeStore: st, forks: map[domain.SessionID]domain.SessionFork{fork.ID: {ForkSessionID: fork.ID, SourceSessionID: source.ID}}}
+	if err := m.DeleteSession(t.Context(), fork.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"original", "personal"} {
+		if data, err := os.ReadFile(filepath.Join(native, id+".jsonl")); err != nil || string(data) != id {
+			t.Fatalf("%s transcript changed: %q, %v", id, data, err)
+		}
+	}
+	if _, err := os.Stat(copyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fork copy remains: %v", err)
 	}
 }
 

@@ -469,8 +469,7 @@ type Manager struct {
 	artifactScanner ArtifactScanner
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
 	// late-bound by SetClaudeSessionForker.
-	claudeSessionFork    ClaudeSessionForker
-	claudeSessionCleanup ClaudeSessionCleaner
+	claudeSessionFork ClaudeSessionForker
 	// forkRetry rebuilds a fork's copy step when its start is retried.
 	forkRetry ForkRetrier
 	// forkWorkspaces holds new forks' worktree paths until their setup runs.
@@ -2350,6 +2349,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnLaunchCommand, errors.Errorf("fork: %w", forkErr))
 		}
 		argv, forkAgentSessionID = launch.Argv, launch.AgentSessionID
+		m.recordForkTranscript(ctx, rec, fork.SourceSessionID, forkAgentSessionID, ws.Path, env)
 	}
 	// Pre-flight: confirm argv[0] actually exists on PATH (or as an absolute
 	// path the adapter returned) BEFORE handing the launch to the runtime.

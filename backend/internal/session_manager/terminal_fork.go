@@ -26,14 +26,9 @@ type terminalTurnLister interface {
 // fork's worktree, returning the new session id.
 type ClaudeSessionForker func(ctx context.Context, sourceID, sourceWorkspace string, target ports.ForkTarget) (string, error)
 
-// ClaudeSessionCleaner removes a Claude session copied into a fork's worktree.
-type ClaudeSessionCleaner func(ctx context.Context, sessionID, workspace string, env map[string]string) error
-
-// SetClaudeSessionForker wires the Claude session copy used by forks, and the
-// cleanup that removes it when the fork fails to start or is deleted.
-func (m *Manager) SetClaudeSessionForker(fork ClaudeSessionForker, cleanup ClaudeSessionCleaner) {
+// SetClaudeSessionForker wires the Claude session copy used by terminal forks.
+func (m *Manager) SetClaudeSessionForker(fork ClaudeSessionForker) {
 	m.claudeSessionFork = fork
-	m.claudeSessionCleanup = cleanup
 }
 
 // TerminalForkSource reports how a terminal session can be forked, and builds

@@ -261,48 +261,6 @@ func TestClaudeForkRealSDKAtOlderMessage(t *testing.T) {
 	}
 }
 
-// A fork's session copy is removed even when its workspace is already gone
-// and was reached through a symlink, so its folder can't be derived again.
-func TestDeleteWorkspaceForkFindsTheCopyWithoutItsWorkspace(t *testing.T) {
-	config, resolved := realDir(t), realDir(t)
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(resolved, link); err != nil {
-		t.Fatal(err)
-	}
-	// Saved under the resolved folder's key, as ForkIntoWorkspace does.
-	forked := filepath.Join(config, "projects", claudeProjectKey(resolved), "child-id.jsonl")
-	other := filepath.Join(config, "projects", claudeProjectKey(resolved), "other-id.jsonl")
-	for _, path := range []string{forked, other} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.RemoveAll(resolved); err != nil {
-		t.Fatal(err)
-	}
-
-	d := &checkpointDriver{plugin: forkConfigPlugin{dir: config}}
-	if err := d.DeleteWorkspaceFork(context.Background(), "child-id", link, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(forked); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("fork's session forked left behind: %v", err)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("another session was removed: %v", err)
-	}
-	// A pattern in the id must never widen what is removed.
-	if err := d.DeleteWorkspaceFork(context.Background(), "*", link, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("a wildcard id removed another session: %v", err)
-	}
-}
-
 // The copied conversation names the original's worktree in tool inputs and
 // results too, not only in cwd. Left as they are, the fork's agent edits the
 // original's files, so every reference moves to the fork's worktree. A

@@ -327,8 +327,7 @@ func wireSessionFork(dataDir string, store *sqlite.Store, sessionSvc *sessionsvc
 		chatsvc.EnableEmptyTurnArtifactFastPath(true)
 	}
 	if wired, ok := mgr.(*sessionmanager.Manager); ok {
-		forker, cleaner := claudeWorkspaceForker(drivers)
-		wired.SetClaudeSessionForker(forker, cleaner)
+		wired.SetClaudeSessionForker(claudeWorkspaceForker(drivers))
 		wired.SetForkRetrier(svc.RetrySpawnFork)
 	}
 	sessionSvc.SetPRMovedNotifier(func(ctx context.Context, from, to domain.SessionID, pr domain.PullRequest) {
@@ -378,29 +377,20 @@ func tellPRMoved(ctx context.Context, send, queue func(context.Context, domain.S
 	return send(ctx, id, message)
 }
 
-type workspaceForkCleaner interface {
-	DeleteWorkspaceFork(ctx context.Context, providerConversationID, workspace string, env map[string]string) error
-}
-
-func claudeWorkspaceForker(drivers ports.ChatDriverRegistry) (sessionmanager.ClaudeSessionForker, sessionmanager.ClaudeSessionCleaner) {
+func claudeWorkspaceForker(drivers ports.ChatDriverRegistry) sessionmanager.ClaudeSessionForker {
 	driver, err := drivers.Driver(domain.HarnessClaudeCode)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	forker, ok := driver.(ports.ChatWorkspaceForker)
 	if !ok {
-		return nil, nil
+		return nil
 	}
-	fork := func(ctx context.Context, sourceID, sourceWorkspace string, target ports.ForkTarget) (string, error) {
+	return func(ctx context.Context, sourceID, sourceWorkspace string, target ports.ForkTarget) (string, error) {
 		return forker.ForkIntoWorkspace(ctx, sourceID, sourceWorkspace, "", ports.ChatStartConfig{
 			SessionID: target.SessionID, DataDir: target.DataDir, WorkspacePath: target.WorkspacePath, Env: target.Env,
 		})
 	}
-	var cleanup sessionmanager.ClaudeSessionCleaner
-	if cleaner, ok := driver.(workspaceForkCleaner); ok {
-		cleanup = cleaner.DeleteWorkspaceFork
-	}
-	return fork, cleanup
 }
 
 // reapDirForkSeeds removes plain-folder copies a crash left behind.
