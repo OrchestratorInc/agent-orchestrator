@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 type orchestratorAlertFake struct {
@@ -52,6 +55,28 @@ func TestOrchestratorWaitingNotificationNamesItAndItsQuestion(t *testing.T) {
 		}
 		if ok && (name1 != "Storefront" || question != "Use Postgres?") {
 			t.Errorf("%s: name %q question %q", name, name1, question)
+		}
+	}
+}
+
+func TestWorkerQuestionNotificationShowsOnlyAShortTitle(t *testing.T) {
+	long := "The disk is full. " + strings.Repeat("Old build files take most of it. ", 40)
+	for name, tc := range map[string]struct {
+		questions []askuser.Question
+		want      string
+	}{
+		"header":    {[]askuser.Question{{Question: long, Header: "Clear old build files?"}}, "Clear old build files?"},
+		"no header": {[]askuser.Question{{Question: long, Options: []askuser.Option{{Label: "Delete"}, {Label: "Keep"}}}}, "The disk is full."},
+		"several":   {[]askuser.Question{{Question: long, Header: "Disk is full"}, {Question: "Which?"}, {Question: "When?"}}, "Disk is full +2 more"},
+	} {
+		message, schema := askuser.Form(tc.questions)
+		detail, err := json.Marshal(map[string]any{"schema": schema})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := orchestratorAlertFake{kind: domain.KindWorker, mode: domain.OrchestratorModeV2, pending: []domain.PendingInteraction{{Kind: domain.ActivityKindUserInput, Summary: message, Detail: detail}}}
+		if _, got, _, ok := (orchestratorNotifications{store: fake, settings: fake}).waiting(t.Context(), "s-1", "s-1"); !ok || got != tc.want {
+			t.Errorf("%s: %q %v, want %q", name, got, ok, tc.want)
 		}
 	}
 }

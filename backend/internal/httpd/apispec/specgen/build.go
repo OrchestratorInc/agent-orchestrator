@@ -269,6 +269,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
+	"ControllersConversationOutputResponse":                "ConversationOutputResponse",
 	"ControllersConversationTurnResponse":                  "ConversationTurnResponse",
 	"ControllersConversationUsageLimitResponse":            "ConversationUsageLimitResponse",
 	"ControllersSetTurnAutoResumeRequest":                  "SetTurnAutoResumeRequest",
@@ -804,6 +805,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
+	"ControllersNeedsYouItemResponse":             "NeedsYouItem",
+	"ControllersListNeedsYouResponse":             "ListNeedsYouResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
 	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
 	"ControllersSessionFolderResponse":            "SessionFolderResponse",
@@ -1573,6 +1576,11 @@ func followUpOperations() []operation {
 		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2)",
 		pathParams: []any{controllers.ProjectIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
+	}, {
+		method: http.MethodGet, path: "/api/v1/projects/{id}/needs-you", id: "listProjectNeedsYou", tag: "projects",
+		summary:    "List what waits for the user in an orchestrator's project, without what they already answered in its chat",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListNeedsYouResponse{}}}, errs...),
 	}, {
 		method: http.MethodPost, path: "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel", id: "cancelProjectFollowUp", tag: "projects",
 		summary:    "Cancel one of a project's open orchestrator follow-ups for the user (V2)",
@@ -2601,6 +2609,19 @@ func shellTerminalOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}, sessionConversationSnapshotQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ConversationSnapshotResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/output", id: "getSessionConversationOutput", tag: "conversations",
+			summary:    "Read the whole output of one activity a page cut to its head and tail",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ConversationOutputQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationOutputResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

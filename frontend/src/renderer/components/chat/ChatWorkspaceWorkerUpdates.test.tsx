@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { toSnapshot } from "./CloudSessionChatSurface";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
@@ -21,7 +22,8 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn, OrchestratorMessageDetail } from "../../types/conversation";
-import type { WorkspaceSummary } from "../../types/workspace";
+import type { CloudCpClientEvent } from "../../lib/cloud-cp";
+import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 
 const at = (minute: number) => `2026-10-22T03:${String(minute).padStart(2, "0")}:00Z`;
@@ -208,6 +210,38 @@ describe("orchestrator worker updates", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.getByText("Found it.")).toBeInTheDocument();
+	});
+
+	it("says a mentioned bot answered in a chat not everyone here can open, or that it never got the message", () => {
+		const settled = (extra: object): ConversationActivity => ({
+			kind: "activity", id: "bot", turnId: "t1", sequence: 13, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),
+			summary: "", detail: { event: "bot_reply", botReply: { name: "Nova", projectId: "p-nova", sessionId: "", status: "answered", text: "", mention: "m1", ...extra } },
+		});
+		renderOrchestrator([human("t1", 1, "@Nova ready?"), reply("t1", 1, "Passed on."), settled({ sessionId: "s-nova", private: true })], vi.fn(), [], "worker");
+		expect(screen.getByText("Nova answered in its own chat, which not everyone here can open")).toBeInTheDocument();
+		cleanup();
+		renderOrchestrator([human("t1", 1, "@Nova ready?"), reply("t1", 1, "Passed on."), settled({ status: "failed", reason: "not_delivered" })], vi.fn(), [], "worker");
+		expect(screen.getByText("Not delivered to Nova")).toBeInTheDocument();
+	});
+
+	it("draws a message relayed from another chat, and its answer, as a turn someone asked for", () => {
+		const relayed = { ...automation("t1", 1, "@Nova ready?"), clientMessageId: "orchestrator-mention:1", senderLabel: "Another chat" };
+		renderOrchestrator([relayed, reply("t1", 1, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Another chat")).toBeInTheDocument();
+		expect(screen.getByText("Ready.")).toBeInTheDocument();
+		expect(daemonTurnIds(snapshot([relayed, reply("t1", 1, "Ready.")]))).toEqual(new Set());
+		cleanup();
+		// Named by the chat it came from, it still isn't a worker's message to fold away.
+		const named = { ...relayed, senderLabel: "Ann · Web", senderDisplayName: "Ann · Web", senderSessionId: "s-web", senderProjectId: "p-web" };
+		renderOrchestrator([named, reply("t1", 1, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Ann · Web")).toBeInTheDocument();
+		expect(screen.getByText("Ready.")).toBeInTheDocument();
+		expect(screen.queryByText(/background update/)).not.toBeInTheDocument();
+		cleanup();
+		renderOrchestrator([{ ...relayed, text: "AO TASK TITLE UPDATE @Nova" }, command("t1", 1, 'ao session rename w-1 "Hidden"'), reply("t1", 2, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Another chat")).toBeInTheDocument();
+		// Only AO Cloud's own copy: a person's message can't take the form, and any other automated prompt stays a wake.
+		expect(daemonTurnIds(snapshot([{ ...relayed, clientMessageId: "wake:1" }, reply("t1", 1, "Ready.")]))).toEqual(new Set(["t1"]));
 	});
 
 	it("names a worker the session list does not have from its spawn record", () => {
@@ -1958,6 +1992,66 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText("Checkout is waiting on a region.")).not.toBeInTheDocument();
 		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
 		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
+	});
+
+	it("draws no bubble or working row for Cloud wakes and feedback that end in an ellipsis, or for one before a reply, live or replayed", () => {
+		const session = { id: "s1", workspaceId: "p1", workspaceName: "p", title: "Nova", provider: "claude-code", kind: "orchestrator", mode: "chat", status: "working", updatedAt: at(1), prs: [], cloud: { orgId: "o1", orchestratorV2: true } } as unknown as WorkspaceSession;
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: at(sequence) });
+		const events = [
+			event(1, "chat.user_message", { turnId: "you", text: "Watch CI for me." }),
+			event(2, "chat.turn_started", { turnId: "you" }),
+			event(2.1, "chat.assistant_delta", { turnId: "you", itemId: "dots", text: "…", attempt: 1 }),
+			event(2.2, "chat.activity", { turnId: "you", activity: { id: "thought", kind: "reasoning", status: "completed", summary: "Reasoning", detail: { text: "Which checks?" } } }),
+			event(3, "chat.assistant_delta", { turnId: "you", itemId: "a", text: "Watching it…", attempt: 1 }),
+			event(4, "chat.turn_completed", { turnId: "you" }),
+			event(5, "chat.user_message", { turnId: "ci", origin: "automation", senderLabel: "GitHub", text: "CI passed on o/r#7" }),
+			event(6, "chat.turn_started", { turnId: "ci" }),
+			event(7, "chat.assistant_delta", { turnId: "ci", itemId: "b", text: "..", attempt: 1 }),
+			event(8, "chat.assistant_delta", { turnId: "ci", itemId: "b", text: ".", attempt: 1 }),
+			event(9, "chat.turn_completed", { turnId: "ci" }),
+			event(10, "chat.user_message", { turnId: "wake", origin: "automation", text: "Why you woke: Audit finished." }),
+			event(11, "chat.turn_started", { turnId: "wake" }),
+			event(12, "chat.assistant_delta", { turnId: "wake", itemId: "c", text: "…", attempt: 1 }),
+			event(13, "chat.turn_completed", { turnId: "wake" }),
+			event(14, "chat.activity", { turnId: "wake", activity: { id: "t", kind: "system", status: "completed", summary: "…", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…", wakeKey: "w" } } } }),
+			event(15, "chat.activity", { turnId: "wake", activity: { id: "t2", kind: "system", status: "completed", summary: "…", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…", detail: "Audit is clean.", wakeKey: "w2" } } } }),
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		const chat = (seen: CloudCpClientEvent[]) => {
+			const cloud = toSnapshot(session, seen);
+			return (
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={{ ...cloud, items: botChatItems(cloud.items) }} wakeTurnIds={daemonTurnIds(cloud)} sessionRole="orchestrator" orchestratorV2 />
+						</BubbleReplies.Provider>
+					</TooltipProvider>
+				</QueryClientProvider>
+			);
+		};
+		const replies = () => [...document.querySelectorAll("[data-chat-message-role='assistant']")].map((row) => row.textContent);
+		const settled = () => {
+			expect(replies()[0]).toMatch(/^Watching it…/);
+			expect(screen.queryByTestId("live-working-label")).not.toBeInTheDocument();
+		};
+		const live = render(chat(events.slice(0, 2)));
+		expect(screen.getByTestId("live-working-label")).toBeInTheDocument();
+		for (let seen = 3; seen <= events.length; seen += 1) {
+			live.rerender(chat(events.slice(0, seen)));
+			expect(screen.queryByText(/^[.…]+$/)).not.toBeInTheDocument();
+			if (events[seen - 1]!.type === "chat.turn_completed") settled();
+			if (events[seen - 1]!.sequence < 3) expect(screen.getByTestId("live-working-label")).toBeInTheDocument();
+		}
+		const all = () => {
+			settled();
+			expect(document.body.textContent).toContain("Audit is clean.");
+			expect(document.body.textContent).not.toMatch(/…\s*Audit/);
+		};
+		all();
+		live.unmount();
+		render(chat(events));
+		all();
 	});
 
 	it("shows a wake turn that told the user, as the message alone, and keeps silent wakes hidden", () => {

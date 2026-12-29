@@ -157,6 +157,25 @@ type ListFollowUpsResponse struct {
 	FollowUps []FollowUpResponse `json:"followUps"`
 }
 
+// NeedsYouItemResponse is one thing the user has to do for one of an orchestrator's workers.
+type NeedsYouItemResponse struct {
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind" enum:"permission,question,review,merge,failed,stuck"`
+	Title       string     `json:"title,omitempty" description:"One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind."`
+	More        int        `json:"more,omitempty" description:"How many further questions the question card has."`
+	Text        string     `json:"text,omitempty" description:"The whole text the title is taken from, without a question's choices."`
+	SessionID   string     `json:"sessionId"`
+	SessionName string     `json:"sessionName"`
+	ActivityID  string     `json:"activityId,omitempty" description:"The chat item that shows a question or permission request."`
+	PRURL       string     `json:"prUrl,omitempty"`
+	Since       *time.Time `json:"since,omitempty" description:"When it began to wait for the user. Missing when that is not known."`
+}
+
+// ListNeedsYouResponse is what waits for the user in an orchestrator's project: permission requests first, then the longest wait first.
+type ListNeedsYouResponse struct {
+	Items []NeedsYouItemResponse `json:"items"`
+}
+
 // ListFollowUpsQuery chooses whether closed follow-ups are listed.
 type ListFollowUpsQuery struct {
 	All bool `query:"all,omitempty" description:"Include fired and canceled follow-ups."`
@@ -4866,14 +4885,16 @@ type ConversationTurnResponse struct {
 	// HasRetryAttempt remains true when the attempt is outside the active branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt includes durable human prompts outside this timeline page.
-	HasHumanPrompt bool                            `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool                            `json:"hasEventPrompt,omitempty"`
-	ErrorMessage   string                          `json:"errorMessage,omitempty"`
-	FailureCode    string                          `json:"failureCode,omitempty" enum:"provider_key_missing,auth_required"`
-	UsageLimit     *ConversationUsageLimitResponse `json:"usageLimit,omitempty"`
-	RequestedAt    string                          `json:"requestedAt"`
-	StartedAt      *string                         `json:"startedAt,omitempty"`
-	CompletedAt    *string                         `json:"completedAt,omitempty"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is whether the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool                            `json:"userPrompted,omitempty"`
+	ErrorMessage string                          `json:"errorMessage,omitempty"`
+	FailureCode  string                          `json:"failureCode,omitempty" enum:"provider_key_missing,auth_required"`
+	UsageLimit   *ConversationUsageLimitResponse `json:"usageLimit,omitempty"`
+	RequestedAt  string                          `json:"requestedAt"`
+	StartedAt    *string                         `json:"startedAt,omitempty"`
+	CompletedAt  *string                         `json:"completedAt,omitempty"`
 	// RolledBack marks a turn an undo discarded. Its messages and activities are
 	// absent from this snapshot because the agent no longer remembers them; the turn
 	// is still reported so a client can say what was taken back rather than letting
@@ -5062,6 +5083,19 @@ type ConversationActivityResponse struct {
 	// ProviderItemID is the stable parent key used by nested ACP transcripts.
 	ProviderItemID string `json:"providerItemId,omitempty"`
 	CreatedAt      string `json:"createdAt"`
+}
+
+// ConversationOutputQuery names the activity whose whole output is read.
+type ConversationOutputQuery struct {
+	Sequence int64 `query:"sequence" required:"true" minimum:"1" description:"The activity's conversation sequence, as its page row carries it."`
+}
+
+// ConversationOutputResponse is the whole command output of one activity: what
+// a page without outputLimit carries for it, without the rest of the page.
+type ConversationOutputResponse struct {
+	ID       string `json:"id" description:"The activity at that sequence. A client checks it is the row it asked about."`
+	Revision int64  `json:"revision"`
+	Output   string `json:"output,omitempty" description:"The whole output. Absent when the activity has no text output."`
 }
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.

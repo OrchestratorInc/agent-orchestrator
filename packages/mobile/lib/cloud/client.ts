@@ -38,6 +38,7 @@ import type {
 	CloudProjectRepository,
 	CloudProjectRoutine,
 	CloudProviderConnection,
+	CloudMentionOrchestrator,
 	CloudSendMessageInput,
 	CloudSession,
 	CloudSessionPin,
@@ -593,6 +594,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey(), quotesOthers = false) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey, timeZone: deviceTimeZone() }),
+		/** Whom a message here can mention; the phone offers only the orchestrators. Read once per chat, so it asks for the most Cloud lists. */
+		listMentionCandidates: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<{ orchestrators?: CloudMentionOrchestrator[] }>("GET", `${session(orgId, sessionId)}/mention-candidates`, { query: { limit: 50 }, signal }),
 		/** Sends a failed turn's message again (offering turn-retry). */
 		retryTurn: (orgId: string, sessionId: string, turnId: string, composerEpoch?: number, idempotencyKey = options.newKey()) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/retry`, { body: composerEpoch !== undefined ? { composerEpoch } : {}, idempotencyKey }),

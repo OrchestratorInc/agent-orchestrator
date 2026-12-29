@@ -259,6 +259,17 @@ it("reports permission failure and ignores native callbacks while using Phonon",
 	expect(events).toEqual([{ type: "error", message: "Microphone permission denied" }]);
 	off();
 });
+it("explains that the saved microphone is not connected, although the browser gives no message", async () => {
+	localStorage.setItem("ao.dictation.microphone", "unplugged-headset");
+	microphone.mockRejectedValue(Object.assign(new Error(""), { name: "OverconstrainedError" }));
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await vi.waitFor(() => expect(events).toHaveLength(1));
+	expect(microphone).toHaveBeenCalledWith(expect.objectContaining({ audio: expect.objectContaining({ deviceId: { exact: "unplugged-headset" } }) }));
+	expect(events).toEqual([{ type: "error", message: "Your selected microphone isn’t connected. Connect it, or choose another in Settings → Dictation." }]);
+	off();
+});
 it("uses the native helper only when native macOS is selected", async () => {
 	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
 	await dictationClient.start();
