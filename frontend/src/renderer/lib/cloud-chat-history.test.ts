@@ -148,8 +148,10 @@ describe("loadCloudChatHistory", () => {
 			.mockResolvedValue(back([event(40)], true));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const queryKey = cloudChatEventsKey(ORG, SESSION);
-		const observer = new QueryObserver(queryClient, { queryKey, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION), refetchInterval: 1_000 });
+		const observer = new QueryObserver(queryClient, { queryKey, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
 		onTestFinished(observer.subscribe(() => undefined));
+		const poll = setInterval(() => { void observer.refetch(); }, 1_000);
+		onTestFinished(() => { clearInterval(poll); });
 		await vi.advanceTimersByTimeAsync(70_000);
 		expect(cp.listChatEvents).toHaveBeenCalledTimes(2);
 		expect(observer.getCurrentResult().error).toBe(limited);
