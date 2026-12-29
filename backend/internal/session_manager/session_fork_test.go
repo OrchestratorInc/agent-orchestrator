@@ -326,7 +326,7 @@ func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
 }
 
 func TestDeletingForkPreservesUnverifiedTranscripts(t *testing.T) {
-	for _, scenario := range []string{"legacy", "corrupt", "source", "replaced", "rewritten", "symlink"} {
+	for _, scenario := range []string{"legacy", "corrupt", "source", "replaced", "rewritten", "symlink", "moved project", "moved records"} {
 		t.Run(scenario, func(t *testing.T) {
 			m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
 			st := m.store.(lineageStore)
@@ -342,8 +342,20 @@ func TestDeletingForkPreservesUnverifiedTranscripts(t *testing.T) {
 			}
 			switch scenario {
 			case "corrupt":
-				if err := os.WriteFile(m.forkTranscriptRecord(fork.ID), []byte("{"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(m.dataDir, "fork-transcripts", string(fork.ID)+".json"), []byte("{"), 0o600); err != nil {
 					t.Fatal(err)
+				}
+			case "moved project", "moved records":
+				dir := native
+				if scenario == "moved records" {
+					dir = filepath.Join(m.dataDir, "fork-transcripts")
+				}
+				moved := filepath.Join(t.TempDir(), "moved")
+				if err := os.Rename(dir, moved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(moved, dir); err != nil {
+					t.Skip(err)
 				}
 			case "replaced", "symlink":
 				if err := os.Rename(path, path+".old"); err != nil {
