@@ -20,6 +20,7 @@
 package copilot
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -219,7 +220,7 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 			candidates = append(candidates, filepath.Join(localAppData, "GitHubCopilotCLI", "copilot.exe"))
 		}
 		for _, candidate := range candidates {
-			if hookutil.IsExecutableFile(candidate) {
+			if hookutil.IsExecutableFile(candidate) && !isVSCodeCopilotLauncher(candidate) {
 				return candidate, nil
 			}
 			if err := ctx.Err(); err != nil {
@@ -295,6 +296,17 @@ const vsCodeCopilotLauncherScript = "copilotCLIShim.js"
 // puts on the system PATH on Windows and Linux.
 const vsCodeCopilotShimDir = "copilot-shim"
 
+// vsCodeCopilotShimMaxSize is the largest file VS Code itself searches for its
+// launcher's marker. The launcher is under 1 MB and the CLI over 100 MB.
+const vsCodeCopilotShimMaxSize = 16 << 20
+
+// vsCodeCopilotShimMarkers are the strings VS Code recognizes its own launchers
+// by: the native one, and the shell script WSL sees in the Windows install.
+var vsCodeCopilotShimMarkers = [][]byte{
+	[]byte("VSCODE_COPILOT_RUST_SHIM_V1"),
+	[]byte("vscode-copilot-launcher"),
+}
+
 // isVSCodeCopilotLauncher reports whether path is VS Code's launcher, which only
 // forwards to a `copilot` elsewhere on PATH and, with none, asks to install the
 // CLI or, without a terminal, exits 127. It never shows that the CLI is installed.
@@ -303,15 +315,33 @@ func isVSCodeCopilotLauncher(path string) bool {
 		path = resolved
 	}
 	dir := filepath.Dir(path)
-	if strings.EqualFold(filepath.Base(dir), vsCodeCopilotShimDir) {
+	if strings.EqualFold(filepath.Base(dir), vsCodeCopilotShimDir) && hasVSCodeCopilotShimMarker(path) {
 		return true
 	}
 	_, err := os.Stat(filepath.Join(dir, vsCodeCopilotLauncherScript))
 	return err == nil
 }
 
+func hasVSCodeCopilotShimMarker(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > vsCodeCopilotShimMaxSize {
+		return false
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, marker := range vsCodeCopilotShimMarkers {
+		if bytes.Contains(content, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // lookCopilotOnPath is exec.LookPath that passes over VS Code's launcher and
-// keeps searching the rest of PATH for the CLI itself.
+// keeps searching the rest of PATH for the CLI itself. Like exec.LookPath, it
+// never answers with a file found through a relative PATH entry.
 func lookCopilotOnPath(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil || path == "" {
@@ -321,7 +351,7 @@ func lookCopilotOnPath(name string) string {
 		return path
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		candidate, err := exec.LookPath(filepath.Join(dir, name))

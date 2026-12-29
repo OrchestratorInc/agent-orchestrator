@@ -538,11 +538,12 @@ func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
 	}
 	setup := func(t *testing.T) (home, shim string) {
 		home = t.TempDir()
-		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "VOLTA_HOME", "NVM_SYMLINK"} {
+		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "VOLTA_HOME", "NVM_SYMLINK", "XDG_DATA_HOME"} {
 			t.Setenv(key, home)
 		}
 		t.Setenv("FNM_DIR", "")
 		shim = writeExecutable(t, filepath.Join(home, "Microsoft VS Code", "bin", "copilot-shim", name))
+		writeContent(t, shim, "\x00VSCODE_COPILOT_RUST_SHIM_V1\x00")
 		t.Setenv("PATH", filepath.Dir(shim))
 		return home, shim
 	}
@@ -561,6 +562,45 @@ func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
 
 	t.Run("shim alone is not an install", func(t *testing.T) {
 		setup(t)
+		wantNotFound(t)
+	})
+
+	t.Run("the shell launcher WSL sees is not an install", func(t *testing.T) {
+		_, shim := setup(t)
+		writeContent(t, shim, "#!/usr/bin/env sh\n# vscode-copilot-launcher: the copilot command\n")
+		wantNotFound(t)
+	})
+
+	t.Run("a CLI in a folder named like the shim's is used", func(t *testing.T) {
+		_, shim := setup(t)
+		writeContent(t, shim, "#!/bin/sh\n")
+		wantBinary(t, shim)
+	})
+
+	t.Run("a relative PATH entry after the shim is never used", func(t *testing.T) {
+		_, shim := setup(t)
+		workspace := t.TempDir()
+		relative := filepath.Join("node_modules", ".bin")
+		writeExecutable(t, filepath.Join(workspace, relative, name))
+		t.Chdir(workspace)
+		path := filepath.Dir(shim) + string(os.PathListSeparator) + relative
+		t.Setenv("PATH", path)
+		wantNotFound(t)
+
+		want := writeExecutable(t, filepath.Join(t.TempDir(), name))
+		t.Setenv("PATH", path+string(os.PathListSeparator)+filepath.Dir(want))
+		wantBinary(t, want)
+	})
+
+	t.Run("a link to the shim in a fallback location is still the shim", func(t *testing.T) {
+		home, shim := setup(t)
+		link := filepath.Join(home, ".copilot", "bin", name)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(shim, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
 		wantNotFound(t)
 	})
 
@@ -591,6 +631,13 @@ func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
 		home, _ := setup(t)
 		wantBinary(t, writeExecutable(t, filepath.Join(home, "GitHubCopilotCLI", name)))
 	})
+}
+
+func writeContent(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeExecutable(t *testing.T, path string) string {
