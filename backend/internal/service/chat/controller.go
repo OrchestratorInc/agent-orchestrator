@@ -2677,7 +2677,9 @@ func (c *Controller) dispatch(
 		}, errors.Errorf("send turn: %w", err)
 	}
 
-	c.cutOffTurnID = ""
+	if !strings.HasPrefix(msg.Text, "/") {
+		c.cutOffTurnID = ""
+	}
 	dispatchedModel, dispatchedEffort := c.resolveDispatchedSettings(ctx, msg.Settings)
 	if setter, ok := c.store.(turnDispatchedSettingsStore); ok && (dispatchedModel != "" || dispatchedEffort != "") {
 		if err := setter.SetTurnDispatchedSettings(context.WithoutCancel(ctx), c.conversation.ID, turnID, dispatchedModel, dispatchedEffort); err != nil {

@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -297,9 +296,10 @@ func (c *Controller) restoreCutOffTurn(rows ConversationRows) {
 }
 
 // withLostAnswers reads the turn again, because the agent's own history has been
-// imported since.
+// imported since. A slash command stays as it is: the message after it carries
+// the answers.
 func (c *Controller) withLostAnswers(ctx context.Context, text string) string {
-	if c.cutOffTurnID == "" {
+	if c.cutOffTurnID == "" || strings.HasPrefix(text, "/") {
 		return text
 	}
 	rows, err := c.continuationReader.LoadConversationSnapshot(ctx, c.conversation.ID)
@@ -328,12 +328,11 @@ func lostAnswers(rows ConversationRows, turnID string) []askuser.Answer {
 		if len(answers) == 0 {
 			continue
 		}
-		question, _ := json.Marshal(answers[0].Question)
 		used := slices.ContainsFunc(rows.Messages, func(message domain.ConversationMessage) bool {
 			return message.TurnID == turnID && message.Role == domain.MessageRoleAssistant && message.CreatedAt.After(card.UpdatedAt)
 		})
 		for _, call := range rows.Activities {
-			if call.TurnID == turnID && call.Kind == domain.ActivityKindMCPTool && call.Sequence < card.Sequence && bytes.Contains(call.Detail, question) {
+			if call.TurnID == turnID && call.Kind == domain.ActivityKindMCPTool && call.Sequence < card.Sequence && asksQuestion(call.Detail, answers[0].Question) {
 				used = call.Status == domain.ActivityStatusCompleted
 			}
 		}
@@ -342,6 +341,14 @@ func lostAnswers(rows ConversationRows, turnID string) []askuser.Answer {
 		}
 	}
 	return out
+}
+
+func asksQuestion(detail []byte, question string) bool {
+	var call struct{ Input, Arguments askuser.Request }
+	_ = json.Unmarshal(detail, &call)
+	return slices.ContainsFunc(slices.Concat(call.Input.Questions, call.Arguments.Questions), func(asked askuser.Question) bool {
+		return strings.TrimSpace(asked.Question) == strings.TrimSpace(question)
+	})
 }
 
 // cardAnswers reads the questions of a resolved card and what the user gave for

@@ -8161,12 +8161,12 @@ func TestAnAnswerTheStoppedAgentDidNotGetGoesWithTheNextMessage(t *testing.T) {
 			}
 			call := ports.ChatEvent{
 				Kind: ports.ChatEventActivityStarted, ProviderTurnID: "provider-turn-1", ProviderItemID: "ask", ActivityKind: domain.ActivityKindMCPTool,
-				ActivityStatus: domain.ActivityStatusRunning, Detail: []byte(`{"input":{"questions":[{"question":"Which first?"},{"question":"Which next?"}]}}`),
+				ActivityStatus: domain.ActivityStatusRunning, Detail: []byte(`{"input":{"questions":[{"question":"Use \"A & B\" or <none>?"},{"question":"Which next?"}]}}`),
 			}
 			provider.emit(call)
 			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
 			go func() {
-				_, _ = controller.AskQuestions(ctx, []askuser.Question{{Question: "Which first?"}, {Question: "Which next?"}}, time.Minute)
+				_, _ = controller.AskQuestions(ctx, []askuser.Question{{Question: "Use \"A & B\" or <none>?"}, {Question: "Which next?"}}, time.Minute)
 			}()
 			var requestID string
 			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
@@ -8192,16 +8192,16 @@ func TestAnAnswerTheStoppedAgentDidNotGetGoesWithTheNextMessage(t *testing.T) {
 			restarted := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
 			restarted.turnSeq = 1
 			second, _ := start(restarted, provider.ProviderConversationID())
-			if _, err := second.Send(ctx, testSession, ports.ChatUserMessage{Text: "go on", ClientMessageID: "go-on"}); err != nil {
-				t.Fatal(err)
+			for i, text := range []string{"/compact", "go on", "and then"} {
+				if _, err := second.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: text}); err != nil {
+					t.Fatal(err)
+				}
+				restarted.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: fmt.Sprintf("provider-turn-%d", i+2), TurnState: domain.TurnStateCompleted})
 			}
-			restarted.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
-			if _, err := second.Send(ctx, testSession, ports.ChatUserMessage{Text: "and then", ClientMessageID: "and-then"}); err != nil {
-				t.Fatal(err)
-			}
-			awaitStoreSnapshot(t, st, controller.ConversationID(), func(store.ConversationSnapshot) bool { return len(restarted.sentTexts()) == 2 })
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(store.ConversationSnapshot) bool { return len(restarted.sentTexts()) == 3 })
 			sent := restarted.sentTexts()
-			if told := strings.Contains(sent[0], "- Which first? Tests\n- Which next? (no answer)"); !strings.HasPrefix(sent[0], "go on") || told == got || sent[1] != "and then" {
+			told := strings.Contains(sent[1], "- Use \"A & B\" or <none>? Tests\n- Which next? (no answer)")
+			if strings.Contains(sent[0], "Tests") || !strings.HasPrefix(sent[1], "go on") || told == got || sent[2] != "and then" {
 				t.Fatalf("the agent was sent %q, want the answers once and only if it did not get them", sent)
 			}
 		})
