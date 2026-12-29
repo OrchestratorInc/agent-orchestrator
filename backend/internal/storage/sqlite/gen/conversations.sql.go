@@ -4520,15 +4520,16 @@ func (q *Queries) SelectConversationNativeForkAvailableAfterSequence(ctx context
 }
 
 const selectConversationPromptOrigins = `-- name: SelectConversationPromptOrigins :many
-SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin
+SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin, authored_by_user
 FROM conversation_messages
 WHERE conversation_id = ?1
   AND turn_id IS NOT NULL AND role = 'user' AND origin IN ('human', 'automation')
 `
 
 type SelectConversationPromptOriginsRow struct {
-	TurnID string
-	Origin domain.MessageOrigin
+	TurnID         string
+	Origin         domain.MessageOrigin
+	AuthoredByUser int64
 }
 
 // Prompt eligibility must survive the original message falling outside a page.
@@ -4541,7 +4542,7 @@ func (q *Queries) SelectConversationPromptOrigins(ctx context.Context, conversat
 	items := []SelectConversationPromptOriginsRow{}
 	for rows.Next() {
 		var i SelectConversationPromptOriginsRow
-		if err := rows.Scan(&i.TurnID, &i.Origin); err != nil {
+		if err := rows.Scan(&i.TurnID, &i.Origin, &i.AuthoredByUser); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -5106,7 +5107,13 @@ SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_t
            WHERE event.turn_id = conversation_turns.id
              AND event.conversation_id = conversation_turns.conversation_id
              AND event.role = 'user' AND event.origin = 'automation'
-       ) AS has_event_prompt
+       ) AS has_event_prompt,
+       EXISTS (
+           SELECT 1 FROM conversation_messages AS unauthored
+           WHERE unauthored.turn_id = conversation_turns.id
+             AND unauthored.conversation_id = conversation_turns.conversation_id
+             AND unauthored.role = 'user' AND unauthored.origin = 'automation' AND unauthored.authored_by_user = 0
+       ) AS has_unauthored_prompt
 FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
@@ -5148,10 +5155,11 @@ type SelectConversationTurnsPageParams struct {
 }
 
 type SelectConversationTurnsPageRow struct {
-	ConversationTurn ConversationTurn
-	HasRetryAttempt  bool
-	HasHumanPrompt   bool
-	HasEventPrompt   bool
+	ConversationTurn    ConversationTurn
+	HasRetryAttempt     bool
+	HasHumanPrompt      bool
+	HasEventPrompt      bool
+	HasUnauthoredPrompt bool
 }
 
 // Turns represented by one bounded timeline page. Active turns are included
@@ -5205,6 +5213,7 @@ func (q *Queries) SelectConversationTurnsPage(ctx context.Context, arg SelectCon
 			&i.HasRetryAttempt,
 			&i.HasHumanPrompt,
 			&i.HasEventPrompt,
+			&i.HasUnauthoredPrompt,
 		); err != nil {
 			return nil, err
 		}

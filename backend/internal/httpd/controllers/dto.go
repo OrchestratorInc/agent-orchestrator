@@ -4888,14 +4888,16 @@ type ConversationTurnResponse struct {
 	// HasRetryAttempt remains true when the attempt is outside the active branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt includes durable human prompts outside this timeline page.
-	HasHumanPrompt bool                            `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool                            `json:"hasEventPrompt,omitempty"`
-	ErrorMessage   string                          `json:"errorMessage,omitempty"`
-	FailureCode    string                          `json:"failureCode,omitempty" enum:"provider_key_missing,auth_required"`
-	UsageLimit     *ConversationUsageLimitResponse `json:"usageLimit,omitempty"`
-	RequestedAt    string                          `json:"requestedAt"`
-	StartedAt      *string                         `json:"startedAt,omitempty"`
-	CompletedAt    *string                         `json:"completedAt,omitempty"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is whether the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool                            `json:"userPrompted,omitempty"`
+	ErrorMessage string                          `json:"errorMessage,omitempty"`
+	FailureCode  string                          `json:"failureCode,omitempty" enum:"provider_key_missing,auth_required"`
+	UsageLimit   *ConversationUsageLimitResponse `json:"usageLimit,omitempty"`
+	RequestedAt  string                          `json:"requestedAt"`
+	StartedAt    *string                         `json:"startedAt,omitempty"`
+	CompletedAt  *string                         `json:"completedAt,omitempty"`
 	// RolledBack marks a turn an undo discarded. Its messages and activities are
 	// absent from this snapshot because the agent no longer remembers them; the turn
 	// is still reported so a client can say what was taken back rather than letting

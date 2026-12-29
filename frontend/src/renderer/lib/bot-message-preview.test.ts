@@ -160,6 +160,17 @@ describe("shownChatMessages", () => {
 		expect(read(marked, false).text).toBe("Nothing new.");
 	});
 
+	it("leaves out a reply or tell of only an ellipsis, except where the user wrote the turn", () => {
+		const unprompted = [...chat, tell(5, "wake", "…"), item(6, "ci", "user", "automation", "CI passed"), item(7, "ci", "assistant", "provider", "...")];
+		expect(read(unprompted, true)).toEqual({ text: "PR #12 is deployed.", unread: 0 });
+		const texts = shownChatMessages({ items: [...chat, item(5, "typed", "user", "human", "Reply with only an ellipsis."), item(6, "typed", "assistant", "provider", "…")], turns }, true);
+		expect(texts.at(-1)?.text).toBe("…");
+		const running = [{ ...turns[0]!, id: "typed", state: "running" as const }];
+		expect(shownChatMessages({ items: [item(5, "typed", "user", "human", "Which database?"), item(6, "typed", "assistant", "provider", "…")], turns: running }, true).map((message) => message.text)).toEqual(["Which database?"]);
+		const answered = [item(5, "typed", "user", "human", "Which database?"), item(6, "typed", "assistant", "provider", "…"), item(7, "typed", "assistant", "provider", "Use Postgres.")];
+		expect(shownChatMessages({ items: answered, turns }, true).map((message) => message.text)).toEqual(["Which database?", "Use Postgres."]);
+	});
+
 	it("reads the tell a hidden turn sends the user as the bot's reply", () => {
 		expect(read([...chat, tell(5, "wake", "PR #12 is merged.")], true)).toEqual({ text: "PR #12 is merged.", unread: 1 });
 	});

@@ -365,12 +365,15 @@ func TestConversationSnapshotCarriesHumanPromptFactWithoutPagedMessage(t *testin
 		SessionID:    domain.SessionID("p1-1"),
 		Turns: []domain.ConversationTurn{
 			{ID: "human", State: domain.TurnStateFailed, HasHumanPrompt: true, RequestedAt: now},
-			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, RequestedAt: now},
+			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, UserPrompted: true, RequestedAt: now},
 		},
 	})
 	turns := body["turns"].([]any)
 	if got := turns[1].(map[string]any)["hasEventPrompt"]; got != true {
 		t.Errorf("event prompt fact = %#v, want true despite absent paged messages", got)
+	}
+	if got := turns[1].(map[string]any)["userPrompted"]; got != true {
+		t.Errorf("user prompted fact = %#v, want true despite absent paged messages", got)
 	}
 	if got := turns[0].(map[string]any)["hasEventPrompt"]; got != nil && got != false {
 		t.Errorf("human turn's event prompt fact = %#v, want absent or false", got)
