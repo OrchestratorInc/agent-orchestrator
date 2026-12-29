@@ -523,7 +523,7 @@ function SpawnPage() {
 	// Orchestrator Cloud's catalog: every cloud agent, the connected ones usable.
 	useEffect(() => {
 		if (!cloudSelected) return;
-		setCatalog(cloudAgentCatalog(cloudState.connections));
+		setCatalog(cloudAgentCatalog(cloudState.connections, cloudState.chatHarnesses));
 		setChatHarnesses([...cloudState.chatHarnesses]);
 		setCatalogError(cloudState.connectionsLoaded && !cloudAgentsKey ? "Connect a coding agent first: Settings → Orchestrator Cloud." : null);
 		setLoading(!cloudState.connectionsLoaded);
@@ -1200,7 +1200,7 @@ function SpawnPage() {
 				// request a retry is matched by, so a retried draft sends the same text.
 				prompt: prompt.trim() ? (ultracodeToSend ? withUltracode(prompt.trim()) : prompt.trim()) : undefined,
 				harness: harness || undefined,
-				model: modelOverride(displayedModel, modelTouched, defaultRowModel),
+				model: modelOverride(displayedModel, modelTouched, defaultRowModel, cloudSelected ? harness : undefined),
 				// Only a level picked here; otherwise the model's default applies.
 				effort: chosenEffort,
 				// Only where the task can start in it, and only when on.

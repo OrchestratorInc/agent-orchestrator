@@ -679,4 +679,17 @@ describe("CloudProvider", () => {
 		await mount();
 		expect(latest?.chatHarnesses).toEqual([]);
 	});
+
+	it("runs nothing on a saved Grok login Cloud doesn't offer, but still lists it as saved", async () => {
+		const login = (provider: string) => ({ id: provider, provider, label: "default", validationState: "valid" });
+		const saved = [login("codex"), login("grok")];
+		fixtures.client.listProviderConnections.mockImplementation(async () => ({ providerConnections: saved }));
+		await mount();
+		expect(latest?.connections).toEqual([login("codex")]);
+		expect(latest?.savedConnections).toEqual(saved);
+
+		fixtures.client.getMe.mockImplementation(async () => me("a", { chatHarnesses: ["codex", "grok"] }));
+		await reResolve();
+		expect(latest?.connections).toEqual(saved);
+	});
 });

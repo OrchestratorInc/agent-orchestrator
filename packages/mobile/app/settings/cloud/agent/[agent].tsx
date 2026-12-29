@@ -32,6 +32,7 @@ import {
 	agentConnection,
 	agentConnectionState,
 	CLOUD_AGENT_LABELS,
+	cloudAgentOffered,
 	cloudCredentialMethods,
 	credentialTypeLabel,
 	isCloudAgent,
@@ -127,7 +128,7 @@ export default function CloudAgentScreen() {
 	const toast = useToast();
 	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
 	const agent = String(raw ?? "");
-	const { status, error: cloudError, client, account, connections, connectionsLoaded, refresh, refreshConnections } = useCloud();
+	const { status, error: cloudError, client, account, chatHarnesses, savedConnections, connectionsLoaded, refresh, refreshConnections } = useCloud();
 	const [flow, setFlow] = useState<Flow>({ kind: "choose" });
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -231,9 +232,14 @@ export default function CloudAgentScreen() {
 		return page(<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}><EmptyState icon="error" title="Unknown coding agent" /></View>);
 	}
 
-	const state = connectionsLoaded ? agentConnectionState(connections, agent) : null;
-	const how = credentialTypeLabel(agentConnection(connections, agent));
-	const methods = cloudCredentialMethods(agent);
+	const state = connectionsLoaded ? agentConnectionState(savedConnections, agent) : null;
+	// Cloud stopped offering the agent: its saved login can only be removed.
+	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
+	if (withdrawn && state === "none") {
+		return page(<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}><EmptyState icon="error" title={`Orchestrator Cloud doesn't run ${label}`} /></View>);
+	}
+	const how = credentialTypeLabel(agentConnection(savedConnections, agent));
+	const methods = withdrawn ? [] : cloudCredentialMethods(agent);
 	const signInPage = SIGN_IN_PAGE[agent] ?? { account: label, site: label };
 	const provider = signInPage.account;
 
@@ -614,7 +620,9 @@ export default function CloudAgentScreen() {
 			</SettingsForm>
 		);
 	} else {
-		const described = describeState(state);
+		const described = withdrawn && state !== null
+			? { value: "Unavailable", tone: "default" as const, note: `Orchestrator Cloud doesn't run ${label}. You can remove the saved credential.` }
+			: describeState(state);
 		const connected = state !== null && state !== "none";
 		form = (
 			<SettingsForm testID="cloud-agent-form">
