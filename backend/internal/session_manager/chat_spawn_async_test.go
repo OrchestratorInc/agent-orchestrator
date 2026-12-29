@@ -729,7 +729,7 @@ func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
 		"lookup failed, name starts like a generated one": {
 			kind: domain.KindOrchestrator, lookupErr: ports.ErrWorkspaceBranchNotFetched,
 		},
-		"setup failed":  {postCreate: []string{"exit 3"}},
+		"setup failed": {postCreate: []string{"exit 3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, _ := newChatManager(t, &recordingLauncher{})
