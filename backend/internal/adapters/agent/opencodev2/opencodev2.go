@@ -537,6 +537,9 @@ func authFingerprint(ctx context.Context, env, paths []string, contentLimit int6
 	return string(h.Sum(nil))
 }
 
+// authListTimeout covers a private server start, user plugins and a 3s wait for MCP servers to stop.
+var authListTimeout = 10 * time.Second
+
 // AuthStatus reports authenticated integrations, including environment connections.
 // Keep this probe private so readiness never starts/replaces a shared service.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
@@ -556,7 +559,7 @@ func (p *Plugin) AuthStatusWithStore(ctx context.Context, record func()) (ports.
 	if record != nil {
 		record()
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, authListTimeout)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, binary, "auth", "list", "--standalone", "--format", "json")
 	cmd.Env = append(providerkeys.EnvList(os.Environ(), ports.AuthEnvironmentOverrides(ctx)), opencode.V2StoreEnv(dataHome)...)
