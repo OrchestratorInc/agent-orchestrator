@@ -1867,11 +1867,11 @@ func (s *Service) prepare(provider ports.AgentAccountProviderCLI, home string) e
 		return nil
 	}
 	err := provider.Prepare(home)
-	if errors.Is(err, ports.ErrAgentAccountUnshared) {
-		return err
-	}
 	if err != nil {
 		s.log.Warn("prepare account folder", "home", home, "error", err)
+	}
+	if errors.Is(err, ports.ErrAgentAccountUnshared) {
+		return err
 	}
 	return nil
 }
