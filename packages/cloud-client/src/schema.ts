@@ -24046,8 +24046,10 @@ export interface operations {
             };
             /** @description `not_found`: it isn't the caller's, or ran out. */
             404: components["responses"]["Error"];
-            /** @description `COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first. */
+            /** @description `COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address. */
             409: components["responses"]["Error"];
+            /** @description `HOST_OFFLINE`: the machine was signed out when it was asked, and is offline now, so it can't be allowed yet. */
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

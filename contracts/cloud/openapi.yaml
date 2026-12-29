@@ -11568,7 +11568,10 @@ paths:
           description: "`not_found`: it isn't the caller's, or ran out."
           $ref: "#/components/responses/Error"
         "409":
-          description: "`COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first."
+          description: "`COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address."
+          $ref: "#/components/responses/Error"
+        "503":
+          description: "`HOST_OFFLINE`: the machine was signed out when it was asked, and is offline now, so it can't be allowed yet."
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
