@@ -130,7 +130,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
 	</> : undefined;
 	const approvalStatus = project.config.allowOrchestratorPullRequestApproval !== undefined ? undefined
-		: t(project.config.allowPullRequestApproval === true ? "settings.orchestrator.approvalInheritedOn" : "settings.orchestrator.approvalInheritedOff");
+		: t(project.config.allowPullRequestApproval === false ? "settings.orchestrator.approvalInheritedOff" : "settings.orchestrator.approvalDefault");
 	// An orchestrator made without a repository has pull requests once one is added.
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}

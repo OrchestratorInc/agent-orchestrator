@@ -50,10 +50,10 @@ describe("cloud project settings draft", () => {
 
 	it("shows whether the orchestrator may approve as it stands, and sends its own setting only when it changed", () => {
 		const effective = (config: CloudCpProject["config"]) => cloudProjectSettingsDraft(project(config)).orchestratorApproval;
-		expect(effective({})).toBe(false);
-		expect(effective({ allowPullRequestApproval: true })).toBe(true);
+		expect(effective({})).toBe(true);
+		expect(effective({ allowPullRequestApproval: false })).toBe(false);
 		expect(effective({ allowPullRequestApproval: true, allowOrchestratorPullRequestApproval: false })).toBe(false);
-		expect(effective({ allowOrchestratorPullRequestApproval: true })).toBe(true);
+		expect(effective({ allowPullRequestApproval: false, allowOrchestratorPullRequestApproval: true })).toBe(true);
 		const before = cloudProjectSettingsDraft(project({ allowPullRequestApproval: true }));
 		expect(cloudProjectSettingsPatch(before, before)).toEqual({});
 		expect(cloudProjectSettingsPatch(before, { ...before, orchestratorApproval: false })).toEqual({ config: { allowOrchestratorPullRequestApproval: false } });

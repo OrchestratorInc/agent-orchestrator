@@ -15352,9 +15352,9 @@ components:
         Whether the project's Orchestrator V2 orchestrator may approve pull
         requests, and dismiss reviews, on GitHub. It covers that orchestrator
         only: workers and V1 orchestrators don't read it. Absent, the
-        orchestrator follows the project's setting for every agent
-        (allowPullRequestApproval), which is off by default; true or false
-        decides for the orchestrator alone. Allowing it lifts no other check:
+        orchestrator may, unless the project's setting for every agent
+        (allowPullRequestApproval) was set to false; true or false decides
+        for the orchestrator alone. Allowing it lifts no other check:
         a person who can write in the session still has to ask for the
         approval. Only organization owners and admins may change it (403
         otherwise), and an API key can't (403 SERVICE_KEY_FORBIDDEN). Sent

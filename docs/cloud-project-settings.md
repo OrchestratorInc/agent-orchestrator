@@ -81,12 +81,14 @@ reviews.
 
 `allowOrchestratorPullRequestApproval` decides whether the project's own
 Orchestrator V2 may approve pull requests and dismiss reviews. It covers no
-other agent and is not a person's approval. Unset, it follows Cloud's
-`allowPullRequestApproval` (off by default); set, it alone decides. Only an
-organization owner or admin can change it, and the editor shows the value in
-effect either way. Local and remote projects have the same setting: unset, their
-orchestrator may approve. There it is checked against the commands the
-orchestrator runs, so it does not stop an approval made some other way.
+other agent. Unset, the orchestrator may approve, on Cloud, local and remote
+projects alike. On Cloud a project that set `allowPullRequestApproval` to
+`false` for every agent keeps its orchestrator from approving too, until the
+orchestrator's own setting says otherwise. Only an organization owner or admin
+can change it there, and the approval goes out as the person whose own message
+asked for it. The editor shows the value in effect either way. On local and
+remote projects it is checked against the commands the orchestrator runs, so it
+does not stop an approval made some other way.
 
 Issue Intake and session prefix are not
 exposed because the Cloud settings launch path does not consume them.

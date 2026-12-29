@@ -488,10 +488,10 @@ describe("Cloud project settings", () => {
 		});
 
 		it.each([
-			["off by default", {}, false, /Off now because/],
-			["on with the project's agents", { allowPullRequestApproval: true }, true, /Allowed now because/],
+			["on by default", {}, true, /Allowed by default/],
+			["off with the project's agents", { allowPullRequestApproval: false }, false, /Off now because/],
 			["off on its own", { allowPullRequestApproval: true, allowOrchestratorPullRequestApproval: false }, false, undefined],
-			["on on its own", { allowOrchestratorPullRequestApproval: true }, true, undefined],
+			["on on its own", { allowPullRequestApproval: false, allowOrchestratorPullRequestApproval: true }, true, undefined],
 		] as const)("is %s", async (_name, config, on, why) => {
 			as("admin");
 			Object.assign(project.config, config);
@@ -500,14 +500,14 @@ describe("Cloud project settings", () => {
 			expect(row).toBeEnabled();
 			if (on) expect(row).toBeChecked(); else expect(row).not.toBeChecked();
 			if (why) expect(screen.getByText(why)).toBeInTheDocument();
-			else expect(screen.queryByText(/now because/)).not.toBeInTheDocument();
+			else expect(screen.queryByText(/now because|by default/)).not.toBeInTheDocument();
 		});
 
 		it("saves only the orchestrator's own setting", async () => {
 			as("owner");
 			mount("pullRequests", vi.fn(), true);
 			await userEvent.click(await screen.findByRole("switch", { name: NAME }));
-			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowOrchestratorPullRequestApproval: true } }));
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowOrchestratorPullRequestApproval: false } }));
 		});
 
 		it("shows a member the setting without letting them change it", async () => {

@@ -59,7 +59,7 @@ export function cloudProjectSettingsDraft(project: CloudCpProject): CloudProject
 		workersRequestReview: config.workersRequestReview ?? false,
 		coAuthorCommits: config.coAuthorCommits ?? true,
 		digestEnabled: config.digest?.enabled ?? false,
-		orchestratorApproval: config.allowOrchestratorPullRequestApproval ?? (config.allowPullRequestApproval === true),
+		orchestratorApproval: config.allowOrchestratorPullRequestApproval ?? config.allowPullRequestApproval !== false,
 		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "", label: intake.label ?? "" },
 	};
 }
