@@ -533,6 +533,26 @@ describe("startAutoUpdates", () => {
     vi.resetModules();
   });
 
+  it("keeps a queued manual download alive when escalation completes", async () => {
+    const h = await importAutoUpdater({ enabled: false, channel: "latest", nightlyAck: false, feature: null });
+    await h.module.checkForUpdatesNow(stateDir);
+    const escalation = deferred<UpdateSettings>();
+    h.readUpdateSettings.mockReturnValueOnce(escalation.promise);
+    h.updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+    h.updaterEvents.get("update-available")?.({ version: "3.0.0" });
+    const automatic = deferred<any>();
+    h.autoUpdater.checkForUpdates.mockReturnValueOnce(automatic.promise);
+    const check = h.module.startAutoUpdates(stateDir);
+    await vi.waitFor(() => expect(h.autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2));
+    h.autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "3.0.0" } });
+    const download = h.module.downloadUpdateNow();
+    escalation.resolve({ enabled: false, channel: "latest", nightlyAck: false, feature: null });
+    await flushMicrotasks();
+    automatic.resolve({ isUpdateAvailable: true, updateInfo: { version: "3.0.0" } });
+    await Promise.all([check, download]);
+    expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
+  });
+
   it("refreshes manual downloads on the selected feed and refuses stale offers when refresh fails or withdraws them", async () => {
     const resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-download-freshness-"));
     const original = Object.getOwnPropertyDescriptor(process, "resourcesPath");
