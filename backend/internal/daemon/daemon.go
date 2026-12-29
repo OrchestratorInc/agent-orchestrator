@@ -2257,6 +2257,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}); err != nil {
 			log.Error("force stop worker shutdown", "err", err)
 		}
+		if err := sessMgr.StopOrchestratorsForQuit(chatStopCtx); err != nil {
+			log.Error("force stop orchestrator shutdown", "err", err)
+		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("force stop chat shutdown", "err", err)
 		}
@@ -2268,6 +2271,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			log.Error("desktop quit chat shutdown", "err", err)
 		}
 	case srv.ExplicitStopRequested():
+		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
+			log.Error("daemon stop agent shutdown", "err", err)
+		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("daemon stop chat shutdown", "err", err)
 		}
