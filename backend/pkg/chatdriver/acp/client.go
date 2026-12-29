@@ -501,6 +501,11 @@ func (c *conversation) requestApproval(
 		c.mu.Unlock()
 		return "", nil
 	}
+	if c.stopping {
+		c.mu.Unlock()
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+		return "", nil
+	}
 	accepted, hasAccepted := c.accepted[requestID]
 	if hasAccepted && accepted.Kind == persistentInteractionApproval {
 		delete(c.accepted, requestID)
@@ -652,7 +657,11 @@ func (c *conversation) requestInputWithMode(
 	} else if c.turnInterruptedLocked(turnID) {
 		// Stop already closed this turn's questions; one that arrives after
 		// that scan would otherwise wait with no deadline.
+		stopping := c.stopping
 		c.mu.Unlock()
+		if stopping {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID})
+		}
 		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
 	} else {
 		c.pendingInputs[requestID] = parked

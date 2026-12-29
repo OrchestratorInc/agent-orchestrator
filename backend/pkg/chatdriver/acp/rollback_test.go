@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -341,7 +343,7 @@ func TestRollbackRecordedReachesTheBinding(t *testing.T) {
 
 // startStoppableTurn runs a turn that ends only once it is cancelled, on an
 // agent that resumes with its launch options.
-func startStoppableTurn(t *testing.T, agent *fakeAgent) (*conversation, string) {
+func startStoppableTurn(t *testing.T, agent *fakeAgent, terminate ...func() error) (*conversation, string) {
 	t.Helper()
 	options := func(model, mode string) []acpsdk.SessionConfigOption {
 		return []acpsdk.SessionConfigOption{
@@ -366,7 +368,13 @@ func startStoppableTurn(t *testing.T, agent *fakeAgent) (*conversation, string) 
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		ReopenOnStop: true,
 	}, slog.New(slog.DiscardHandler))
-	driver.useTestProcess(fakeSpawn(agent))
+	driver.useTestProcess(func(launch Launch, dir string) (*process, error) {
+		proc, err := fakeSpawn(agent)(launch, dir)
+		if len(terminate) > 0 {
+			proc.terminate = terminate[0]
+		}
+		return proc, err
+	})
 	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -389,15 +397,17 @@ func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 		name        string
 		explicit    bool
 		stale       bool
+		ignores     string
 		wantResumes int
 		wantStopped bool
 	}{
 		{name: "a daemon interrupt leaves subagents working"},
 		{name: "an explicit Stop reopens the session", explicit: true, wantResumes: 1},
 		{name: "unknown options stop the provider instead", explicit: true, stale: true, wantStopped: true},
+		{name: "a permission mode that does not come back stops the provider", explicit: true, ignores: "mode", wantResumes: 1, wantStopped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			agent := &fakeAgent{}
+			agent := &fakeAgent{ignoreOption: tc.ignores}
 			conv, turnID := startStoppableTurn(t, agent)
 			conv.mu.Lock()
 			conv.optionsStale = tc.stale
@@ -423,6 +433,14 @@ func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 			if tc.wantResumes > 0 && (model != "picked" || mode != "ask") {
 				t.Fatalf("restored model %q and mode %q, want the choices made before Stop", model, mode)
 			}
+			if conv.NeedsEndpointRefresh() != tc.wantStopped {
+				t.Fatalf("needs a new provider = %v, want %v", !tc.wantStopped, tc.wantStopped)
+			}
+			if tc.wantStopped {
+				if err := conv.Hibernate(); err != nil {
+					t.Fatalf("Hibernate: %v", err)
+				}
+			}
 			ready := false
 			for event := range conv.Events() {
 				if ready = event.ControllerState == ports.ChatControllerReady; ready {
@@ -433,6 +451,60 @@ func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 				t.Fatalf("controller ready after Stop = %v, want the provider stopped = %v", ready, tc.wantStopped)
 			}
 		})
+	}
+}
+
+func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
+	stopping, answer := make(chan struct{}), make(chan error)
+	var once sync.Once
+	agent := &fakeAgent{ignoreOption: "mode"}
+	conv, turnID := startStoppableTurn(t, agent, func() (err error) {
+		once.Do(func() { close(stopping); err = <-answer })
+		return err
+	})
+	ask := func(id string) <-chan error {
+		answered := make(chan error, 1)
+		go func() {
+			_, err := agent.conn.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+				SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+				ToolCall:  acpsdk.ToolCallUpdate{ToolCallId: acpsdk.ToolCallId(id)},
+				Options:   []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
+			})
+			answered <- err
+		}()
+		return answered
+	}
+	ask("before-stop")
+	requested := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventApprovalRequested })
+	approval := requested[len(requested)-1].RequestID
+	if err := conv.StopTurn(context.Background(), turnID); err != nil {
+		t.Fatalf("StopTurn: %v", err)
+	}
+	<-stopping
+	if err := <-ask("while-stopping"); err != nil {
+		t.Fatalf("approval asked while stopping: %v", err)
+	}
+	quiet := time.After(50 * time.Millisecond)
+	for waiting := true; waiting; {
+		select {
+		case event := <-conv.Events():
+			if event.Kind == ports.ChatEventTurnCompleted || event.Kind == ports.ChatEventApprovalRequested {
+				t.Fatalf("%s (%s) while the provider was still stopping", event.Kind, event.TurnState)
+			}
+		case <-quiet:
+			waiting = false
+		}
+	}
+	answer <- errors.New("host still running")
+	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	if !slices.ContainsFunc(settled, func(event ports.ChatEvent) bool {
+		return event.Kind == ports.ChatEventApprovalResolved && event.RequestID == approval
+	}) {
+		t.Fatal("the approval stayed open after Stop, which blocks a new provider")
+	}
+	last := settled[len(settled)-1]
+	if last.TurnState != domain.TurnStateFailed || last.Err == nil || !strings.Contains(last.Err.Error(), "may still be working") {
+		t.Fatalf("turn settled as %q (%v), want an unconfirmed stop", last.TurnState, last.Err)
 	}
 }
 

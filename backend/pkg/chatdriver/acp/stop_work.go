@@ -3,6 +3,8 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -41,8 +43,8 @@ func (c *conversation) stopsWork(attempt *interruptAttempt, turnID string) bool 
 
 // endTurnWork reopens the session, which ends the subagents it owns and keeps
 // its history. It reports false when the session could not be put back as it
-// was; the caller must then stop the provider, which ends them too, and the
-// conversation resumes in a new process.
+// was; the caller must then end the provider, which ends them too, and the
+// conversation continues in a new process.
 func (c *conversation) endTurnWork(turnID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), stopWorkWait)
 	defer cancel()
@@ -60,12 +62,64 @@ func (c *conversation) endTurnWork(turnID string) bool {
 	}
 	c.mu.Unlock()
 	if err != nil {
-		c.log.Warn("chat: ACP session could not be reopened after Stop; stopping the provider so it can be resumed",
+		c.log.Warn("chat: ACP session could not be reopened after Stop; replacing the provider",
 			"providerSession", sessionID, "turn", turnID, "error", err)
 		return false
 	}
 	c.keepStop(ctx)
 	return true
+}
+
+var errProviderEnded = errors.New("the agent was stopped and has not started again")
+
+// endedProviderWait outlasts the chat service's 30 s endpoint refresh, which replaces the provider.
+const endedProviderWait = 45 * time.Second
+
+// endProvider returns only once the provider is known to be stopped, or could not be.
+func (c *conversation) endProvider() error {
+	c.providerEnded.Store(true)
+	c.mu.Lock()
+	c.sessionLost = true
+	c.mu.Unlock()
+	if c.proc.terminate != nil {
+		return c.proc.terminate()
+	}
+	return c.proc.stop()
+}
+
+// closeOpenRequests closes what the ended work still asked; an open request blocks a provider restart.
+func (c *conversation) closeOpenRequests() {
+	c.mu.Lock()
+	approvals, inputs := c.pending, c.pendingInputs
+	c.pending, c.pendingInputs = make(map[string]*parkedPermission), make(map[string]*parkedInput)
+	c.mu.Unlock()
+	for id, request := range approvals {
+		<-request.ready
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: id})
+		select {
+		case request.result <- "":
+		default:
+		}
+	}
+	for id, request := range inputs {
+		<-request.ready
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: id})
+		select {
+		case request.result <- ports.ChatInputResponse{Action: ports.ChatInputActionCancel}:
+		default:
+		}
+	}
+}
+
+func (c *conversation) closeEndedProvider(turnID string) {
+	select {
+	case <-c.closing:
+		return
+	case <-time.After(endedProviderWait):
+	}
+	if err := c.stopLostProvider(); err != nil {
+		c.log.Error("chat: failed to stop ACP provider after Stop", "turn", turnID, "error", err)
+	}
 }
 
 func (c *conversation) reopenAsItWas(ctx context.Context) error {
@@ -138,8 +192,8 @@ func (c *conversation) resumeStop(ctx context.Context, turnID string) {
 	}
 }
 
-// restoreConfigOptions puts back the choices the session had before it was
-// reopened: fx resumes on its launch flags, not on a model picked since.
+// restoreConfigOptions puts back the choices picked since launch. An agent can
+// answer with other values, or reset one option with another, so the final state is checked.
 func (c *conversation) restoreConfigOptions(
 	ctx context.Context,
 	sessionID string,
@@ -151,16 +205,25 @@ func (c *conversation) restoreConfigOptions(
 	} else if len(before) > 0 {
 		return errors.New("the resumed session did not state its options")
 	}
+	order := map[string]int{"provider": -2, "model": -1, "mode": 1}
+	slices.SortStableFunc(before, func(a, b ports.ChatConfigOption) int { return order[a.ID] - order[b.ID] })
 	for _, option := range before {
 		current := c.configOptionCurrent(option.ID)
-		if current == "" && (option.ID == "model" || option.ID == "mode") {
-			return errors.Errorf("the resumed session does not state its %s", option.ID)
-		}
 		if current == "" || option.Current.Select == "" || current == option.Current.Select {
 			continue
 		}
 		if err := c.setSessionOption(ctx, sessionID, SessionOption{ID: option.ID, Value: option.Current.Select}); err != nil {
 			return errors.Errorf("restore session options: %w", err)
+		}
+	}
+	c.mu.Lock()
+	after := cloneConfigOptions(c.configOptions)
+	c.mu.Unlock()
+	for _, option := range before {
+		if !slices.ContainsFunc(after, func(now ports.ChatConfigOption) bool {
+			return now.ID == option.ID && reflect.DeepEqual(now.Current, option.Current)
+		}) {
+			return errors.Errorf("the resumed session did not keep its %s", option.ID)
 		}
 	}
 	return nil

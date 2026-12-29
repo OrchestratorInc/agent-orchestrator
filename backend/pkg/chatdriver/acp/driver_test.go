@@ -858,6 +858,7 @@ type fakeAgent struct {
 	blockLoadCall     int
 	blockResume       bool
 	resumeConfig      []acpsdk.SessionConfigOption
+	ignoreOption      string
 	onResume          func()
 	blockInitialize   bool
 	onInitialize      func()
@@ -1279,6 +1280,11 @@ func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetS
 			a.options = make(map[string]string)
 		}
 		a.options[string(params.ValueId.ConfigId)] = string(params.ValueId.Value)
+		if a.ignoreOption == string(params.ValueId.ConfigId) {
+			response := a.resumeConfig
+			a.mu.Unlock()
+			return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: response}, nil
+		}
 	}
 	if params.Boolean != nil {
 		if a.options == nil {

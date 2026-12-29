@@ -2339,6 +2339,35 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 		}
 	})
 
+	t.Run("a_stop_that_ends_the_provider_keeps_later_messages", func(t *testing.T) {
+		ctx := context.Background()
+		h, stoppedConv, freshConv, wakeCalls := setup(t, false, nil)
+		stoppedCtrl := h.ctrl
+		stoppedConv.needsRefresh.Store(false)
+		h.advance(time.Second)
+		if err := h.svc.InterruptTurn(ctx, testSession, "turn-1"); err != nil {
+			t.Fatalf("InterruptTurn: %v", err)
+		}
+		h.advance(time.Second)
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "after stop", ClientMessageID: "hold-3", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("Send while stopping: %v", err)
+		}
+		stoppedConv.needsRefresh.Store(true)
+		stoppedConv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted,
+		})
+		awaitRefreshed(t, h, stoppedCtrl, stoppedConv, wakeCalls)
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			states := turnStateByText(t, s)
+			return states["after stop"] == domain.TurnStateRunning && states["queued follow-up"] == domain.TurnStateInterrupted
+		})
+		if got := freshConv.sentTexts(); len(got) != 1 || got[0] != "after stop" {
+			t.Fatalf("new provider received %q, want the message sent after Stop once", got)
+		}
+	})
+
 	t.Run("failure_holds_queue_across_refresh_until_retry", func(t *testing.T) {
 		ctx := context.Background()
 		h, staleConv, freshConv, wakeCalls := setup(t, false, nil)

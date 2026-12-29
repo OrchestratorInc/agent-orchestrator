@@ -24,6 +24,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Configure:            launch,
 		SessionPreamble:      acpdriver.StandingPreamble,
 		ReopenOnStop:         true,
+		SuppressSessionModes: true,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("fx permission mode", permissionMode),
 	}, log)

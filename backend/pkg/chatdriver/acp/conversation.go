@@ -238,7 +238,9 @@ type conversation struct {
 	closed            bool
 	// sessionLost records that the agent stopped holding this conversation's
 	// session and the provider was stopped for it. See providerSessionLost.
-	sessionLost       bool
+	sessionLost bool
+	// providerEnded: a Stop shut the provider down; the stream stays open so AO can replace it.
+	providerEnded     atomic.Bool
 	staleAOMCP        bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
@@ -796,10 +798,13 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	return nil
 }
 
+// ProviderEnded reports a provider that a Stop shut down and AO has not replaced yet.
+func (c *conversation) ProviderEnded() bool { return c.providerEnded.Load() }
+
 func (c *conversation) NeedsEndpointRefresh() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.staleAOMCP
+	return c.staleAOMCP || c.providerEnded.Load()
 }
 
 // SendTurn prepares the long-lived ACP prompt request. AO's controller starts it
@@ -816,6 +821,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		apply = c.applyRestoredSettings
 	}
 	c.mu.Unlock()
+	if c.providerEnded.Load() {
+		return ports.ChatTurnRef{}, &providerRefusal{err: errProviderEnded}
+	}
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
@@ -1585,7 +1593,16 @@ func (c *conversation) finishPrompt(
 	stopPendingQuestion(staleQuestion)
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
 	// Before the turn settles, so nothing of it still runs once it reads as stopped.
-	reopenFailed := c.stopsWork(interrupt, turnID) && !isACPSessionMissing(err) && !c.endTurnWork(turnID)
+	var stopErr error
+	if c.stopsWork(interrupt, turnID) {
+		if isACPSessionMissing(err) || !c.endTurnWork(turnID) {
+			if c.providerDetaching() {
+				return // The host kept the Stop; the next daemon finishes it.
+			}
+			stopErr = c.endProvider()
+		}
+		c.closeOpenRequests()
+	}
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.
 	c.drainSubagentJournal()
@@ -1602,8 +1619,11 @@ func (c *conversation) finishPrompt(
 	var state domain.TurnState
 	var turnErr error
 	var failureCode domain.ConversationFailureCode
-	sessionLost := reopenFailed
-	if err != nil {
+	sessionLost := false
+	if stopErr != nil {
+		state = domain.TurnStateFailed
+		turnErr = errors.Errorf("the agent did not confirm that it stopped and may still be working: %w", stopErr)
+	} else if err != nil {
 		if isACPSessionMissing(err) {
 			// The prompt never reached a session. Fail this turn with the cause,
 			// then stop the provider below instead of announcing readiness. This
@@ -1807,6 +1827,10 @@ func (c *conversation) finishPrompt(
 		c.releasePendingSteersLocked()
 	}
 	c.mu.Unlock()
+	if c.providerEnded.Load() {
+		go c.closeEndedProvider(turnID)
+		return
+	}
 	if sessionLost {
 		// Ready would let the queue drain into a provider that cannot serve it.
 		// Stopping ends the stream after the failed turn above, so the controller
@@ -1829,6 +1853,10 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	if c.closed {
 		c.mu.Unlock()
 		return ports.ChatCompactionResult{}, errConversationClosed
+	}
+	if c.providerEnded.Load() {
+		c.mu.Unlock()
+		return ports.ChatCompactionResult{}, errProviderEnded
 	}
 	if !c.capabilities.Has(ports.ChatCapabilityCompaction) {
 		c.mu.Unlock()
@@ -2583,6 +2611,9 @@ func (c *conversation) IdleTimeout() time.Duration {
 }
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	if c.providerEnded.Load() {
+		return true, nil
+	}
 	c.mu.Lock()
 	busy := c.closed || c.prepared != nil || c.activeTurn != "" || len(c.pending) > 0 || len(c.pendingInputs) > 0
 	id := c.sessionID
@@ -2732,6 +2763,9 @@ func (c *conversation) AcknowledgeProviderEvent(ctx context.Context, providerEve
 
 func (c *conversation) watchConnection() {
 	<-c.conn.Done()
+	if c.providerEnded.Load() {
+		<-c.closing
+	}
 	c.mu.Lock()
 	detaching := c.detaching
 	preserve := !c.closed && c.proc.terminate != nil
@@ -2787,7 +2821,7 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	if c.eventsClosed {
 		return
 	}
-	if c.host != nil {
+	if c.host != nil || c.providerEnded.Load() {
 		select {
 		case c.events <- event:
 		case <-c.closing:

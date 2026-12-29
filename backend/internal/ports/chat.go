@@ -1650,10 +1650,16 @@ type ChatProviderHibernator interface {
 	Hibernate() error
 }
 
-// ChatEndpointRefresher reports a live-reconnected provider holding a stale
-// daemon endpoint that should be replaced once CanHibernate allows it.
+// ChatEndpointRefresher reports a provider to replace once CanHibernate allows
+// it: one holding a stale daemon endpoint, or one a Stop shut down.
 type ChatEndpointRefresher interface {
 	NeedsEndpointRefresh() bool
+}
+
+// ChatEndedProvider reports a provider that a Stop shut down and that takes no
+// more prompts, so queued messages wait for its replacement.
+type ChatEndedProvider interface {
+	ProviderEnded() bool
 }
 
 // ChatLiveReconnector identifies attachment to the same initialized provider
