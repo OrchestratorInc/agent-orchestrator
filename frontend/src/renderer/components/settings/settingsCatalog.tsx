@@ -8,6 +8,7 @@ import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
+import { BrowserScriptsSection } from "./BrowserScriptsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
 import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
@@ -178,6 +179,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => (
 			<>
 				<BrowserProfilesSection titleHidden={titleHidden} />
+				<BrowserScriptsSection />
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />

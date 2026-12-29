@@ -4860,6 +4860,49 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	overscroll-behavior: contain;
 }
 
+/* The browser handoff tab rides the same edge at the right, 16px in, beside
+   background work, which keeps the rest of the row. On a narrow composer it
+   moves up a line rather than cover the tasks. Without the tab the row is no
+   box, so background work lays out as it always has. */
+.chat-composer-top-row {
+	display: flex;
+	flex-wrap: wrap-reverse;
+	align-items: flex-end;
+	column-gap: 0.25rem;
+	margin: 0 1rem;
+}
+
+.chat-composer-top-row:not(:has(> .chat-composer-handoff)) {
+	display: contents;
+}
+
+.chat-composer-top-row:has(> .chat-composer-handoff) > .chat-composer-tasks {
+	flex: 1 1 8rem;
+	min-width: 0;
+	margin: 0;
+}
+
+/* Beside background work the reason truncates first, so both share the row. */
+.chat-composer-top-row:has(> .chat-composer-tasks) > .chat-composer-handoff {
+	max-width: 60%;
+}
+
+.chat-composer-handoff {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
+	max-width: min(100%, 28rem);
+	height: 2.25rem;
+	margin-left: auto;
+	padding: 0 0.375rem 0 0.75rem;
+	border: 1px solid color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+	border-bottom: 0;
+	border-radius: calc(var(--radius-lg) + 0.375rem) calc(var(--radius-lg) + 0.375rem) 0 0;
+	background: color-mix(in srgb, var(--color-text-primary) 3%, var(--solid-bg-primary, var(--color-bg-primary)));
+}
+
 .chat-composer-startup-shimmer {
 	position: absolute;
 	inset: 0;
@@ -7900,6 +7943,49 @@ html[data-shell-linux] body > .files-popout-overlay {
 	flex: 1 1 auto;
 }
 
+/* The tab the agent is working in: a light circling the tab's edge. A turning
+ * square behind a ring-shaped mask, so it runs on the compositor. */
+.browser-panel__tab-agent-ring {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	overflow: hidden;
+	padding: 1.5px;
+	border-radius: var(--radius-md);
+	pointer-events: none;
+	mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
+	border-radius: var(--radius-control);
+}
+
+.browser-panel__tab-agent-ring::before {
+	--ring-dim: color-mix(in oklab, var(--color-status-working) 24%, transparent);
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 120%;
+	aspect-ratio: 1;
+	translate: -50% -50%;
+	background: conic-gradient(var(--ring-dim) 220deg, color-mix(in oklab, var(--color-status-working) 95%, var(--color-foreground)) 332deg, var(--ring-dim));
+	animation: var(--animate-spin);
+	animation-duration: 2.4s;
+}
+
+.browser-panel__tab-agent-ring--steady::before {
+	animation: none;
+	background: color-mix(in oklab, var(--color-status-working) 75%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.browser-panel__tab-agent-ring::before {
+		animation: none;
+		background: color-mix(in oklab, var(--color-status-working) 75%, transparent);
+	}
+}
+
 /* Past seven tabs only the selected tab keeps its close button, so titles keep
  * their room. */
 .browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-action] {
@@ -9863,6 +9949,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
  * over the window material, stayed gray. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(
 	.chat-composer-tasks,
+	.chat-composer-handoff,
+	.chat-composer-top-row,
 	.chat-composer-band-tray,
 	.chat-composer-floating-stack [data-composer-notice],
 	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
@@ -9875,6 +9963,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(
 
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is(
 	.chat-composer-tasks,
+	.chat-composer-handoff,
 	.chat-composer-band-tray,
 	.chat-composer-floating-stack [data-composer-notice],
 	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
@@ -9882,13 +9971,26 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	--composer-float-fill: var(--ao-composer-solid);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .chat-composer-band-tray, .chat-composer-floating-stack [data-composer-notice]) {
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .chat-composer-handoff, .chat-composer-band-tray, .chat-composer-floating-stack [data-composer-notice]) {
 	margin-inline: var(--composer-float-inset);
 	border: 1px solid var(--composer-float-edge);
 	border-bottom: 0;
 	border-radius: var(--composer-float-radius) var(--composer-float-radius) 0 0;
 	background: var(--composer-float-fill);
 	background-clip: padding-box;
+}
+
+/* In the shared row the row takes the inset; the handoff tab keeps the right. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-top-row {
+	margin-inline: var(--composer-float-inset);
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-top-row:has(> .chat-composer-handoff) > .chat-composer-tasks {
+	margin-inline: 0;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-top-row > .chat-composer-handoff {
+	margin-inline: auto 0;
 }
 
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks [data-tasks-toggle]:hover, .chat-composer-tasks > ul[data-clickable] > li:hover) {
@@ -9964,6 +10066,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 
 /* Below another box, a strip's corners square off so the column runs straight. */
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + :is(.chat-composer-tasks, [data-composer-notice]),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + div > .chat-composer-band-tray,
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
 	border-top-left-radius: 0;
@@ -11028,7 +11131,8 @@ html[data-window-inactive="true"] :is(
 	.session-title[data-marquee],
 	.session-title[data-marquee] .session-title-track
 ),
-html[data-window-inactive="true"] .animate-attention-card-pulse::before {
+html[data-window-inactive="true"] .animate-attention-card-pulse::before,
+html[data-window-inactive="true"] .browser-panel__tab-agent-ring::before {
 	animation-play-state: paused !important;
 }
 

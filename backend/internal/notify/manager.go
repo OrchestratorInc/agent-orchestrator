@@ -59,6 +59,7 @@ type Manager struct {
 	hidden    func(context.Context, domain.SessionID) bool
 	// orchestrator is set after the manager already receives intents.
 	orchestrator atomic.Pointer[OrchestratorWaiting]
+	questionHeld atomic.Pointer[func(context.Context, domain.SessionID) bool]
 }
 
 // Deps configures a Manager.
@@ -97,12 +98,17 @@ func New(d Deps) *Manager {
 // already covers. It must not block. Set it before the first Notify.
 func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
 
-// OrchestratorWaiting reads what source asks, and for a V2 orchestrator's session its name too.
-// muted keeps it out of the app and the phone; ok is false for any other session, whose question still counts.
+// OrchestratorWaiting says how a needs-input notification reads: its session's name and what source asks, with Summary as the line to show.
+// muted keeps it out of the app and the phone; ok is false when the notification stays as it is.
 type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name string, asks domain.PendingInteraction, muted, ok bool)
 
 // SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.
 func (m *Manager) SetOrchestratorWaiting(read OrchestratorWaiting) { m.orchestrator.Store(&read) }
+
+// SetQuestionHeld sets what reports a session whose question its orchestrator still has, so the user is not notified yet.
+func (m *Manager) SetQuestionHeld(held func(context.Context, domain.SessionID) bool) {
+	m.questionHeld.Store(&held)
+}
 
 // Notify stores one notification intent and publishes it after persistence.
 // Duplicate unread rows are treated as a clean no-op.
@@ -119,6 +125,9 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 	if intent.SessionID != "" && m.hidden != nil && m.hidden(ctx, intent.SessionID) {
 		return domain.NotificationRecord{}, false, nil
 	}
+	if held := m.questionHeld.Load(); held != nil && intent.Type == domain.NotificationNeedsInput && (*held)(ctx, intent.SessionID) {
+		return domain.NotificationRecord{}, false, nil
+	}
 	if intent.CreatedAt.IsZero() {
 		intent.CreatedAt = m.clock().UTC()
 	}
@@ -130,16 +139,12 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 	}
 	questionID := ""
 	if read := m.orchestrator.Load(); read != nil && intent.Type == domain.NotificationNeedsInput {
-		name, asks, muted, ok := (*read)(ctx, intent.SessionID, source)
-		if ok || asks.Summary != "" {
-			intent.Body = domain.NotificationLine(asks.Summary)
-		}
-		if asks.Kind == domain.ActivityKindUserInput && source == intent.SessionID {
-			questionID = asks.ID
-		}
-		if ok {
-			intent.SessionDisplayName = name
+		if name, asks, muted, ok := (*read)(ctx, intent.SessionID, source); ok {
+			intent.SessionDisplayName, intent.Body = name, domain.NotificationLine(asks.Summary)
 			intent.BotOnly = intent.BotOnly || muted
+			if asks.Kind == domain.ActivityKindUserInput && source == intent.SessionID {
+				questionID = asks.ID
+			}
 		}
 	}
 	rec, err := enrich(intent)

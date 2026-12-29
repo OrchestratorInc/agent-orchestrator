@@ -96,10 +96,10 @@ import { useOnScreen } from "../chat/useChatViewLease";
 import { useForeground } from "../useForeground";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
-import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
@@ -316,8 +316,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const standaloneAgent = sessionProject?.standaloneAgent === true;
 	const project = standaloneAgent ? undefined : sessionProject;
 	const harness = session?.harness ?? "";
-	// A V2 project's orchestrator, with the Orchestrator V2 experiment on: its own name and face, and a chat of its messages.
-	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	// A V2 project's orchestrator, with Orchestrator V2 on: its own name and face, and a chat of its messages.
+	const orchestratorOn = useOrchestratorV2();
 	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
 	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
 	const nameOf = useOrchestratorNames();

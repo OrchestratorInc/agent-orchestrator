@@ -14,9 +14,15 @@ const unmarkedSQL = `ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 
 // digestLeadSQL is its first 8 characters, lowercased.
 const digestLeadSQL = `lower(substr(` + unmarkedSQL + `, 1, 8))`
 
+// onlyDotsSQL is whether text is only an ellipsis, inside any emphasis and not indented as code.
+func onlyDotsSQL(text string) string {
+	return `(trim(` + text + `, char(32, 9, 10, 13, 42, 95, 46, 8230)) = '' AND (instr(` + text + `, '...') > 0 OR instr(` + text + `, char(8230)) > 0)
+    AND substr(ltrim(` + text + `, char(10, 13)), 1, 4) <> '    ' AND substr(ltrim(` + text + `, char(10, 13)), 1, 1) <> char(9))`
+}
+
 // hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
 // hides: one that opens with the digest or silent tag (inside any Markdown marks), or
-// is still streaming the start of any tag, or
+// is still streaming the start of any tag, or is only an ellipsis, or
 // one whose turn was opened by Orchestrator's own prompt, holds nothing of the
 // user's, and did not fail on their account, or that follows a question card
 // such a turn left unanswered. What such a turn has for the user
@@ -24,10 +30,11 @@ const digestLeadSQL = `lower(substr(` + unmarkedSQL + `, 1, 8))`
 // rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
 // from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
 // while this machine is set to V1.
-const hiddenV2ReplySQL = `(
+var hiddenV2ReplySQL = `(
   COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
   AND ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
   OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))))
+  OR ` + onlyDotsSQL("m.text") + `
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
     FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'
@@ -62,7 +69,9 @@ const hiddenV2ReplySQL = `(
 // Orchestrator V2 orchestrator's chat is its project's conversation, read for
 // the session that currently drives it: there a reply the chat hides is
 // skipped, and a delivered tell or digest counts as a reply.
-const sessionLatestMessagesSQL = `
+//
+//nolint:gosec // every part is fixed text from this file; values are bound
+var sessionLatestMessagesSQL = `
 SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id END, c.scope, COALESCE(
   (SELECT text FROM (
     SELECT * FROM (SELECT substr(m.text, 1, 600) AS text, m.sequence AS sequence FROM conversation_messages m
@@ -74,10 +83,14 @@ SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id
     UNION ALL
     SELECT * FROM (SELECT substr(COALESCE(
         CASE WHEN json_extract(a.detail_json, '$.orchestratorMessage.kind') = 'digest'
-          THEN NULLIF(json_extract(a.detail_json, '$.orchestratorMessage.items[0]'), '') END,
-        a.summary), 1, 600) AS text, a.sequence AS sequence FROM conversation_activities a
+          THEN (SELECT value FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE value <> '' AND NOT ` + onlyDotsSQL("value") + ` LIMIT 1) END,
+        CASE WHEN ` + onlyDotsSQL("a.summary") + ` THEN json_extract(a.detail_json, '$.orchestratorMessage.detail') ELSE a.summary END), 1, 600) AS text, a.sequence AS sequence FROM conversation_activities a
       WHERE c.scope = 'project' AND a.conversation_id = c.id AND a.branch_id = c.active_branch_id AND a.provider_item_id <> ''
       AND a.provider_item_id >= 'orchestrator-message:' AND a.provider_item_id < 'orchestrator-message;'
+      AND NOT (` + onlyDotsSQL("a.summary") + ` AND COALESCE(json_extract(a.detail_json, '$.orchestratorMessage.detail'), '') = '')
+      AND NOT (json_extract(a.detail_json, '$.orchestratorMessage.kind') = 'digest'
+        AND EXISTS (SELECT 1 FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE ` + onlyDotsSQL("value") + `)
+        AND NOT EXISTS (SELECT 1 FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE value <> '' AND NOT ` + onlyDotsSQL("value") + `))
       AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = a.turn_id AND (
         d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
       ORDER BY a.sequence DESC LIMIT 1))
