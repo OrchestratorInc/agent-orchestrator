@@ -1045,6 +1045,10 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
     if (response.status !== 304 && !response.ok) throw Object.assign(new Error(`Release discovery failed: HTTP ${response.status}`), { statusCode: response.status });
     const releases = response.status === 304 ? cached?.releases : (await response.json().catch((err: unknown) => {
       if (err instanceof SyntaxError) throw Object.assign(err, { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
+      if (err instanceof TypeError && err.cause instanceof Error) {
+        const code = "code" in err.cause ? String(err.cause.code) : "";
+        throw new Error(`${err.message}: ${code} ${err.cause.message}`, { cause: err });
+      }
       throw err;
     })) as GitHubReleaseSummary[];
     if (!Array.isArray(releases)) throw Object.assign(new Error("Release discovery returned an invalid releases list"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
@@ -1967,6 +1971,8 @@ function clearUnrecoverableRememberedBuild(): void {
   stagedReleaseNotes = undefined;
   stagedEscalated = false;
   stagedRequestId = undefined;
+  const { staged: _staged, ...status } = lastStatus;
+  lastStatus = status;
   stopEscalationTimer();
 }
 

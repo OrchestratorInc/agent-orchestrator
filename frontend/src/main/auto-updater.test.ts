@@ -6135,13 +6135,14 @@ describe("release candidate channel", () => {
       [() => Promise.resolve(new Response("unavailable", { status: 503 })), "unavailable"],
       [() => Promise.resolve(Response.json({ message: "invalid list" })), "unreadable-feed"],
       [() => Promise.resolve(new Response("{invalid json")), "unreadable-feed"],
+      [() => Promise.resolve({ status: 200, ok: true, json: async () => { throw new TypeError("terminated", { cause: new Error("ECONNRESET") }); } }), "unreachable"],
     ] as const) {
       fetchMock.mockImplementation(response);
       await h.module.checkForUpdatesNow(stateDir, { requestId: "rc-check" });
       expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "rc-check", errorInfo: { kind, phase: "check" } });
       expect(h.autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     }
-    expect(h.module.getUpdateStatus()).toMatchObject({ errorInfo: { kind: "unreadable-feed", phase: "check" } });
+    expect(h.module.getUpdateStatus()).toMatchObject({ errorInfo: { kind: "unreachable", phase: "check" } });
     fetchMock.mockRejectedValue(new Error("net::ERR_CONNECTION_RESET"));
     await h.module.startAutoUpdates(stateDir);
     await h.module.startAutoUpdates(stateDir);
