@@ -40,7 +40,7 @@ export function isPlaceholderText(text: string, streaming = false): boolean {
 
 /** Whether a reply still streaming draws nothing: it is blank, or may yet turn out to be only an ellipsis or hidden for its tag. */
 export function drawsNothingYet(text: string): boolean {
-	return text.trim() === "" || isPlaceholderText(text, true) || opensWithHiddenTag(text, true);
+	return withoutWakeTag(text).trim() === "" || isPlaceholderText(text, true) || opensWithHiddenTag(text, true);
 }
 
 /** Whether a recorded tell has nothing for the user: only an ellipsis, or one that kept AO from reading the silent tag after it. */
