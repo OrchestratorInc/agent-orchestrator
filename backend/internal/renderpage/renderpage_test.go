@@ -248,6 +248,7 @@ func TestInjectLeavesTheCanvasToAPageWithItsOwnBackground(t *testing.T) {
 		`<!doctype html><style>body { background: #f7f1e8 }</style><main>hi</main>`,
 		`<!doctype html><style>html{background-color:#fff}</style><p>hi</p>`,
 		`<!doctype html><body class="bg-stone-50"><p>hi</p></body>`,
+		`<!doctype html><style>body[data-x="a:b"]{background:white}</style><body data-x="a:b">Hi</body>`,
 	} {
 		if strings.Contains(inject(page), themeCanvasCSS) {
 			t.Errorf("theme background painted over the page's own canvas: %q", page)

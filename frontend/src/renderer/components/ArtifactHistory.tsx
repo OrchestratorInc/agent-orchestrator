@@ -183,6 +183,8 @@ export function ArtifactHistoryMenu({
  * anything else, HTML included for now, shows as source. A long version shows only its
  * start, and a restore still writes all of it.
  */
+let versionPageOpens = 0;
+
 export function ArtifactVersionPreview({
 	active = true,
 	artifactOrigin,
@@ -216,6 +218,7 @@ export function ArtifactVersionPreview({
 	version: number;
 }) {
 	const { t } = useTranslation();
+	const [pageOpen] = useState(() => String(++versionPageOpens));
 	const media = fileMediaKind(path);
 	// A media version is loaded by its viewer, so only its row is read here.
 	const query = useArtifactVersion({ cloud, hostId, path, sessionId, version: media ? null : version });
@@ -244,7 +247,7 @@ export function ArtifactVersionPreview({
 				</div>
 			) : pageUrl ? (
 				<div className="relative min-h-0 flex-1">
-					<ArtifactPageFrame owner={{ sessionId, path }} src={`${pageUrl}${pageUrl.includes("?") ? "&" : "?"}artifactVersion=${version}`} title={path} />
+					<ArtifactPageFrame owner={{ sessionId, path }} revision={pageOpen} src={`${pageUrl}${pageUrl.includes("?") ? "&" : "?"}artifactVersion=${version}`} title={path} />
 				</div>
 			) : <div data-artifact-find-content="" data-artifact-find-unavailable={query.data?.truncated ? "partial" : undefined} className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain">
 				{query.isPending ? (

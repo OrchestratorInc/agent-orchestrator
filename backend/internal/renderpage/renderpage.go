@@ -77,7 +77,7 @@ var (
 	// A background on the root or body itself, alone or compounded as in
 	// body.dark (not on something inside it, as in body .card, on a pseudo-element,
 	// or in a custom property), from a rule, an attribute, or a utility class.
-	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#\[][^\s,{}<>+~:]*|:[\w-]+(?:\([^)]*\))?)*\s*(?:,[^{}<>]*)?\{(?:[^{}]*[;\s])?background(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'](?:[^"']*[;\s])?background|class\s*=\s*["'][^"']*\bbg-)`)
+	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#][^\s,{}<>+~:\[]*|\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*\s*(?:,[^{}<>]*)?\{(?:[^{}]*[;\s])?background(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'](?:[^"']*[;\s])?background|class\s*=\s*["'][^"']*\bbg-)`)
 )
 
 func paintsOwnCanvas(page string) bool {

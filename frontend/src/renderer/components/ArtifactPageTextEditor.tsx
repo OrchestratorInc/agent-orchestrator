@@ -1,6 +1,6 @@
 import { Pencil } from "@/components/app-icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { fetchArtifactSource, updateSessionArtifactFile, type ArtifactSource } from "../hooks/useSessionWorkspaceFiles";
@@ -69,6 +69,15 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 
 	// The fingerprint of the content the page shows.
 	const seen = useRef<string | null>(null);
+	// The fingerprint the next shown page will have, while the page shown is out of date.
+	const nextSeen = useRef<string | null>(null);
+	const generation = useRef(0);
+	useLayoutEffect(() => {
+		generation.current += 1;
+		if (nextSeen.current === null) return;
+		seen.current = nextSeen.current;
+		nextSeen.current = null;
+	}, [shown]);
 	const past = useRef<string[]>([]);
 	const future = useRef<string[]>([]);
 	const work = useRef<Promise<void>>(Promise.resolve());
@@ -104,8 +113,8 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 		let current = true;
 		enqueue(async () => {
 			const { fingerprint } = await read();
-			if (!current || fingerprint === seen.current) return;
-			seen.current = fingerprint;
+			if (!current || fingerprint === (nextSeen.current ?? seen.current)) return;
+			nextSeen.current = fingerprint;
 			past.current = [];
 			future.current = [];
 			setHeld(revision);
@@ -113,18 +122,22 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 		return () => { current = false; };
 	}, [enqueue, held, read, revision]);
 
-	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[]) => {
+	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], from: number) => {
 		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
+		const refuse = () => {
+			revert();
+			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
+		};
 		const attempt = async (retry: boolean): Promise<void> => {
+			if (from !== generation.current || nextSeen.current !== null) return refuse();
 			const source = await read();
+			if (from !== generation.current || nextSeen.current !== null) return refuse();
 			if (source.fingerprint !== seen.current) {
-				revert();
-				seen.current = source.fingerprint;
+				nextSeen.current = source.fingerprint;
 				past.current = [];
 				future.current = [];
 				setReloads((count) => count + 1);
-				useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
-				return;
+				return refuse();
 			}
 			const content = applyArtifactTextChanges(source.content, changes);
 			if (content === null) {
@@ -194,7 +207,7 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 			const values = params as Record<string, unknown>;
 			if (method === "ao/textEdit") {
 				const changes = readChanges(values);
-				if (changes && (onRef.current || performance.now() - offAt.current < LAST_REPORT_MS)) applyChanges(frame, values.id, changes);
+				if (changes && (onRef.current || performance.now() - offAt.current < LAST_REPORT_MS)) applyChanges(frame, values.id, changes, generation.current);
 			} else if (!onRef.current) return;
 			else if (method === "ao/textEditTyping") setTyping(values.active === true);
 			else if (method === "ao/textEditHistory") stepHistory(values.redo === true);
