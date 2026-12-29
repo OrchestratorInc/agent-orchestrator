@@ -1103,7 +1103,7 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).getByRole("button", { name: "Login" })).toBeEnabled();
 	}, 10000);
 
-	it("asks before connecting Perplexity and keeps the terminal until it is closed", async () => {
+	it.each([true, false])("asks before connecting Perplexity and closes the terminal only once connected: %s", async (connects) => {
 		const perplexity = agentReadiness("perplexity", "Perplexity");
 		const withDevice = (code?: string, freshness = "fresh") => ({ ...perplexity, authentication: { ...perplexity.authentication, freshness, diagnostics: code ? [{ code, method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] : [] } });
 		const readiness = { agents: [...readyCatalog().agents, withDevice("perplexity_not_connected")] } as unknown as ReturnType<typeof readyCatalog>;
@@ -1124,7 +1124,7 @@ describe("HarnessSettingsSection", () => {
 				return { data: { agent: { id: "perplexity", authStatus: "authorized" } } } as never;
 			}
 			if (path === "/api/v1/agents/readiness/ensure" && checks > 0) {
-				return { data: { agents: [checks === 1 ? withDevice() : withDevice("perplexity_connected", checks === 2 ? "stale" : "fresh")] } } as never;
+				return { data: { agents: [checks === 1 ? withDevice() : withDevice("perplexity_connected", connects && checks > 2 ? "fresh" : "stale")] } } as never;
 			}
 			return (post as (path: string, options: unknown) => Promise<never>)(path, options);
 		});
@@ -1140,8 +1140,14 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
 		await userEvent.click(await within(page).findByRole("button", { name: "Complete login terminal" }));
 		// A check without a device state, then a stale one, are no proof of a connection.
-		expect(await within(page).findByText("Connected. You can close this terminal.", {}, { timeout: 8000 })).toBeInTheDocument();
-		expect(checks).toBe(3);
+		if (connects) {
+			await waitFor(() => expect(within(page).queryByTestId("harness-auth-terminal")).toBeNull(), { timeout: 8000 });
+			expect(checks).toBe(3);
+			expect(apiClient.DELETE).toHaveBeenCalledTimes(1);
+			expect(within(page).queryByRole("button", { name: "Connect" })).toBeNull();
+			return;
+		}
+		expect(await within(page).findByText("The connection could not be confirmed. Check the terminal output below.", {}, { timeout: 12000 })).toBeInTheDocument();
 		expect(within(page).getByTestId("harness-auth-terminal")).toBeInTheDocument();
 		expect(apiClient.DELETE).not.toHaveBeenCalled();
 		await userEvent.click(within(page).getByRole("button", { name: "Update" }));

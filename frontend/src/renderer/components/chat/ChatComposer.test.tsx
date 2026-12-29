@@ -573,7 +573,13 @@ describe("send keys", () => {
 		expect(document.activeElement).toBe(field);
 	});
 
-	it("refocuses the message field when returning to the chat window", () => {
+	async function settleWindowFocus() {
+		await act(async () => {
+			await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+		});
+	}
+
+	it("refocuses the message field when returning to the chat window", async () => {
 		const { field } = renderComposer({ autoFocusKey: "session-1" });
 		field.blur();
 		expect(document.activeElement).not.toBe(field);
@@ -582,6 +588,7 @@ describe("send keys", () => {
 			window.dispatchEvent(new Event("focus"));
 		});
 
+		await settleWindowFocus();
 		expect(document.activeElement).toBe(field);
 	});
 	describe("window focus next to an artifact reader", () => {
@@ -592,7 +599,31 @@ describe("send keys", () => {
 			const unregister = registerArtifactFindRoot(element);
 			return { element, dispose: () => { unregister(); element.remove(); } };
 		}
-		it("does not recover composer focus during an artifact frame's Find handoff", () => {
+		it("leaves typing in the artifact comment textarea when focus returns from its iframe", async () => {
+			const { field } = renderComposer({ autoFocusKey: "session-1" });
+			const { element, dispose } = reader();
+			try {
+				const frame = document.createElement("iframe");
+				const comment = document.createElement("textarea");
+				element.append(frame, comment);
+				frame.focus();
+				expect(frame).toHaveFocus();
+				frame.blur();
+				expect(document.body).toHaveFocus();
+
+				act(() => window.dispatchEvent(new Event("focus")));
+				expect(field).not.toHaveFocus();
+				comment.focus();
+				await settleWindowFocus();
+
+				await userEvent.keyboard("test123");
+				expect(comment).toHaveValue("test123");
+				expect(field).toHaveTextContent(/^$/);
+			} finally {
+				dispose();
+			}
+		});
+		it("does not recover composer focus during an artifact frame's Find handoff", async () => {
 			const { field } = renderComposer({ autoFocusKey: "session-1" });
 			const { element, dispose } = reader();
 			try {
@@ -600,25 +631,28 @@ describe("send keys", () => {
 				frame.focus(); claimArtifactFind(element);
 				expect(document.activeElement).toBe(frame);
 				act(() => window.dispatchEvent(new Event("focus")));
+				await settleWindowFocus();
 				expect(document.activeElement).not.toBe(field);
 			} finally { dispose(); }
 		});
-		it("does not recover composer focus while the artifact Find bar is open", () => {
+		it("does not recover composer focus while the artifact Find bar is open", async () => {
 			const { field } = renderComposer({ autoFocusKey: "session-1" });
 			const { element, dispose } = reader();
 			try {
 				const bar = document.createElement("div"); bar.setAttribute("role", "search"); element.append(bar);
 				field.blur(); claimArtifactFind(element);
 				act(() => window.dispatchEvent(new Event("focus")));
+				await settleWindowFocus();
 				expect(document.activeElement).not.toBe(field);
 			} finally { dispose(); }
 		});
-		it("recovers composer focus after the reader was only clicked", () => {
+		it("recovers composer focus after the reader was only clicked", async () => {
 			const { field } = renderComposer({ autoFocusKey: "session-1" });
 			const { element, dispose } = reader();
 			try {
 				field.blur(); claimArtifactFind(element);
 				act(() => window.dispatchEvent(new Event("focus")));
+				await settleWindowFocus();
 				expect(document.activeElement).toBe(field);
 			} finally { dispose(); }
 		});
@@ -633,19 +667,23 @@ describe("send keys", () => {
   expect(document.activeElement).not.toBe(field);host.remove();
  });
 
- it.each(["focus", "visibilitychange"])("preserves a native shadow selection on passive %s", event => {
+ it.each(["focus", "visibilitychange"])("preserves a native shadow selection on passive %s", async event => {
   const {field} = renderComposer({autoFocusKey:"session-1"});field.blur();
   const host=document.createElement("diffs-container");const root=host.shadowRoot??host.attachShadow({mode:"open"});
   root.textContent="selected file text";document.body.append(host);
   Object.assign(root,{getSelection:()=>({isCollapsed:true,anchorNode:root.firstChild,anchorOffset:0,focusNode:root.firstChild,focusOffset:8})});
   act(()=>{if(event==="focus")window.dispatchEvent(new Event(event));else document.dispatchEvent(new Event(event));});
+  await settleWindowFocus();
   expect(document.activeElement).not.toBe(field);host.remove();
  });
- it("preserves selected transcript text when the window regains focus", () => {
-  const {field}=renderComposer({autoFocusKey:"session-1"});field.blur();
+ it("preserves selected transcript text when the window regains focus", async () => {
+  const {field}=renderComposer({autoFocusKey:"session-1"});
+  await settleWindowFocus();
+  field.blur();
   const text=document.createElement("p");text.textContent="selected transcript";document.body.append(text);
   const range=document.createRange();range.selectNodeContents(text);window.getSelection()!.addRange(range);
   act(()=>window.dispatchEvent(new Event("focus")));
+  await settleWindowFocus();
   expect(document.activeElement).not.toBe(field);expect(window.getSelection()!.toString()).toBe("selected transcript");
   window.getSelection()!.removeAllRanges();text.remove();
  });
@@ -658,7 +696,7 @@ describe("send keys", () => {
 			div.setAttribute("contenteditable", "true");
 			return div;
 		}],
-	])("leaves focus in %s when the window regains focus", (_, makeField) => {
+	])("leaves focus in %s when the window regains focus", async (_, makeField) => {
 		const { field } = renderComposer({ autoFocusKey: "session-1" });
 		const other = makeField();
 		document.body.append(other);
@@ -670,12 +708,13 @@ describe("send keys", () => {
 			document.dispatchEvent(new Event("visibilitychange"));
 		});
 
+		await settleWindowFocus();
 		expect(document.activeElement).toBe(other);
 		expect(document.activeElement).not.toBe(field);
 		other.remove();
 	});
 
-	it("still refocuses the message field when a button held focus", () => {
+	it("still refocuses the message field when a button held focus", async () => {
 		const { field } = renderComposer({ autoFocusKey: "session-1" });
 		const button = document.createElement("button");
 		document.body.append(button);
@@ -685,6 +724,7 @@ describe("send keys", () => {
 			window.dispatchEvent(new Event("focus"));
 		});
 
+		await settleWindowFocus();
 		expect(document.activeElement).toBe(field);
 		button.remove();
 	});
@@ -1699,11 +1739,12 @@ describe("send keys", () => {
 		expect(field).toHaveFocus();
 	});
 
-	it("keeps focus on a Cloud error disclosure when the window regains focus", () => {
+	it("keeps focus on a Cloud error disclosure when the window regains focus", async () => {
 		const { field } = renderComposer({ autoFocus: true, commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
 		const summary = screen.getByText("Details");
 		summary.focus();
 		act(() => window.dispatchEvent(new Event("focus")));
+		await settleWindowFocus();
 		expect(summary).toHaveFocus();
 		expect(field).not.toHaveFocus();
 	});
@@ -2061,6 +2102,21 @@ describe("sent message recall", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		expect(onSend.mock.calls[0]?.[0]).toBe("compare");
 		expect(onSend.mock.calls[0]?.[1]).toBeUndefined();
+	});
+
+	it("puts an image pasted right after typing inline, before the typed text is published", async () => {
+		const path = ".ao/attachments/attachment-fast-paste.png";
+		const { field } = renderComposer({ onStageAttachments: vi.fn().mockResolvedValue([path]) });
+		await act(async () => {
+			field.focus();
+			(field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor?.dispatchCommand(
+				CONTROLLED_TEXT_INSERTION_COMMAND,
+				"compare",
+			);
+		});
+		fireEvent.paste(field, { clipboardData: clipboardData([png("fast.png")]) });
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toBe(`compare ${path} `);
 	});
 
 	it("waits for a pasted image to finish staging before recalling, so its chip survives", async () => {
@@ -2532,11 +2588,23 @@ describe("slash commands", () => {
 		expect(field.textContent).toBe("/");
 	});
 
-	it("leaves canvas and computer use out of the tree unless they are turned on", async () => {
+	it("offers canvas on local sessions and leaves computer use out unless turned on", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
-		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
+		expect(screen.getByRole("option", { name: /^Canvas/ })).toBeInTheDocument();
 		expect(screen.queryByRole("option", { name: /^Computer use/ })).toBeNull();
+	});
+
+	it("leaves canvas out of the tree on remote sessions", async () => {
+		const { field } = renderComposer({ skills: SKILLS, remoteHost: true });
+		await typeInComposer(field, "/");
+		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
+	});
+
+	it("leaves canvas out of the tree on Cloud sessions", async () => {
+		const { field } = renderComposer({ skills: SKILLS, cloud: true });
+		await typeInComposer(field, "/");
+		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
 	});
 
 	it("labels no row with where it came from", async () => {
@@ -3415,6 +3483,13 @@ describe("attachments", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend.mock.calls[0]?.[0]).toContain(".ao/attachments/large.png");
 		expect(onSend.mock.calls[0]?.[1]).toBeUndefined();
+	});
+
+	it("counts dragged text as pasted, before the editor takes it, so a shared draft hides it", () => {
+		const onDraftPaste = vi.fn();
+		const { field } = renderComposer({ onDraftPaste });
+		fireEvent.drop(field, { dataTransfer: { files: [], items: [], types: ["text/plain"], getData: (type: string) => type === "text/plain" ? "sk-12345" : "" } });
+		expect(onDraftPaste).toHaveBeenCalledWith("sk-12345");
 	});
 
 	it("stages non-images by path without sending them as native image blocks", async () => {
@@ -4652,6 +4727,27 @@ describe("sending a dictated message", () => {
 			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
 		} finally {
 			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
+	});
+	it("dictates into a remote session's draft without sending it, unless dictation is off", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previousDictation = useUiStore.getState().dictation;
+		const onSend = vi.fn();
+		useUiStore.setState({ dictation: true });
+		const view = render(<ChatComposer onSend={onSend} remoteHost />);
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			emit({ type: "end", text: "Fix the remote build." });
+			expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("Fix the remote build.");
+			expect(onSend).not.toHaveBeenCalled();
+			act(() => useUiStore.setState({ dictation: false }));
+			expect(screen.queryByRole("button", { name: /^Dictate$/ })).toBeNull();
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ dictation: previousDictation });
 		}
 	});
 	it("streams dictated words and keeps each recording's words in order across restarts", async () => {

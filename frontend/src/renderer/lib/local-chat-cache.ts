@@ -3,11 +3,12 @@ import { hasOptimisticProjectRemovals } from "../hooks/optimistic-project-remova
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { ConversationSnapshot } from "../types/conversation";
 import type { WorkspaceSummary } from "../types/workspace";
-import { DEV_BUILD_INFO } from "./dev-build-info";
 import { done } from "./remote-chat-cache";
 
 const DB_NAME = "ao-local-chats";
 const STORE = "pages";
+// Raise when a page saved by an earlier build can no longer be drawn.
+const PAGE_FORMAT = "1";
 const MAX_PAGE_CHARS = 1 * 1024 * 1024;
 const WRITE_DELAY_MS = 1_000;
 const IDLE_WRITE_TIMEOUT_MS = 4_000;
@@ -63,10 +64,9 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 function savableCreatedAt(queryClient: QueryClient, sessionId: string): string | undefined {
-	const session = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)
+	return queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)
 		?.flatMap((workspace) => workspace.sessions)
-		.find((candidate) => candidate.id === sessionId);
-	return session?.kind === "orchestrator" ? undefined : session?.createdAt;
+		.find((candidate) => candidate.id === sessionId)?.createdAt;
 }
 
 const localChat = (key: QueryKey) => (key[0] === "conversation" && key.length === 2 && typeof key[1] === "string" ? key[1] : undefined);
@@ -77,7 +77,7 @@ function keepLocalChats(sessionIds: string[]): Promise<void> {
 		.then(async (db) => {
 			const store = db.transaction(STORE, "readwrite").objectStore(STORE);
 			for (const key of (await done(store.getAllKeys())) as [string, string][]) {
-				if (key[0] !== DEV_BUILD_INFO.commit || !keep.has(key[1])) store.delete(key);
+				if (key[0] !== PAGE_FORMAT || !keep.has(key[1])) store.delete(key);
 			}
 		})
 		.catch(() => undefined);
@@ -106,7 +106,7 @@ export function persistLocalChats(queryClient: QueryClient): () => void {
 		if (!sessionId) return;
 		if (event.action.type === "fetch" && event.query.state.data === undefined) {
 			void openDatabase()
-				.then((db) => done(db.transaction(STORE).objectStore(STORE).get([DEV_BUILD_INFO.commit, sessionId])))
+				.then((db) => done(db.transaction(STORE).objectStore(STORE).get([PAGE_FORMAT, sessionId])))
 				.then((entry: Entry | undefined) => {
 					const { state } = event.query;
 					if (!entry || state.data !== undefined || state.fetchStatus !== "fetching") return;
@@ -134,8 +134,8 @@ export function persistLocalChats(queryClient: QueryClient): () => void {
 			void openDatabase()
 				.then((db) => {
 					const store = db.transaction(STORE, "readwrite").objectStore(STORE);
-					if (tooLarge) return done(store.delete([DEV_BUILD_INFO.commit, sessionId]));
-					return done(store.put({ sessionId, createdAt, build: DEV_BUILD_INFO.commit, page } satisfies Entry));
+					if (tooLarge) return done(store.delete([PAGE_FORMAT, sessionId]));
+					return done(store.put({ sessionId, createdAt, build: PAGE_FORMAT, page } satisfies Entry));
 				})
 				.catch(() => written.delete(page));
 		};

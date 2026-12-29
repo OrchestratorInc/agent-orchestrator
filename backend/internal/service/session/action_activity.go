@@ -168,7 +168,8 @@ func actionErrorText(err error) string {
 
 func (s *Service) recordSpawnOutcome(ctx context.Context, cfg ports.SpawnConfig, child domain.SessionRecord, status domain.ActivityStatus, err error) {
 	audience := cfg.ParentSessionID
-	if audience == "" {
+	// A chat the user opens in a tab is not the parent's action.
+	if audience == "" || cfg.OpensTabChat() && caller.From(ctx) == "" {
 		return
 	}
 	operationID := string(child.ID)

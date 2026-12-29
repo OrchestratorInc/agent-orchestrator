@@ -18,6 +18,7 @@ it("restores the view choices after a renderer restart", async () => {
 	useSidebarViewStore.getState().setDensity("detailed");
 	useSidebarViewStore.getState().setOrchestratorDensity("compact");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
+	useSidebarViewStore.getState().setFolderOrder("atlas", ["bugs", "ideas"]);
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
@@ -26,6 +27,7 @@ it("restores the view choices after a renderer restart", async () => {
 	expect(restarted.expandedBots.get("nova")).toBe(false);
 	expect(restarted.expandedBots.has("iris")).toBe(false);
 	expect(restarted.density).toBe("detailed");
+	expect(restarted.folderOrders).toEqual({ atlas: ["bugs", "ideas"] });
 	expect(restarted.orchestratorDensity).toBe("compact");
 	expect(restarted.orchestratorSort).toBe("name");
 });

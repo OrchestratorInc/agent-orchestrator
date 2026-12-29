@@ -1,7 +1,7 @@
 import { UITextView as Text } from "@bsky.app/react-native-uitextview";
 import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
-import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
@@ -78,6 +78,8 @@ export function ChatLinkProvider({ onLinkOpen, onAddToChat, sessionName, onSessi
 	return <OpenChatLink.Provider value={onLinkOpen}><AddResponseToChat.Provider value={onAddToChat ?? null}><SessionNameOf.Provider value={names}>{children}</SessionNameOf.Provider></AddResponseToChat.Provider></OpenChatLink.Provider>;
 }
 
+export const ThumbnailImages = createContext<null | { pending: number; ready(): void }>(null);
+
 /**
  * Small native CommonMark renderer for the conversation surface.
  *
@@ -124,7 +126,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
-	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming }));
+	const thumbnail = useContext(ThumbnailImages);
+	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming && !thumbnail }));
 	const openFiles = Boolean(useFilesNavigation());
 	const selectCode = useResponseSelection(selectionSource, onAddSelection);
 	if (continuousSelection) {
@@ -363,14 +366,27 @@ let preferredCodeWrap = false;
 const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, showCaption = true, resolve }: { alt: string; url: string; selectionColor: string; showCaption?: boolean; resolve?: (url: string) => MarkdownImageSource | undefined }) {
 	const styles = useThemedStyles(makeStyles);
 	const { selectable, openMenu } = useBubbleText();
-	const [failed, setFailed] = useState(false);
 	const source = resolve ? resolve(url) : { uri: url };
+	const uri = source?.uri;
+	const thumbnail = useContext(ThumbnailImages);
+	const [failedUri, setFailedUri] = useState<string>();
+	const [displayed, setDisplayed] = useState<string>();
+	const failed = !!uri && failedUri === uri;
+	const pending = !!uri && !failed && displayed !== uri;
+	useLayoutEffect(() => {
+		if (!thumbnail || !pending) return;
+		thumbnail.pending++;
+		return () => { thumbnail.pending--; };
+	}, [thumbnail, pending]);
+	useEffect(() => {
+		if (!pending) thumbnail?.ready();
+	}, [thumbnail, pending]);
 	if (failed || !source) return <Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
 	const trimmedUrl = url.trim();
-	const cachePolicy = /^data:/i.test(trimmedUrl) ? "memory"
+	const cachePolicy = thumbnail ? "none" : /^data:/i.test(trimmedUrl) ? "memory"
 		: !/^https?:/i.test(trimmedUrl) && /[?&]v=/.test(source.uri) ? "memory-disk"
 		: "none";
-	return <View style={styles.imageCard}><Image {...menuAccessibility(openMenu)} accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
+	return <View style={styles.imageCard}><Image {...menuAccessibility(openMenu)} accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} onDisplay={thumbnail ? () => setDisplayed(uri) : undefined} recyclingKey={source.uri} onError={() => setFailedUri(uri)} style={styles.image} />{alt && showCaption ? <Text selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
 });
 
 // React Native has no grid layout, so a column's width is estimated from its

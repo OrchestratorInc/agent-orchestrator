@@ -14,9 +14,12 @@ import (
 
 // fakeDeviceOnly is a provider shaped like opencode: its account is the
 // computer's own login, so it adds no environment and refuses every sign-in.
-type fakeDeviceOnly struct{}
+type fakeDeviceOnly struct{ provider domain.AgentAccountProvider }
 
-func (fakeDeviceOnly) Provider() domain.AgentAccountProvider {
+func (f fakeDeviceOnly) Provider() domain.AgentAccountProvider {
+	if f.provider != "" {
+		return f.provider
+	}
 	return domain.AgentAccountProviderOpencode
 }
 
@@ -130,5 +133,19 @@ func TestOpencodeBindsWithoutAGoLogin(t *testing.T) {
 				t.Fatalf("%s account %q: bound = %q, want device-opencode", harness, accountID, got)
 			}
 		}
+	}
+}
+
+func TestAnAccountNoSessionStartsOnIsNeverTheDefault(t *testing.T) {
+	ctx := context.Background()
+	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+	svc := New(store, []ports.AgentAccountProviderCLI{fakeDeviceOnly{provider: domain.AgentAccountProviderGrok}}, t.TempDir(), fakeTerminals{}, nil)
+	id := domain.DeviceAgentAccountID(domain.AgentAccountProviderGrok)
+	if err := svc.SetDefault(ctx, id); !errors.Is(err, ports.ErrAgentAccountProviderMismatch) || len(store.defaults) != 0 {
+		t.Fatalf("SetDefault = %v, saved %v; want ErrAgentAccountProviderMismatch and nothing saved", err, store.defaults)
+	}
+	views, err := svc.List(ctx, true)
+	if err != nil || len(views) != 1 || views[0].Account.ID != id || views[0].Default {
+		t.Fatalf("List = %+v, %v; want %s, not the default", views, err, id)
 	}
 }
