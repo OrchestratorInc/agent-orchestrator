@@ -58,7 +58,7 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 			onKeyDown={listShown ? (event) => { if (event.key === "Escape") onListOpenChange(false); } : undefined}
 			ref={barRef}
 		>
-			<div className={cn("flex min-h-8 min-w-0 items-center gap-2 pl-3 pr-1.5", rail && "flex-wrap")}>
+			<div className={cn("flex min-h-8 min-w-0 items-center gap-2 pl-3 pr-1.5", rail && "flex-wrap pr-3")}>
 				{rail ? <span className="flex min-w-0 items-center text-muted-foreground">{progress}</span> : (
 					<Pressable
 						aria-controls={listOpen ? listId : undefined}
@@ -70,10 +70,10 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 						{progress}
 					</Pressable>
 				)}
-				<span aria-hidden="true" className={cn("h-1 w-16 shrink-0 overflow-hidden rounded-full bg-muted", !rail && (pager ? "@max-[34rem]/summary:hidden" : "@max-[24rem]/summary:hidden"))}>
+				<span aria-hidden="true" className={cn("h-1 overflow-hidden rounded-full bg-muted", rail ? "min-w-16 flex-1" : "w-16 shrink-0", !rail && (pager ? "@max-[34rem]/summary:hidden" : "@max-[24rem]/summary:hidden"))}>
 					<span className="block h-full rounded-full bg-success transition-[width] duration-moderate motion-reduce:transition-none" style={{ width: `${files.length > 0 ? (done / files.length) * 100 : 0}%` }} />
 				</span>
-				<span className="flex-1" />
+				{rail ? null : <span className="flex-1" />}
 				{pager}
 				{threads.length > 0 ? (
 					<DropdownMenu>

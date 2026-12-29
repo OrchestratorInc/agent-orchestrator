@@ -45,7 +45,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 
 import { useFilesActionsHost, useFilesTopbarHost } from "./files-topbar-host";
-import { DiffLayoutIcon } from "./icons/DiffLayoutIcon";
 import { FileTree, FileTreeSkeleton, type FileTreeFailure } from "./FileTree";
 import { FileContentPane, type FileOpenOptions, type FileViewMode } from "./FileContentPane";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -393,28 +392,7 @@ function SessionFileExplorerContent({
 	const viewOptions = useDiffViewOptions();
 	// Everything about how the diff reads, in one menu. The preview beside the
 	// tree has no review under it, so there it is only the layout and wrapping.
-	const layoutToggle = showLayout ? (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
-					aria-pressed={split}
-					onClick={() => setLayout(!split)}
-					size="icon-sm"
-					type="button"
-					variant="ghost"
-				>
-					<DiffLayoutIcon aria-hidden="true" className="size-icon-md" split={split} />
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
-		</Tooltip>
-	) : null;
-	// The Changes tab's row has room for the layout as a button of its own, so its menu drops the pair.
-	const layoutInRow = mode === "changes";
 	const viewMenu = showLayout ? (
-		<>
-		{layoutInRow ? layoutToggle : null}
 		<DropdownMenu>
 			<Tooltip>
 				{/* A closing menu hands focus back here, and a tooltip that opens on
@@ -429,15 +407,11 @@ function SessionFileExplorerContent({
 				<TooltipContent side="bottom">{t("files.viewOptions")}</TooltipContent>
 			</Tooltip>
 			<DropdownMenuContent align="end" className="min-w-56">
-				{layoutInRow ? null : (
-					<>
-						<DropdownMenuRadioGroup onValueChange={(value) => setLayout(value === "split")} value={split ? "split" : "unified"}>
-							<DropdownMenuRadioItem className="gap-2" value="unified"><Rows3 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutUnified")}</DropdownMenuRadioItem>
-							<DropdownMenuRadioItem className="gap-2" value="split"><Columns2 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutSplit")}</DropdownMenuRadioItem>
-						</DropdownMenuRadioGroup>
-						<DropdownMenuSeparator />
-					</>
-				)}
+				<DropdownMenuRadioGroup onValueChange={(value) => setLayout(value === "split")} value={split ? "split" : "unified"}>
+					<DropdownMenuRadioItem className="gap-2" value="unified"><Rows3 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutUnified")}</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem className="gap-2" value="split"><Columns2 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutSplit")}</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+				<DropdownMenuSeparator />
 				<DropdownMenuSwitchItem checked={viewOptions.wrap} onCheckedChange={(next) => setDiffViewOption("wrap", next)}>{t("files.wrapLines")}</DropdownMenuSwitchItem>
 				<DropdownMenuSwitchItem checked={viewOptions.words} onCheckedChange={(next) => setDiffViewOption("words", next)}>{t("files.highlightWords")}</DropdownMenuSwitchItem>
 				{showChanges ? <DropdownMenuSwitchItem checked={viewOptions.ignoreWhitespace} onCheckedChange={(next) => setDiffViewOption("ignoreWhitespace", next)}>{t("files.ignoreWhitespace")}</DropdownMenuSwitchItem> : null}
@@ -453,7 +427,6 @@ function SessionFileExplorerContent({
 				) : null}
 			</DropdownMenuContent>
 		</DropdownMenu>
-		</>
 	) : null;
 
 	const maximizeButton = onToggleMaximized ? (
@@ -677,7 +650,7 @@ function SessionFileExplorerContent({
 									<ResizablePanel defaultSize="26%" id="files-review-rail" maxSize="50%" minSize="18%">
 										<div className="flex h-full min-h-0 flex-col">
 										{filterInRail ? <div className="shrink-0 px-3 pt-2">{filterField}</div> : null}
-										{filterInRail ? <div className="shrink-0 pb-1" ref={setRailSummaryHost} /> : null}
+										{filterInRail ? <div className="shrink-0 border-b border-border/70 py-1" ref={setRailSummaryHost} /> : null}
 										<div className="min-h-0 flex-1">
 										{reviewFiles ? (
 											<FileTree

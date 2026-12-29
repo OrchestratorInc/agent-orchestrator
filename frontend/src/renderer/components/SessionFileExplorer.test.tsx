@@ -390,7 +390,7 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
-	it("gives the Changes tab's row the layout toggle as a button, and leaves it out of View options", async () => {
+	it("keeps the Changes tab's layout choice in View options, not as a button in the row", async () => {
 		const rowHost = document.createElement("div");
 		rowHost.setAttribute("data-files-toolbar-row", "");
 		document.body.append(rowHost);
@@ -401,14 +401,10 @@ describe("SessionFileExplorer", () => {
 		);
 
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
-		const layout = await screen.findByRole("button", { name: "Split diff view" });
-		expect(rowHost).toContainElement(layout);
+		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "View options" }));
 		expect(await screen.findByRole("menuitemcheckbox", { name: "Wrap lines" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitemradio", { name: "Unified" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("menuitemradio", { name: "Split" })).not.toBeInTheDocument();
-		await userEvent.keyboard("{Escape}");
-		await userEvent.click(layout);
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Split" }));
 		expect(screen.getByTestId("review-pane")).toBeInTheDocument();
 		expect(window.localStorage.getItem("ao.files.diffStyle")).toBe("split");
 		rowHost.remove();
