@@ -3329,6 +3329,7 @@
 	"cloudLend.confirmSubmit": "何かを送信または提出します。\n{{step}}\n理由: {{why}}",
 	"cloudLend.confirmButton": "「{{label}}」をクリックします。何かを送信、購入、または削除する可能性があります。\n{{step}}\n理由: {{why}}",
 	"cloudLend.confirmBlob": "キーやパスワードのようなテキストを入力します。\n{{step}}\n理由: {{why}}",
+	"cloudLend.confirmPoint": "このコンピューターでは何があるか判別できない場所をクリックします。何かを送信、購入、または削除する可能性があります。\n{{step}}\n理由: {{why}}",
 	"cloudLend.signInTitle": "「{{session}}」が {{app}} へのサインインを求めています",
 	"cloudLend.signInDetail": "このコンピュータでご自身でサインインしてから「続ける」を選んでください。それまで、Cloud セッションはここを見ることも操作することもできません。パスワードやコードをセッションに渡さないでください。\n\n理由: {{why}}",
 	"cloudLend.signInDone": "続ける",

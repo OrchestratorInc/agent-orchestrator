@@ -215,7 +215,7 @@ func (c *commandContext) signInHere(ctx context.Context, out io.Writer, showQR b
 	return account, err
 }
 
-// signIn keeps the sign-in it gets, unless forAccount names an account and it is for another one.
+// signIn keeps the sign-in it gets, unless forAccount names an account and it, or a sign-in saved meanwhile, is for another one.
 func (c *commandContext) signIn(ctx context.Context, forAccount string, show func(workOSDeviceAuthorization) error) (accountLink, error) {
 	// The daemon's AO Cloud, not this shell's: its connector asks that one for
 	// the machine's address.
@@ -259,8 +259,17 @@ func (c *commandContext) signIn(ctx context.Context, forAccount string, show fun
 	if err != nil {
 		return accountLink{}, err
 	}
+	defer unlock()
+	if forAccount != "" {
+		saved, err := readCLILogin()
+		if err != nil {
+			return accountLink{}, err
+		}
+		if saved != nil && saved.UserID != forAccount {
+			return accountLink{}, errors.New("this machine signed in to another account meanwhile")
+		}
+	}
 	err = writeCLILogin(login)
-	unlock()
 	return accountLink{cloudURL: cloudBase, session: session, directory: directory}, err
 }
 

@@ -90,10 +90,11 @@ describe("cloud lend device", () => {
 
 	it("ends off when switched off while it was still registering", async () => {
 		let answer: (value: { status: number; body: string }) => void = () => undefined;
-		const { device } = await setup({ request: () => new Promise((resolve) => { answer = resolve; }) });
+		const request = vi.fn(() => new Promise<{ status: number; body: string }>((resolve) => { answer = resolve; }));
+		const { device } = await setup({ request });
 		const on = device.setScreen(true);
 		const off = device.setScreen(false);
-		await new Promise((resolve) => setTimeout(resolve, 5));
+		await vi.waitFor(() => expect(request).toHaveBeenCalled());
 		answer({ status: 201, body: JSON.stringify({ token: "aold_x" }) });
 		await Promise.all([on, off]);
 		expect(device.rows().screen).toBe(false);

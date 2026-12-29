@@ -3408,6 +3408,7 @@
 	"cloudLend.confirmSubmit": "Ele envia ou submete algo.\n{{step}}\nMotivo: {{why}}",
 	"cloudLend.confirmButton": "Ele clica em “{{label}}”, o que pode enviar, comprar ou excluir algo.\n{{step}}\nMotivo: {{why}}",
 	"cloudLend.confirmBlob": "Ele digita um texto que parece uma chave ou senha.\n{{step}}\nMotivo: {{why}}",
+	"cloudLend.confirmPoint": "Ele clica em um ponto em que este computador não consegue saber o que há. Isso pode enviar, comprar ou excluir algo.\n{{step}}\nMotivo: {{why}}",
 	"cloudLend.signInTitle": "“{{session}}” pede que você entre em {{app}}",
 	"cloudLend.signInDetail": "Entre você mesmo neste computador e escolha Continuar. Até lá, nenhuma sessão do Cloud pode ver ou controlar nada aqui. Nunca dê sua senha ou um código a uma sessão.\n\nMotivo: {{why}}",
 	"cloudLend.signInDone": "Continuar",

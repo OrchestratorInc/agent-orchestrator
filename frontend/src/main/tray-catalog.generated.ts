@@ -32,6 +32,7 @@ export const TRAY_MESSAGE_KEYS = [
 	"cloudLend.confirmSubmit",
 	"cloudLend.confirmButton",
 	"cloudLend.confirmBlob",
+	"cloudLend.confirmPoint",
 	"cloudLend.inUse",
 	"cloudLend.stop"
 ] as const;
@@ -70,6 +71,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "It sends or submits something.\n{{step}}\nWhy: {{why}}",
 		"cloudLend.confirmButton": "It clicks “{{label}}”, which may send, buy or delete something.\n{{step}}\nWhy: {{why}}",
 		"cloudLend.confirmBlob": "It types text that looks like a key or password.\n{{step}}\nWhy: {{why}}",
+		"cloudLend.confirmPoint": "It clicks a spot where this computer can't tell what is there. It may send, buy or delete something.\n{{step}}\nWhy: {{why}}",
 		"cloudLend.inUse": "In use by “{{session}}” (screen)",
 		"cloudLend.stop": "Stop Cloud sessions using this computer"
 	},
@@ -104,6 +106,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "它会发送或提交内容。\n{{step}}\n原因：{{why}}",
 		"cloudLend.confirmButton": "它会点击“{{label}}”，这可能会发送、购买或删除内容。\n{{step}}\n原因：{{why}}",
 		"cloudLend.confirmBlob": "它会输入看起来像密钥或密码的文本。\n{{step}}\n原因：{{why}}",
+		"cloudLend.confirmPoint": "它会点击一个位置，而这台电脑无法判断那里是什么。这可能会发送、购买或删除内容。\n{{step}}\n原因：{{why}}",
 		"cloudLend.inUse": "正被“{{session}}”使用（屏幕）",
 		"cloudLend.stop": "停止 Cloud 会话使用这台电脑"
 	},
@@ -138,6 +141,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "何かを送信または提出します。\n{{step}}\n理由: {{why}}",
 		"cloudLend.confirmButton": "「{{label}}」をクリックします。何かを送信、購入、または削除する可能性があります。\n{{step}}\n理由: {{why}}",
 		"cloudLend.confirmBlob": "キーやパスワードのようなテキストを入力します。\n{{step}}\n理由: {{why}}",
+		"cloudLend.confirmPoint": "このコンピューターでは何があるか判別できない場所をクリックします。何かを送信、購入、または削除する可能性があります。\n{{step}}\n理由: {{why}}",
 		"cloudLend.inUse": "「{{session}}」が使用中（画面）",
 		"cloudLend.stop": "Cloud セッションによるこのコンピュータの使用を停止"
 	},
@@ -172,6 +176,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "무언가를 보내거나 제출합니다.\n{{step}}\n이유: {{why}}",
 		"cloudLend.confirmButton": "“{{label}}”을(를) 클릭합니다. 무언가를 보내거나 구매하거나 삭제할 수 있습니다.\n{{step}}\n이유: {{why}}",
 		"cloudLend.confirmBlob": "키나 비밀번호처럼 보이는 텍스트를 입력합니다.\n{{step}}\n이유: {{why}}",
+		"cloudLend.confirmPoint": "이 컴퓨터가 무엇이 있는지 알 수 없는 곳을 클릭합니다. 무언가를 보내거나 구매하거나 삭제할 수 있습니다.\n{{step}}\n이유: {{why}}",
 		"cloudLend.inUse": "“{{session}}”이(가) 사용 중 (화면)",
 		"cloudLend.stop": "Cloud 세션의 이 컴퓨터 사용 중지"
 	},
@@ -206,6 +211,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "Envía o publica algo.\n{{step}}\nMotivo: {{why}}",
 		"cloudLend.confirmButton": "Hace clic en «{{label}}», que puede enviar, comprar o eliminar algo.\n{{step}}\nMotivo: {{why}}",
 		"cloudLend.confirmBlob": "Escribe un texto que parece una clave o contraseña.\n{{step}}\nMotivo: {{why}}",
+		"cloudLend.confirmPoint": "Hace clic en un punto donde este ordenador no puede saber qué hay. Puede enviar, comprar o eliminar algo.\n{{step}}\nMotivo: {{why}}",
 		"cloudLend.inUse": "En uso por «{{session}}» (pantalla)",
 		"cloudLend.stop": "Detener el uso de este equipo por sesiones en la nube",
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
@@ -241,6 +247,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "Elle envoie ou soumet quelque chose.\n{{step}}\nRaison : {{why}}",
 		"cloudLend.confirmButton": "Elle clique sur « {{label}} », ce qui peut envoyer, acheter ou supprimer quelque chose.\n{{step}}\nRaison : {{why}}",
 		"cloudLend.confirmBlob": "Elle saisit un texte qui ressemble à une clé ou un mot de passe.\n{{step}}\nRaison : {{why}}",
+		"cloudLend.confirmPoint": "Elle clique à un endroit où cet ordinateur ne peut pas savoir ce qui s’y trouve. Cela peut envoyer, acheter ou supprimer quelque chose.\n{{step}}\nRaison : {{why}}",
 		"cloudLend.inUse": "Utilisé par « {{session}} » (écran)",
 		"cloudLend.stop": "Arrêter l'utilisation de cet ordinateur par les sessions cloud",
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
@@ -276,6 +283,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "Er sendet oder übermittelt etwas.\n{{step}}\nGrund: {{why}}",
 		"cloudLend.confirmButton": "Er klickt auf „{{label}}“, was etwas senden, kaufen oder löschen kann.\n{{step}}\nGrund: {{why}}",
 		"cloudLend.confirmBlob": "Er tippt Text, der wie ein Schlüssel oder Passwort aussieht.\n{{step}}\nGrund: {{why}}",
+		"cloudLend.confirmPoint": "Er klickt auf eine Stelle, an der dieser Computer nicht erkennt, was dort ist. Das kann etwas senden, kaufen oder löschen.\n{{step}}\nGrund: {{why}}",
 		"cloudLend.inUse": "Genutzt von „{{session}}“ (Bildschirm)",
 		"cloudLend.stop": "Cloud-Sitzungen die Nutzung dieses Computers beenden lassen"
 	},
@@ -310,6 +318,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "Ele envia ou submete algo.\n{{step}}\nMotivo: {{why}}",
 		"cloudLend.confirmButton": "Ele clica em “{{label}}”, o que pode enviar, comprar ou excluir algo.\n{{step}}\nMotivo: {{why}}",
 		"cloudLend.confirmBlob": "Ele digita um texto que parece uma chave ou senha.\n{{step}}\nMotivo: {{why}}",
+		"cloudLend.confirmPoint": "Ele clica em um ponto em que este computador não consegue saber o que há. Isso pode enviar, comprar ou excluir algo.\n{{step}}\nMotivo: {{why}}",
 		"cloudLend.inUse": "Em uso por “{{session}}” (tela)",
 		"cloudLend.stop": "Parar o uso deste computador por sessões na nuvem",
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
@@ -345,6 +354,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "Он что-то отправляет.\n{{step}}\nПричина: {{why}}",
 		"cloudLend.confirmButton": "Он нажимает «{{label}}», что может что-то отправить, купить или удалить.\n{{step}}\nПричина: {{why}}",
 		"cloudLend.confirmBlob": "Он вводит текст, похожий на ключ или пароль.\n{{step}}\nПричина: {{why}}",
+		"cloudLend.confirmPoint": "Он нажимает на место, о котором этот компьютер не может сказать, что там находится. Это может что-то отправить, купить или удалить.\n{{step}}\nПричина: {{why}}",
 		"cloudLend.inUse": "Используется «{{session}}» (экран)",
 		"cloudLend.stop": "Запретить облачным сеансам использовать этот компьютер",
 		"tray.attentionTooltip_few": "{{count}} сессии требуют внимания",
@@ -381,6 +391,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"cloudLend.confirmSubmit": "Bir şey gönderiyor veya iletiyor.\n{{step}}\nNeden: {{why}}",
 		"cloudLend.confirmButton": "“{{label}}” öğesine tıklıyor; bu bir şey gönderebilir, satın alabilir veya silebilir.\n{{step}}\nNeden: {{why}}",
 		"cloudLend.confirmBlob": "Anahtar veya parola gibi görünen bir metin yazıyor.\n{{step}}\nNeden: {{why}}",
+		"cloudLend.confirmPoint": "Bu bilgisayarın ne olduğunu anlayamadığı bir yere tıklıyor. Bu bir şey gönderebilir, satın alabilir veya silebilir.\n{{step}}\nNeden: {{why}}",
 		"cloudLend.inUse": "“{{session}}” tarafından kullanılıyor (ekran)",
 		"cloudLend.stop": "Cloud oturumlarının bu bilgisayarı kullanmasını durdur"
 	}

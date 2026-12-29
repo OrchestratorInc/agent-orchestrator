@@ -21,7 +21,7 @@ export type LendCard =
 	| { kind: "confirm"; session: SessionRef; why: string; step: string; app: string; reason: ConfirmReason; label?: string }
 	| { kind: "sign-in"; session: SessionRef; why: string; app: string };
 
-export type ConfirmReason = "submit" | "button" | "blob";
+export type ConfirmReason = "submit" | "button" | "blob" | "point";
 
 export type SessionRef = { id: string; title: string };
 
@@ -176,6 +176,8 @@ type Resolved = {
 	names: string[];
 	/** The label of a button the step clicks that sends, pays or deletes something. */
 	button?: string;
+	/** It clicks somewhere in a window whose last read shows no elements. */
+	unseen?: boolean;
 	/** How many of the grant's steps it takes: a batch counts each of its actions. */
 	steps?: number;
 };
@@ -414,6 +416,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			names = [...new Set([...names, ...windowNames])];
 		}
 		let button: string | undefined;
+		let unseen = false;
 		for (const action of plan.actions) {
 			const other = otherSelector(action);
 			if (other) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: point at the element once, with its element_token, not also with ${other}.`);
@@ -424,7 +427,13 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(namedElement(action.args));
 			if (!element && CLICK_TOOLS.has(action.tool)) {
 				// A point could be any button there, so one that sends or pays makes it ask.
-				for (const item of lastRead(known, action.window)?.elements?.values() ?? []) button ??= consequentialLabel(item);
+				const oneWindow = action.window?.windowId || listed.filter((item) => windowIdOf(item.pid) === action.window?.pid).length === 1;
+				const read = oneWindow ? lastRead(known, action.window) : undefined;
+				if (!read) {
+					throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer doesn't know what is there. Read that window by pid and window_id with get_window_state first, and use an element_token from it if you can.`);
+				}
+				if (!read.elements?.size) unseen = true;
+				for (const item of read.elements?.values() ?? []) button ??= consequentialLabel(item);
 			}
 			if (!element) continue;
 			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
@@ -432,7 +441,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);
 		}
-		return { app, names, button, steps: Math.max(1, plan.actions.length) };
+		return { app, names, button, unseen, steps: Math.max(1, plan.actions.length) };
 	};
 
 	const outOfScope = (grant: LendGrant, message: string): never => {
@@ -450,7 +459,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 	/** Finds or asks for the grant this step runs under, checks it covers the step, and counts the step. */
 	const admit = async (call: Call, args: Record<string, unknown>, resolved: Resolved, signal: AbortSignal): Promise<LendGrant> => {
 		if (signal.aborted) throw signal.reason;
-		const { app, names, button, steps = 1 } = resolved;
+		const { app, names, button, unseen, steps = 1 } = resolved;
+		if (steps > STEP_BUDGET) throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `One call takes at most ${STEP_BUDGET} steps.`);
 		const step = describeStep(call.tool, args, button);
 		let grant = sessionGrant(call.session.id);
 		if (!grant) {
@@ -469,10 +479,12 @@ export function startCloudLend(deps: CloudLendDeps) {
 				...(choice === "once" ? { once: true } : {}),
 				...(choice === "minutes" ? { expiresAt: new Date(now() + GRANT_MINUTES * 60_000).toISOString() } : {}),
 			};
-			grants.set(grant.grantId, grant);
-			reportGrant(grant);
+			// "Once" stays out of the grants, so nothing else can use it if this step doesn't run.
+			if (!grant.once) {
+				grants.set(grant.grantId, grant);
+				reportGrant(grant);
+			}
 		} else if (app && !appMatches(grant.scope.apps, names)) {
-			if (grant.once) outOfScope(grant, `This step is in ${app}, outside what the person allowed.`);
 			const allowed = await waitForPerson(call, signal, () => deps.confirm({
 				kind: "add-app", session: call.session, why: call.why, step, app, sensitive: names.some(isSensitiveApp),
 			}, signal));
@@ -482,15 +494,14 @@ export function startCloudLend(deps: CloudLendDeps) {
 			reportGrant(grant);
 		}
 		if (grant.stepsUsed + steps > grant.stepBudget) {
-			if (steps > STEP_BUDGET) throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `One call takes at most ${STEP_BUDGET} steps.`);
-			const more = !grant.once && await waitForPerson(call, signal, () => deps.confirm({ kind: "budget", session: call.session, used: grant.stepsUsed }, signal));
+			const more = await waitForPerson(call, signal, () => deps.confirm({ kind: "budget", session: call.session, used: grant.stepsUsed }, signal));
 			if (!more) {
 				endGrant(grant);
 				throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `This session used its ${grant.stepBudget} steps on the person's computer.`);
 			}
 			grant.stepBudget += STEP_BUDGET;
 		}
-		const reason: ConfirmReason | undefined = commitsSomething(call.tool, args) ? "submit" : button ? "button" : looksLikeBlob(call.tool, args) ? "blob" : undefined;
+		const reason: ConfirmReason | undefined = commitsSomething(call.tool, args) ? "submit" : button ? "button" : looksLikeBlob(call.tool, args) ? "blob" : unseen ? "point" : undefined;
 		if (reason) {
 			const allowed = await waitForPerson(call, signal, () => deps.confirm({
 				kind: "confirm", session: call.session, why: call.why, step, app: app ?? "", reason, ...(button ? { label: button } : {}),

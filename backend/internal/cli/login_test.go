@@ -319,6 +319,20 @@ func TestLoginForAccountKeepsOnlyThatAccountsSignIn(t *testing.T) {
 	}
 }
 
+func TestLoginForAccountNeverReplacesAnotherAccountsSignIn(t *testing.T) {
+	f := &linkFixture{polls: []string{"ok"}}
+	f.start(t)
+	if err := writeCLILogin(&cliLogin{UserID: "user_2", RefreshToken: "theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.exec(t, "login", "--events", "--for-account", "user_1"); err == nil || !strings.Contains(out, `"reason":"failed"`) {
+		t.Fatalf("output = %q, err = %v", out, err)
+	}
+	if login, err := readCLILogin(); err != nil || login == nil || login.UserID != "user_2" || login.RefreshToken != "theirs" {
+		t.Fatalf("saved %+v, %v", login, err)
+	}
+}
+
 func TestLoginOnlySignsIn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		f      *linkFixture

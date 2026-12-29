@@ -137,7 +137,8 @@ tier and from the DOM on the browser tier:
   downloaded files or installers.
 
 When the computer can't classify an action in a sensitive app or site, it
-asks.
+asks. A click at a point is refused until the session has read that window. It
+asks when that read shows a button of one of these kinds, or no elements at all.
 
 ### Other defences on the lending computer
 

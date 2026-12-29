@@ -121,7 +121,8 @@ export function namedElement(args: Record<string, unknown>): ElementInfo {
 /** A second way of pointing at an element beside its token or index, which the driver might follow instead. */
 export function otherSelector(action: LendAction): string | undefined {
 	if (action.token && action.index !== undefined && Number(action.token.split(":")[1]) !== action.index) return "element_index";
-	if (!TEXT_TOOLS.has(action.tool)) return undefined;
+	const clicksElement = CLICK_TOOLS.has(action.tool) && (action.token || action.index !== undefined);
+	if (!TEXT_TOOLS.has(action.tool) && !clicksElement) return undefined;
 	const given = [action.args, record(action.args.target)];
 	return ["role", "name", "label", "title", "x", "y"].find((key) => given.some((item) => isSet(item, key)));
 }

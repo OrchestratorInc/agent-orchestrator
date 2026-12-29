@@ -34,6 +34,11 @@ describe("cloud lend cards", () => {
 		expect(answer(0)).toBe(true);
 	});
 
+	it("says when a confirmed click could land on anything", () => {
+		const { options } = cardDialog({ kind: "confirm", session, why: "x", step: "Click", app: "Mail", reason: "point" }, "en");
+		expect(options.detail).toContain("can't tell what is there");
+	});
+
 	it("an aborted card answers Deny", async () => {
 		const controller = new AbortController();
 		const show = vi.fn(async () => {

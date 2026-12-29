@@ -93,10 +93,11 @@ export function installCloudLend(options: CloudLendMainOptions) {
 	options.ipcMain.handle("cloudLend:setScreen", async (event, on) => {
 		trusted(event);
 		try {
-			await device.setScreen(on === true);
-		} catch (error) {
-			// Off that couldn't be saved still stops lending now.
+			const saved = device.setScreen(on === true);
+			// Off stops lending now, before it is saved and even if it can't be.
 			if (on !== true) lend?.update();
+			await saved;
+		} catch (error) {
 			const code = (error as { code?: string }).code ?? "CLOUD_LEND_FAILED";
 			return { ...(await view()), error: { code, message: (error as Error).message } };
 		}

@@ -65,6 +65,15 @@ describe("cloud lend in the app", () => {
 		expect(sockets[0].closed).toBe(true);
 	});
 
+	it("stops lending as soon as it is switched off, before that is saved", async () => {
+		const { invoke, sockets } = await setup();
+		await invoke("cloudLend:setScreen", true);
+		await vi.waitFor(() => expect(sockets).toHaveLength(1));
+		const saving = invoke("cloudLend:setScreen", false);
+		expect(sockets[0].closed).toBe(true);
+		await saving;
+	});
+
 	it("answers only the app's own windows", async () => {
 		const { handlers } = await setup();
 		await expect(Promise.resolve().then(() => (handlers.get("cloudLend:setScreen") as Handler)({ sender: "page" }, true)))

@@ -3377,6 +3377,7 @@
 	"cloudLend.confirmSubmit": "它会发送或提交内容。\n{{step}}\n原因：{{why}}",
 	"cloudLend.confirmButton": "它会点击“{{label}}”，这可能会发送、购买或删除内容。\n{{step}}\n原因：{{why}}",
 	"cloudLend.confirmBlob": "它会输入看起来像密钥或密码的文本。\n{{step}}\n原因：{{why}}",
+	"cloudLend.confirmPoint": "它会点击一个位置，而这台电脑无法判断那里是什么。这可能会发送、购买或删除内容。\n{{step}}\n原因：{{why}}",
 	"cloudLend.signInTitle": "“{{session}}”请你登录 {{app}}",
 	"cloudLend.signInDetail": "请你自己在这台电脑上登录，然后选择“继续”。在此之前，任何 Cloud 会话都无法查看或控制这里的任何内容。切勿把密码或验证码告诉会话。\n\n原因：{{why}}",
 	"cloudLend.signInDone": "继续",

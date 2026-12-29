@@ -4010,6 +4010,7 @@
 	"cloudLend.confirmSubmit": "It sends or submits something.\n{{step}}\nWhy: {{why}}",
 	"cloudLend.confirmButton": "It clicks “{{label}}”, which may send, buy or delete something.\n{{step}}\nWhy: {{why}}",
 	"cloudLend.confirmBlob": "It types text that looks like a key or password.\n{{step}}\nWhy: {{why}}",
+	"cloudLend.confirmPoint": "It clicks a spot where this computer can't tell what is there. It may send, buy or delete something.\n{{step}}\nWhy: {{why}}",
 	"cloudLend.signInTitle": "“{{session}}” asks you to sign in to {{app}}",
 	"cloudLend.signInDetail": "Sign in yourself on this computer now, then choose Continue. Until then, no Cloud session can see or control anything here. Never give a session your password or code.\n\nWhy: {{why}}",
 	"cloudLend.signInDone": "Continue",

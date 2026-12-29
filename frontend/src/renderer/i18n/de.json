@@ -3329,6 +3329,7 @@
 	"cloudLend.confirmSubmit": "Er sendet oder übermittelt etwas.\n{{step}}\nGrund: {{why}}",
 	"cloudLend.confirmButton": "Er klickt auf „{{label}}“, was etwas senden, kaufen oder löschen kann.\n{{step}}\nGrund: {{why}}",
 	"cloudLend.confirmBlob": "Er tippt Text, der wie ein Schlüssel oder Passwort aussieht.\n{{step}}\nGrund: {{why}}",
+	"cloudLend.confirmPoint": "Er klickt auf eine Stelle, an der dieser Computer nicht erkennt, was dort ist. Das kann etwas senden, kaufen oder löschen.\n{{step}}\nGrund: {{why}}",
 	"cloudLend.signInTitle": "„{{session}}“ bittet dich, dich bei {{app}} anzumelden",
 	"cloudLend.signInDetail": "Melde dich jetzt selbst auf diesem Computer an und wähle dann „Fortfahren“. Bis dahin kann keine Cloud-Sitzung hier etwas sehen oder steuern. Gib einer Sitzung nie dein Passwort oder einen Code.\n\nGrund: {{why}}",
 	"cloudLend.signInDone": "Fortfahren",
