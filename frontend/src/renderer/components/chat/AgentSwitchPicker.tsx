@@ -1244,14 +1244,27 @@ export function catalogProblem(catalog: Pick<AgentModelCatalog, "refreshError" |
 	return text.length > 200 ? `${text.slice(0, 199)}…` : text;
 }
 
+function modelRoute(id: string): string | undefined {
+	if (id.startsWith("[")) {
+		try {
+			const parts: unknown = JSON.parse(id);
+			return Array.isArray(parts) && typeof parts[0] === "string" && parts[0] ? parts[0] : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+	const slash = id.indexOf("/");
+	return slash >= 0 ? id.slice(0, slash) : undefined;
+}
+
 /**
  * Two routes to one model read the same once shortened. Their router tells them
  * apart, and where the router repeats too, only the full ID does.
  */
 function nameSharedLabels<T extends { id: string; label: string }>(models: T[]): T[] {
 	const routed = (model: T) => {
-		const slash = model.id.indexOf("/");
-		return slash < 0 ? model.label : `${model.label} (${model.id.slice(0, slash)})`;
+		const route = modelRoute(model.id);
+		return route === undefined ? model.label : `${model.label} (${route})`;
 	};
 	const uses = new Map<string, number>();
 	const routes = new Map<string, number>();
@@ -1260,7 +1273,7 @@ function nameSharedLabels<T extends { id: string; label: string }>(models: T[]):
 		routes.set(routed(model), (routes.get(routed(model)) ?? 0) + 1);
 	}
 	return models.map((model) => {
-		if (!model.id.includes("/") || (uses.get(model.label) ?? 0) < 2) return model;
+		if (modelRoute(model.id) === undefined || (uses.get(model.label) ?? 0) < 2) return model;
 		return { ...model, label: (routes.get(routed(model)) ?? 0) > 1 ? model.id : routed(model) };
 	});
 }
@@ -1273,6 +1286,7 @@ function nameSharedModels(source: PickerSource): PickerSource {
 }
 
 function isUsableModelID(id: string) {
+	if (/\s/.test(id)) return false;
 	if (id.startsWith("[")) {
 		try {
 			const parts: unknown = JSON.parse(id);
@@ -1281,7 +1295,7 @@ function isUsableModelID(id: string) {
 			return false;
 		}
 	}
-	return !/\s/.test(id);
+	return true;
 }
 
 /** Another agent's models and settings. Nothing changes until the switch runs; each pick is held as pending. */
