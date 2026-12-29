@@ -17,6 +17,7 @@ import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionUiKey } from "../lib/hosts";
+import { takeSessionSearchReveal } from "../lib/session-search-reveal";
 import type { components } from "../../api/schema";
 import { SidebarV2 as Sidebar } from "./SidebarV2";
 import { orchestratorSidebarLayout, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
@@ -1203,16 +1204,13 @@ describe("Sessions and orchestrators", () => {
 	});
 
 
-	it("previews an orchestrator's agent and running workers on hover, with its menu button top right inside the lit row", async () => {
+	it("previews an orchestrator's agent on hover, and no workers when none needs the user, with its menu button top right inside the lit row", async () => {
 		const user = userEvent.setup();
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", title: "Plan the release" };
-		const workers = ["one", "two", "three", "four"].map((name, index): WorkspaceSession => ({ ...session, id: `proj-1-w${index}`, title: `worker ${name}` }));
-		// The newest interaction sorts it first, so the card shows it among its three.
-		workers[0] = { ...workers[0], status: "needs_input", lastInteractionAt: "2026-07-01T00:00:00Z" };
-		const gone: WorkspaceSession = { ...session, id: "proj-1-gone", title: "finished worker", status: "terminated", isTerminated: true };
+		const worker: WorkspaceSession = { ...session, id: "proj-1-w0", title: "worker one" };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		resetSessionPreviewWarmth();
-		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator, ...workers, gone] }, adhoc] });
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator, worker] }, adhoc] });
 		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
 
 		// The menu button shares the row's highlight host and sits on the name's line.
@@ -1231,14 +1229,55 @@ describe("Sessions and orchestrators", () => {
 		expect(card).not.toHaveTextContent("Plan the release");
 		expect(card.querySelector("[data-orchestrator-preview-where]")).toHaveAttribute("data-orchestrator-preview-where", "local");
 		expect(card.querySelector("[data-orchestrator-preview-agent]")).toHaveAttribute("data-orchestrator-preview-agent", "claude-code");
-		// Running workers only, three of them, then how many more.
-		expect(card.querySelectorAll("[data-orchestrator-preview-worker]")).toHaveLength(3);
-		expect(card).not.toHaveTextContent("finished worker");
-		expect(card).toHaveTextContent("1 more");
-		// The status dot is decorative, so its status is spoken as words after the title.
-		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
-		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
+		// Nothing waits: the header alone.
+		expect(card).not.toHaveTextContent("Workers");
+		expect(card).not.toHaveTextContent("worker one");
+		expect(within(card).queryByTestId("quick-details-needs-you")).toBeNull();
 		expect(row).toHaveAttribute("data-preview-open");
+	});
+
+	it("lists what an orchestrator's workers need in its hover card, read only while it is open, and opens the worker beside it", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator" };
+		const worker: WorkspaceSession = { ...session, id: "proj-1-w0", title: "Region setup", mode: "chat" };
+		const items = [
+			{ id: "question:1", kind: "question", title: "Copy the staging customers?", text: "Copy them?", sessionId: worker.id, sessionName: worker.title, activityId: "ask-1" },
+			{ id: "merge:1", kind: "merge", title: "Fix the login test", text: "", sessionId: worker.id, sessionName: worker.title, prUrl: "https://github.com/o/r/pull/7" },
+		];
+		const answered = getMock.getMockImplementation();
+		getMock.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith("/needs-you") ? Promise.resolve({ data: { items } }) : answered?.(path, ...rest));
+		const reads = () => getMock.mock.calls.filter(([path]) => String(path).endsWith("/needs-you")).length;
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator, worker] }, adhoc] });
+		const open = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')!;
+		const card = () => document.querySelector<HTMLElement>("[data-session-preview-card]");
+		expect(reads()).toBe(0);
+
+		await user.hover(open);
+		const row = await screen.findByRole("button", { name: /Copy the staging customers/ });
+		expect(reads()).toBe(1);
+		await user.hover(row);
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		await user.click(row);
+		expect(card()).toBeNull();
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: { panel: true } });
+		expect(useUiStore.getState().inspectorSessions["proj-1-orchestrator"]?.view).toBe("session:proj-1-w0");
+		expect(takeSessionSearchReveal(worker.id)).toMatchObject({ messageId: "ask-1", docked: true });
+
+		// By keyboard: focus opens the card, the arrows walk it, and Escape goes back to the row.
+		await user.unhover(open);
+		screen.getAllByRole("button")[0]!.focus();
+		act(() => open.focus());
+		await screen.findByRole("button", { name: /Copy the staging customers/ });
+		await user.keyboard("{ArrowRight}");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(document.activeElement).toHaveTextContent("Copy the staging customers?");
+		await user.keyboard("{ArrowDown}{Tab}");
+		expect(document.activeElement).toHaveAccessibleName("Merge: open the pull request Fix the login test");
+		await user.keyboard("{Escape}");
+		expect(open).toHaveFocus();
+		await waitFor(() => expect(card()).toBeNull());
 	});
 
 	it("shows the question an orchestrator waits on in its row and hover card, and opens the chat at it", async () => {

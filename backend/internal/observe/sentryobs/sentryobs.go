@@ -223,6 +223,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
 	"MODEL_EFFORT_PROBE_FAILED":                 {},
 	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
+	"NEEDS_YOU_LIST_FAILED":                     {},
 	"NOT_IMPLEMENTED":                           {},
 	"OBJECTIVE_SUGGESTION_UNAVAILABLE":          {},
 	"PROJECTS_LIST_FAILED":                      {},
