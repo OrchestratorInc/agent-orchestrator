@@ -3566,6 +3566,33 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(screen.queryByText(/may not run/)).not.toBeInTheDocument();
 	});
 
+	it("shows Grok's Auto as a model of its own beside the project's default", async () => {
+		h.cloudChatHarnesses = [...h.cloudChatHarnesses, "grok"];
+		const queryClient = cloudFixture("grok", { model: "grok-4.6" });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "default", displayName: "Auto", default: false }, { id: "grok-4.6", displayName: "Grok 4.6", default: true },
+		]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const picker = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(picker).toHaveTextContent("Grok 4.6"));
+		const pick = async (name: string, shown = name) => {
+			await userEvent.click(screen.getByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByRole("menuitem", { name }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(shown));
+		};
+		const start = async (brief: string) => {
+			h.cloudCreateSession.mockClear();
+			fireEvent.change(task(), { target: { value: brief } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledOnce());
+			return h.cloudCreateSession.mock.calls[0][1];
+		};
+		await pick("Auto");
+		expect(await start("Run on Auto")).toMatchObject({ harness: "grok", model: "default" });
+		await pick("Use project or agent default", "Project or agent default");
+		expect(await start("Run on the pin")).not.toHaveProperty("model");
+	});
+
 	it("never lists this computer's models beside Cloud's", async () => {
 		const queryClient = cloudFixture("codex");
 		h.get.mockImplementation(async (path: string) => path.includes("/models")
