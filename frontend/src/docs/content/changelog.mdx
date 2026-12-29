@@ -11,7 +11,7 @@ Released 28 December 2026. [Release notes](https://github.com/OrchestratorInc/ag
 
 - **Developer Mode bots are retired.** If you enabled bots in v0.16.2, the upgrade removes them and their settings. To find their conversations, open [Archived sessions](/dashboard#archive-and-restore-sessions) at the bottom of the **Sessions** list. For new work in Orchestrator V2, use a project's orchestrator.
 - **Archive on merge.** When you merge a pull request yourself in the desktop inspector, the local worker stays open for follow-up work. It can still archive automatically after 7 days of inactivity.
-- **Routines.** When Orchestrator restarts, it runs each missed routine once, even if several runs were due.
+- **Routines.** On restart, Orchestrator checks each missed routine once, even if several runs were due. With `onlyIfChanged` enabled, it skips the run if the project hasn't changed.
 - **Chat.** Drag a session or pull request into the composer to reference it in your message. Drag in an artifact to attach the file.
 - **Artifact comments.** Comment on an [artifact](/guides/artifacts#open-and-edit) without publishing it, then send all open threads to the agent in chat.
 
