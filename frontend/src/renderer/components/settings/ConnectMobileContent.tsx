@@ -5,9 +5,8 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Coffee, Copy, Eye, EyeOff, Globe, Info, Loader2, MonitorSmartphone, Network, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
-import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../../lib/mobile-pairing-code";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
-import { fetchDevices, mobileDevicesQueryKey } from "./MobileDevicesSection";
+import { usePairingCode } from "../../hooks/usePairingCode";
 import { useSettings } from "../../hooks/useSettings";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { useUiStore } from "../../stores/ui-store";
@@ -632,42 +631,9 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 	const status = query.data;
 	const enabled = optimisticEnabled ?? status?.enabled ?? false;
-	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, enabled: active && status?.enabled === true });
-	// The QR carries this one-time code, not the password. Settings prefetches it for the first paint.
-	const pairing = useQuery({
-		queryKey: mobilePairingCodeQueryKey,
-		queryFn: fetchPairingCode,
-		enabled: active && status?.enabled === true,
-		refetchInterval: PAIRING_CODE_REFRESH_MS,
-		refetchIntervalInBackground: true,
-		staleTime: PAIRING_CODE_REFRESH_MS,
-	});
-	// A hidden window or a sleeping Mac can outlive a code, so its expiry is checked every 30 seconds.
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!active) return;
-		const timer = setInterval(() => setNow(Date.now()), 30_000);
-		return () => clearInterval(timer);
-	}, [active]);
-	const codeExpired = pairing.data !== undefined && now >= pairing.data.expiresAt;
-	useEffect(() => {
-		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });
-	}, [codeExpired, queryClient]);
-	const pairingCode = pairing.data && !codeExpired ? pairing.data.code : "";
+	const { pairing, pairingCode } = usePairingCode(active, status);
 	// Offered only once the QR could be drawn: before that, the address is what is missing.
 	const pairingCodeFailed = pairing.isError && pairingCode === "" && qrIsReady({ enabled, endpoints: status?.endpoints, tunnel: status?.tunnel });
-	// A code is spent when a device pairs, and a new password drops unused
-	// codes: either change fetches the next one.
-	const codeSpentBy = devices.data === undefined || !status ? null : `${status.password}|${devices.data.map((device) => device.id).join(",")}`;
-	const lastCodeSpentBy = useRef<string | null>(null);
-	useEffect(() => {
-		if (codeSpentBy === null) return;
-		if (lastCodeSpentBy.current !== null && lastCodeSpentBy.current !== codeSpentBy) {
-			// Reset, not invalidated: the spent code must not stay on screen while, or if, its replacement fails.
-			void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-		}
-		lastCodeSpentBy.current = codeSpentBy;
-	}, [codeSpentBy, queryClient]);
 	// Tunnel-only hosts deliberately have no LAN address. Use the same daemon
 	// endpoint list for both the offer and the address shown beside it.
 	const activeEndpoint = status?.endpoints?.[0];

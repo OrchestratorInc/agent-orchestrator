@@ -73,7 +73,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	} else if (change.error instanceof Error) {
 		note = <span className="text-error">{change.error.message}</span>;
 	} else if (status.useTailscale && !status.enabled) {
-		note = t("mobile.useTailscale.saved", "Saved. Starts when you turn on Connect mobile.");
+		note = t("mobile.useTailscale.saved", "Saved. Starts when you turn on access.");
 	} else if (status.useTailscale && status.securePairing?.active) {
 		const link = `https://${status.securePairing.host}`;
 		note = (

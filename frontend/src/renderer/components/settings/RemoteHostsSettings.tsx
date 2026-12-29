@@ -20,6 +20,7 @@ import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
+import { ThisComputerPairing } from "./ThisComputerPairing";
 
 type SavedHost = { hostId: string; label: string; url: string };
 
@@ -174,6 +175,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		</SettingsSection>
 
 		{signedIn ? <ThisComputerAccess /> : null}
+		{status === "unauthenticated" ? <ThisComputerPairing /> : null}
 
 		<SettingsSection title={t("remote.savedHosts")} grouped>
 			{loading && saved.length === 0 ? <div className="settings-row-bar text-sm text-settings-muted" role="status">{t("remote.loadingHosts")}</div> : null}

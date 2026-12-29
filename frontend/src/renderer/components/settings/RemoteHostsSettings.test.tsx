@@ -28,20 +28,36 @@ const remotes = vi.hoisted(() => ({
 	}),
 }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes } }));
+const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[] }));
+vi.mock("../../lib/api-client", () => ({
+	apiClient: {
+		GET: vi.fn(async (path: string) => ({ data: path.endsWith("/status") ? mobile.status : { devices: [] } })),
+		POST: vi.fn(async (path: string) => {
+			mobile.calls.push(path);
+			if (path.endsWith("/pairing-code")) return { data: { code: "ABCD-1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } };
+			mobile.status = { ...mobile.status, enabled: true, securePairing: { active: true, host: "mac-mini.example.ts.net" } };
+			return { data: mobile.status };
+		}),
+	},
+	apiErrorMessage: () => "failed",
+}));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, signIn: vi.fn() }) }));
 vi.mock("../../hooks/useCloudLocalAuth", () => ({ useCloudLocalAuth: () => ({ available: false }) }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloud } }) }));
 const localUpdate = vi.hoisted(() => ({ status: { state: "idle" } as { state: string; version?: string } }));
 vi.mock("../../hooks/useUpdateStatus", () => ({ useUpdateStatus: () => localUpdate.status }));
 
+import { TooltipProvider } from "../ui/tooltip";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
-const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
+const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
 
 afterEach(() => {
 	account.status = "authenticated";
 	account.cloud = "";
 	saved.entries = [];
+	mobile.status = {};
+	mobile.calls = [];
 	useUiStore.setState({ remoteHosts: false });
 	remotes.connect.mockClear();
 	remotes.list.mockClear();
@@ -66,13 +82,26 @@ it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 	expect(remotes.linkAccountHost).not.toHaveBeenCalled();
 });
 
+it("lets another computer pair with this one signed out, over Tailscale", async () => {
+	account.status = "unauthenticated";
+	mobile.status = { enabled: false, useTailscale: true, noPublicTunnel: false, password: "secret", endpoints: [], securePairing: { active: false, host: "" } };
+	renderSettings();
+	const access = screen.getByRole("switch", { name: "Allow access from your devices" });
+	await waitFor(() => expect(access).toBeEnabled());
+	expect(screen.queryByText("ABCD-1234")).toBeNull();
+	fireEvent.click(access);
+	expect(await screen.findByText("ABCD-1234")).toBeVisible();
+	expect(screen.getByText("https://mac-mini.example.ts.net")).toBeVisible();
+	expect(mobile.calls[0]).toBe("/api/v1/mobile/enable");
+});
+
 it("drops the account's hosts on sign-out, even when the signed-out list fails", async () => {
 	saved.entries = [{ hostId: "box-a", label: "Box A", url: "https://box-a.example" }];
 	const { rerender } = renderSettings();
 	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
 	account.status = "unauthenticated";
 	remotes.list.mockRejectedValueOnce(new Error("unreadable"));
-	rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
+	rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
 	expect(await screen.findByText("unreadable")).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
 });
