@@ -149,6 +149,10 @@ describe("native runtime resources", () => {
 		expect(extraResourcesForPlatform("win32")).not.toContain("dictation-helper");
 	});
 
+	it("points Electron at the desktop entry the Linux packages install, so the unread badge reaches the dock", () => {
+		expect(appPackage).toHaveProperty("desktopName", `${appPackage.name}.desktop`);
+	});
+
 	it("bundles cloudflared only on macOS", () => {
 		expect(extraResourcesForPlatform("darwin")).toContain("cloudflared");
 		expect(extraResourcesForPlatform("linux")).not.toContain("cloudflared");
