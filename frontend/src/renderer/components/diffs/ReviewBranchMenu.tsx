@@ -90,9 +90,10 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 	};
 
 	const searchable = state === "ready" && rows.length > SEARCH_THRESHOLD;
-	const query = searchable ? foldSearchText(search.trim()) : "";
+	const foldQuery = (text: string) => foldSearchText(text.toLocaleLowerCase());
+	const query = searchable ? foldQuery(search.trim()) : "";
 	const visibleRows = query
-		? rows.filter((row) => foldSearchText(`${rowLabel(row)} ${row.prNumber ? `#${row.prNumber}` : ""}`).includes(query))
+		? rows.filter((row) => foldQuery(`${rowLabel(row)} ${row.prNumber ? `#${row.prNumber}` : ""}`).includes(query))
 		: rows;
 	const selectedId = rows.find((row) => row.selected)?.id ?? "";
 	// A picked branch further down than the first page stays in reach without paging to it.
