@@ -53,6 +53,8 @@ import {
 	toProjectKind,
 	toSessionActivity,
 	toSessionStatus,
+	earlierTerminalOrchestrator,
+	newerChatOrchestrator,
 	newestActiveOrchestrator,
 	attentionZone,
 	workerSessions,
@@ -1761,6 +1763,10 @@ export type WorkspaceScope = {
 	hasWorkerSessions: boolean;
 	session?: WorkspaceSession;
 	orchestrator?: WorkspaceSession;
+	/** The terminal orchestrator the routed Chat one took over from. */
+	terminalOrchestratorId?: string;
+	/** The Chat orchestrator that took over from the routed terminal one. */
+	chatOrchestratorId?: string;
 };
 
 function selectWorkspaceScope(
@@ -1793,6 +1799,8 @@ function selectWorkspaceScope(
 		session,
 		hasWorkerSessions: workspace ? workerSessions(workspace.sessions).length > 0 : false,
 		orchestrator: workspace ? newestActiveOrchestrator(workspace.sessions) : undefined,
+		terminalOrchestratorId: workspace && session ? earlierTerminalOrchestrator(workspace.sessions, session)?.id : undefined,
+		chatOrchestratorId: workspace && session ? newerChatOrchestrator(workspace.sessions, session)?.id : undefined,
 	};
 }
 
@@ -1841,6 +1849,28 @@ function selectTraySessions(workspaces: WorkspaceSummary[]): TraySessionEntry[] 
 		}
 	}
 	return entries;
+}
+
+export type BrowserTurnEntry = { sessionId: string; turn: boolean; composer: boolean; waiting: boolean; userMessageAt?: string };
+
+function selectBrowserTurns(workspaces: WorkspaceSummary[]): BrowserTurnEntry[] {
+	return workspaces.flatMap((workspace) =>
+		workspace.sessions.map((session) => {
+			const state = session.activity?.state;
+			return {
+				sessionId: session.id,
+				turn: state === "active" || state === "waiting_input" || state === "blocked",
+				composer: session.mode === "chat" && session.isTerminated !== true && !session.cloud,
+				waiting: state === "waiting_input" || state === "blocked",
+				userMessageAt: session.lastUserMessageAt,
+			};
+		}),
+	);
+}
+
+/** Each local session's agent turn, and whether a composer can give its browser back. */
+export function useBrowserTurnSessions() {
+	return useQuery({ ...workspaceQueryOptions, select: selectBrowserTurns });
 }
 
 /**

@@ -34,10 +34,6 @@ export interface SharedComposerStripProps {
 	error?: string;
 }
 
-export function sharedComposerStripShows({ people, collaboration, canWrite, seatRequired, waitingFor }: Pick<SharedComposerStripProps, "people" | "collaboration" | "canWrite" | "seatRequired" | "waitingFor">): boolean {
-	return people.length > 0 || (!canWrite && !seatRequired) || Boolean(waitingFor) || Boolean(collaboration.writeRequests?.length);
-}
-
 /**
  * The strip above the composer of a session people write in together: who is
  * here or typing, whose draft to look at, whether others may read this
@@ -70,7 +66,7 @@ export function SharedComposerStrip(props: SharedComposerStripProps) {
 				);
 			})}
 			{waitingFor ? <p className="truncate border-b border-border px-3 py-2 text-muted-foreground last:border-b-0" role="status" data-waiting-for>{t("chat.together.waitingFor", { names: waitingFor })}</p> : null}
-			{people.length > 0 || (!canWrite && !seatRequired) ? (
+			{people.length > 0 || !canWrite ? (
 				<div className="flex min-h-10 min-w-0 items-center gap-2 py-1.5 pr-1.5 pl-3">
 					<Presence people={people} />
 					<span className="ml-auto flex shrink-0 items-center gap-0.5">

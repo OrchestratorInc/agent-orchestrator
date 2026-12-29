@@ -1,3 +1,4 @@
+import { chatSinceMove } from "../../lib/bot-chat";
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
@@ -91,7 +92,7 @@ import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSideChatsHeld, cloudSid
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
-import { AdaptiveStreamPacingContext, PendingSteerDelete } from "./ChatTimelineItems";
+import { AdaptiveStreamPacingContext, PendingSteerDelete, ShowMessageAuthors } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudBackgroundTasks } from "./CloudBackgroundTasks";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
@@ -101,8 +102,8 @@ import { CommandRunsContext, useCommandRuns } from "./CommandRuns";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment} from "../../lib/cloud-attachments";
 import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, unreadCloudApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
-import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
-import { SharedComposerStrip, SharedDraftReader, sharedComposerStripShows } from "./SharedComposerStrip";
+import { SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedComposerStrip, SharedDraftReader } from "./SharedComposerStrip";
 import { useSharedComposer } from "./useSharedComposer";
 import type { SharedPerson } from "../../lib/person-color";
 import { flushSync } from "react-dom";
@@ -1402,6 +1403,8 @@ export function CloudSessionChatSurface({
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
 	itemFilter,
+	arrival,
+	movedAt,
 	welcomeHeading,
 	welcomeLead,
 	welcomePrompts,
@@ -1426,6 +1429,10 @@ export function CloudSessionChatSurface({
 	 * the ordinary session chat.
 	 */
 	itemFilter?: (items: ConversationItem[]) => ConversationItem[];
+	/** The chat is still moving out of its terminal: what is sent waits for this and goes once it is here. */
+	arrival?: () => Promise<void>;
+	/** When this chat left its terminal: it shows only what came after. */
+	movedAt?: string;
 	welcomeHeading?: string;
 	welcomeLead?: ReactNode;
 	welcomePrompts?: boolean;
@@ -2134,11 +2141,23 @@ export function CloudSessionChatSurface({
 	}, [cloud?.orgId, eventsQuery.data, queryClient, session.id, session.runtimeConnected]);
 	const invalidate = () =>
 		queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id] });
-	const together = useSharedComposer({ client, orgId: cloud?.orgId, sessionId: session.id, me, live, canWrite: !readOnly });
+	const together = useSharedComposer({ client, orgId: cloud?.orgId, sessionId: session.id, live, canWrite: !readOnly });
 	const collaboration = together.collaboration;
+	const shared = together.people.length > 0;
+	const waitingInChat = shared && Boolean(collaboration);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly && !collaboration });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
+	const { noteDraft: noteSharedDraft, clear: clearSharedDraft } = together.draft;
+	const { noteDraft: noteLeaseDraft, clearDraft: clearLeaseDraft } = lease;
+	const noteComposerInput = useCallback((text: string, caret?: number, hadText?: boolean) => {
+		noteSharedDraft(text, caret, hadText);
+		noteLeaseDraft(text, caret, hadText);
+	}, [noteLeaseDraft, noteSharedDraft]);
+	const clearComposerDraft = useCallback(() => {
+		clearSharedDraft();
+		clearLeaseDraft();
+	}, [clearLeaseDraft, clearSharedDraft]);
 	const attachmentSource = useMemo(
 		() => cloud && ready && baseUrl ? { baseUrl, orgId: cloud.orgId, sessionId: session.id } : undefined,
 		[baseUrl, cloud, ready, session.id],
@@ -2546,12 +2565,14 @@ export function CloudSessionChatSurface({
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	// A reply with quotes steers as a message steered in from the queue, which needs queued-steer.
+	const sinceMove = useMemo(() => (movedAt ? chatSinceMove(snapshot.items, movedAt) : undefined), [movedAt, snapshot.items]);
 	const shownSnapshot = useMemo(() => {
 		const steerable = queuedSteerOffered ? { ...snapshot, supportsSteerExcerpts: true } : snapshot;
-		return itemFilter ? { ...steerable, items: itemFilter(steerable.items) } : steerable;
-	}, [itemFilter, queuedSteerOffered, snapshot]);
+		if (arrival) return { ...steerable, items: [] };
+		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
+	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
 	// Read before the filter drops the prompts that mark them.
-	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot) : undefined), [itemFilter, snapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot, cloud?.orchestratorV2 === true) : undefined), [cloud?.orchestratorV2, itemFilter, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
@@ -2679,29 +2700,29 @@ export function CloudSessionChatSurface({
 	});
 	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && (ownTurns.has(turnId) || earlierOwnTurns.includes(turnId))), [directsEveryTurn, earlierOwnTurns, ownTurns]);
 	const directsRequest = useCallback((request: ConversationActivity) => directsTurn(request.turnId ?? request.detail?.askedInTurnId), [directsTurn]);
-	const waitingInChat = Boolean(collaboration) && (together.metOthers || snapshot.turns.some((turn) => turn.state === "queued" && !ownTurns.has(turn.id)));
-	const request = collaboration && activeTurn
+	const request = waitingInChat && activeTurn
 		? snapshot.items.findLast((item): item is ConversationActivity => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending" && (item.turnId ?? item.detail?.askedInTurnId) === activeTurn.id)
 		: undefined;
 	const waitingFor = request && !directsRequest(request) ? answererNames(snapshot.items, activeTurn?.id, together.people, cloud?.createdByUserId) : undefined;
-	const sharedStrip = collaboration ? { people: together.people, collaboration, canWrite: !readOnly, seatRequired: live?.youSeatRequired === true, waitingFor } : undefined;
-	const sharedNotice = sharedStrip
-		? sharedComposerStripShows(sharedStrip) && myRole !== undefined && session.isTerminated !== true ? (
-			<SharedComposerStrip
-				{...sharedStrip}
-				writing={together.draft.writing}
-				hidden={together.draft.hidden}
-				onHiddenChange={together.draft.setHidden}
-				lookingAt={together.lookingAt?.userId}
-				onLookAt={together.lookAt}
-				asking={together.asking}
-				onAskToWrite={together.askToWrite}
-				decidingId={together.decidingId}
-				onDecide={together.decide}
-				error={together.error}
-			/>
-		) : null
-		: live && sharedComposerNoticeShows(live, lease, me) ? <SharedComposerNotice live={live} lease={lease} userId={me} /> : null;
+	const sharedNotice = !shared || !live || session.isTerminated ? null : collaboration ? (
+		<SharedComposerStrip
+			people={together.people}
+			collaboration={collaboration}
+			canWrite={!readOnly}
+			seatRequired={live.youSeatRequired === true}
+			waitingFor={waitingFor}
+			writing={together.draft.writing}
+			hidden={together.draft.hidden}
+			onHiddenChange={together.draft.setHidden}
+			lookingAt={together.lookingAt?.userId}
+			onLookAt={together.lookAt}
+			asking={together.asking}
+			onAskToWrite={together.askToWrite}
+			decidingId={together.decidingId}
+			onDecide={together.decide}
+			error={together.error}
+		/>
+	) : <SharedComposerNotice live={live} lease={lease} userId={me} />;
 	// A palette chat hit opens here scrolled to its message. A reply hit names
 	// the reply by its first event, which is the reply's own sequence.
 	const snapshotRef = useRef(snapshot);
@@ -3455,6 +3476,7 @@ export function CloudSessionChatSurface({
 		<SubagentSourceContext.Provider value={subagentSource}>
 		<CommandRunsContext.Provider value={commandRuns}>
 		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
+		<ShowMessageAuthors.Provider value={shared}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -3466,7 +3488,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
-			hasOlder={history?.hasOlder}
+			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
@@ -3559,10 +3581,10 @@ export function CloudSessionChatSurface({
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
 			busy={send.isPending}
-			controllerTransitioning={controllerTransitioning}
+			controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 			newWorkDisabled={newWorkDisabled}
 			accountMoving={accountMoving}
-			accountMoveQueues={accountMoveQueues}
+			accountMoveQueues={accountMoveQueues || Boolean(arrival)}
 			commandError={commandFailure ? commandFailure.summary : modelsError}
 			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
@@ -3638,9 +3660,9 @@ export function CloudSessionChatSurface({
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
 				: lease.locked ? "" : undefined}
-			onComposerInput={collaboration ? together.draft.noteDraft : lease.noteDraft}
+			onComposerInput={noteComposerInput}
 			onComposerPaste={together.draft.notePaste}
-			onComposerCleared={collaboration ? together.draft.clear : undefined}
+			onComposerCleared={clearComposerDraft}
 			composerReader={together.lookingAt ? (focusComposer) => (
 				<SharedDraftReader person={together.lookingAt!} draft={together.readDraft} onBack={() => {
 					flushSync(() => together.lookAt(undefined));
@@ -3649,7 +3671,7 @@ export function CloudSessionChatSurface({
 			) : undefined}
 			queuedInChat={waitingInChat}
 			canSteerQueuedMessage={collaboration?.steer === "own" ? (message) => Boolean(message.turnId && ownTurns.has(message.turnId)) : undefined}
-			steerHint={appI18n.t("chat.together.steerHint")}
+			steerHint={waitingInChat ? appI18n.t("chat.together.steerHint") : undefined}
 			canAnswerRequest={collaboration ? directsRequest : undefined}
 			settingsLocked={settingsLocked}
 			settingsLockedReason={settingsLockedReason}
@@ -3812,7 +3834,8 @@ export function CloudSessionChatSurface({
 				};
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
-				const deliver = () => {
+				const deliver = async () => {
+					if (arrival) await arrival();
 					if (!pendingSwitch) {
 						return sendMessage().then((sent) => {
 							const gate = retryGate.current;
@@ -3899,6 +3922,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</ShowMessageAuthors.Provider>
 		</HiddenWorkerReportsContext.Provider>
 		{commandRunDialogs}
 		</CommandRunsContext.Provider>
