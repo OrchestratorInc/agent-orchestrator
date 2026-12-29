@@ -82,7 +82,7 @@ export function devProcesses(psOutput, checkoutFrontendDir, platform = process.p
 function isForgeStart(command, launchers, startScript) {
 	for (const script of [...launchers, startScript]) {
 		const at = command.indexOf(` ${script}`);
-		if (at < 0 || !/(^|\/)node(\.exe)?$/.test(command.slice(0, at))) continue;
+		if (at < 0 || !/^(\S*\/)?node(\.exe)?$/.test(command.slice(0, at))) continue;
 		const rest = command.slice(at + 1 + script.length);
 		if (script === startScript ? rest === "" || rest.startsWith(" ") : rest === " start" || rest.startsWith(" start ")) return true;
 	}

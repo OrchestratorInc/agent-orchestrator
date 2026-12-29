@@ -28,6 +28,7 @@ describe("devProcesses", () => {
 		"  301 /Applications/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator",
 		`  302 /opt/homebrew/bin/node ${frontend}/node_modules/.bin/electron-forge package`,
 		`  303 claude -p Inspect ${frontend}/node_modules/.bin/electron-forge start`,
+		`  304 claude -p Inspect /opt/homebrew/bin/node ${frontend}/node_modules/.bin/electron-forge start`,
 	].join("\n");
 
 	test("finds only this checkout's Electron main process and Forge start, never other worktrees, the installed app or commands that mention Forge", () => {
