@@ -81,7 +81,7 @@ export function NudgeComposerBand({ placement = "composer", tone, icon, title, m
 			>
 				{icon}
 			</span>
-			<div className="min-w-0 flex-1">
+			<div className={cn("min-w-0 flex-1", placement === "terminal" && "max-h-24 overflow-y-auto")}>
 				{title ? <p className="font-medium text-foreground">{title}</p> : null}
 				<p className={cn("break-words", title ? "text-muted-foreground" : "text-foreground")}>{message}</p>
 				{actions ? <div className="mt-1.5 flex flex-wrap items-center gap-2">{actions}</div> : null}

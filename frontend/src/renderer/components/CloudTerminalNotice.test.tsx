@@ -126,6 +126,14 @@ describe("CloudTerminalNotice", () => {
 		await waitFor(() => expect(strip()).toHaveTextContent(NOT_DELIVERED));
 	});
 
+	it("keeps an unclosed not delivered notice behind a newer waiting one", async () => {
+		const view = await open("waiting_input");
+		view.send(notDelivered(5), waiting(6));
+		await waitFor(() => expect(strip()).toHaveTextContent(WAITING));
+		view.activity("active");
+		expect(strip()).toHaveTextContent(NOT_DELIVERED);
+	});
+
 	it("shows nothing for a plan pause, an unknown code or a notice without text", async () => {
 		const view = await open("idle");
 		view.send(notice(5, "plan_limit_paused", "Paused."), notice(6, "something_new", "New."), event(7, "session.notice", null), notice(8, "terminal_message_waiting", ""));

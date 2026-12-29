@@ -37,14 +37,14 @@ export function useCloudTerminalNotice(session: WorkspaceSession): { notice?: Te
 		staleTime: 0,
 		refetchOnWindowFocus: false,
 		queryFn: async ({ signal }): Promise<TerminalNoticeLog> => {
+			const shownInChat = queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence;
+			if (shownInChat) settle(sessionId, "chat", shownInChat);
 			const read = (types?: readonly string[]) =>
 				client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: HISTORY_PAGE, types }, { signal });
 			const page = await read(TERMINAL_NOTICE_EVENT_TYPES).catch((error: unknown) => {
 				if (error instanceof CloudCpError && error.status === 400) return read();
 				throw error;
 			});
-			const shownInChat = queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence;
-			if (shownInChat) settle(sessionId, "chat", shownInChat);
 			const held = queryClient.getQueryData<TerminalNoticeLog>(queryKey) ?? EMPTY_LOG;
 			return {
 				events: mergeTerminalNoticeEvents(held.events, page.events),
