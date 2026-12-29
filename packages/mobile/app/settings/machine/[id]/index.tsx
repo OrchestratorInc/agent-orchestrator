@@ -179,7 +179,7 @@ export default function MachineDetailScreen() {
 				onForget={requestForget}
 				onEdit={edit}
 				onOrchestratorNotifications={v2 ? () => router.push({ pathname: "/settings/machine/[id]/orchestrators", params: machineRouteParams({ id: machine.id, unidentifiedKey: machine.unidentifiedKey }) }) : undefined}
-				onDeviceTestRequests={() => router.push({ pathname: "/settings/machine/[id]/device-test-requests", params: machineRouteParams({ id: machine.id, unidentifiedKey: machine.unidentifiedKey }) })}
+				onDeviceTestRequests={machine.id ? () => router.push({ pathname: "/settings/machine/[id]/device-test-requests", params: machineRouteParams({ id: machine.id, unidentifiedKey: machine.unidentifiedKey }) }) : undefined}
 				notify={toast.show}
 			/>
 			<ToastHost toast={toast} />
