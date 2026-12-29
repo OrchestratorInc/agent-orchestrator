@@ -206,7 +206,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 // session. It reads AO's own stores and the workspace only: no provider is
 // asked to summarise, and nothing is written.
 func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, target, switchID, time.Time{})
+	input, err := s.handoffNoteInput(ctx, record, target, switchID)
 	if err != nil {
 		return "", err
 	}
@@ -281,7 +281,7 @@ func (s *Service) forkHandoffNote(ctx context.Context, source domain.SessionReco
 // wipCommit is the commit the move made of the uncommitted work, or "" when
 // there was none; the note names it, so the agent does not take it for its own.
 func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, artifactsCopied bool, maxBytes int) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, record.Harness, "", time.Time{})
+	input, err := s.handoffNoteInput(ctx, record, record.Harness, "")
 	if err != nil {
 		return "", err
 	}
@@ -302,8 +302,8 @@ func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, mov
 
 // handoffNoteInput is the note's input without the changed files, which need
 // git and can run while the outgoing provider stops.
-func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string, upTo time.Time) (domain.HandoffNoteInput, error) {
-	return s.handoffNoteInputAtTurn(ctx, record, target, switchID, upTo, nil)
+func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (domain.HandoffNoteInput, error) {
+	return s.handoffNoteInputAtTurn(ctx, record, target, switchID, time.Time{}, nil)
 }
 
 func (s *Service) handoffNoteInputAtTurn(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string, upTo time.Time, forkTurn *domain.ConversationTurn) (domain.HandoffNoteInput, error) {
