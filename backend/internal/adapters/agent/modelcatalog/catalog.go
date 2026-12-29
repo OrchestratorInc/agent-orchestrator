@@ -665,7 +665,7 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 		defer cancel()
 		output, stderr, err = runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	}
-	if agentID == "agy" && agySignedOut(output, stderr) {
+	if agentID == "agy" && runCtx.Err() == nil && agySignedOut(output, stderr) {
 		return base, errors.Errorf("%s model discovery: %w", agentID, ports.ErrAgentModelDiscoverySignInRequired)
 	}
 	if err != nil {
