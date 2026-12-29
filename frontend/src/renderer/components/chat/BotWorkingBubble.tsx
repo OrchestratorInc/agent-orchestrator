@@ -102,6 +102,7 @@ function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords
 		// A row that replaces none starts fresh: a wait left by an earlier turn is not its own.
 		if (!above) gate.botHold = undefined;
 		gate.botRows.add(row);
+		for (const hide of gate.leavingRows) hide();
 		return () => void gate.botRows.delete(row);
 	}, [gate, above, row]);
 	const changes = Boolean(held) && held?.text !== now.text;
