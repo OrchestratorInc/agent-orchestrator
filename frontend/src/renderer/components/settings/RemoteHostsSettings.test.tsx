@@ -30,14 +30,14 @@ const remotes = vi.hoisted(() => ({
 }));
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn(async (_text: string) => undefined) }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes, clipboard } }));
-const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[], codeFails: false, tailscaleReason: "" }));
+const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[], code: "ABCD-1234", codeFails: false, tailscaleReason: "" }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: {
 		GET: vi.fn(async (path: string) => ({ data: path.endsWith("/status") ? mobile.status : { devices: [] } })),
 		POST: vi.fn(async (path: string, init?: { body?: { enabled?: boolean } }) => {
 			mobile.calls.push(path);
 			if (path.endsWith("/pairing-code") && mobile.codeFails) return { error: { message: "code failed" } };
-			if (path.endsWith("/pairing-code")) return { data: { code: "ABCD-1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } };
+			if (path.endsWith("/pairing-code")) return { data: { code: mobile.code, expiresAt: new Date(Date.now() + 600_000).toISOString() } };
 			if (path.endsWith("/tailscale")) {
 				const useTailscale = init?.body?.enabled === true;
 				if (useTailscale && mobile.tailscaleReason) return { error: { details: { reason: mobile.tailscaleReason, detail: "" } } };
@@ -46,6 +46,11 @@ vi.mock("../../lib/api-client", () => ({
 			}
 			if (path.endsWith("/view-only")) {
 				mobile.status = { ...mobile.status, viewOnly: init?.body?.enabled === true };
+				return { data: mobile.status };
+			}
+			if (path.endsWith("/disable")) {
+				mobile.status = { ...mobile.status, enabled: false, endpoints: [] };
+				mobile.code = "WXYZ-9876";
 				return { data: mobile.status };
 			}
 			mobile.status = {
@@ -82,6 +87,7 @@ afterEach(() => {
 	saved.entries = [];
 	mobile.status = {};
 	mobile.calls = [];
+	mobile.code = "ABCD-1234";
 	mobile.codeFails = false;
 	mobile.tailscaleReason = "";
 	clipboard.writeText.mockClear();
@@ -134,6 +140,11 @@ it("shares a pairing link over Tailscale without opening a tunnel first", async 
 	fireEvent.click(screen.getByRole("button", { name: "Show address and code" }));
 	expect(screen.getByText("https://mac-mini.example.ts.net")).toBeVisible();
 	expect(screen.getByText("ABCD-1234")).toBeVisible();
+	fireEvent.click(level("Off"));
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull());
+	await turnOnAccess();
+	fireEvent.click(await screen.findByRole("button", { name: "Show address and code" }));
+	expect(screen.getByText("WXYZ-9876")).toBeVisible();
 });
 
 it("never mentions Tailscale on a computer without it", async () => {
@@ -183,7 +194,7 @@ it("says why there is no link yet, and offers cloudflared when the link is only 
 	expect(await screen.findByText(/Appears once Tailscale is ready/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
 	cleanup();
-	mobile.status = { ...mobile.status, securePairing: { active: false, host: "", reason: "checking" } };
+	mobile.status = { ...mobile.status, securePairing: { active: false, host: "", reason: "not_running" } };
 	renderSettings();
 	expect(await screen.findByText(/Appears once Tailscale is ready/)).toBeVisible();
 	mobile.status = { ...mobile.status, endpoints: [lan, { kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], securePairing: { active: true, host: "mac-mini.example.ts.net" } };
@@ -219,6 +230,7 @@ it("adds a host from its pairing link alone, and refuses other text", async () =
 	expect(await screen.findByRole("alert")).toHaveTextContent("This isn't a pairing link");
 	const offer = buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], password: "ABCD-1234", hostId: "h_mini", name: "Sam’s Mac mini", platform: "" });
 	expect(parsePairingLink(pairingCodeUrl({ ...offer, name: 42 as unknown as string }, PAIRING_LINK_BASE))).toBeNull();
+	expect(parsePairingLink(pairingCodeUrl({ ...offer, endpoints: [{ ...offer.endpoints[0], host: "mac-mini.example.ts.net@evil.example" }] }, PAIRING_LINK_BASE))).toBeNull();
 	const link = pairingCodeUrl(offer, PAIRING_LINK_BASE);
 	fireEvent.change(field(), { target: { value: ` ${link}\n` } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
@@ -249,6 +261,18 @@ it("accepts an address without https, and says when Tailscale is off on this com
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "192.168.1.20:3011" } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Mini", url: "http://192.168.1.20:3011", password: "ABCD-1234" }));
+});
+
+it("keeps a paired host that could not join the account, and says why", async () => {
+	account.cloud = "https://cloud.example";
+	remotes.linkAccountHost.mockRejectedValueOnce(new Error("it allows View only"));
+	renderSettings();
+	const offer = buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "box-a.example.ts.net", port: 443, secure: true }], password: "ABCD-1234", hostId: "box-a", name: "Box A", platform: "" });
+	fireEvent.change(screen.getByRole("textbox", { name: "Pairing link" }), { target: { value: pairingCodeUrl(offer, PAIRING_LINK_BASE) } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("it allows View only");
+	expect(screen.getByRole("button", { name: "Edit Box A" })).toBeVisible();
+	expect(screen.getByRole("textbox", { name: "Pairing link" })).toHaveValue("");
 });
 
 it("shows a connected host and starts a task on it", async () => {

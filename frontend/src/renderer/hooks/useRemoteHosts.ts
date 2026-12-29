@@ -511,8 +511,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	return {
 		hosts: visible,
 		listed: enabled && listed,
-		// Concluded, per the doc comment above. Deliberately mirrors the
-		// `enabled` computation's inputs so the two cannot drift.
+		// Concluded, per the doc comment above.
 		settled: !remoteHostsEnabled || listed || (status === "unauthenticated" && listFailed),
 		refresh,
 		retryNow,

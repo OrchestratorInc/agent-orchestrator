@@ -5180,8 +5180,6 @@
 	"remote.pairingLinkDescription": "Fügen Sie ihn auf Ihrem anderen Computer unter Einstellungen → Remote-Hosts ein. Er funktioniert einmal und 10 Minuten lang.",
 	"remote.pairingLinkDescriptionSignedIn": "Für einen Computer, der nicht bei Ihrem Konto angemeldet ist. Fügen Sie ihn dort unter Einstellungen → Remote-Hosts ein. Er funktioniert einmal und 10 Minuten lang.",
 	"remote.showPairingLink": "Link anzeigen",
-	"remote.copyPairingLink": "Link kopieren",
-	"remote.pairingLinkCopied": "Link kopiert",
 	"remote.showPairingDetails": "Adresse und Code anzeigen",
 	"remote.hidePairingDetails": "Adresse und Code ausblenden",
 	"remote.pairingLinkWaitsForTailscale": "Erscheint, sobald Tailscale bereit ist. Um stattdessen das Internet zu verwenden, schalten Sie „Tailscale verwenden“ aus.",

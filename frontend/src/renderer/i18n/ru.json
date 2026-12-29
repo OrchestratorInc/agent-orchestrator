@@ -5344,8 +5344,6 @@
 	"remote.pairingLinkDescription": "Вставьте её на другом компьютере в разделе «Настройки → Удалённые хосты». Она действует один раз в течение 10 минут.",
 	"remote.pairingLinkDescriptionSignedIn": "Для компьютера, на котором не выполнен вход в ваш аккаунт. Вставьте её там в разделе «Настройки → Удалённые хосты». Она действует один раз в течение 10 минут.",
 	"remote.showPairingLink": "Показать ссылку",
-	"remote.copyPairingLink": "Скопировать ссылку",
-	"remote.pairingLinkCopied": "Ссылка скопирована",
 	"remote.showPairingDetails": "Показать адрес и код",
 	"remote.hidePairingDetails": "Скрыть адрес и код",
 	"remote.pairingLinkWaitsForTailscale": "Появится, когда Tailscale будет готов. Чтобы использовать интернет, выключите «Использовать Tailscale».",

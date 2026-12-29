@@ -5120,8 +5120,6 @@
 	"remote.pairingLinkDescription": "Diğer bilgisayarınızda Ayarlar → Uzak ana makineler bölümüne yapıştırın. 10 dakika içinde bir kez kullanılabilir.",
 	"remote.pairingLinkDescriptionSignedIn": "Hesabınızda oturum açmamış bir bilgisayar içindir. O bilgisayarda Ayarlar → Uzak ana makineler bölümüne yapıştırın. 10 dakika içinde bir kez kullanılabilir.",
 	"remote.showPairingLink": "Bağlantıyı göster",
-	"remote.copyPairingLink": "Bağlantıyı kopyala",
-	"remote.pairingLinkCopied": "Bağlantı kopyalandı",
 	"remote.showPairingDetails": "Adresi ve kodu göster",
 	"remote.hidePairingDetails": "Adresi ve kodu gizle",
 	"remote.pairingLinkWaitsForTailscale": "Tailscale hazır olunca görünür. Bunun yerine interneti kullanmak için \"Tailscale kullan\" seçeneğini kapatın.",

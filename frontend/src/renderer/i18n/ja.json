@@ -5180,8 +5180,6 @@
 	"remote.pairingLinkDescription": "別のコンピューターの「設定 → リモートホスト」に貼り付けてください。10 分以内に 1 回だけ使えます。",
 	"remote.pairingLinkDescriptionSignedIn": "アカウントにサインインしていないコンピューター用です。そのコンピューターの「設定 → リモートホスト」に貼り付けてください。10 分以内に 1 回だけ使えます。",
 	"remote.showPairingLink": "リンクを表示",
-	"remote.copyPairingLink": "リンクをコピー",
-	"remote.pairingLinkCopied": "リンクをコピーしました",
 	"remote.showPairingDetails": "アドレスとコードを表示",
 	"remote.hidePairingDetails": "アドレスとコードを非表示",
 	"remote.pairingLinkWaitsForTailscale": "Tailscale の準備ができると表示されます。代わりにインターネットを使うには、「Tailscale を使用」をオフにしてください。",

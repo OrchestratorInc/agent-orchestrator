@@ -5330,8 +5330,6 @@
 	"remote.pairingLinkDescription": "Collez-le sur votre autre ordinateur, dans Paramètres → Hôtes distants. Il fonctionne une seule fois, pendant 10 minutes.",
 	"remote.pairingLinkDescriptionSignedIn": "Pour un ordinateur qui n’est pas connecté à votre compte. Collez-le sur celui-ci, dans Paramètres → Hôtes distants. Il fonctionne une seule fois, pendant 10 minutes.",
 	"remote.showPairingLink": "Afficher le lien",
-	"remote.copyPairingLink": "Copier le lien",
-	"remote.pairingLinkCopied": "Lien copié",
 	"remote.showPairingDetails": "Afficher l’adresse et le code",
 	"remote.hidePairingDetails": "Masquer l’adresse et le code",
 	"remote.pairingLinkWaitsForTailscale": "S’affiche dès que Tailscale est prêt. Pour utiliser internet à la place, désactivez « Utiliser Tailscale ».",

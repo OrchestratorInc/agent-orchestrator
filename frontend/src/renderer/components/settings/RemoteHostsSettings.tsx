@@ -37,7 +37,7 @@ function withScheme(address: string): string {
 }
 
 async function tailscaleIsOff(url: string): Promise<boolean> {
-	if (!new URL(url).hostname.endsWith(".ts.net")) return false;
+	if (!URL.canParse(url) || !new URL(url).hostname.endsWith(".ts.net")) return false;
 	return fetchMobileStatus().then((status) => !status.tailscaleHost, () => false);
 }
 
@@ -165,9 +165,15 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			if (editing?.hostId) await disconnectHost(editing.hostId);
 			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
 			const current = (await listRemoteHosts()).find((item) => item.url === nextUrl);
-			if (current?.hostId && cloudBaseUrl) await aoBridge.remotes.linkAccountHost(current.url);
+			let linkFailure = "";
+			if (current?.hostId && cloudBaseUrl) {
+				await aoBridge.remotes.linkAccountHost(current.url).catch((cause: unknown) => {
+					linkFailure = cause instanceof Error ? cause.message : t("remote.addHostFailed");
+				});
+			}
 			await load();
 			resetForm();
+			setFormError(linkFailure);
 			if (!enabled) setEnabled(true);
 			requestRemoteHostsRefresh();
 		} catch (cause) {

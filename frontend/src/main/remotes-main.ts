@@ -682,6 +682,8 @@ export function registerRemotesIpc(
 				headers: { Authorization: `Bearer ${entry.password}`, "X-AO-Expected-Host-ID": entry.hostId, "X-AO-Account-ID": account },
 				signal: AbortSignal.timeout(8_000),
 			});
+			const refusal = response.ok ? null : await response.json().catch(() => null) as { code?: string } | null;
+			if (refusal?.code === "VIEW_ONLY") throw new ExpectedIpcError("The host was added, but not to your account, because it allows View only. Choose Full access there, then add it again.");
 			if (!response.ok) throw new ExpectedIpcError("The host did not accept account linking. Check its password and version.");
 			const result = await response.json() as { hostId?: string; token?: string; hostKey?: string };
 			if (result.hostId !== entry.hostId || !ACCOUNT_TOKEN.test(result.token ?? "")) throw new ExpectedIpcError("The host returned an invalid account credential.");

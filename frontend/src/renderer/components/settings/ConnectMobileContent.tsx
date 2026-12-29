@@ -150,7 +150,7 @@ export function mobileStatusRefetchInterval(status: PairingReadinessStatus | und
 	return pairingIsPending(status) ? MOBILE_STATUS_POLL_MS : false;
 }
 
-const MOBILE_STATUS_POLL_MS = 2_000;
+export const MOBILE_STATUS_POLL_MS = 2_000;
 
 /**
  * Whether the pairing QR is safe to show.
@@ -195,10 +195,6 @@ export function localOnlyReason(status: PairingReadinessStatus): "failed" | null
  * new object for every opening; kept outside the component, it survives the
  * Mobile page unmounting when the user visits another page and comes back. */
 let pairingHandledFor: unknown = null;
-
-/** The app's registered scheme (app.json `expo.scheme`), not a universal link:
- * it works today, with no association files to host and no store listing
- * required. Universal links can be added later without changing the payload. */
 
 /** A decoy with the same payload shape as a real pairing offer, drawn at the
  * same pinned QR version, so the blurred preview looks like the code it

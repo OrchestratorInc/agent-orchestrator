@@ -20,8 +20,11 @@ export function usePairingCode(active: boolean, status: { enabled: boolean; pass
 	useEffect(() => {
 		if (!active) return;
 		const timer = setInterval(() => setNow(Date.now()), 30_000);
-		return () => clearInterval(timer);
-	}, [active]);
+		return () => {
+			clearInterval(timer);
+			queryClient.removeQueries({ queryKey: mobilePairingCodeQueryKey });
+		};
+	}, [active, queryClient]);
 	const codeExpired = pairing.data !== undefined && now >= pairing.data.expiresAt;
 	useEffect(() => {
 		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });

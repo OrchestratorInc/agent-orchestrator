@@ -93,6 +93,7 @@ export function parsePairingLink(text: string): { hostId: string; name: string; 
 		if (offer.v !== 2 || !endpoint || !offer.token) return null;
 		const { hostId = "", name = "", token } = offer;
 		if ([hostId, name, token, endpoint.host].some((value) => typeof value !== "string")) return null;
+		if (/[\s@/\\?#]/.test(endpoint.host)) return null;
 		return { hostId, name: name || endpoint.host, url: endpointUrl(endpoint), code: token };
 	} catch {
 		return null;

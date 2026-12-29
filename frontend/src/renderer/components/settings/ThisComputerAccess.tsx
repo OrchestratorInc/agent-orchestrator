@@ -15,18 +15,12 @@ import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileSt
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
-import { DeviceAccessLevels, PairingLinkRows, setViewOnly, type DeviceAccess } from "./ThisComputerPairing";
+import { DeviceAccessLevels, disableRemoteAccess, PairingLinkRows, setViewOnly, type DeviceAccess } from "./ThisComputerPairing";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
 const CLOUD_ACCESS_LEVELS = ["off", "start", "full"] as const;
-
-async function disableRemoteAccess() {
-	const stopped = await apiClient.POST("/api/v1/mobile/disable");
-	// Disable can report an error after the listener has already stopped.
-	if (stopped.error && (await fetchMobileStatus()).enabled) throw apiErrorException(stopped.error);
-}
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {

@@ -5162,8 +5162,6 @@
 	"remote.pairingLinkDescription": "在另一台电脑的“设置 → 远程主机”中粘贴。10 分钟内有效，仅可使用一次。",
 	"remote.pairingLinkDescriptionSignedIn": "适用于未登录你账户的电脑。在那台电脑的“设置 → 远程主机”中粘贴。10 分钟内有效，仅可使用一次。",
 	"remote.showPairingLink": "显示链接",
-	"remote.copyPairingLink": "复制链接",
-	"remote.pairingLinkCopied": "链接已复制",
 	"remote.showPairingDetails": "显示地址和配对码",
 	"remote.hidePairingDetails": "隐藏地址和配对码",
 	"remote.pairingLinkWaitsForTailscale": "Tailscale 就绪后显示。如需改用互联网，请关闭“使用 Tailscale”。",

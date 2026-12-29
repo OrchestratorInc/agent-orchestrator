@@ -9,14 +9,13 @@ import { buildPairingOffer, endpointUrl, PAIRING_LINK_BASE, pairingCodeUrl } fro
 import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
-import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl } from "./ConnectMobileContent";
+import { fetchMobileStatus, MOBILE_STATUS_POLL_MS, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { setUseTailscale, TailscaleFailureNote, UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
-const TUNNEL_POLL_MS = 2_000;
 const DEVICE_ACCESS_LEVELS = ["off", "view", "full"] as const;
 export type DeviceAccess = (typeof DEVICE_ACCESS_LEVELS)[number];
 type AccessChange = { level: DeviceAccess; overInternet?: boolean };
@@ -24,6 +23,12 @@ type AccessChange = { level: DeviceAccess; overInternet?: boolean };
 export async function setViewOnly(enabled: boolean) {
 	const { error } = await apiClient.POST("/api/v1/mobile/view-only", { body: { enabled } });
 	if (error) throw apiErrorException(error);
+}
+
+export async function disableRemoteAccess() {
+	const stopped = await apiClient.POST("/api/v1/mobile/disable");
+	// Disable can report an error after the listener has already stopped.
+	if (stopped.error && (await fetchMobileStatus()).enabled) throw apiErrorException(stopped.error);
 }
 
 export function DeviceAccessLevels({ value, disabled, warning, onChange }: { value: DeviceAccess; disabled: boolean; warning: string; onChange: (next: DeviceAccess) => void }) {
@@ -52,8 +57,8 @@ export function ThisComputerPairing() {
 		queryFn: fetchMobileStatus,
 		refetchInterval: (current) => {
 			const data = current.state.data;
-			const waiting = data?.enabled && (data.useTailscale ? data.securePairing?.reason === "checking" : !tunnelUrl(data));
-			return waiting ? TUNNEL_POLL_MS : mobileStatusRefetchInterval(data);
+			const waiting = data?.enabled && (data.useTailscale ? !data.securePairing?.active : !tunnelUrl(data));
+			return waiting ? MOBILE_STATUS_POLL_MS : mobileStatusRefetchInterval(data);
 		},
 	});
 	const status = query.data;
@@ -69,7 +74,11 @@ export function ThisComputerPairing() {
 				await setViewOnly(level === "view");
 				if (status?.enabled) return null;
 			}
-			const { error } = await apiClient.POST(level === "off" ? "/api/v1/mobile/disable" : "/api/v1/mobile/enable");
+			if (level === "off") {
+				await disableRemoteAccess();
+				return null;
+			}
+			const { error } = await apiClient.POST("/api/v1/mobile/enable");
 			if (error) throw apiErrorException(error);
 			return null;
 		},
@@ -172,7 +181,7 @@ export function PairingLinkRows({ status, description }: { status: MobileStatus;
 					<Button aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)} size="sm" type="button" variant="quiet">
 						{t(showDetails ? "remote.hidePairingDetails" : "remote.showPairingDetails")}
 					</Button>
-					<CopyButton text={link} label={t("remote.copyPairingLink")} copiedLabel={t("remote.pairingLinkCopied")} />
+					<CopyButton text={link} label={t("share.copyLink")} copiedLabel={t("share.linkCopied")} />
 				</div>
 			</SettingsRow>
 			{showDetails ? (

@@ -5330,8 +5330,6 @@
 	"remote.pairingLinkDescription": "Pégalo en tu otro equipo, en Ajustes → Hosts remotos. Funciona una sola vez, durante 10 minutos.",
 	"remote.pairingLinkDescriptionSignedIn": "Para un equipo que no ha iniciado sesión en tu cuenta. Pégalo allí, en Ajustes → Hosts remotos. Funciona una sola vez, durante 10 minutos.",
 	"remote.showPairingLink": "Mostrar enlace",
-	"remote.copyPairingLink": "Copiar enlace",
-	"remote.pairingLinkCopied": "Enlace copiado",
 	"remote.showPairingDetails": "Mostrar dirección y código",
 	"remote.hidePairingDetails": "Ocultar dirección y código",
 	"remote.pairingLinkWaitsForTailscale": "Aparece cuando Tailscale está listo. Para usar internet, desactiva «Usar Tailscale».",
