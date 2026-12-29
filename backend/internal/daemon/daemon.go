@@ -1741,6 +1741,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
+		NeedsYou:           orchestratorevent.NewNeedsYou(store, nil),
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,

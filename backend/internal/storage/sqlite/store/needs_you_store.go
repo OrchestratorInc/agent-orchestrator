@@ -1,0 +1,112 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// ListProjectPendingInteractions returns the approvals and questions the chats of a project's running sessions wait on, oldest first.
+func (s *Store) ListProjectPendingInteractions(ctx context.Context, projectID domain.ProjectID) ([]domain.OpenInteraction, error) {
+	rows, err := s.qr.ListProjectPendingInteractions(ctx, &projectID)
+	if err != nil {
+		return nil, errors.Errorf("list pending interactions of %s: %w", projectID, err)
+	}
+	out := make([]domain.OpenInteraction, len(rows))
+	for i, r := range rows {
+		out[i] = domain.OpenInteraction{
+			SessionID: domain.SessionID(r.SessionID), ID: r.ID, Kind: r.Kind, Summary: r.Summary,
+			Detail: json.RawMessage(r.DetailJson), Sequence: r.Sequence, CreatedAt: r.CreatedAt,
+		}
+	}
+	return out, nil
+}
+
+// ListChatEntries returns the messages of a session's chat since a time, oldest first, with the whole of each turn they are in.
+func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since time.Time) ([]domain.ChatEntry, error) {
+	conversation, err := s.ConversationForSession(ctx, id)
+	if errors.Is(err, ErrConversationNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	messages, err := s.qr.ListChatEntryMessages(ctx, gen.ListChatEntryMessagesParams{ConversationID: conversation.ID, Since: since.UTC()})
+	if err != nil {
+		return nil, errors.Errorf("list chat messages of %s: %w", id, err)
+	}
+	activities, err := s.qr.ListChatEntryActivities(ctx, gen.ListChatEntryActivitiesParams{ConversationID: conversation.ID, Since: since.UTC()})
+	if err != nil {
+		return nil, errors.Errorf("list chat notes of %s: %w", id, err)
+	}
+	out := make([]domain.ChatEntry, 0, len(messages)+len(activities))
+	for _, m := range messages {
+		entry := domain.ChatEntry{
+			ID: m.ID, TurnID: m.ReplyTurnID, QueuedTurnID: m.TurnID, Running: turnUnfinished(m.TurnState), Sequence: m.Sequence,
+			CreatedAt: m.CreatedAt, Author: domain.ChatEntryAgent, Links: m.LinkedText,
+		}
+		if m.Role == domain.MessageRoleUser {
+			entry.Author, entry.ClientID = domain.ChatEntrySystem, m.ClientMessageID
+			if domain.UserSentMessage(m.Origin, m.SenderSessionID, m.AuthoredByUser != 0) {
+				entry.Author = domain.ChatEntryUser
+				var content []ports.ChatContent
+				if m.QuotedJson != "" && json.Unmarshal([]byte(m.QuotedJson), &content) == nil {
+					entry.Quotes = quotedMessages(content)
+				}
+			}
+		}
+		out = append(out, entry)
+	}
+	for _, a := range activities {
+		var detail struct {
+			Event               string                     `json:"event"`
+			Origin              domain.MessageOrigin       `json:"origin"`
+			AuthoredByUser      bool                       `json:"authoredByUser"`
+			SenderSessionID     string                     `json:"senderSessionId"`
+			ClientMessageID     string                     `json:"clientMessageId"`
+			Content             []ports.ChatContent        `json:"content"`
+			OrchestratorMessage domain.OrchestratorMessage `json:"orchestratorMessage"`
+		}
+		if json.Unmarshal([]byte(a.DetailJson), &detail) != nil {
+			continue
+		}
+		entry := domain.ChatEntry{
+			ID: a.ID, TurnID: a.ReplyTurnID, QueuedTurnID: a.ReplyTurnID, Running: turnUnfinished(a.TurnState), Sequence: a.Sequence, CreatedAt: a.CreatedAt,
+		}
+		if detail.Event == "orchestrator_message" {
+			told := detail.OrchestratorMessage
+			entry.Author = domain.ChatEntryTold
+			entry.Links = strings.Join(append([]string{told.Text, told.Detail}, told.Items...), "\n")
+		} else {
+			entry.Author, entry.ClientID = domain.ChatEntrySystem, detail.ClientMessageID
+			if domain.UserSentMessage(detail.Origin, detail.SenderSessionID, detail.AuthoredByUser) {
+				entry.Author, entry.Quotes = domain.ChatEntryUser, quotedMessages(detail.Content)
+			}
+		}
+		out = append(out, entry)
+	}
+	slices.SortStableFunc(out, func(a, b domain.ChatEntry) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	return out, nil
+}
+
+func turnUnfinished(state string) bool {
+	return state == string(domain.TurnStateQueued) || state == string(domain.TurnStateRunning)
+}
+
+func quotedMessages(content []ports.ChatContent) []string {
+	var out []string
+	for _, c := range content {
+		if c.Excerpt != nil && c.Excerpt.Reference.MessageID != "" {
+			out = append(out, c.Excerpt.Reference.MessageID)
+		}
+	}
+	return out
+}

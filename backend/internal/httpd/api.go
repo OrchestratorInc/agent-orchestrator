@@ -85,6 +85,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	NeedsYou           controllers.NeedsYouService
 	Routines           controllers.RoutineStatusService
 	SessionFolders     controllers.SessionFolderService
 	NotificationStream controllers.NotificationStream
@@ -246,6 +247,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	needsYou      *controllers.NeedsYouController
 	routines      *controllers.RoutinesController
 	folders       *controllers.SessionFoldersController
 	push          *controllers.PushController
@@ -337,6 +339,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
@@ -620,6 +623,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.needsYou.Register(r)
 			a.routines.Register(r)
 			a.folders.Register(r)
 			a.push.Register(r)

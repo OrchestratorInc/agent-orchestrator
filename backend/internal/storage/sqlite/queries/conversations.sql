@@ -92,7 +92,8 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.completed_at,
+       conversation_turns.usage_limit_auto_resume
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
@@ -3003,3 +3004,49 @@ WHERE conversation_id = ? AND idempotency_key = ?;
 -- name: SaveSwitchContinueOutcome :exec
 INSERT INTO switch_continue_outcomes (conversation_id, idempotency_key, result_json)
 VALUES (?, ?, ?);
+
+-- What the chats of a project's running sessions wait on, oldest first.
+-- name: ListProjectPendingInteractions :many
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at
+FROM conversation_activities a
+JOIN conversations c ON c.id = a.conversation_id
+JOIN sessions s ON s.id = c.current_session_id
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+WHERE s.project_id = sqlc.arg(project_id) AND s.is_terminated = 0
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending' AND t.rolled_back_at IS NULL
+ORDER BY a.created_at, a.id;
+
+-- The messages of a chat since a time, with the whole of each turn they are in. An assistant's text is only read for the
+-- links in it, and a user's content for what it quotes.
+-- name: ListChatEntryMessages :many
+SELECT m.id, CAST(COALESCE(m.turn_id, '') AS TEXT) AS turn_id,
+       CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS reply_turn_id,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state,
+       m.sequence, m.role, m.origin, m.sender_session_id, m.authored_by_user, m.client_message_id, m.created_at,
+       CAST(CASE WHEN m.role = 'assistant' AND (instr(m.text, '://') > 0 OR instr(m.text, '#') > 0) THEN m.text ELSE '' END AS TEXT) AS linked_text,
+       CAST(CASE WHEN m.role = 'user' AND instr(m.delivery_content_json, '"excerpt"') > 0 THEN m.delivery_content_json ELSE '' END AS TEXT) AS quoted_json
+FROM conversation_messages m
+LEFT JOIN conversation_turns t ON t.id = m.turn_id
+WHERE m.conversation_id = sqlc.arg(conversation_id) AND m.role IN ('user', 'assistant')
+  AND (m.role = 'user' OR trim(m.text) <> '')
+  AND t.rolled_back_at IS NULL AND COALESCE(t.state, '') <> 'cancelled'
+  AND (m.created_at >= sqlc.arg(since) OR m.turn_id IN (
+      SELECT recent.turn_id FROM conversation_messages recent
+      WHERE recent.conversation_id = sqlc.arg(conversation_id) AND recent.created_at >= sqlc.arg(since)
+  ))
+ORDER BY m.sequence;
+
+-- The messages of a chat that are stored as activities: the user's own sent into a running turn, and an orchestrator's.
+-- name: ListChatEntryActivities :many
+SELECT a.id, CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS reply_turn_id,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, a.sequence, a.detail_json, a.created_at
+FROM conversation_activities a
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+WHERE a.conversation_id = sqlc.arg(conversation_id) AND a.kind = 'system'
+  AND json_extract(a.detail_json, '$.event') IN ('steer', 'orchestrator_message')
+  AND t.rolled_back_at IS NULL
+  AND (a.created_at >= sqlc.arg(since) OR a.turn_id IN (
+      SELECT recent.turn_id FROM conversation_messages recent
+      WHERE recent.conversation_id = sqlc.arg(conversation_id) AND recent.created_at >= sqlc.arg(since)
+  ))
+ORDER BY a.sequence;

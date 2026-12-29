@@ -1804,6 +1804,145 @@ func (q *Queries) LatestVisibleUserTurnSettled(ctx context.Context, arg LatestVi
 	return exists, err
 }
 
+const listChatEntryActivities = `-- name: ListChatEntryActivities :many
+SELECT a.id, CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS reply_turn_id,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, a.sequence, a.detail_json, a.created_at
+FROM conversation_activities a
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+WHERE a.conversation_id = ?1 AND a.kind = 'system'
+  AND json_extract(a.detail_json, '$.event') IN ('steer', 'orchestrator_message')
+  AND t.rolled_back_at IS NULL
+  AND (a.created_at >= ?2 OR a.turn_id IN (
+      SELECT recent.turn_id FROM conversation_messages recent
+      WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
+  ))
+ORDER BY a.sequence
+`
+
+type ListChatEntryActivitiesParams struct {
+	ConversationID string
+	Since          time.Time
+}
+
+type ListChatEntryActivitiesRow struct {
+	ID          string
+	ReplyTurnID string
+	TurnState   string
+	Sequence    int64
+	DetailJson  string
+	CreatedAt   time.Time
+}
+
+// The messages of a chat that are stored as activities: the user's own sent into a running turn, and an orchestrator's.
+func (q *Queries) ListChatEntryActivities(ctx context.Context, arg ListChatEntryActivitiesParams) ([]ListChatEntryActivitiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatEntryActivities, arg.ConversationID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatEntryActivitiesRow{}
+	for rows.Next() {
+		var i ListChatEntryActivitiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReplyTurnID,
+			&i.TurnState,
+			&i.Sequence,
+			&i.DetailJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatEntryMessages = `-- name: ListChatEntryMessages :many
+SELECT m.id, CAST(COALESCE(m.turn_id, '') AS TEXT) AS turn_id,
+       CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS reply_turn_id,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state,
+       m.sequence, m.role, m.origin, m.sender_session_id, m.authored_by_user, m.client_message_id, m.created_at,
+       CAST(CASE WHEN m.role = 'assistant' AND (instr(m.text, '://') > 0 OR instr(m.text, '#') > 0) THEN m.text ELSE '' END AS TEXT) AS linked_text,
+       CAST(CASE WHEN m.role = 'user' AND instr(m.delivery_content_json, '"excerpt"') > 0 THEN m.delivery_content_json ELSE '' END AS TEXT) AS quoted_json
+FROM conversation_messages m
+LEFT JOIN conversation_turns t ON t.id = m.turn_id
+WHERE m.conversation_id = ?1 AND m.role IN ('user', 'assistant')
+  AND (m.role = 'user' OR trim(m.text) <> '')
+  AND t.rolled_back_at IS NULL AND COALESCE(t.state, '') <> 'cancelled'
+  AND (m.created_at >= ?2 OR m.turn_id IN (
+      SELECT recent.turn_id FROM conversation_messages recent
+      WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
+  ))
+ORDER BY m.sequence
+`
+
+type ListChatEntryMessagesParams struct {
+	ConversationID string
+	Since          time.Time
+}
+
+type ListChatEntryMessagesRow struct {
+	ID              string
+	TurnID          string
+	ReplyTurnID     string
+	TurnState       string
+	Sequence        int64
+	Role            domain.MessageRole
+	Origin          domain.MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  int64
+	ClientMessageID string
+	CreatedAt       time.Time
+	LinkedText      string
+	QuotedJson      string
+}
+
+// The messages of a chat since a time, with the whole of each turn they are in. An assistant's text is only read for the
+// links in it, and a user's content for what it quotes.
+func (q *Queries) ListChatEntryMessages(ctx context.Context, arg ListChatEntryMessagesParams) ([]ListChatEntryMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatEntryMessages, arg.ConversationID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatEntryMessagesRow{}
+	for rows.Next() {
+		var i ListChatEntryMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TurnID,
+			&i.ReplyTurnID,
+			&i.TurnState,
+			&i.Sequence,
+			&i.Role,
+			&i.Origin,
+			&i.SenderSessionID,
+			&i.AuthoredByUser,
+			&i.ClientMessageID,
+			&i.CreatedAt,
+			&i.LinkedText,
+			&i.QuotedJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConversationBatchedTurns = `-- name: ListConversationBatchedTurns :many
 SELECT id, promoted_to_turn_id, batch_delivery_kind, batch_delivery_steer_id
 FROM conversation_turns
@@ -1945,7 +2084,8 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.completed_at,
+       conversation_turns.usage_limit_auto_resume
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
@@ -1973,8 +2113,11 @@ WHERE conversation_turns.state = 'failed'
 `
 
 type ListFailedLatestTurnsRow struct {
-	SessionID    string
-	ErrorMessage string
+	SessionID            string
+	ErrorMessage         string
+	RequestedAt          time.Time
+	CompletedAt          sql.NullTime
+	UsageLimitAutoResume int64
 }
 
 // Sessions in the batch whose latest Chat turn failed, with the provider's
@@ -1991,7 +2134,13 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 	items := []ListFailedLatestTurnsRow{}
 	for rows.Next() {
 		var i ListFailedLatestTurnsRow
-		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ErrorMessage,
+			&i.RequestedAt,
+			&i.CompletedAt,
+			&i.UsageLimitAutoResume,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2083,6 +2232,59 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 	for rows.Next() {
 		var i ListPendingInteractionsRow
 		if err := rows.Scan(&i.ID, &i.Kind, &i.Summary); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectPendingInteractions = `-- name: ListProjectPendingInteractions :many
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at
+FROM conversation_activities a
+JOIN conversations c ON c.id = a.conversation_id
+JOIN sessions s ON s.id = c.current_session_id
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+WHERE s.project_id = ?1 AND s.is_terminated = 0
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending' AND t.rolled_back_at IS NULL
+ORDER BY a.created_at, a.id
+`
+
+type ListProjectPendingInteractionsRow struct {
+	SessionID  string
+	ID         string
+	Kind       domain.ActivityKind
+	Summary    string
+	Sequence   int64
+	DetailJson string
+	CreatedAt  time.Time
+}
+
+// What the chats of a project's running sessions wait on, oldest first.
+func (q *Queries) ListProjectPendingInteractions(ctx context.Context, projectID *domain.ProjectID) ([]ListProjectPendingInteractionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectPendingInteractions, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectPendingInteractionsRow{}
+	for rows.Next() {
+		var i ListProjectPendingInteractionsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ID,
+			&i.Kind,
+			&i.Summary,
+			&i.Sequence,
+			&i.DetailJson,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

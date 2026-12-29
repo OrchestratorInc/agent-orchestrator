@@ -4,6 +4,7 @@ import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
+import { useNeedsYou, type NeedsYouItem } from "../../hooks/useNeedsYou";
 import { type OrchestratorFollowUps, useOrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
@@ -88,6 +89,8 @@ export type BotOps = {
 	};
 	/** A project orchestrator's reminders and watches, shown in the panel and under the replies that set them up. */
 	followUps?: OrchestratorFollowUps;
+	/** What waits for the user in a project orchestrator or one of its workers, for the overview card. */
+	needsYou?: NeedsYouItem[];
 };
 
 /** A routine as the panel shows it. */
@@ -201,6 +204,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		enabled: readRoutines && (!cloudOrgId || workspace.cloudOrchestratorMode === "v2"),
 		readOnly,
 	});
+	const needsYou = useNeedsYou(projectId, target, workspace.sessions, homeSessionId, readRoutines && !readOnly);
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
 	const pauseKey = ["project-routine-pause", routinesScope, projectId];
@@ -338,6 +342,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				pausing,
 			},
 			followUps,
+			needsYou,
 		};
-	}, [cloudOrgId, followUps, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, followUps, homeSessionId, hostId, hostLabel, needsYou, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }
