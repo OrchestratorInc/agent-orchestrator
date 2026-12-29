@@ -22,27 +22,31 @@ vi.mock("../lib/cloud-cp/renderer-client", () => {
 		if (cloud.down) throw new Error("offline");
 		return read;
 	};
+	const project = (id: string, orgId: string) => ({ id, orgId, displayName: id, config: {} });
+	const session = (id: string, projectId: string) => ({ id, projectId, displayName: id, kind: "worker", harness: "codex", status: "idle", activityState: "idle", isTerminated: false, updatedAt: "2026-12-01T00:00:00Z" });
 	return {
 		createRendererCloudCpClient: () => ({
 			me: () => answer(() => ({ user: { id: cloud.userId }, organizations: [{ id: cloud.orgs[cloud.userId] }], activeOrganizationId: cloud.orgs[cloud.userId] })),
-			listProjects: (_orgId: string, { standaloneAgents }: { standaloneAgents: string }) =>
-				answer(() => ({ items: standaloneAgents === "only" ? [] : [{ id: `project-of-${cloud.userId}`, displayName: "Cloud", config: {} }] })),
-			listSessions: () => answer(() => ({ items: [] })),
-			listSharedProjects: () => answer(() => ({ shared: [] })),
+			listProjects: (orgId: string, { standaloneAgents }: { standaloneAgents: string }) =>
+				answer(() => ({ items: standaloneAgents === "only" ? [] : [project(`project-of-${cloud.userId}`, orgId), project("team", orgId)] })),
+			listSessions: () => answer(() => ({ items: [session(`session-of-${cloud.userId}`, "team")] })),
+			listSharedProjects: () => answer(() => ({ shared: [{ grant: { role: "viewer" }, project: project(`shared-with-${cloud.userId}`, "org-3") }] })),
+			listSharedProjectSessions: (_orgId: string, projectId: string) => answer(() => ({ sessions: [session(`session-${projectId}`, projectId)] })),
 		}),
 	};
 });
 
 type Lists = ReturnType<typeof useSidebarLists>;
 let lists: Lists;
-let seen: string[] = [];
-const rows = () => lists.workspaces.map((workspace) => workspace.id);
+let othersSeen: string[] = [];
+const rows = () => lists.workspaces.flatMap((workspace) => [workspace.id, ...workspace.sessions.map((session) => session.id)]);
+const rowsOf = (userId: string) => ["web", `project-of-${userId}`, "team", `session-of-${userId}`, `shared-with-${userId}`, `session-shared-with-${userId}`];
 const saved = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.getItem(localStorage.key(index) ?? "")).join("");
 
 function Sidebar() {
 	const workspaces = useWorkspaceQuery();
 	lists = useSidebarLists({ workspaces: workspaces.data, cloudSources: workspaces.cloudSources, remoteWorkspaces: [], remoteHosts: [], remoteHostsSettled: true });
-	seen.push(...lists.workspaces.map((workspace) => `${cloud.userId}:${workspace.id}`));
+	othersSeen.push(...rows().filter((row) => row.includes("user-") && !row.endsWith(cloud.userId)));
 	return null;
 }
 const app = () => <QueryClientProvider client={queryClient}><Sidebar /><CloudOnboardingGate /></QueryClientProvider>;
@@ -52,7 +56,7 @@ describe("one Cloud account directly replacing another", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		localStorage.clear();
-		seen = [];
+		othersSeen = [];
 		Object.assign(cloud, { userId: "user-1", orgs: { "user-1": "org-1", "user-2": "org-2" }, delayMs: 0, down: false });
 		queryClient.setQueryData(sessionFoldersQueryKey(), {});
 	});
@@ -73,11 +77,12 @@ describe("one Cloud account directly replacing another", () => {
 			cloud.userId = userId;
 			view.rerender(app());
 			await wait(SIDEBAR_WAIT_MS + 2_000);
-			expect(rows()).toEqual(["web", `project-of-${userId}`]);
+			expect(rows()).toEqual(rowsOf(userId));
 			expect(lists.notices).toEqual([]);
-			expect(saved()).toContain(`project-of-${userId}`);
+			for (const row of rowsOf(userId)) expect(saved()).toContain(`"id":"${row}"`);
+			expect(saved()).not.toContain(userId === "user-1" ? "user-2" : "user-1");
 		}
-		expect(seen.filter((row) => row === "user-1:project-of-user-2" || row === "user-2:project-of-user-1")).toEqual([]);
+		expect(othersSeen).toEqual([]);
 	});
 
 	it("settles when Cloud is unreachable on the way back", async () => {
