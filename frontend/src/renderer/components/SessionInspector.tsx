@@ -659,6 +659,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const unlistedPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined
 		? `${uiKey}\n${resolvedRequestedView}\n${prTabState.sidebar?.key ?? ""}` : undefined;
 	const newPRLookup = () => ({
+		id: Symbol(),
 		key: unlistedPR,
 		askedAt: Date.now(),
 		// The cache, unlike the hook's result, does not count the read this render is about to start.
@@ -671,12 +672,13 @@ export const SessionInspector = memo(function SessionInspector({
 	const { dataUpdatedAt, errorUpdatedAt, isEnabled: prListEnabled, isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
 	const prListReadable = prListEnabled || (session?.cloud !== undefined && cloudLoading);
 	const awaitingPR = unlistedPR !== undefined && prListReadable && !(prLookup.key === unlistedPR && prLookup.done);
+	const prLookupId = prLookup.id;
 	const prListBusy = awaitingPR && (prListPending || sidebarScmSummary.isFetching);
 	// A list whose read began before the PR was asked for may predate it; a failed read still ends the wait.
 	const prListAnswered = errorUpdatedAt > prLookup.askedAt || (!prLookup.midRead && dataUpdatedAt > prLookup.askedAt);
 	useEffect(() => {
 		if (!awaitingPR || prListBusy || !isInspectorVisible) return;
-		const update = (next: Partial<typeof prLookup>) => setPRLookup((lookup) => lookup.key === unlistedPR ? { ...lookup, ...next } : lookup);
+		const update = (next: Partial<typeof prLookup>) => setPRLookup((lookup) => lookup.id === prLookupId ? { ...lookup, ...next } : lookup);
 		if (prListAnswered) {
 			update({ done: true });
 			return;
@@ -684,7 +686,7 @@ export const SessionInspector = memo(function SessionInspector({
 		update({ askedAt: Date.now(), midRead: false });
 		// No cleanup: a read with nothing cached makes the list pending again, which would drop its own answer.
 		void refetchPRList({ cancelRefetch: false }).then(() => update({ done: true }));
-	}, [awaitingPR, isInspectorVisible, prListAnswered, prListBusy, refetchPRList, unlistedPR]);
+	}, [awaitingPR, isInspectorVisible, prListAnswered, prListBusy, prLookupId, refetchPRList]);
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
