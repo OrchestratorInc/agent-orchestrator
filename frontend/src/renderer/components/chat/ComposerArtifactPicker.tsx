@@ -531,7 +531,7 @@ export function ComposerArtifactSource({ ref, sessionId, projectId, onCandidates
 	useEffect(() => {
 		onCandidates(ranked.map((item) => ({
 			key: item.key,
-			name: item.row.name,
+			name: artifactTitle(item.row.name),
 			detail: item.groupName,
 			artifact: { kind: item.row.kind, path: item.row.path },
 		})));

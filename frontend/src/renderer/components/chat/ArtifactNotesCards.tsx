@@ -11,6 +11,7 @@ import {
 	type PendingArtifactComment,
 } from "../../stores/artifact-comments-store";
 import { useUiStore } from "../../stores/ui-store";
+import { artifactTitle } from "../../lib/artifacts";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 
 /** One artifact of the session with notes waiting for the next message, and its key in the store. */
@@ -295,10 +296,10 @@ function ArtifactNotesCard({ entry, onOpen }: { entry: SessionArtifactNotes; onO
 			id: note.id,
 			order: index,
 			// A point or box of an image has no words for its place: the file names it.
-			text: quote ?? placeLabel(note.place) ?? artifact.name,
+			text: quote ?? placeLabel(note.place) ?? artifactTitle(artifact.name),
 			plain: quote === undefined,
 			comment: note.feedback || undefined,
-			source: artifact.name,
+			source: artifactTitle(artifact.name),
 		};
 	}), [artifact.name, notes, placeLabel]);
 	const remove = useArtifactCommentsStore((state) => state.remove);
