@@ -121,8 +121,12 @@ func windowsPathExtensions(pathExt string) []string {
 
 func executableInDir(dir, name string, exts []string) string {
 	dir = filepath.Clean(dir)
-	if strings.Contains(dir, "..") || !filepath.IsAbs(dir) {
+	if !filepath.IsAbs(dir) {
 		return ""
+	}
+	dirPrefix := dir
+	if !strings.HasSuffix(dirPrefix, string(filepath.Separator)) {
+		dirPrefix += string(filepath.Separator)
 	}
 	names := make([]string, 0, len(exts)+1)
 	if commandHasExt(name) {
@@ -132,15 +136,19 @@ func executableInDir(dir, name string, exts []string) string {
 		names = append(names, name+ext)
 	}
 	for _, base := range names {
-		if strings.Contains(base, "..") || strings.ContainsAny(base, `/\`) {
+		if strings.ContainsAny(base, `/\`) {
 			continue
 		}
 		candidate := filepath.Join(dir, base)
-		if strings.Contains(candidate, "..") || !filepath.IsAbs(candidate) {
+		if !filepath.IsAbs(candidate) {
 			continue
 		}
 		rel, err := filepath.Rel(dir, candidate)
 		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		// CodeQL accepts HasPrefix on the path passed to Stat. IsLocal covers only the relative piece.
+		if !strings.HasPrefix(candidate, dirPrefix) {
 			continue
 		}
 		info, err := os.Stat(candidate)

@@ -95,6 +95,16 @@ func TestCustomShellPathPrefersTheEarlierAbsoluteDirectory(t *testing.T) {
 	if got, err := lookBareShellOnPath("nu", pathEnv, `..\..\.EXE`); err == nil {
 		t.Fatalf("PATHEXT parent reference = %q, want an error", got)
 	}
+	embeddedDir := filepath.Join(root, "tools..backup")
+	writeTestExecutable(t, filepath.Join(embeddedDir, "nu.exe"))
+	if got, err := lookBareShellOnPath("nu", embeddedDir, ".EXE"); err != nil || got != filepath.Join(embeddedDir, "nu.exe") {
+		t.Fatalf("embedded dots in directory = %q, %v", got, err)
+	}
+	embeddedName := filepath.Join(first, "nu..custom.exe")
+	writeTestExecutable(t, embeddedName)
+	if got, err := lookBareShellOnPath("nu..custom.exe", first, ".COM;.EXE"); err != nil || got != embeddedName {
+		t.Fatalf("embedded dots in executable name = %q, %v", got, err)
+	}
 	if runtime.GOOS != "windows" {
 		return
 	}
