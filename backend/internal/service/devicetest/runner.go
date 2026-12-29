@@ -531,11 +531,12 @@ func extractZip(archive, destDir, platform string) error {
 			return fmt.Errorf("unsafe path in archive: %q", f.Name)
 		}
 
-		dest := filepath.Join(absDestDir, clean)
-		rel, relErr := filepath.Rel(absDestDir, dest)
+		candidate := filepath.Join(absDestDir, clean)
+		rel, relErr := filepath.Rel(absDestDir, candidate)
 		if relErr != nil || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("path escapes extraction directory: %q", f.Name)
 		}
+		dest := filepath.Join(absDestDir, rel)
 
 		if f.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlinks not allowed in archive: %q", f.Name)
@@ -543,24 +544,24 @@ func extractZip(archive, destDir, platform string) error {
 
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
-				return fmt.Errorf("creating directory %q: %w", clean, err)
+				return fmt.Errorf("creating directory %q: %w", rel, err)
 			}
 			continue
 		}
 
-		if !isAllowedArtifact(clean, platform) {
+		if !isAllowedArtifact(rel, platform) {
 			continue
 		}
 		if f.UncompressedSize64 > maxZipEntrySize {
-			return fmt.Errorf("entry %q exceeds size limit", clean)
+			return fmt.Errorf("entry %q exceeds size limit", rel)
 		}
 
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return fmt.Errorf("creating parent for %q: %w", clean, err)
+			return fmt.Errorf("creating parent for %q: %w", rel, err)
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return fmt.Errorf("opening entry %q: %w", clean, err)
+			return fmt.Errorf("opening entry %q: %w", rel, err)
 		}
 		perm := f.Mode().Perm()
 		if perm&0o111 != 0 {
@@ -571,13 +572,13 @@ func extractZip(archive, destDir, platform string) error {
 		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 		if err != nil {
 			rc.Close()
-			return fmt.Errorf("creating %q: %w", clean, err)
+			return fmt.Errorf("creating %q: %w", rel, err)
 		}
 		_, copyErr := io.Copy(out, io.LimitReader(rc, int64(maxZipEntrySize)+1))
 		rc.Close()
 		out.Close()
 		if copyErr != nil {
-			return fmt.Errorf("extracting %q: %w", clean, copyErr)
+			return fmt.Errorf("extracting %q: %w", rel, copyErr)
 		}
 	}
 	return nil
