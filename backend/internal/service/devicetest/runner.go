@@ -1,6 +1,7 @@
 package devicetest
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,11 +23,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+type BuildPaths struct {
+	ArchivePath  string // the downloaded archive (.zip)
+	AppPath      string // main app: .apk (Android) or .app (iOS)
+	TestPath     string // instrumentation .apk (Android) or .xctestrun (iOS)
+	ExtractedDir string // directory containing extracted files
+}
+
 type Platform interface {
 	Available(ctx context.Context) error
-	VerifyBuild(ctx context.Context, localName string) (artifactPath string, err error)
-	Install(ctx context.Context, deviceID, artifactPath string) error
-	RunTest(ctx context.Context, deviceID, testPlan string) (Result, error)
+	VerifyBuild(ctx context.Context, localName string) (BuildPaths, error)
+	Install(ctx context.Context, deviceID string, paths BuildPaths) error
+	RunTest(ctx context.Context, deviceID, testPlan string, paths BuildPaths) (Result, error)
 }
 
 type Result struct {
@@ -195,7 +203,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
-	artifactPath, err := p.VerifyBuild(ctx, localName)
+	paths, err := p.VerifyBuild(ctx, localName)
 	if err != nil {
 		runCancel()
 		r.removeRun(req.RequestID)
@@ -203,7 +211,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	}
 
 	if req.BuildDigest != "" {
-		if err := verifyDigest(artifactPath, req.BuildDigest); err != nil {
+		digestTarget := paths.ArchivePath
+		if digestTarget == "" {
+			digestTarget = paths.AppPath
+		}
+		if err := verifyDigest(digestTarget, req.BuildDigest); err != nil {
 			runCancel()
 			r.removeRun(req.RequestID)
 			return Status{}, fmt.Errorf("build digest mismatch: %w", err)
@@ -215,7 +227,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	go func() {
 		defer close(rn.done)
 		defer runCancel()
-		if err := p.Install(runCtx, req.DeviceID, artifactPath); err != nil {
+		if err := p.Install(runCtx, req.DeviceID, paths); err != nil {
 			rn.mu.Lock()
 			if runCtx.Err() != nil {
 				rn.cancelled.Store(true)
@@ -226,7 +238,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			rn.mu.Unlock()
 			return
 		}
-		result, err := p.RunTest(runCtx, req.DeviceID, req.TestPlan)
+		result, err := p.RunTest(runCtx, req.DeviceID, req.TestPlan, paths)
 		rn.mu.Lock()
 		if err != nil {
 			if runCtx.Err() != nil {
@@ -416,18 +428,8 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		return fmt.Errorf("build URL %s returned %d", redactURL(req.BuildURL), resp.StatusCode)
 	}
 
-	var ext string
-	switch req.Platform {
-	case "android":
-		ext = ".apk"
-	case "ios":
-		ext = ".app"
-	default:
-		ext = ""
-	}
-
-	dest := filepath.Join(buildDir, localName+ext)
-	tmp := dest + ".tmp"
+	archiveDest := filepath.Join(buildDir, localName+".zip")
+	tmp := archiveDest + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
@@ -441,19 +443,83 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		os.Remove(tmp)
 		return fmt.Errorf("closing build artifact: %w", err)
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := os.Rename(tmp, archiveDest); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("installing build artifact: %w", err)
 	}
 
 	if req.BuildDigest != "" {
-		if err := verifyDigest(dest, req.BuildDigest); err != nil {
-			os.Remove(dest)
+		if err := verifyDigest(archiveDest, req.BuildDigest); err != nil {
+			os.Remove(archiveDest)
 			return fmt.Errorf("downloaded artifact: %w", err)
 		}
 	}
 
+	extractDir := filepath.Join(buildDir, localName)
+	if err := extractZip(archiveDest, extractDir, req.Platform); err != nil {
+		os.RemoveAll(extractDir)
+		return fmt.Errorf("extracting build archive: %w", err)
+	}
+
 	return nil
+}
+
+const maxZipEntrySize = 500 * 1024 * 1024
+const maxZipEntries = 100
+
+func extractZip(archive, destDir, platform string) error {
+	r, err := zip.OpenReader(archive)
+	if err != nil {
+		return fmt.Errorf("opening zip: %w", err)
+	}
+	defer r.Close()
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
+	count := 0
+	for _, f := range r.File {
+		count++
+		if count > maxZipEntries {
+			return errors.New("too many entries in archive")
+		}
+		name := filepath.Base(f.Name)
+		if name == "." || name == ".." || strings.Contains(f.Name, "..") {
+			continue
+		}
+		if !isAllowedArtifact(name, platform) {
+			continue
+		}
+		if f.UncompressedSize64 > maxZipEntrySize {
+			return fmt.Errorf("entry %q exceeds size limit", name)
+		}
+		dest := filepath.Join(destDir, name)
+		rc, err := f.Open()
+		if err != nil {
+			return fmt.Errorf("opening entry %q: %w", name, err)
+		}
+		out, err := os.Create(dest)
+		if err != nil {
+			rc.Close()
+			return fmt.Errorf("creating %q: %w", name, err)
+		}
+		_, copyErr := io.Copy(out, io.LimitReader(rc, int64(maxZipEntrySize)+1))
+		rc.Close()
+		out.Close()
+		if copyErr != nil {
+			return fmt.Errorf("extracting %q: %w", name, copyErr)
+		}
+	}
+	return nil
+}
+
+func isAllowedArtifact(name, platform string) bool {
+	switch platform {
+	case "android":
+		return strings.HasSuffix(name, ".apk")
+	case "ios":
+		return strings.HasSuffix(name, ".app") || strings.HasSuffix(name, ".xctestrun")
+	}
+	return false
 }
 
 func verifyDigest(path, expected string) error {
@@ -525,30 +591,55 @@ func (a *AndroidPlatform) Available(ctx context.Context) error {
 	return nil
 }
 
-func (a *AndroidPlatform) VerifyBuild(_ context.Context, localName string) (string, error) {
-	path := filepath.Join(a.BuildDir, localName+".apk")
-	if a.run != nil {
-		return path, nil
+func (a *AndroidPlatform) VerifyBuild(_ context.Context, localName string) (BuildPaths, error) {
+	extractDir := filepath.Join(a.BuildDir, localName)
+	archivePath := filepath.Join(a.BuildDir, localName+".zip")
+	entries, err := os.ReadDir(extractDir)
+	if err != nil {
+		return BuildPaths{}, fmt.Errorf("extracted build not found at %s: supply a buildURL for first-run provisioning", extractDir)
 	}
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("build artifact not found at %s: supply a buildURL for first-run provisioning", path)
+	var appPath, testPath string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".apk") {
+			if strings.Contains(name, "test") || strings.Contains(name, "androidTest") {
+				testPath = filepath.Join(extractDir, name)
+			} else if appPath == "" {
+				appPath = filepath.Join(extractDir, name)
+			}
+		}
 	}
-	return path, nil
+	if appPath == "" {
+		return BuildPaths{}, fmt.Errorf("no app APK found in %s", extractDir)
+	}
+	if testPath == "" {
+		return BuildPaths{}, fmt.Errorf("no instrumentation test APK found in %s", extractDir)
+	}
+	return BuildPaths{
+		ArchivePath:  archivePath,
+		AppPath:      appPath,
+		TestPath:     testPath,
+		ExtractedDir: extractDir,
+	}, nil
 }
 
-func (a *AndroidPlatform) Install(ctx context.Context, deviceID, artifactPath string) error {
+func (a *AndroidPlatform) Install(ctx context.Context, deviceID string, paths BuildPaths) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "install", "-r", "-t", artifactPath)
+	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "install", "-r", "-t", paths.AppPath)
 	if err != nil {
-		return fmt.Errorf("adb install failed on %s: %s: %w", deviceID, string(out), err)
+		return fmt.Errorf("adb install app failed on %s: %s: %w", deviceID, string(out), err)
+	}
+	out, err = a.exec(ctx, a.adbPath(), "-s", deviceID, "install", "-r", "-t", paths.TestPath)
+	if err != nil {
+		return fmt.Errorf("adb install test APK failed on %s: %s: %w", deviceID, string(out), err)
 	}
 	return nil
 }
 
 var validAndroidComponent = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+(/\.[a-zA-Z][a-zA-Z0-9_]*|/[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)*)?$`)
 
-func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string) (Result, error) {
+func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string, _ BuildPaths) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "shell", "am", "instrument", "-w", "-r", testPlan)
@@ -647,7 +738,6 @@ func (a *AndroidPlatform) adbPath() string {
 type IOSPhysicalPlatform struct {
 	DevicectlPath string
 	BuildDir      string
-	xctestrunPath string
 	run           func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
@@ -660,27 +750,40 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 	return nil
 }
 
-func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (string, error) {
-	path := filepath.Join(i.BuildDir, localName+".app")
-	if i.run != nil {
-		i.xctestrunPath = filepath.Join(i.BuildDir, localName+".xctestrun")
-		return path, nil
+func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (BuildPaths, error) {
+	extractDir := filepath.Join(i.BuildDir, localName)
+	archivePath := filepath.Join(i.BuildDir, localName+".zip")
+	entries, err := os.ReadDir(extractDir)
+	if err != nil {
+		return BuildPaths{}, fmt.Errorf("extracted build not found at %s: supply a buildURL for first-run provisioning", extractDir)
 	}
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("build artifact not found at %s: supply a buildURL for first-run provisioning", path)
+	var appPath, xctestrunPath string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".app") {
+			appPath = filepath.Join(extractDir, name)
+		} else if strings.HasSuffix(name, ".xctestrun") {
+			xctestrunPath = filepath.Join(extractDir, name)
+		}
 	}
-	xctestrun := filepath.Join(i.BuildDir, localName+".xctestrun")
-	if _, err := os.Stat(xctestrun); err != nil {
-		return "", fmt.Errorf("xctestrun not found at %s: build package must include a companion .xctestrun", xctestrun)
+	if appPath == "" {
+		return BuildPaths{}, fmt.Errorf("no .app bundle found in %s", extractDir)
 	}
-	i.xctestrunPath = xctestrun
-	return path, nil
+	if xctestrunPath == "" {
+		return BuildPaths{}, fmt.Errorf("no .xctestrun found in %s: build package must include a companion .xctestrun", extractDir)
+	}
+	return BuildPaths{
+		ArchivePath:  archivePath,
+		AppPath:      appPath,
+		TestPath:     xctestrunPath,
+		ExtractedDir: extractDir,
+	}, nil
 }
 
-func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID, artifactPath string) error {
+func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID string, paths BuildPaths) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	out, err := i.exec(ctx, i.devicectlPath(), "device", "install", "app", "--device", deviceID, artifactPath)
+	out, err := i.exec(ctx, i.devicectlPath(), "device", "install", "app", "--device", deviceID, paths.AppPath)
 	if err != nil {
 		return fmt.Errorf("devicectl install failed on %s: %s: %w", deviceID, string(out), err)
 	}
@@ -689,13 +792,13 @@ func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID, artifactPat
 
 var validIOSBundleID = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
 
-func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan string) (Result, error) {
+func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan string, paths BuildPaths) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
 	resultBundle := filepath.Join(os.TempDir(), fmt.Sprintf("devicetest-%s-%d.xcresult", deviceID, time.Now().UnixNano()))
 
-	xctestrunPath := i.xctestrunPath
+	xctestrunPath := paths.TestPath
 	if xctestrunPath == "" {
 		return Result{Passed: false, Summary: "no xctestrun configuration available"}, fmt.Errorf("xctestrun path not set for this test request")
 	}

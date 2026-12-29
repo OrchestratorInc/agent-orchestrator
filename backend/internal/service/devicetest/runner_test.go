@@ -1,6 +1,8 @@
 package devicetest
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +19,30 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+func makeTestZip(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, content := range files {
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Write(content)
+	}
+	w.Close()
+	return buf.Bytes()
+}
+
+func stageExtractedAndroid(t *testing.T, buildDir, localName string) {
+	t.Helper()
+	extractDir := filepath.Join(buildDir, localName)
+	os.MkdirAll(extractDir, 0o755)
+	os.WriteFile(filepath.Join(extractDir, "app.apk"), []byte("fake-app"), 0o644)
+	os.WriteFile(filepath.Join(extractDir, "test.apk"), []byte("fake-test"), 0o644)
+	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
+}
+
 func digestOf(data []byte) string {
 	h := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(h[:])
@@ -24,35 +50,40 @@ func digestOf(data []byte) string {
 
 type fakePlatform struct {
 	available    error
-	buildPath    string
+	buildPaths   BuildPaths
 	buildErr     error
 	installErr   error
 	runResult    Result
 	runErr       error
 	installedIDs []string
 	testedIDs    []string
-	installedArt []string
+	installedPaths []BuildPaths
 }
 
 func (f *fakePlatform) Available(_ context.Context) error { return f.available }
 
-func (f *fakePlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
+func (f *fakePlatform) VerifyBuild(_ context.Context, buildRef string) (BuildPaths, error) {
 	if f.buildErr != nil {
-		return "", f.buildErr
+		return BuildPaths{}, f.buildErr
 	}
-	if f.buildPath != "" {
-		return f.buildPath, nil
+	if f.buildPaths.AppPath != "" {
+		return f.buildPaths, nil
 	}
-	return "/builds/" + buildRef + ".apk", nil
+	return BuildPaths{
+		ArchivePath:  "/builds/" + buildRef + ".zip",
+		AppPath:      "/builds/" + buildRef + "/app.apk",
+		TestPath:     "/builds/" + buildRef + "/test.apk",
+		ExtractedDir: "/builds/" + buildRef,
+	}, nil
 }
 
-func (f *fakePlatform) Install(_ context.Context, deviceID, artifact string) error {
+func (f *fakePlatform) Install(_ context.Context, deviceID string, paths BuildPaths) error {
 	f.installedIDs = append(f.installedIDs, deviceID)
-	f.installedArt = append(f.installedArt, artifact)
+	f.installedPaths = append(f.installedPaths, paths)
 	return f.installErr
 }
 
-func (f *fakePlatform) RunTest(_ context.Context, deviceID, _ string) (Result, error) {
+func (f *fakePlatform) RunTest(_ context.Context, deviceID, _ string, _ BuildPaths) (Result, error) {
 	f.testedIDs = append(f.testedIDs, deviceID)
 	return f.runResult, f.runErr
 }
@@ -100,8 +131,8 @@ func TestStartAndPollAndroid(t *testing.T) {
 	if len(android.testedIDs) != 1 || android.testedIDs[0] != "serial-ABC123" {
 		t.Fatalf("android tested IDs = %v, want [serial-ABC123]", android.testedIDs)
 	}
-	if len(android.installedArt) != 1 || android.installedArt[0] != "/builds/build-00000000-0000-0000-0000-000000000001.apk" {
-		t.Fatalf("installed artifacts = %v", android.installedArt)
+	if len(android.installedPaths) != 1 || android.installedPaths[0].AppPath != "/builds/build-00000000-0000-0000-0000-000000000001/app.apk" {
+		t.Fatalf("installed paths = %v", android.installedPaths)
 	}
 }
 
@@ -544,10 +575,13 @@ func tlsRunner(srv *httptest.Server, android, ios Platform) *Runner {
 }
 
 func TestBuildProvisioningFromURL(t *testing.T) {
-	apkContent := []byte("fake-apk-content-for-test")
-	digest := digestOf(apkContent)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("fake-app-content"),
+		"test.apk": []byte("fake-test-content"),
+	})
+	digest := digestOf(zipContent)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer srv.Close()
 
@@ -561,20 +595,33 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 		DeviceID:    "serial-X",
 		BuildRef:    "pr-100-abc",
 		BuildDigest: digest,
-		BuildURL:    srv.URL + "/builds/pr-100-abc.apk",
+		BuildURL:    srv.URL + "/builds/pr-100-abc.zip",
 		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-00000000000d.apk")
-	data, err := os.ReadFile(artifact)
-	if err != nil {
-		t.Fatalf("artifact not provisioned: %v", err)
+	localName := "build-00000000-0000-0000-0000-00000000000d"
+	archive := filepath.Join(buildDir, localName+".zip")
+	if _, err := os.Stat(archive); err != nil {
+		t.Fatalf("archive not provisioned: %v", err)
 	}
-	if string(data) != string(apkContent) {
-		t.Fatalf("artifact content mismatch: got %q", string(data))
+	appAPK := filepath.Join(buildDir, localName, "app.apk")
+	data, err := os.ReadFile(appAPK)
+	if err != nil {
+		t.Fatalf("app APK not extracted: %v", err)
+	}
+	if string(data) != "fake-app-content" {
+		t.Fatalf("app APK content mismatch: got %q", string(data))
+	}
+	testAPK := filepath.Join(buildDir, localName, "test.apk")
+	data, err = os.ReadFile(testAPK)
+	if err != nil {
+		t.Fatalf("test APK not extracted: %v", err)
+	}
+	if string(data) != "fake-test-content" {
+		t.Fatalf("test APK content mismatch: got %q", string(data))
 	}
 }
 
@@ -593,17 +640,17 @@ func TestBuildProvisioningMissingNoURL(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when build artifact missing and no URL provided")
 	}
-	if got := err.Error(); !strings.Contains(got, "build artifact not found") {
-		t.Fatalf("error = %q, want 'build artifact not found'", got)
+	if got := err.Error(); !strings.Contains(got, "extracted build not found") {
+		t.Fatalf("error = %q, want 'extracted build not found'", got)
 	}
 }
 
 func TestBuildProvisioningSkipsExisting(t *testing.T) {
-	content := []byte("pre-staged-artifact")
-	digest := digestOf(content)
 	buildDir := t.TempDir()
-	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-00000000000f.apk")
-	os.WriteFile(artifact, content, 0o644)
+	localName := "build-00000000-0000-0000-0000-00000000000f"
+	stageExtractedAndroid(t, buildDir, localName)
+	archiveContent, _ := os.ReadFile(filepath.Join(buildDir, localName+".zip"))
+	digest := digestOf(archiveContent)
 
 	fetched := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -621,7 +668,7 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 		DeviceID:    "serial-X",
 		BuildRef:    "existing-build",
 		BuildDigest: digest,
-		BuildURL:    srv.URL + "/builds/existing-build.apk",
+		BuildURL:    srv.URL + "/builds/existing-build.zip",
 		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
@@ -630,17 +677,16 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	if fetched {
 		t.Fatal("should not fetch when artifact already exists")
 	}
-	data, _ := os.ReadFile(artifact)
-	if string(data) != "pre-staged-artifact" {
-		t.Fatal("existing artifact was overwritten")
-	}
 }
 
 func TestBuildDigestMismatchRejected(t *testing.T) {
-	apkContent := []byte("correct-artifact")
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("correct-app"),
+		"test.apk": []byte("correct-test"),
+	})
 	wrongDigest := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer srv.Close()
 
@@ -654,7 +700,7 @@ func TestBuildDigestMismatchRejected(t *testing.T) {
 		DeviceID:    "serial-X",
 		BuildRef:    "tampered-build",
 		BuildDigest: wrongDigest,
-		BuildURL:    srv.URL + "/builds/tampered-build.apk",
+		BuildURL:    srv.URL + "/builds/tampered-build.zip",
 		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
@@ -663,16 +709,16 @@ func TestBuildDigestMismatchRejected(t *testing.T) {
 	if !strings.Contains(err.Error(), "expected sha256:") {
 		t.Fatalf("error = %q, want digest verification failure", err.Error())
 	}
-	if _, statErr := os.Stat(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000010.apk")); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000010.zip")); statErr == nil {
 		t.Fatal("mismatched artifact should have been removed")
 	}
 }
 
 func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
-	staleContent := []byte("stale-or-corrupted-artifact")
 	correctDigest := digestOf([]byte("expected-content"))
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000011.apk"), staleContent, 0o644)
+	localName := "build-00000000-0000-0000-0000-000000000011"
+	stageExtractedAndroid(t, buildDir, localName)
 
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
@@ -774,10 +820,13 @@ func TestInvalidRequestIDRejected(t *testing.T) {
 }
 
 func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
-	apkContent := []byte("nested-path-artifact")
-	digest := digestOf(apkContent)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("nested-app"),
+		"test.apk": []byte("nested-test"),
+	})
+	digest := digestOf(zipContent)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer srv.Close()
 
@@ -791,20 +840,21 @@ func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
 		DeviceID:    "serial-X",
 		BuildRef:    "builds/subdir/my-app.apk",
 		BuildDigest: digest,
-		BuildURL:    srv.URL + "/artifacts/builds/subdir/my-app.apk",
+		BuildURL:    srv.URL + "/artifacts/builds/subdir/my-app.zip",
 		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000020.apk")
-	data, err := os.ReadFile(artifact)
+	localName := "build-00000000-0000-0000-0000-000000000020"
+	appAPK := filepath.Join(buildDir, localName, "app.apk")
+	data, err := os.ReadFile(appAPK)
 	if err != nil {
-		t.Fatalf("artifact not provisioned: %v", err)
+		t.Fatalf("app APK not extracted: %v", err)
 	}
-	if string(data) != string(apkContent) {
-		t.Fatal("artifact content mismatch")
+	if string(data) != "nested-app" {
+		t.Fatal("app APK content mismatch")
 	}
 }
 
@@ -867,13 +917,16 @@ func TestUntrustedArtifactOriginRejected(t *testing.T) {
 }
 
 func TestTrustedArtifactOriginAllowed(t *testing.T) {
-	apkContent := []byte("trusted-origin-artifact")
-	digest := digestOf(apkContent)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("trusted-app"),
+		"test.apk": []byte("trusted-test"),
+	})
+	digest := digestOf(zipContent)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("X-Amz-Signature") != "presigned-sig" {
 			t.Fatal("presigned signature should be preserved")
 		}
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer srv.Close()
 
@@ -887,7 +940,7 @@ func TestTrustedArtifactOriginAllowed(t *testing.T) {
 		DeviceID:    "serial-X",
 		BuildRef:    "build-1",
 		BuildDigest: digest,
-		BuildURL:    srv.URL + "/builds/app.apk?X-Amz-Signature=presigned-sig&X-Amz-Credential=abc",
+		BuildURL:    srv.URL + "/builds/app.zip?X-Amz-Signature=presigned-sig&X-Amz-Credential=abc",
 		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
@@ -896,12 +949,15 @@ func TestTrustedArtifactOriginAllowed(t *testing.T) {
 }
 
 func TestEscapedS3ObjectKeyPreserved(t *testing.T) {
-	apkContent := []byte("escaped-key-artifact")
-	digest := digestOf(apkContent)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("escaped-app"),
+		"test.apk": []byte("escaped-test"),
+	})
+	digest := digestOf(zipContent)
 	var gotRequestURI string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotRequestURI = r.RequestURI
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer srv.Close()
 
@@ -909,7 +965,7 @@ func TestEscapedS3ObjectKeyPreserved(t *testing.T) {
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := tlsRunner(srv, android, nil)
 
-	escapedPath := "/orgs/org-1/sessions/sess%2Fone/artifacts/build.apk"
+	escapedPath := "/orgs/org-1/sessions/sess%2Fone/artifacts/build.zip"
 	fullURL := srv.URL + escapedPath + "?X-Amz-Signature=sig123&X-Amz-Credential=cred"
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -958,10 +1014,15 @@ type blockingPlatform struct {
 }
 
 func (b *blockingPlatform) Available(_ context.Context) error { return nil }
-func (b *blockingPlatform) VerifyBuild(_ context.Context, name string) (string, error) {
-	return "/builds/" + name + ".apk", nil
+func (b *blockingPlatform) VerifyBuild(_ context.Context, name string) (BuildPaths, error) {
+	return BuildPaths{
+		ArchivePath:  "/builds/" + name + ".zip",
+		AppPath:      "/builds/" + name + "/app.apk",
+		TestPath:     "/builds/" + name + "/test.apk",
+		ExtractedDir: "/builds/" + name,
+	}, nil
 }
-func (b *blockingPlatform) Install(ctx context.Context, _, _ string) error {
+func (b *blockingPlatform) Install(ctx context.Context, _ string, _ BuildPaths) error {
 	if b.installStarted != nil {
 		close(b.installStarted)
 	}
@@ -971,7 +1032,7 @@ func (b *blockingPlatform) Install(ctx context.Context, _, _ string) error {
 	}
 	return ctx.Err()
 }
-func (b *blockingPlatform) RunTest(ctx context.Context, _, _ string) (Result, error) {
+func (b *blockingPlatform) RunTest(ctx context.Context, _, _ string, _ BuildPaths) (Result, error) {
 	if b.testStarted != nil {
 		close(b.testStarted)
 	}
@@ -1132,7 +1193,7 @@ func TestCancelOneRunWhileAnotherDownloadStalled(t *testing.T) {
 
 	stalledID := "00000000-0000-0000-0000-000000000050"
 	secondID := "00000000-0000-0000-0000-000000000051"
-	os.WriteFile(filepath.Join(buildDir, "build-"+secondID+".apk"), []byte("pre-staged"), 0o644)
+	stageExtractedAndroid(t, buildDir, "build-"+secondID)
 
 	type startResult struct {
 		status Status
@@ -1929,9 +1990,6 @@ INSTRUMENTATION_CODE: -1`
 }
 
 func TestAndroidTestPlanValidation(t *testing.T) {
-	android := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
-	r := NewRunner(android, nil)
-
 	for _, tc := range []struct {
 		plan    string
 		wantErr bool
@@ -1945,8 +2003,11 @@ func TestAndroidTestPlanValidation(t *testing.T) {
 		{"/data/local/tmp/test.apk", true},
 		{"", true},
 	} {
+		android := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
+		r := NewRunner(android, nil)
+		reqID := "00000000-0000-0000-0000-0000000000a0"
 		_, err := r.StartTest(context.Background(), StartRequest{
-			RequestID: "00000000-0000-0000-0000-0000000000a0",
+			RequestID: reqID,
 			Platform:  "android",
 			DeviceID:  "serial-X",
 			BuildRef:  "build-1",
@@ -1958,14 +2019,13 @@ func TestAndroidTestPlanValidation(t *testing.T) {
 		if !tc.wantErr && err != nil {
 			t.Errorf("plan %q: unexpected error: %v", tc.plan, err)
 		}
-		r.removeRun("00000000-0000-0000-0000-0000000000a0")
+		if !tc.wantErr {
+			waitForResult(t, r, reqID)
+		}
 	}
 }
 
 func TestIOSTestPlanValidation(t *testing.T) {
-	ios := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
-	r := NewRunner(nil, ios)
-
 	for _, tc := range []struct {
 		plan    string
 		wantErr bool
@@ -1978,8 +2038,11 @@ func TestIOSTestPlanValidation(t *testing.T) {
 		{"", true},
 		{"singleword", true},
 	} {
+		ios := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
+		r := NewRunner(nil, ios)
+		reqID := "00000000-0000-0000-0000-0000000000b0"
 		_, err := r.StartTest(context.Background(), StartRequest{
-			RequestID: "00000000-0000-0000-0000-0000000000b0",
+			RequestID: reqID,
 			Platform:  "ios",
 			DeviceID:  "00008101-001A2B3C4D5E6F",
 			BuildRef:  "build-1",
@@ -1991,7 +2054,9 @@ func TestIOSTestPlanValidation(t *testing.T) {
 		if !tc.wantErr && err != nil {
 			t.Errorf("plan %q: unexpected error: %v", tc.plan, err)
 		}
-		r.removeRun("00000000-0000-0000-0000-0000000000b0")
+		if !tc.wantErr {
+			waitForResult(t, r, reqID)
+		}
 	}
 }
 
@@ -2012,7 +2077,7 @@ func TestAndroidInstallUsesTestFlag(t *testing.T) {
 			return nil, nil
 		},
 	}
-	err := android.Install(context.Background(), "serial-X", "/builds/test.apk")
+	err := android.Install(context.Background(), "serial-X", BuildPaths{AppPath: "/builds/app.apk", TestPath: "/builds/test.apk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2032,16 +2097,18 @@ func TestIOSBuildArtifactExtension(t *testing.T) {
 	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
 	_, err := ios.VerifyBuild(context.Background(), "build-test")
 	if err == nil {
-		t.Fatal("expected error for missing .app")
+		t.Fatal("expected error for missing extracted dir")
 	}
-	if !strings.Contains(err.Error(), ".app") {
-		t.Fatalf("error should reference .app, got: %v", err)
+	if !strings.Contains(err.Error(), "extracted build not found") {
+		t.Fatalf("error should reference extracted build, got: %v", err)
 	}
 }
 
 func TestIOSXctestrunRequired(t *testing.T) {
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "build-test.app"), []byte("fake app"), 0o644)
+	extractDir := filepath.Join(buildDir, "build-test")
+	os.MkdirAll(extractDir, 0o755)
+	os.WriteFile(filepath.Join(extractDir, "App.app"), []byte("fake app"), 0o644)
 	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
 	_, err := ios.VerifyBuild(context.Background(), "build-test")
 	if err == nil {
@@ -2054,33 +2121,37 @@ func TestIOSXctestrunRequired(t *testing.T) {
 
 func TestIOSXctestrunRequestSpecific(t *testing.T) {
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "build-req1.app"), []byte("app"), 0o644)
-	os.WriteFile(filepath.Join(buildDir, "build-req1.xctestrun"), []byte("xctestrun"), 0o644)
-	os.WriteFile(filepath.Join(buildDir, "build-req2.app"), []byte("app"), 0o644)
-	os.WriteFile(filepath.Join(buildDir, "build-req2.xctestrun"), []byte("xctestrun2"), 0o644)
+	for _, name := range []string{"build-req1", "build-req2"} {
+		extractDir := filepath.Join(buildDir, name)
+		os.MkdirAll(extractDir, 0o755)
+		os.WriteFile(filepath.Join(extractDir, "App.app"), []byte("app"), 0o644)
+		os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), []byte("xctestrun-"+name), 0o644)
+	}
 
 	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
-	_, err := ios.VerifyBuild(context.Background(), "build-req1")
+	paths1, err := ios.VerifyBuild(context.Background(), "build-req1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ios.xctestrunPath != filepath.Join(buildDir, "build-req1.xctestrun") {
-		t.Fatalf("xctestrunPath = %q, want req1-specific", ios.xctestrunPath)
+	if paths1.TestPath != filepath.Join(buildDir, "build-req1", "App.xctestrun") {
+		t.Fatalf("TestPath = %q, want req1-specific", paths1.TestPath)
 	}
-	_, err = ios.VerifyBuild(context.Background(), "build-req2")
+	paths2, err := ios.VerifyBuild(context.Background(), "build-req2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ios.xctestrunPath != filepath.Join(buildDir, "build-req2.xctestrun") {
-		t.Fatalf("xctestrunPath = %q, want req2-specific", ios.xctestrunPath)
+	if paths2.TestPath != filepath.Join(buildDir, "build-req2", "App.xctestrun") {
+		t.Fatalf("TestPath = %q, want req2-specific", paths2.TestPath)
+	}
+	if paths1.TestPath == paths2.TestPath {
+		t.Fatal("two requests should have different xctestrun paths")
 	}
 }
 
 func TestIOSLaunchFailedOverridesPassingXCResult(t *testing.T) {
 	callNum := 0
 	ios := &IOSPhysicalPlatform{
-		BuildDir:      t.TempDir(),
-		xctestrunPath: "/fake/test.xctestrun",
+		BuildDir: t.TempDir(),
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			callNum++
 			if callNum == 1 {
@@ -2089,7 +2160,8 @@ func TestIOSLaunchFailedOverridesPassingXCResult(t *testing.T) {
 			return []byte(`{"actions":[{"actionResult":{"status":"succeeded","metrics":{"testsCount":5,"testsFailedCount":0,"testsSkippedCount":0}}}]}`), nil
 		},
 	}
-	result, err := ios.RunTest(context.Background(), "UDID-123", "com.example.UITests")
+	paths := BuildPaths{TestPath: "/fake/test.xctestrun"}
+	result, err := ios.RunTest(context.Background(), "UDID-123", "com.example.UITests", paths)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2132,7 +2204,7 @@ done
 `), 0o755)
 
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "build-00000000-0000-0000-0000-0000000000c0.apk"), []byte("fake"), 0o644)
+	stageExtractedAndroid(t, buildDir, "build-00000000-0000-0000-0000-0000000000c0")
 
 	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
 	runner := NewRunner(android, nil)
@@ -2180,7 +2252,7 @@ done
 `), 0o755)
 
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "build-00000000-0000-0000-0000-0000000000c1.apk"), []byte("fake"), 0o644)
+	stageExtractedAndroid(t, buildDir, "build-00000000-0000-0000-0000-0000000000c1")
 
 	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
 	runner := NewRunner(android, nil)
@@ -2223,7 +2295,7 @@ func TestAndroidFakeToolMissingBuildFixture(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing build")
 	}
-	if !strings.Contains(err.Error(), "build artifact not found") {
+	if !strings.Contains(err.Error(), "extracted build not found") {
 		t.Fatalf("error = %q", err.Error())
 	}
 }
@@ -2302,5 +2374,266 @@ func TestValidateBuildURLParseErrorRedacted(t *testing.T) {
 	}
 	if err.Error() != "invalid build URL" {
 		t.Fatalf("expected fixed error message, got: %s", err.Error())
+	}
+}
+
+func stageExtractedIOS(t *testing.T, buildDir, localName string) {
+	t.Helper()
+	extractDir := filepath.Join(buildDir, localName)
+	os.MkdirAll(extractDir, 0o755)
+	os.WriteFile(filepath.Join(extractDir, "App.app"), []byte("fake-app"), 0o644)
+	os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), []byte("fake-xctestrun"), 0o644)
+	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
+}
+
+func TestInterleavedIOSRequestsNoRace(t *testing.T) {
+	gate := make(chan struct{})
+	buildDir := t.TempDir()
+	stageExtractedIOS(t, buildDir, "build-00000000-0000-0000-0000-0000000000d0")
+	stageExtractedIOS(t, buildDir, "build-00000000-0000-0000-0000-0000000000d1")
+	ios := &IOSPhysicalPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch {
+			case name == "xcodebuild":
+				<-gate
+				return []byte("xcodebuild output"), nil
+			case name == "xcresulttool":
+				return []byte(`{"actions":[{"actionResult":{"status":"succeeded","metrics":{"testsCount":2,"testsFailedCount":0,"testsSkippedCount":0}}}]}`), nil
+			default:
+				return []byte("ok"), nil
+			}
+		},
+	}
+	runner := NewRunner(nil, ios)
+
+	req1 := StartRequest{
+		RequestID: "00000000-0000-0000-0000-0000000000d0",
+		Platform:  "ios", DeviceID: "UDID-1", BuildRef: "build-1", TestPlan: "com.example.UITests",
+	}
+	req2 := StartRequest{
+		RequestID: "00000000-0000-0000-0000-0000000000d1",
+		Platform:  "ios", DeviceID: "UDID-2", BuildRef: "build-2", TestPlan: "com.example.UITests",
+	}
+
+	_, err1 := runner.StartTest(context.Background(), req1)
+	if err1 != nil {
+		t.Fatal(err1)
+	}
+	_, err2 := runner.StartTest(context.Background(), req2)
+	if err2 != nil {
+		t.Fatal(err2)
+	}
+
+	close(gate)
+
+	s1 := waitForResult(t, runner, req1.RequestID)
+	s2 := waitForResult(t, runner, req2.RequestID)
+	if !s1.Result.Passed {
+		t.Fatalf("request 1 should pass: %+v", s1.Result)
+	}
+	if !s2.Result.Passed {
+		t.Fatalf("request 2 should pass: %+v", s2.Result)
+	}
+}
+
+func TestCleanDirectoryAndroidProvisioningFixture(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("clean-android-app"),
+		"test.apk": []byte("clean-android-test"),
+	})
+	digest := digestOf(zipContent)
+
+	fakeADB := filepath.Join(t.TempDir(), "adb")
+	os.WriteFile(fakeADB, []byte(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    version)
+      echo "Android Debug Bridge version 1.0.41"; exit 0 ;;
+    install)
+      echo "Success"; exit 0 ;;
+    instrument)
+      cat <<'RESULT'
+Test results for InstrumentationTestRunner=...
+Time: 1.0
+
+OK (2 tests)
+
+INSTRUMENTATION_CODE: -1
+RESULT
+      exit 0 ;;
+  esac
+done
+`), 0o755)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	runner := tlsRunner(srv, android, nil)
+
+	entries, _ := os.ReadDir(buildDir)
+	if len(entries) != 0 {
+		t.Fatalf("build directory not empty at start: %v", entries)
+	}
+
+	reqID := "00000000-0000-0000-0000-0000000000e0"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "clean-build",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/clean-build.zip",
+		TestPlan:    "com.example.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := waitForResult(t, runner, reqID)
+	if !status.Result.Passed {
+		t.Fatalf("expected pass from clean directory, got: %+v", status.Result)
+	}
+	if status.Result.Summary != "all 2 tests passed" {
+		t.Fatalf("summary = %q", status.Result.Summary)
+	}
+
+	localName := "build-" + reqID
+	appAPK := filepath.Join(buildDir, localName, "app.apk")
+	if _, err := os.Stat(appAPK); err != nil {
+		t.Fatalf("app APK not found after provisioning: %v", err)
+	}
+	testAPK := filepath.Join(buildDir, localName, "test.apk")
+	if _, err := os.Stat(testAPK); err != nil {
+		t.Fatalf("test APK not found after provisioning: %v", err)
+	}
+}
+
+func TestCleanDirectoryIOSProvisioningFixture(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app":       []byte("clean-ios-app"),
+		"App.xctestrun": []byte("clean-ios-xctestrun"),
+	})
+	digest := digestOf(zipContent)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	fakeDevicectl := filepath.Join(t.TempDir(), "xcrun")
+	os.WriteFile(fakeDevicectl, []byte("#!/bin/sh\necho 'ok'\n"), 0o755)
+	fakeXcodebuild := filepath.Join(t.TempDir(), "xcodebuild")
+	os.WriteFile(fakeXcodebuild, []byte("#!/bin/sh\necho 'xcodebuild output'\n"), 0o755)
+
+	ios := &IOSPhysicalPlatform{
+		BuildDir:      buildDir,
+		DevicectlPath: fakeDevicectl,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch {
+			case strings.Contains(name, "xcrun") || strings.Contains(name, "devicectl"):
+				return []byte("ok"), nil
+			case name == "xcodebuild":
+				return []byte("xcodebuild output"), nil
+			case name == "xcresulttool":
+				return []byte(`{"actions":[{"actionResult":{"status":"succeeded","metrics":{"testsCount":3,"testsFailedCount":0,"testsSkippedCount":0}}}]}`), nil
+			}
+			return nil, fmt.Errorf("unexpected: %s", name)
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+
+	entries, _ := os.ReadDir(buildDir)
+	if len(entries) != 0 {
+		t.Fatalf("build directory not empty at start: %v", entries)
+	}
+
+	reqID := "00000000-0000-0000-0000-0000000000e1"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "ios",
+		DeviceID:    "UDID-123",
+		BuildRef:    "clean-ios",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/clean-ios.zip",
+		TestPlan:    "com.example.UITests",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := waitForResult(t, runner, reqID)
+	if !status.Result.Passed {
+		t.Fatalf("expected pass from clean directory, got: %+v", status.Result)
+	}
+	if status.Result.Summary != "all 3 tests passed" {
+		t.Fatalf("summary = %q", status.Result.Summary)
+	}
+
+	localName := "build-" + reqID
+	appFile := filepath.Join(buildDir, localName, "App.app")
+	if _, err := os.Stat(appFile); err != nil {
+		t.Fatalf(".app not found after provisioning: %v", err)
+	}
+	xctestrun := filepath.Join(buildDir, localName, "App.xctestrun")
+	if _, err := os.Stat(xctestrun); err != nil {
+		t.Fatalf(".xctestrun not found after provisioning: %v", err)
+	}
+}
+
+func TestZipPathTraversalRejected(t *testing.T) {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	f, _ := w.Create("../../../etc/evil.apk")
+	f.Write([]byte("evil"))
+	w.Close()
+
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "evil.zip")
+	os.WriteFile(archive, buf.Bytes(), 0o644)
+
+	extractDir := filepath.Join(dir, "extracted")
+	err := extractZip(archive, extractDir, "android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "evil.apk")); err == nil {
+		t.Fatal("path traversal should not write outside extract directory")
+	}
+}
+
+func TestZipNonArtifactFilesSkipped(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":    []byte("real-app"),
+		"test.apk":   []byte("real-test"),
+		"README.txt":  []byte("should be skipped"),
+		"malware.sh": []byte("should be skipped"),
+	})
+
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "test.zip")
+	os.WriteFile(archive, zipContent, 0o644)
+
+	extractDir := filepath.Join(dir, "extracted")
+	err := extractZip(archive, extractDir, "android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(extractDir, "README.txt")); err == nil {
+		t.Fatal("non-APK files should be skipped")
+	}
+	if _, err := os.Stat(filepath.Join(extractDir, "malware.sh")); err == nil {
+		t.Fatal("non-APK files should be skipped")
+	}
+	if _, err := os.Stat(filepath.Join(extractDir, "app.apk")); err != nil {
+		t.Fatal("app.apk should be extracted")
+	}
+	if _, err := os.Stat(filepath.Join(extractDir, "test.apk")); err != nil {
+		t.Fatal("test.apk should be extracted")
 	}
 }
