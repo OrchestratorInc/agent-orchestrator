@@ -1497,6 +1497,10 @@ func (d *Driver) initialize(
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
 	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
 	conv.reopenOnStop = d.cfg.ReopenOnStop
+	if conv.reopenOnStop {
+		conv.optionGate = make(chan struct{}, 1)
+		conv.keepsStop = proc.acpState != nil && proc.acpState.KeepsClientState
+	}
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()

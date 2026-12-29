@@ -3996,6 +3996,15 @@ func (c *Controller) InterruptPreservingQueue(ctx context.Context) error {
 	return c.interruptTurn(ctx, "", true, nil)
 }
 
+// stopTurn is how conv stops a turn for the user, ending its subagents too
+// where a plain interrupt leaves them working.
+func stopTurn(conv ports.ChatConversation) func(context.Context, string) error {
+	if stopper, ok := conv.(ports.ChatTurnWorkStopper); ok {
+		return stopper.StopTurn
+	}
+	return conv.Interrupt
+}
+
 // interruptTurn stops the turn in flight. wanted, when set, is asked last, right before the provider is told to stop.
 func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, preserveQueue bool, wanted func() bool) error {
 	var aimed domain.ConversationTurn
@@ -4008,8 +4017,8 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 		}
 	}
 	interrupt := c.conv.Interrupt
-	if stopper, ok := c.conv.(ports.ChatTurnWorkStopper); ok && !preserveQueue {
-		interrupt = stopper.StopTurn
+	if !preserveQueue {
+		interrupt = stopTurn(c.conv)
 	}
 	c.mu.Lock()
 	c.interrupts++

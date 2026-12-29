@@ -160,7 +160,8 @@ surfaces that as an auth failure. fx's `session/cancel` ends the prompt but leav
 its subagents working (checked on 0.0.19 and 0.0.21), so Stop also closes and
 resumes the session (`ReopenOnStop`), then restores the model and mode picked since
 launch. If that fails, or the daemon restarted and those choices are unknown, AO
-stops the fx process and the Chat resumes in a new one. Shell commands fx already
+stops the fx process and the Chat resumes in a new one. The persistent host keeps an
+unfinished Stop, so a daemon that restarts in between completes it. Shell commands fx already
 moved to the background survive the reopen. Stakpak's `session/load` neither reloads nor replays
 stored messages, so restoring a Stakpak Chat whose process has exited fails with
 `CHAT_RESUME_FAILED` (the binding sets `LoadLosesContext`) instead of continuing

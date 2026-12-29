@@ -657,6 +657,8 @@ func newToolStateFromCall(call *acpsdk.SessionUpdateToolCall) *toolState {
 // rememberedClientState is what the persistent host keeps for the controller
 // that reattaches after a daemon restart.
 type rememberedClientState struct {
+	// Stopping is conversation.stopping.
+	Stopping           bool              `json:"stopping,omitempty"`
 	AnnouncedSubagents []rememberedChild `json:"announcedSubagents,omitempty"`
 }
 
@@ -724,7 +726,7 @@ func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 			parents[child.parent] = true
 		}
 	}
-	var state rememberedClientState
+	state := rememberedClientState{Stopping: c.stopping}
 	for _, session := range slices.Sorted(maps.Keys(c.announced)) {
 		child := c.announced[session]
 		if child.finished && !parents[session] {

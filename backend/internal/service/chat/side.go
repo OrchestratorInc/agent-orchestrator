@@ -2520,7 +2520,7 @@ func (s *Service) InterruptSideQuestion(ctx context.Context, session domain.Sess
 		runtime.stopRequested = true
 	}
 	runtime.mu.Unlock()
-	if err := runtime.conv.Interrupt(ctx, ""); err != nil {
+	if err := stopTurn(runtime.conv)(ctx, ""); err != nil {
 		if stopping {
 			runtime.mu.Lock()
 			runtime.stopRequested = false

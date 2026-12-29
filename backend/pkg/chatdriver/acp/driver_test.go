@@ -858,6 +858,7 @@ type fakeAgent struct {
 	blockLoadCall     int
 	blockResume       bool
 	resumeConfig      []acpsdk.SessionConfigOption
+	onResume          func()
 	blockInitialize   bool
 	onInitialize      func()
 	loadStarted       chan struct{}
@@ -1192,8 +1193,11 @@ func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessi
 	a.resumeParams = params
 	a.resumeCalls++
 	block := a.blockResume
-	config := a.resumeConfig
+	config, onResume := a.resumeConfig, a.onResume
 	a.mu.Unlock()
+	if onResume != nil {
+		onResume()
+	}
 	if block {
 		<-ctx.Done()
 		return acpsdk.ResumeSessionResponse{}, ctx.Err()

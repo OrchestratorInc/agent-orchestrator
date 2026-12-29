@@ -66,6 +66,11 @@ func (c *conversation) SetConfigOption(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	release, err := c.holdOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	c.mu.Lock()
 	sessionID := c.sessionID
 	closed := c.closed

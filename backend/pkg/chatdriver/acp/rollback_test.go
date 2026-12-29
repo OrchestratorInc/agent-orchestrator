@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -338,6 +339,51 @@ func TestRollbackRecordedReachesTheBinding(t *testing.T) {
 	}
 }
 
+// startStoppableTurn runs a turn that ends only once it is cancelled, on an
+// agent that resumes with its launch options.
+func startStoppableTurn(t *testing.T, agent *fakeAgent) (*conversation, string) {
+	t.Helper()
+	options := func(model, mode string) []acpsdk.SessionConfigOption {
+		return []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", model, "launch", "picked", "later"),
+			selectConfigOption("mode", "Mode", "mode", mode, "full-access", "ask"),
+		}
+	}
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	caps := closeAndResume().AgentCapabilities
+	agent.capabilities = &caps
+	agent.newConfig, agent.resumeConfig = options("picked", "ask"), options("launch", "full-access")
+	agent.onCancel = func() { close(cancelled) }
+	agent.customPrompt = func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		close(started)
+		<-cancelled
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessFX,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		ReopenOnStop: true,
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	conv := opened.(*conversation)
+	turn, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "go"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(turn.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	<-started
+	return conv, turn.ProviderTurnID
+}
+
 func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -351,55 +397,16 @@ func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 		{name: "unknown options stop the provider instead", explicit: true, stale: true, wantStopped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			options := func(model, mode string) []acpsdk.SessionConfigOption {
-				return []acpsdk.SessionConfigOption{
-					selectConfigOption("model", "Model", "model", model, "launch", "picked"),
-					selectConfigOption("mode", "Mode", "mode", mode, "full-access", "ask"),
-				}
-			}
-			started, cancelled := make(chan struct{}), make(chan struct{})
-			caps := closeAndResume().AgentCapabilities
-			agent := &fakeAgent{
-				capabilities: &caps,
-				newConfig:    options("picked", "ask"),
-				resumeConfig: options("launch", "full-access"),
-				onCancel:     func() { close(cancelled) },
-				customPrompt: func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
-					close(started)
-					<-cancelled
-					return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
-				},
-			}
-			driver := New(Config{
-				Harness:      domain.HarnessFX,
-				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-				Probe:        func(context.Context) error { return nil },
-				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-				ReopenOnStop: true,
-			}, slog.New(slog.DiscardHandler))
-			driver.useTestProcess(fakeSpawn(agent))
-			opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-			if err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			t.Cleanup(func() { _ = opened.Close() })
-			conv := opened.(*conversation)
+			agent := &fakeAgent{}
+			conv, turnID := startStoppableTurn(t, agent)
 			conv.mu.Lock()
 			conv.optionsStale = tc.stale
 			conv.mu.Unlock()
-			turn, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "go"})
-			if err != nil {
-				t.Fatalf("SendTurn: %v", err)
-			}
-			if err := conv.StartDeferredTurn(turn.ProviderTurnID); err != nil {
-				t.Fatalf("StartDeferredTurn: %v", err)
-			}
-			<-started
 			stop := conv.Interrupt
 			if tc.explicit {
 				stop = conv.StopTurn
 			}
-			if err := stop(context.Background(), turn.ProviderTurnID); err != nil {
+			if err := stop(context.Background(), turnID); err != nil {
 				t.Fatalf("stop: %v", err)
 			}
 			settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
@@ -416,14 +423,49 @@ func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 			if tc.wantResumes > 0 && (model != "picked" || mode != "ask") {
 				t.Fatalf("restored model %q and mode %q, want the choices made before Stop", model, mode)
 			}
-			next := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventControllerState })
-			want := ports.ChatControllerReady
-			if tc.wantStopped {
-				want = ports.ChatControllerStopped
+			ready := false
+			for event := range conv.Events() {
+				if ready = event.ControllerState == ports.ChatControllerReady; ready {
+					break
+				}
 			}
-			if got := next[len(next)-1].ControllerState; got != want {
-				t.Fatalf("controller state after Stop = %q, want %q", got, want)
+			if ready == tc.wantStopped {
+				t.Fatalf("controller ready after Stop = %v, want the provider stopped = %v", ready, tc.wantStopped)
 			}
 		})
+	}
+}
+
+func TestStopHoldsTheTurnWhileItsSessionReopens(t *testing.T) {
+	reopening, resume := make(chan struct{}), make(chan struct{})
+	agent := &fakeAgent{onResume: func() { close(reopening); <-resume }}
+	conv, turnID := startStoppableTurn(t, agent)
+	if err := conv.StopTurn(context.Background(), turnID); err != nil {
+		t.Fatalf("StopTurn: %v", err)
+	}
+	<-reopening
+	// ErrChatNoActiveTurn would make the controller settle the turn at once.
+	if err := conv.StopTurn(context.Background(), turnID); err != nil {
+		t.Fatalf("repeated StopTurn = %v, want the first Stop's outcome", err)
+	}
+	picked := make(chan error, 1)
+	go func() {
+		_, err := conv.SetConfigOption(context.Background(), "model", ports.ChatConfigOptionValue{Select: "later"})
+		picked <- err
+	}()
+	select {
+	case err := <-picked:
+		t.Fatalf("SetConfigOption returned %v while the session was reopening", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(resume)
+	if err := <-picked; err != nil {
+		t.Fatalf("SetConfigOption: %v", err)
+	}
+	collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.options["model"] != "later" || agent.options["mode"] != "ask" {
+		t.Fatalf("options after Stop = %v, want the newest model and the kept mode", agent.options)
 	}
 }

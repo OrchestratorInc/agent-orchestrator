@@ -171,6 +171,14 @@ type conversation struct {
 	// optionsStale is set when a live reconnect rebuilt configOptions from the
 	// host's session/new snapshot, until the agent states them again. Guarded by mu.
 	optionsStale bool
+	// stopping is a Stop that has yet to end the turn's work, kept by the host
+	// so a restart still finishes it. Guarded by mu; keepStopMu orders its sends.
+	stopping   bool
+	keepsStop  bool
+	keepStopMu sync.Mutex
+	// optionGate holds option changes while a Stop reopens the session. Nil when
+	// Stop never does.
+	optionGate chan struct{}
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -776,6 +784,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	c.mu.Unlock()
 	if durableBusy && c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && c.promptErrorTracker != nil {
 		c.promptErrorTracker.PromptStarted()
+	}
+	if durableBusy {
+		c.resumeStop(ctx, providerTurnID)
 	}
 	c.pollSubagentRecords()
 	for _, event := range c.reopenRestoredRuns() {
@@ -2380,13 +2391,20 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	c.mu.Lock()
 	active := c.activeTurn
 	sessionID := c.sessionID
-	if active == "" || c.settlingTurn == active || (providerTurnID != "" && providerTurnID != active) {
+	reopening := c.interrupt != nil && c.interrupt.stopWork
+	if active == "" || (c.settlingTurn == active && !reopening) || (providerTurnID != "" && providerTurnID != active) {
 		c.mu.Unlock()
 		return ports.ErrChatNoActiveTurn
 	}
 	if prior := c.interrupt; prior != nil {
-		prior.stopWork = prior.stopWork || stopWork
+		upgraded := stopWork && !prior.stopWork
+		if upgraded {
+			prior.stopWork, c.stopping = true, true
+		}
 		c.mu.Unlock()
+		if upgraded {
+			c.keepStop(ctx)
+		}
 		// A repeated Stop for the turn already being cancelled is the same request,
 		// not a new one: ACP's session/cancel is a notification with no turn id, so
 		// sending it again cannot be scoped and adds nothing. Answer with the first
@@ -2406,9 +2424,13 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	}
 	attempt := &interruptAttempt{turnID: active, done: make(chan struct{}), stopWork: stopWork}
 	c.interrupt = attempt
+	c.stopping = stopWork
 	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
+	if stopWork {
+		c.keepStop(ctx)
+	}
 
 	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	c.mu.Lock()
@@ -2418,9 +2440,14 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 		// The notification never crossed the connection, so keep the local
 		// Prompt alive and allow a later retry to make a fresh attempt.
 		c.interrupt = nil
+		c.stopping = false
 	}
+	stopWork = attempt.stopWork
 	c.mu.Unlock()
 	if err != nil {
+		if stopWork {
+			c.keepStop(context.WithoutCancel(ctx))
+		}
 		return errors.Errorf("ACP session/cancel: %w", err)
 	}
 	// Not every provider withdraws its open questions on session/cancel (ACP
