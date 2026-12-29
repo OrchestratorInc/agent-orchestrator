@@ -27,6 +27,7 @@ export const aoBridge: AoBridge =
 			onEvent: () => () => undefined,
 		},
 		app: {
+			usesPublicOpenRouter: async () => false,
 			getVersion: async () => "0.0.0-preview",
 			chooseDirectory: async () => null,
 			checkGitRepository: async () => true,

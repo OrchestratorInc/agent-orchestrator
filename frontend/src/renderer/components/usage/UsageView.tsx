@@ -34,6 +34,7 @@ import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
 import { CloudUsageLimits } from "./CloudUsageLimits";
 import { UsageLimits } from "./UsageLimits";
+import { LocalEngineUsage } from "./LocalEngineUsage";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
@@ -129,7 +130,12 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		}
 		setRefreshPending(true);
 		try {
-			await accountActions.refresh();
+			await Promise.all([
+				accountActions.refresh(),
+				queryClient.invalidateQueries({ queryKey: ["usage", "installed-engines"] }),
+ queryClient.invalidateQueries({ queryKey:["usage","provider"] }),
+				queryClient.invalidateQueries({ queryKey: ["usage", "report"] }),
+			]);
 		} catch (error) {
 			showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
 		} finally {
@@ -275,19 +281,12 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 									)}
 								</>
 							) : isLimits ? (
-								accounts.data ? (
-									<>
-										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} now={now} />
-									</>
-								) : accounts.isLoading ? (
-									loading
-								) : accounts.error ? (
-									failed(accounts.error)
-								) : (
-									<UsageLimits accounts={[]} now={now} />
-								)
-							) : report.data && report.data.rows.length > 0 ? (
+								<div className="flex flex-col gap-10">
+ {accounts.error ? staleError(accounts.error) : null}
+ {accounts.data?.length ? <UsageLimits accounts={accounts.data} now={now} /> : accounts.isLoading ? loading : null}
+ {accounts.data && !accounts.error ? <LocalEngineUsage revision={accounts.dataUpdatedAt} verifying={accounts.isFetching || accounts.isPlaceholderData} key={JSON.stringify(accounts.data?.map(a => [a.id,a.harness,a.default,a.signedIn,a.loggedIn,a.email,a.orgId]))} now={now} /> : null}
+ </div>
+ ) : report.data && report.data.rows.length > 0 ? (
 								<>
 									{staleError(report.error)}
 									<div className={cn("transition-opacity", report.isPlaceholderData && "opacity-60")}>

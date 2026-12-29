@@ -41,6 +41,31 @@ function nextUpdateRequestId(prefix = "feature-update"): string {
 }
 
 export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) {
+ if(window.aoLocalReadings) return <LocalUpdates titleHidden={titleHidden}/>;
+ return <StandardUpdates titleHidden={titleHidden}/>;
+}
+
+function LocalUpdates({titleHidden}:{titleHidden?:boolean}){
+ const {t}=useTranslation();
+ const [checking,setChecking]=useState(false);
+ const [info,setInfo]=useState("");
+ const version=useQuery({queryKey:["local-installed-version"],queryFn:()=>aoBridge.app.getVersion()});
+ async function check(){
+ setChecking(true);
+ try{
+ const result=await window.aoLocalReadings?.release();
+ if(!result?.rows || !/^v?\d+\.\d+\.\d+$/.test(result.rows)) throw Error();
+ setInfo(t("localRelease.latest",{version:result.rows}));
+ }catch{setInfo(t("localRelease.failure"))}finally{setChecking(false)}
+ }
+ return <SettingsSection title={t("settings.updates.versionSection")} sectionId="updates" titleHidden={titleHidden} grouped groupClassName="settings-even-rows">
+ <SettingsRow label={version.data ? "v"+version.data : t("settings.updates.versionSection")} description={<span role="status">{info||t("localRelease.note")}</span>}>
+ <Button variant="secondary" size="sm" disabled={checking} onClick={()=>void check()}>{t(checking?"localRelease.checking":"localRelease.check")}</Button>
+ </SettingsRow>
+ </SettingsSection>
+}
+
+function StandardUpdates({titleHidden}:{titleHidden?:boolean}) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const query = useQuery({

@@ -1,3 +1,4 @@
+import { unrealDefaults, usesPublicOpenRouter } from "./main/unreal-defaults";
 import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
@@ -533,6 +534,7 @@ let pendingSessionDeepLink: string | null = null;
 // flushed on the TRAY_RENDERER_READY handshake like pendingSessionDeepLink.
 let pendingBillingSection: string | null = null;
 let daemonProcess: ChildProcess | null = null;
+const publicRouterDaemons = new WeakSet<ChildProcess>();
 // Set once this instance owns the single-instance lock; a no-op before that.
 let lifecycleLog: LifecycleRecord = () => undefined;
 let daemonStoppingProcess: ChildProcess | null = null;
@@ -3116,15 +3118,18 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	let child: ChildProcess;
 	launchTiming.mark("daemonSpawned");
 	try {
+		const localEnv = daemonEnv(keep);
+		const launchEnv = import.meta.env.VITE_AO_UNREAL_OPENROUTER === "on" ? unrealDefaults(localEnv) : localEnv;
 		child = spawn(spawnLaunch.command, spawnLaunch.args, {
 			cwd: launch.cwd,
-			env: daemonEnv(keep),
+			env: launchEnv,
 			shell: launch.shell,
 			detached: true,
 			// Hide the daemon's console on a Windows GUI launch (no flashing terminal).
 			windowsHide: true,
 			stdio,
 		});
+		if (usesPublicOpenRouter(launchEnv)) publicRouterDaemons.add(child);
 	} catch (err) {
 		// spawn can throw synchronously for invalid args; don't leak the log fd.
 		if (keepDaemonLogFd !== undefined) {
@@ -3769,6 +3774,8 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
+ipcMain.handle("app:usesPublicOpenRouter", () => Boolean(daemonProcess && publicRouterDaemons.has(daemonProcess)
+	&& daemonProcess.exitCode === null && (!daemonStatus.pid || daemonStatus.pid === daemonProcess.pid)));
 ipcMain.handle("app:getVersion", () => app.getVersion());
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();

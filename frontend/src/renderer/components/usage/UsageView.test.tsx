@@ -31,7 +31,7 @@ vi.mock("../../hooks/useUsageReport", () => ({
 	},
 }));
 vi.mock("../../hooks/useAgentAccounts", () => ({
-	useAgentAccounts: () => ({ data: [], isLoading: false, isFetching: false, error: null }),
+	useAgentAccounts: () => ({ data: [{ id: "demo" }], isLoading: false, isFetching: false, error: null }),
 	useAgentAccountActions: () => ({ refresh: mocks.localRefresh }),
 }));
 vi.mock("../../hooks/useCloudAgentAccounts", () => ({
@@ -43,6 +43,7 @@ vi.mock("../../hooks/useCloudAgentAccounts", () => ({
 	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
 }));
 vi.mock("./UsageLimits", () => ({ UsageLimits: () => <p>Limits content</p> }));
+vi.mock("./LocalEngineUsage", () => ({ LocalEngineUsage: () => <p>Installed engine summary</p> }));
 vi.mock("../../hooks/useCloudTokenUsage", () => ({
 	useCloudTokenUsageAvailable: () => mocks.cloudAvailable,
 	useCloudTokenUsage: (days: number, offset: number, enabled: boolean) => {
@@ -96,6 +97,7 @@ describe("UsageView", () => {
 		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
 		expect(within(views).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Limits content")).toBeInTheDocument();
+		expect(screen.getByText("Installed engine summary")).toBeInTheDocument();
 		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, false);
 		// Project and period only apply to spend; refresh stays for every view.
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
@@ -163,6 +165,7 @@ describe("UsageView", () => {
 		expect(within(cloudViews).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
 		expect(within(cloudViews).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		expect(screen.queryByText("Installed engine summary")).not.toBeInTheDocument();
 		await user.click(within(cloudViews).getByRole("button", { name: "Spend" }));
 		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
 		expect(screen.getByText("Usage nudge content")).toBeInTheDocument();

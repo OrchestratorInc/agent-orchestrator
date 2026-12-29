@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Orchestrator · Local usage",
+  "version": "1.0.0",
+  "description": "Read four dashboard meters in this browser and report numbers only to local Orchestrator.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzTmw07v0xCf6pQAH7Mlqldr7aYMAy9DI5+Nyl+aSdC19CSk3noA+PwjLCZqCN+3+l9NC5V6AGKp8Rnb+VetNW3xwlR30dEh7fUZnvHVG/LLTedSg4SYPETpYZ0yA5eYNtnSEdWzkVj/evDoJfrJI7KNc1r5mgyr0p3+8reJ4QKDbGHYZN2xYqdr+JoSIiU/PvAfhZQ5z8PMWwrbyGhJ5dFu6uP4YMzhtXsl42lCOX4gZLoLuZmwnEqRsrgDzuDgEZ6c8DmS9aYObkN/QPf5POplXTplxmNlHc2p4i4P8O9szhAETFodZmwSrgskEXOc3e2YRakLmN8cRZQTSRbWdUwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "alarms",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Refresh dashboard meters"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://dev.meta.ai/usage",
+        "https://dev.meta.ai/usage?*",
+        "https://github.com/settings/copilot",
+        "https://grok.com/dashboard",
+        "https://aistudio.google.com/rate-limit",
+        "https://aistudio.google.com/rate-limit?*"
+      ],
+      "js": [
+        "parser.js",
+        "read.js"
+      ]
+    }
+  ]
+}

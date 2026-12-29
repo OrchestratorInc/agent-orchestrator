@@ -440,7 +440,7 @@ describe("Cloud harness tab", () => {
 		expect(within(codex).queryByText("Version unavailable")).toBeNull();
 	});
 
-	it("labels the account row as the local tab does: a dot, how it is logged in, and Log in again", async () => {
+	it("labels the account row as the local tab does: a dot, how it is logged in, and Change login", async () => {
 		providerConnections.value = [
 			{ id: "cl-1", provider: "claude-code", label: "default", validationState: "valid", config: { credentialType: "oauth_token" } },
 			{ id: "cx-1", provider: "codex", label: "default", validationState: "valid", config: { credentialType: "api_key" } },
@@ -452,7 +452,7 @@ describe("Cloud harness tab", () => {
 		const claude = await openHarness("claude-code");
 		expect(within(claude).getByText("Connected")).toBeInTheDocument();
 		expect(within(claude).getByText("Signed in with an account")).toBeInTheDocument();
-		expect(within(claude).getByRole("button", { name: "Log in again" })).toBeInTheDocument();
+		expect(within(claude).getByRole("button", { name: "Change login" })).toBeInTheDocument();
 		expect(within(claude).queryByRole("button", { name: "Login" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
 		expect(within(await openHarness("codex")).getByText("Using an API key")).toBeInTheDocument();

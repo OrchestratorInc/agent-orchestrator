@@ -210,6 +210,7 @@ if (typeof window !== "undefined") {
 			onEvent: () => () => undefined,
 		},
 		app: {
+			usesPublicOpenRouter: async () => false,
 			getVersion: async () => "0.0.0-test",
 			chooseDirectory: async () => null,
 			checkGitRepository: async () => true,

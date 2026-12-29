@@ -287,3 +287,16 @@ it("focuses the status after a fast failure while the manual check action is sti
 	expect(screen.getByRole("button", { name: "Checking for updates…" })).toBeDisabled();
 	expect(screen.getByTestId("update-status-line")).toHaveFocus();
 });
+it("uses release metadata for the local build without calling the installer",async()=>{
+ const release=vi.fn().mockResolvedValueOnce({rows:"v0.16.3"}).mockRejectedValueOnce(new Error("ENOENT app-update.yml"));
+ window.aoLocalReadings={release,router:vi.fn(),muse:vi.fn(),copilot:vi.fn()};
+ try{
+ renderUpdates();
+ fireEvent.click(await screen.findByRole("button",{name:"Check for updates"}));
+ expect(await screen.findByText(/Latest upstream release v0.16.3/)).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Check for updates"}));
+ expect(await screen.findByText(/Could not reach the release list/)).toBeVisible();
+ expect(screen.queryByText(/ENOENT/)).toBeNull();
+ expect(updDownload).not.toHaveBeenCalled();
+ }finally{delete window.aoLocalReadings}
+});

@@ -32,6 +32,12 @@ function renderTab(props: Partial<ComponentProps<typeof HarnessAccountTab>> = {}
 }
 
 describe("HarnessAccountTab sign-in row", () => {
+	it("directs personal Gemini users to AGY while keeping login available", () => {
+		renderTab({ details: { ...details(), agentId: "gemini", authStatus: "unauthorized", needsLogin: true } });
+		expect(screen.getByText(/AGY \(Antigravity\)/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Login" })).toBeEnabled();
+	});
+
 	it("marks a fresh sign-in with the same green tone the Health tab uses", () => {
 		renderTab();
 		expect(screen.getByText("Connected", { selector: "span" }).querySelector(".bg-success")).not.toBeNull();
@@ -52,7 +58,7 @@ describe("HarnessAccountTab sign-in row", () => {
 			onToggleDiagnostics={vi.fn()} onCopyDiagnostics={vi.fn()} onInstall={vi.fn()} onSelectMethod={vi.fn()} onCopyCommand={vi.fn()} onUpdate={vi.fn()}
 			onLogin={vi.fn()} onLogout={vi.fn()} onVerify={vi.fn()} onCloseAuth={vi.fn()} onRetryAuth={vi.fn()} onTerminalState={vi.fn()} />);
 		expect(announcer).toHaveTextContent("Connected");
-		expect(screen.getByRole("button", { name: "Log in again" })).toHaveFocus();
+		expect(screen.getByRole("button", { name: "Change login" })).toHaveFocus();
 	});
 });
 

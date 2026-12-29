@@ -506,6 +506,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 		// So does a metered sign-in, such as Anthropic Console.
 		account.loggedIn ? t("settings.agentAccounts.apiKeyBilled") : t("settings.agentAccounts.signedOut"),
 	] : [
+		account.signedIn ? t("settings.harness.loggedIn") : null,
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		kind === "setup_token" && account.keyHint ? t("settings.agentAccounts.tokenEnding", { hint: account.keyHint }) : null,
 		// An API key (or a cloud provider login) in the CLI's own folder launches
@@ -523,10 +524,10 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 				<p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p>
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
-				{cliLogin && !(account.provider === "codex" && agentAccountUsable(account))
-					? <Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.agentAccounts.signInAgain")}</Button>
+				{cliLogin && (!account.signedIn || !cliLogin.canLogout || !account.loggedIn)
+					? <Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t(account.loggedIn || account.signedIn ? "settings.harness.loginAgain" : "settings.connectors.signIn")}</Button>
 					: !replaces && !agentAccountUsable(account) && !account.device
-						? <Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || !onSignInAgain} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button>
+						? <Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || !onSignInAgain} onClick={onSignInAgain}>{t("settings.connectors.signIn")}</Button>
 						: null}
 				{account.default
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>

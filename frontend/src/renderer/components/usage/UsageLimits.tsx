@@ -93,15 +93,26 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 	);
 }
 
-function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
+export function quotaLabels(used: number, locale: string) {
+	const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 }).format;
+	return { percent: format(used / 100), remaining: format((100 - used) / 100) };
+}
+
+export function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
-	const used = Math.round(usedPercent(window.usedPercent));
+	const countdown = formatCountdown(window.resetsAt, now);
+	if (!Number.isFinite(window.usedPercent) || (window.resetsAt != null && !countdown)) {
+		return <>
+			<span className="truncate text-control text-foreground">{window.label}</span>
+			<span className="col-span-3 text-xs text-muted-foreground">{t("usage.engines.unavailable")}</span>
+		</>;
+	}
+	const used = usedPercent(window.usedPercent);
 	const tone = usedTone(used);
 	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
 	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
-	const countdown = formatCountdown(window.resetsAt, now);
 	const runsOutIn = pace?.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
-	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
+	const { percent, remaining } = quotaLabels(["unreal-agent","muse","copilot","cursor","gemini"].includes(harness) ? Math.round(used) : used, i18n.language);
 	return (
 		<>
 			<span className="truncate text-control text-foreground">{window.label}</span>
@@ -124,7 +135,8 @@ function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAcco
 				) : null}
 			</div>
 			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground">
-				{countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""}
+				<span className="block">{t("usage.engines.remaining", { value: remaining })}</span>
+				{countdown ? <span>{t("usage.limits.resetsIn", { value: countdown })}</span> : null}
 			</span>
 			{pace ? (
 				<p className={cn("col-span-2 col-start-3 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums", pace.runsOutAt ? "text-warning" : "text-muted-foreground")}>

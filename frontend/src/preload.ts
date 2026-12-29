@@ -301,6 +301,7 @@ const api = {
 	},
 	dictation: dictationIpc(ipcRenderer),
 	app: {
+		usesPublicOpenRouter: () => ipcRenderer.invoke("app:usesPublicOpenRouter") as Promise<boolean>,
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,

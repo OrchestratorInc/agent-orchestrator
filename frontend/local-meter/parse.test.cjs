@@ -1,0 +1,12 @@
+const parse=require('./extension/parser'),assert=require('node:assert/strict');
+const muse="Muse Code Everyday Usage subscription\nCurrent usage\n0% used\nWeekly limit\n0% used\nResets 4 Jan at 5:30 am";
+const rows=parse("muse",muse,new Date(2026,11,29));
+assert.equal(rows.length,2);
+assert.equal(new Date(rows[1].reset).getFullYear(),2027);
+assert.equal(rows[1].used,0);
+assert.equal(parse("copilot","GitHub Copilot Free Usage Inline suggestions0% used Included credits0% used").length,2);
+assert.equal(parse("cursor","Free Upgrade 0 % used Weekly included usage")[0].used,0);
+assert.equal(parse("cursor","Free Upgrade 101 % used Weekly included usage").length,0);
+assert.equal(parse("gemini","Default Gemini Project Peak usage per model compared to its limit over the last 28 days Gemini Helium Text-out models 0 / 5 0 / 250K 0 / 20 View in charts")[1].limit,250000);
+for(const id of ["muse","gemini","copilot","cursor"])assert.deepEqual(parse(id,"Sign in"),[]);
+console.log("four providers, roll-over reset, invalid and missing readings passed");

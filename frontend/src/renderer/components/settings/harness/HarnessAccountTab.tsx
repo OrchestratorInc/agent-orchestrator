@@ -168,6 +168,8 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		{/* A harness with no installable method explains how it is maintained instead. */}
 		{isInstalled && details.manualOnly && plan?.reason && !(details.showUpdate && !details.canUpdate) ? <p className="-mt-3 text-xs text-settings-muted">{plan.reason}</p> : null}
 
+		{details.agentId === "unreal-agent" && isInstalled ? <p className="text-sm text-settings-muted">{t("settings.harness.unrealBilling")}</p> : null}
+		{details.agentId === "gemini" && isInstalled && details.authStatus !== "authorized" ? <p className="text-sm text-settings-muted">{t("settings.harness.geminiIndividual")}</p> : null}
 		{/* With accounts listed, the CLI's own login is a row there, not a card of its own. */}
 		{(isInstalled || rowAuthWorkflow) && !accountProvider ? <HarnessDetailGroup title={t("settings.harness.account")}>
 			{!loginPanel && <HarnessDetailRow

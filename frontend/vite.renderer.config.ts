@@ -173,6 +173,7 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 		"font-src 'self' data:",
 		[
 			"connect-src",
+			"https://openrouter.ai/api/v1/models",
 			"'self'",
 			"data:",
 			// A just-sent PDF or text file is read from its object URL (see img-src).

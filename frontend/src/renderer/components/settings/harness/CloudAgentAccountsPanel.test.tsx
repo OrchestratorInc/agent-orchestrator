@@ -62,8 +62,10 @@ describe("CloudAgentAccountsPanel", () => {
 		renderPanel();
 		await screen.findByText("work@example.com");
 		expect(screen.getByRole("heading", { name: "Accounts" })).toBeInTheDocument();
-		// A subscription login can be redone in the browser; a working key has nothing to sign in again.
-		expect(within(row("a-1")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
+		expect(within(row("a-1")).getByRole("button", { name: "Change login" })).toBeEnabled();
+		expect(within(row("a-1")).getByText(/Connected/)).toBeInTheDocument();
+		expect(within(row("a-1")).queryByRole("button", { name: "Reconnect" })).toBeNull();
+		expect(within(row("a-1")).queryByRole("button", { name: "Sign in again" })).toBeNull();
 		expect(within(row("a-3")).queryByRole("button", { name: "Sign in again" })).toBeNull();
 		// Each subscription login shows its plan usage, as the local Accounts card does.
 		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
@@ -125,7 +127,7 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(within(row("a-3")).getByText("Codex API key")).toBeInTheDocument();
 		expect(within(row("a-3")).getByText("Logged in without a subscription")).toBeInTheDocument();
 		expect(within(row("a-4")).getByText("The login was revoked.")).toBeInTheDocument();
-		expect(within(row("a-4")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
+		expect(within(row("a-4")).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
 		expect(within(row("a-4")).queryByRole("button", { name: "Make default" })).toBeNull();
 		expect(screen.queryByText("claude@example.com")).toBeNull();
 	});

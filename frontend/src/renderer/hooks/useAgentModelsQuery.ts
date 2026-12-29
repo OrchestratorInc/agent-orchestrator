@@ -1,3 +1,4 @@
+import { withOpenRouterModels } from "../lib/unreal-models";
 import { apiErrorException } from "../lib/api-error-exception";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
@@ -53,7 +54,10 @@ async function requestAgentModels(
 				});
 	signal?.throwIfAborted();
 	if (result.error) throw apiErrorException(result.error);
-	const catalog = result.data as AgentModelCatalog;
+	const original = result.data as AgentModelCatalog;
+	const catalog = agentId === "unreal-agent" && (!hostId || hostId === LOCAL_HOST) && !catalogScope
+		? await withOpenRouterModels(original, (await window.ao?.app?.usesPublicOpenRouter?.().catch(() => false)) ?? false, signal)
+		: original;
 	const normalized = agentId === "claude-code" ? { ...catalog, models: foldClaudeAliasDefault(catalog.models) } : catalog;
 	if (mode !== "cached" || catalogOnly) {
 		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, catalogScope, hostId)) : normalized;

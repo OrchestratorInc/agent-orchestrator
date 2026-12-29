@@ -63,12 +63,12 @@ beforeEach(() => {
 it("signs a signed-out saved account in again in its own folder", async () => {
 	const user = userEvent.setup();
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 
 	expect(postMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId: "acct-b" } }, body: {} });
 	expect(await screen.findByTestId("agent-account-login-terminal")).toBeInTheDocument();
 	// Only the signed-out saved account offers it; it cannot be made default while signed out.
-	expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(1);
+	expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(1);
 	expect(screen.queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
 
 	await user.click(screen.getByRole("button", { name: "Check sign-in" }));
@@ -79,7 +79,7 @@ it("names Windows Developer Mode, not Orchestrator's, when Windows refused an ac
 	postMock.mockImplementation(() => Promise.resolve({ error: { code: "AGENT_ACCOUNT_UNSHARED", message: "server text", details: { windowsDeveloperMode: true } } }));
 	const user = userEvent.setup();
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 
 	const alert = await screen.findByRole("alert");
 	expect(alert).toHaveTextContent("Turn on Windows Developer Mode to use this account.");
@@ -93,7 +93,7 @@ it("keeps any other failed account link an error without the Developer Mode help
 	postMock.mockImplementation(() => Promise.resolve({ error: { code: "AGENT_ACCOUNT_UNSHARED", message: "server text" } }));
 	const user = userEvent.setup();
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 
 	const alert = await screen.findByRole("alert");
 	expect(alert).toHaveClass("text-error");
@@ -133,7 +133,7 @@ it("signs this computer's login in through the CLI once it can, when a chat asks
 it("does not check a closed sign-in, and the remove dialog starts without an old error", async () => {
 	const user = userEvent.setup();
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 	const exited = terminalState.value;
 	await user.click(await screen.findByRole("button", { name: "Close sign-in" }));
 	// The closed terminal still reports its exit.
@@ -167,7 +167,7 @@ it("checks a sign-in once when the CLI exits during a check", async () => {
 		return Promise.resolve({ data: {} });
 	});
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
 	// The CLI exits while that check is still running.
 	terminalState.value?.("exited");
@@ -192,7 +192,7 @@ it("returns to the chat turn waiting on a Claude login once its account signs in
 		return Promise.resolve({ data: {} });
 	});
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
 
 	await waitFor(() => expect(useUiStore.getState().loginReturn?.loggedInAt).toBeDefined());
@@ -213,7 +213,7 @@ it("keeps the chat waiting when a different account signs in", async () => {
 		return Promise.resolve({ data: {} });
 	});
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
 
 	await waitFor(() => expect(postMock.mock.calls.some(([path]) => path === "/api/v1/agents/accounts/login/{operationId}/verify")).toBe(true));
@@ -225,18 +225,27 @@ it("keeps the chat waiting when a different account signs in", async () => {
 
 // The CLI's own login has no card of its own: its row signs it in again and
 // out through the harness's login terminal, and has no folder to remove.
-it("signs the CLI login in again and out from its own row", async () => {
+it("shows a connected CLI account with logout and no redundant sign-in", async () => {
 	const user = userEvent.setup();
 	const cliLogin = { disabled: false, canLogout: true, onSignIn: vi.fn(), onLogout: vi.fn() };
 	renderPanel(cliLogin);
 	const row = await findCliLoginRow();
-	await user.click(within(row).getByRole("button", { name: "Sign in again" }));
+	expect(row).toHaveTextContent("Connected");
+	expect(within(row).queryByRole("button", { name: /Sign in/ })).toBeNull();
 	await user.click(within(row).getByRole("button", { name: "Log out" }));
 
-	expect(cliLogin.onSignIn).toHaveBeenCalledTimes(1);
+	expect(cliLogin.onSignIn).not.toHaveBeenCalled();
 	expect(cliLogin.onLogout).toHaveBeenCalledTimes(1);
 	expect(within(row).queryByRole("button", { name: "Remove account" })).not.toBeInTheDocument();
 	expect(postMock).not.toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}/login", expect.anything());
+});
+
+it("keeps recovery for a CLI without logout", async () => {
+	const cli = { disabled: false, canLogout: false, onSignIn: vi.fn(), onLogout: vi.fn() };
+	renderPanel(cli);
+	const row = await findCliLoginRow();
+	await userEvent.click(within(row).getByRole("button", { name: "Change login" }));
+	expect(cli.onSignIn).toHaveBeenCalledOnce();
 });
 
 it("offers only a sign-in on a signed-out CLI login, held while a login terminal is open", async () => {
@@ -245,7 +254,7 @@ it("offers only a sign-in on a signed-out CLI login, held while a login terminal
 	}));
 	renderPanel({ disabled: true, canLogout: true, onSignIn: vi.fn(), onLogout: vi.fn() });
 	const row = await findCliLoginRow();
-	expect(within(row).getByRole("button", { name: "Sign in again" })).toBeDisabled();
+	expect(within(row).getByRole("button", { name: "Sign in" })).toBeDisabled();
 	expect(within(row).queryByRole("button", { name: "Log out" })).not.toBeInTheDocument();
 });
 
@@ -260,6 +269,8 @@ it("shows an API-key CLI login as logged in without a subscription and keeps its
 	renderPanel(cliLogin);
 	const row = await findCliLoginRow();
 	expect(row).toHaveTextContent("Logged in without a subscription");
+	await user.click(within(row).getByRole("button", { name: "Change login" }));
+	expect(cliLogin.onSignIn).toHaveBeenCalledOnce();
 	expect(row).not.toHaveTextContent("Signed out");
 	await user.click(within(row).getByRole("button", { name: "Log out" }));
 	expect(cliLogin.onLogout).toHaveBeenCalledTimes(1);
@@ -380,7 +391,7 @@ it("names the organization when signing in again lands in another one", async ()
 		return Promise.resolve({ data: {} });
 	});
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
 	await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This account is b@example.com · Acme. Sign in again with that login."));
 });
@@ -393,7 +404,7 @@ it("says an API key is not a subscription sign-in and keeps the sign-in open", a
 		return Promise.resolve({ data: {} });
 	});
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
 	await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This is an API key, not a subscription. Sign in with your subscription account."));
 	expect(screen.getByTestId("agent-account-login-terminal")).toBeInTheDocument();
@@ -582,7 +593,7 @@ it("shows an API key account with Replace key in the same panel instead of a sig
 		if (!found) throw new Error("no API key row");
 		return found;
 	});
-	expect(within(row).queryByRole("button", { name: "Sign in again" })).not.toBeInTheDocument();
+	expect(within(row).queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
 	expect(within(row).getByRole("button", { name: "Make default" })).toBeEnabled();
 	// Only subscriptions move at a usage limit, so one of each shows no handoff switch.
 	expect(screen.queryByRole("switch", { name: "Move to another account at a usage limit" })).not.toBeInTheDocument();
@@ -652,12 +663,13 @@ it("cancels an account sign-in that starts after the panel went away", async () 
 it("keeps the computer's own sign-in waiting while an account signs in", async () => {
 	const user = userEvent.setup();
 	const onSignIn = vi.fn();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts: [{ ...device, signedIn: false, loggedIn: false }, saved] } }));
 	renderPanelWithMethods({ disabled: false, canLogout: true, onSignIn, onLogout: vi.fn() });
 	const row = await findCliLoginRow();
-	expect(within(row).getByRole("button", { name: "Sign in again" })).toBeEnabled();
+	expect(within(row).getByRole("button", { name: "Sign in" })).toBeEnabled();
 
 	await user.click(screen.getByRole("button", { name: "Add account" }));
-	expect(within(row).getByRole("button", { name: "Sign in again" })).toBeDisabled();
+	expect(within(row).getByRole("button", { name: "Sign in" })).toBeDisabled();
 });
 
 it("adds an account in a terminal on a daemon from before sign-in methods", async () => {
@@ -804,7 +816,7 @@ it("sends the chosen color when adding an API key account", async () => {
 it("opens an account's sign-in again right under its own row", async () => {
 	const user = userEvent.setup();
 	renderPanel();
-	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
 
 	const row = document.querySelector<HTMLElement>('[data-agent-account="acct-b"]')!;
 	await waitFor(() => expect(row.nextElementSibling?.querySelector('[data-testid="agent-account-login-terminal"]')).toBeInTheDocument());

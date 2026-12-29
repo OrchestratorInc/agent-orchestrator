@@ -466,7 +466,7 @@ describe("HarnessSettingsSection", () => {
 			expect(update).toBeEnabled();
 			// Also exercise the handler before React replaces the old Update control.
 			act(() => {
-				fireEvent.click(within(page).getByRole("button", { name: "Log in again" }));
+				fireEvent.click(within(page).getByRole("button", { name: "Change login" }));
 				fireEvent.click(update);
 			});
 			const panel = await within(page).findByRole("region", { name: "Sign in to Codex" });
@@ -1063,7 +1063,7 @@ describe("HarnessSettingsSection", () => {
 			renderSection();
 			let page = await findAgentRow("codex");
 			expect(await within(page).findByRole("button", { name: "Update" })).toBeEnabled();
-			await userEvent.click(within(page).getByRole("button", { name: "Log in again" }));
+			await userEvent.click(within(page).getByRole("button", { name: "Change login" }));
 			expect(within(page).queryByRole("button", { name: "Update" })).toBeNull();
 			await userEvent.click(within(page).getByRole("button", { name: "ChatGPT in browser" }));
 			await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/auth/operations", expect.anything()));
@@ -1116,7 +1116,7 @@ describe("HarnessSettingsSection", () => {
 			const first = showRemote();
 			let page = await findAgentRow("codex");
 			expect(await within(page).findByRole("button", { name: "Update" })).toBeEnabled();
-			await userEvent.click(within(page).getByRole("button", { name: "Log in again" }));
+			await userEvent.click(within(page).getByRole("button", { name: "Change login" }));
 			await userEvent.click(within(page).getByRole("button", { name: "Device code" }));
 			await waitFor(() => expect(requests.some((request) => request.method === "POST" && request.path.endsWith("/auth/operations"))).toBe(true));
 			expect(await within(page).findByRole("button", { name: "Open sign-in page" })).toBeVisible();
@@ -1175,7 +1175,7 @@ describe("HarnessSettingsSection", () => {
 		expect(within(row).getByText("Codex CLI login")).toBeInTheDocument();
 		// The CLI's own login is a row of the accounts list, not a card of its own.
 		expect(within(page).queryByRole("button", { name: "Login" })).toBeNull();
-		await userEvent.click(within(row).getByRole("button", { name: "Sign in again" }));
+		await userEvent.click(within(row).getByRole("button", { name: "Sign in" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", { params: { path: { agent: "codex" } } });
 		expect(await screen.findByRole("button", { name: "Complete login terminal" })).toBeInTheDocument();
 	});
@@ -1213,7 +1213,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		expect(await within(page).findByText("Connected")).toBeInTheDocument();
-		await userEvent.click(await within(page).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(page).findByRole("button", { name: "Change login" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", { params: { path: { agent: "codex" } } });
 		expect(await screen.findByRole("button", { name: "Complete login terminal" })).toBeInTheDocument();
 	});
@@ -1783,7 +1783,7 @@ describe("HarnessSettingsSection", () => {
 		const codexPage = await findAgentRow("codex");
 		expect(within(codexPage).getByText("Connected")).toBeInTheDocument();
 		expect(within(codexPage).queryByRole("button", { name: "Login" })).toBeNull();
-		await user.click(within(codexPage).getByRole("button", { name: "Log in again" }));
+		await user.click(within(codexPage).getByRole("button", { name: "Change login" }));
 		expect(within(codexPage).getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
 	});
 
@@ -1906,7 +1906,7 @@ describe("HarnessSettingsSection", () => {
 		expect(await within(row).findByText("Credentials not verified")).toBeInTheDocument();
 		expect(within(row).queryByText("Configured")).toBeNull();
 		expect(within(row).queryByRole("button", { name: "Login" })).not.toBeInTheDocument();
-		expect(within(row).getByRole("button", { name: "Log in again" })).toBeEnabled();
+		expect(within(row).getByRole("button", { name: "Change login" })).toBeEnabled();
 	});
 
 	it("offers fx installation while readiness refreshes automatically", async () => {
@@ -2461,7 +2461,7 @@ describe("HarnessSettingsSection", () => {
 		expect(await within(row).findByText("Installed")).toBeInTheDocument();
 		expect(within(row).queryByText("Configured")).toBeNull();
 		expect(within(row).queryByRole("button", { name: "Login" })).not.toBeInTheDocument();
-		expect(within(row).getByRole("button", { name: "Log in again" })).toBeEnabled();
+		expect(within(row).getByRole("button", { name: "Change login" })).toBeEnabled();
 		await waitFor(() => expect(within(row).queryByTestId("inline-terminal-body")).not.toBeInTheDocument());
 	});
 

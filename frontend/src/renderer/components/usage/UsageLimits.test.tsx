@@ -2,9 +2,30 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../../hooks/useAgentAccounts";
 import { TooltipProvider } from "../ui/tooltip";
-import { UsageLimits } from "./UsageLimits";
+import { quotaLabels, UsageLimits } from "./UsageLimits";
 
 describe("UsageLimits", () => {
+	it.each(["en", "fr", "de"])("formats both percentages in %s", locale => {
+		const format = new Intl.NumberFormat(locale, { style: "percent" }).format;
+		expect(quotaLabels(12, locale)).toEqual({ percent: format(0.12), remaining: format(0.88) });
+	});
+	it("hides expired or invalid readings and bounds the remaining amount", () => {
+		const now = new Date("2026-11-30T12:00:00Z");
+		const account: AgentAccount = {
+			id: "demo", provider: "agy", device: true, kind: "subscription", default: true, signedIn: true, loggedIn: true,
+			limits: { fetchedAt: now.toISOString(), windows: [
+				{ id: "old", label: "Old", usedPercent: 40, resetsAt: now.toISOString() },
+				{ id: "bad", label: "Invalid", usedPercent: NaN },
+				{ id: "high", label: "High", usedPercent: 101 },
+				{ id: "low", label: "Low", usedPercent: -1 },
+			] },
+		};
+		render(<TooltipProvider><UsageLimits accounts={[account]} now={now} /></TooltipProvider>);
+		expect(screen.getAllByText("Usage unavailable")).toHaveLength(2);
+		expect(screen.queryByText("60% left")).toBeNull();
+		expect(screen.getByText("0% left")).toBeVisible();
+		expect(screen.getByText("100% left")).toBeVisible();
+	});
 	it("renders AGY quota windows alongside Codex and Claude Code", () => {
 		const now = new Date("2026-11-30T12:00:00Z");
 		const accounts: AgentAccount[] = [
@@ -36,6 +57,7 @@ describe("UsageLimits", () => {
 		expect(screen.getByText("Gemini · Weekly")).toBeInTheDocument();
 		expect(screen.getByText("Claude and GPT · Session (5h)")).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "Gemini · Session (5h): 12% used" })).toHaveAttribute("aria-valuenow", "12");
+		expect(screen.getByText("88% left")).toBeVisible();
 	});
 
 	it("explains non-subscription API-key logins without marking them signed out", () => {
@@ -55,4 +77,8 @@ describe("UsageLimits", () => {
 		expect(screen.getByText("Logged in without a subscription")).toBeInTheDocument();
 		expect(screen.queryByText("Signed out")).not.toBeInTheDocument();
 	});
+});
+
+it("keeps a small remaining balance visible",()=>{
+ expect(quotaLabels(99.5,"en")).toEqual({percent:"99.5%",remaining:"0.5%"});
 });
