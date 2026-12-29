@@ -24,7 +24,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
  * preview and live data here.
  */
 
-import { AlertTriangle } from "@/components/app-icons";
+import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +88,6 @@ import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
-import { ChatLoadingSkeleton } from "./ChatLoadingSkeleton";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
@@ -1379,7 +1378,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
-			<ChatLoadingSkeleton label="Loading conversation" />
+			<Centered>
+				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
+				<span className="text-xs text-muted-foreground">Loading conversation</span>
+			</Centered>
 		);
 	}
 

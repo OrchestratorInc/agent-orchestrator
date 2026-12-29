@@ -49,7 +49,7 @@ import { canLeaveSharedProject, useLeaveShareSupported } from "../lib/leave-shar
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
-import { readChatAhead } from "../lib/bot-navigation";
+import { useReadOrchestratorChatAhead } from "../hooks/useReadOrchestratorChatAhead";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
@@ -2536,25 +2536,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		: { to: "/projects/$projectId", params: { projectId: project.id }, search: { cloud: project.kind === CLOUD_PROJECT_KIND } });
 	const botViewActive = useProjectBotViewActive(project, true);
 	const openBotView = useOpenProjectBotView(project);
-	const queryClient = useQueryClient();
-	const chatReadTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(chatReadTimerRef.current), []);
-	const readChat = () => {
-		clearTimeout(chatReadTimerRef.current);
-		if (!orchestrator || botViewActive) return;
-		if (project.hostId) {
-			if (orchestrator.mode !== "chat") return;
-			if (queryClient.getQueryState(conversationQueryKey(orchestrator.id, project.hostId))?.data !== undefined) refreshRemoteConversationOnce(queryClient, orchestrator.id, project.hostId);
-			else void queryClient.prefetchInfiniteQuery(conversationQueryOptions(orchestrator.id, project.hostId));
-			return;
-		}
-		if (queryClient.getQueryState(conversationQueryKey(orchestrator.id))?.isInvalidated) refreshLocalConversationOnce(queryClient, orchestrator.id);
-		else void readChatAhead(queryClient, orchestrator.id, orchestrator);
-	};
-	const readChatWhenResting = () => {
-		clearTimeout(chatReadTimerRef.current);
-		chatReadTimerRef.current = setTimeout(readChat, CHAT_PREFETCH_REST_MS);
-	};
+	const { read: readChat, readWhenResting: readChatWhenResting, cancel: cancelChatRead } = useReadOrchestratorChatAhead(orchestrator, project.hostId, botViewActive);
 	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
@@ -2694,7 +2676,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								}}
 								onMouseEnter={readChatWhenResting}
 								onMouseMove={readChatWhenResting}
-								onMouseLeave={() => clearTimeout(chatReadTimerRef.current)}
+								onMouseLeave={cancelChatRead}
 								onFocus={readChat}
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;

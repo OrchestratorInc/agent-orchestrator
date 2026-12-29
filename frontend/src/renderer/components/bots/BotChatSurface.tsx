@@ -20,7 +20,6 @@ import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { ChatLoadingSkeleton } from "../chat/ChatLoadingSkeleton";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
@@ -225,9 +224,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, headerAction, cover, 
 							{!homeSessionId ? (
 								covered ? null : noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 							) : (setupActive && !setupRecord) || setupUnknown ? (
-								<ChatLoadingSkeleton label={t("orchestratorView.loading")} />
+								<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 							) : home && held ? null : home && historyHold !== "none" ? (
-								historyHold === "loading" ? <ChatLoadingSkeleton label={t("orchestratorView.loading")} /> : null
+								historyHold === "loading" ? <BotNotice>{t("orchestratorView.loading")}</BotNotice> : null
 							) : home ? (
 								// Every setup stack opens on the greeting, stamped with when the bot was made.
 								<TimelineStartTime.Provider value={bot.createdAt || undefined}>
@@ -259,7 +258,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, headerAction, cover, 
 							) : homeMissing ? (
 								<BotNotice alert>{t("bots.noHome")}</BotNotice>
 							) : (
-								<ChatLoadingSkeleton label={t("orchestratorView.loading")} />
+								<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 							)}
 						</div>
 						{covered ? (
