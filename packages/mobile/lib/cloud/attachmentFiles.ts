@@ -7,7 +7,7 @@ import type { CloudClient } from "./client";
 
 // The phone's side of cloud attachments: reading a picked file to upload it,
 // and keeping a sent one on the phone to show it. An attachment's bytes never
-// change once uploaded, so a downloaded copy is kept in the cache for good.
+// change once uploaded, so a cached copy can be reused while it exists.
 
 export const cloudUploadDeps: CloudUploadDeps = {
 	readBytes: async (uri) => new Uint8Array(await new File(uri).arrayBuffer()),
@@ -40,7 +40,8 @@ export function cloudAttachmentUri(client: Pick<CloudClient, "attachmentRequest"
 	downloads.set(key, download);
 	// A failed download is tried again the next time the file is shown; one
 	// that is gone is not asked for again.
-	download.catch((error: unknown) => { if (!(error instanceof MessageFileGoneError)) downloads.delete(key); });
+	const release = () => { if (downloads.get(key) === download) downloads.delete(key); };
+	download.then(release, (error: unknown) => { if (!(error instanceof MessageFileGoneError)) release(); });
 	return download;
 }
 
