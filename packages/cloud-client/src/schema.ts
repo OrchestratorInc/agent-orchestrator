@@ -5898,28 +5898,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/cloud/v1/me/push-hold": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** @description Holds back pushes of these notification types to the account's phones
-         *     for 75 seconds, because the person is at a computer whose desktop app
-         *     shows them. The app renews it while they stay. Types not listed are
-         *     still pushed, and an empty list ends the hold. A held push is not sent
-         *     later; the notification stays in the inbox.
-         *      */
-        put: operations["putPushHold"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/cloud/v1/remote-hosts/{hostId}/address": {
         parameters: {
             query?: never;
@@ -6377,10 +6355,6 @@ export interface components {
             platform: "ios" | "android";
             /** @description The phone's name, shown wherever the account lists its devices. */
             deviceName?: string;
-        };
-        PutPushHoldInput: {
-            /** @description The notification types the desktop app shows. */
-            types: string[];
         };
         RemoteHostAddress: {
             /**
@@ -23896,32 +23870,6 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
-            default: components["responses"]["Error"];
-        };
-    };
-    putPushHold: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutPushHoldInput"];
-            };
-        };
-        responses: {
-            /** @description Held, or ended. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            /** @description `validation_error`: `types` is missing, has more than 100 entries, or holds an invalid type. */
-            422: components["responses"]["ValidationError"];
             default: components["responses"]["Error"];
         };
     };

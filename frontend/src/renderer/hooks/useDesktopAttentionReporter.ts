@@ -1,21 +1,11 @@
 import { useEffect } from "react";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
-import { CloudCpError } from "../lib/cloud-cp/errors";
-import { ASIDE_REPLY, MENTIONED, ORCHESTRATOR_MESSAGE } from "../lib/cloud-notifications";
-import {
-	startAttentionReporter,
-	withAttentionDeadline,
-	type AttentionNotifications,
-	type AttentionReporterDeps,
-	type AttentionTarget,
-} from "../lib/desktop-attention-reporter";
+import { startAttentionReporter, withAttentionDeadline, type AttentionNotifications, type AttentionTarget } from "../lib/desktop-attention-reporter";
 import { baseUrlForHost, clientForHost, connectedHosts, subscribeConnectedHosts } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 import {
-	isNotificationAllowed,
 	isSourceAllowed,
-	NOTIFICATION_KINDS,
 	remoteNotificationSource,
 	withRevampKinds,
 	type NotificationPreferences,
@@ -24,9 +14,6 @@ import {
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { useUiStore } from "../stores/ui-store";
-import { useCloudCp } from "./useCloudCp";
-import { useCloudInboxSupport } from "./useCloudNotifications";
-import { useMentionsOffered } from "./useMentionsOffered";
 
 const path = "/api/v1/attention/{clientId}" as const;
 
@@ -46,17 +33,6 @@ export function attentionNotifications(
 ): AttentionNotifications {
 	if (!preferences.loaded || !isSourceAllowed(preferences, source)) return { enabled: false, mutedKinds: [] };
 	return { enabled: true, mutedKinds: [...withRevampKinds(preferences, revamp).filters.mutedKinds] };
-}
-
-export function cloudTypesShown(
-	preferences: NotificationPreferences & { loaded: boolean },
-	revamp: boolean,
-	mentions: boolean,
-): string[] {
-	if (!preferences.loaded) return [];
-	const effective = withRevampKinds(preferences, revamp);
-	const types = [...NOTIFICATION_KINDS.flatMap((kind) => [...kind.types]), ORCHESTRATOR_MESSAGE, ...(mentions ? [MENTIONED, ASIDE_REPLY] : [])];
-	return types.filter((type) => isNotificationAllowed(effective, type, "cloud"));
 }
 
 function subscribeNotificationPreferences(listener: () => void): () => void {
@@ -95,46 +71,27 @@ function attentionTargets(clientId: string): AttentionTarget[] {
 	return targets;
 }
 
-function reportWhileMounted(deps: Pick<AttentionReporterDeps, "targets" | "onTargetsChange">): () => void {
-	const stop = startAttentionReporter({
-		getAttention: () => aoBridge.attention.get(),
-		onAttentionChange: (listener) => aoBridge.attention.onChange(listener),
-		onNotificationsChange: subscribeNotificationPreferences,
-		...deps,
-	});
-	window.addEventListener("pagehide", stop);
-	return () => {
-		window.removeEventListener("pagehide", stop);
-		stop();
-	};
-}
-
 /**
- * Reports whether the person is at this computer to this computer's daemon,
- * every connected remote host and AO Cloud, with what it shows of each one's
+ * Reports whether the person is at this computer to this computer's daemon
+ * and to every connected remote host, with what it shows of each one's
  * notifications; each holds back those phone pushes meanwhile.
  */
 export function useDesktopAttentionReporter(): void {
-	const { client, ready, baseUrl } = useCloudCp(true, { bindAccount: true });
-	const inbox = useCloudInboxSupport(baseUrl.replace(/\/+$/, "")) === "supported";
-	const mentions = useMentionsOffered(ready);
-	useEffect(() => {
-		if (!ready || !inbox) return;
-		const hold = (types: string[]) =>
-			withAttentionDeadline((signal) => client.holdMyPushes(types, { signal })).then(
-				() => 204,
-				(error: unknown) => (error instanceof CloudCpError ? error.status : undefined),
-			);
-		const shown = () => cloudTypesShown(useNotificationPreferencesStore.getState(), notificationsRevampEnabled(useUiStore.getState()), mentions);
-		return reportWhileMounted({
-			targets: () => [{ key: "cloud", report: ({ atComputer }) => hold(atComputer ? shown() : []), forget: () => hold([]) }],
-			onTargetsChange: () => () => undefined,
-		});
-	}, [client, ready, inbox, mentions]);
 	useEffect(() => {
 		// Each reporter holds its own lease, so a stopped one's DELETE can never
 		// end the lease of the one that replaced it (a remount, a reload).
 		const clientId = crypto.randomUUID();
-		return reportWhileMounted({ targets: () => attentionTargets(clientId), onTargetsChange: subscribeConnectedHosts });
+		const stop = startAttentionReporter({
+			getAttention: () => aoBridge.attention.get(),
+			onAttentionChange: (listener) => aoBridge.attention.onChange(listener),
+			targets: () => attentionTargets(clientId),
+			onTargetsChange: subscribeConnectedHosts,
+			onNotificationsChange: subscribeNotificationPreferences,
+		});
+		window.addEventListener("pagehide", stop);
+		return () => {
+			window.removeEventListener("pagehide", stop);
+			stop();
+		};
 	}, []);
 }
