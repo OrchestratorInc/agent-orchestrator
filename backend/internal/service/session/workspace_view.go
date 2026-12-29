@@ -141,7 +141,8 @@ func validWorkspaceBranchSelector(raw string) bool {
 }
 
 func resolveWorkspaceBranchRef(raw string) (ref, displayName string, valid bool) {
-	if localName, ok := strings.CutPrefix(raw, "refs/heads/"); ok {
+	if strings.HasPrefix(raw, "refs/heads/refs/remotes/") {
+		localName := strings.TrimPrefix(raw, "refs/heads/")
 		return raw, localName, validWorkspaceBranchName(localName)
 	}
 	if remoteName, ok := strings.CutPrefix(raw, "refs/remotes/"); ok {
@@ -223,6 +224,12 @@ func (s *Service) resolveCheckedOutView(ctx context.Context, rec domain.SessionR
 // Every Git argument after the tip lookup is a SHA.
 func resolveBranchView(ctx context.Context, root, name string, project domain.ProjectRecord, projectOK bool) (resolvedWorkspaceView, error) {
 	ref, displayName, _ := resolveWorkspaceBranchRef(name)
+	if _, err := gitWorkspaceOutput(ctx, root, "show-ref", "--verify", "--quiet", ref); err != nil {
+		if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) || ctx.Err() != nil {
+			return resolvedWorkspaceView{}, err
+		}
+		return resolvedWorkspaceView{}, apierr.NotFound("WORKSPACE_BRANCH_NOT_FOUND", "Branch not found")
+	}
 	out, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil && (errors.Is(err, ports.ErrWorkspaceRepoUnavailable) || ctx.Err() != nil) {
 		return resolvedWorkspaceView{}, err
@@ -233,7 +240,8 @@ func resolveBranchView(ctx context.Context, root, name string, project domain.Pr
 	}
 	view := resolvedWorkspaceView{WorkspaceViewInfo: WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: displayName, TipSHA: tip}, root: root}
 	defaultName, defaultRef, defaultSHA := viewDefaultBranch(ctx, root, project, projectOK)
-	if displayName != defaultName && defaultSHA != "" {
+	isDefault := displayName == defaultName && !(strings.HasPrefix(ref, "refs/heads/") && strings.HasPrefix(defaultName, "refs/remotes/"))
+	if !isDefault && defaultSHA != "" {
 		if base, ok := gitMergeBaseOf(ctx, root, defaultSHA, tip); ok {
 			view.BaseSHA, view.BaseRef, view.RangeMode = base, defaultRef, WorkspaceRangeSinceBase
 			view.rangeBefore = base

@@ -283,12 +283,17 @@ export function scopeFiles(manifest: WorkspaceFilesResponse, scope: ScopeKind, l
 }
 
 export function branchDisplayName(name: string): string {
-	return name.replace(/^refs\/(?:heads|remotes)\//, "");
+	if (name.startsWith("refs/heads/refs/remotes/")) return name.slice("refs/heads/".length);
+	if (name.startsWith("refs/remotes/")) return name.slice("refs/remotes/".length);
+	return name;
 }
 
 /** Names the branch a review comment is about, for the agent. */
 export function annotationSource(branch: FilesBranchTarget): string {
-	if (branch.kind === "branch") return `Branch ${branchDisplayName(branch.name)}`;
+	if (branch.kind === "branch") {
+		if (branch.name.startsWith("refs/remotes/")) return `Remote branch ${branch.name.slice("refs/remotes/".length)}`;
+		return `Branch ${branchDisplayName(branch.name)}`;
+	}
 	if (branch.kind === "pull_request") return `PR #${branch.number} (${branch.url})`;
 	return "Workspace";
 }
@@ -310,7 +315,7 @@ export function branchTargetOf(row: WorkspaceBranch): FilesBranchTarget {
 	if (row.kind === "pull_request") return { kind: "pull_request", number: row.prNumber ?? 0, url: row.prUrl ?? "", branch: row.name, tipSha: row.tipSha };
 	const name = row.kind === "remote"
 		? `refs/remotes/${row.name}`
-		: row.name.startsWith("refs/remotes/") || row.name.startsWith("refs/heads/")
+		: row.name.startsWith("refs/remotes/")
 			? `refs/heads/${row.name}`
 			: row.name;
 	return { kind: "branch", name, tipSha: row.tipSha };
@@ -326,7 +331,7 @@ export function findBranchRow(rows: readonly WorkspaceBranch[], branch: FilesBra
 		case "checked_out":
 			return rows.find((row) => row.checkedOut);
 		case "branch": {
-			if (branch.name.startsWith("refs/heads/")) {
+			if (branch.name.startsWith("refs/heads/refs/remotes/")) {
 				const localName = branch.name.slice("refs/heads/".length);
 				return rows.find((row) => row.kind === "local" && row.name === localName);
 			}

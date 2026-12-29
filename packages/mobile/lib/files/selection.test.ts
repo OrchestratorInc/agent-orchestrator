@@ -137,13 +137,16 @@ describe("branches", () => {
 	it("keeps a local branch starting with refs/remotes/ distinct from the matching remote row", () => {
 		const local = branchOfRow(row({ kind: "local", name: "refs/remotes/origin/reports" }));
 		const remote = branchOfRow(row({ kind: "remote", name: "origin/reports" }));
+		const literalHeads = branchOfRow(row({ kind: "local", name: "refs/heads/x" }));
 		expect(local).toEqual({ kind: "branch", name: "refs/heads/refs/remotes/origin/reports" });
 		expect(remote).toEqual({ kind: "branch", name: "refs/remotes/origin/reports" });
+		expect(literalHeads).toEqual({ kind: "branch", name: "refs/heads/x" });
 		expect(branchId(local)).not.toBe(branchId(remote));
 		expect(viewOf(local)).toEqual({ branch: "refs/heads/refs/remotes/origin/reports" });
 		expect(viewOf(remote)).toEqual({ branch: "refs/remotes/origin/reports" });
 		expect(branchLabel(local)).toBe("refs/remotes/origin/reports");
 		expect(branchLabel(remote)).toBe("origin/reports");
+		expect(branchLabel(literalHeads)).toBe("refs/heads/x");
 		expect(annotationContext({ branch: local, changes: { kind: "commits" } })).toEqual({ source: "Branch refs/remotes/origin/reports", scope: "committed" });
 		expect(selectionFromParams(selectionParams({ branch: local, changes: { kind: "commits" } }))).toEqual({ branch: local, changes: { kind: "commits" } });
 	});
