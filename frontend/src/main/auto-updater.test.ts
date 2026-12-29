@@ -6145,6 +6145,7 @@ describe("release candidate channel", () => {
     const h = await rcHarness("0.15.10");
     for (const [response, kind] of [
       [() => Promise.reject(new Error("net::ERR_CONNECTION_RESET")), "unreachable"],
+      [() => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("connect failed"), { code: "ECONNREFUSED" }) })), "unreachable"],
       [() => Promise.resolve(new Response("unavailable", { status: 503 })), "unavailable"],
       [() => Promise.resolve(Response.json({ message: "invalid list" })), "unreadable-feed"],
       [() => Promise.resolve(new Response("{invalid json")), "unreadable-feed"],
