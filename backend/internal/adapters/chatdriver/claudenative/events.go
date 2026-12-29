@@ -95,17 +95,22 @@ func (c *conversation) handle(m frame) {
 			ch <- true
 		}
 	}
-	if c.accepted != nil && m.Parent == "" && (m.Type == "user" && m.UUID == turn || m.Type == "stream_event" || m.Type == "control_request") {
+	var events []ports.ChatEvent
+	if c.accepted != nil && m.Parent == "" && (m.Type == "user" && m.UUID == turn || m.Type == "stream_event" || m.Type == "control_request" || m.Type == "system" && m.Subtype == "session_state_changed" && m.State != "" && m.State != "idle") {
 		close(c.accepted)
 		c.accepted = nil
+		if c.compact == nil {
+			events = append(events, ports.ChatEvent{Kind: ports.ChatEventTurnStarted})
+		}
 	}
-	var events []ports.ChatEvent
 	var changed func()
 	var answer object
 	var rejected bool
 	switch m.Type {
 	case "control_request":
-		events, answer = c.permission(m)
+		var perms []ports.ChatEvent
+		perms, answer = c.permission(m)
+		events = append(events, perms...)
 	case "control_cancel_request", "ao_resolved":
 		if req, ok := c.requests[m.RequestID]; ok {
 			delete(c.requests, m.RequestID)
@@ -161,7 +166,7 @@ func (c *conversation) handle(m frame) {
 		}
 	case "stream_event", "assistant", "user":
 		if turn != "" {
-			events = c.stream.consume(m, c.cfg.WorkspacePath)
+			events = append(events, c.stream.consume(m, c.cfg.WorkspacePath)...)
 		}
 	}
 	c.mu.Unlock()

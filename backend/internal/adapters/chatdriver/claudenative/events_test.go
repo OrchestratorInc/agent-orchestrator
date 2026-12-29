@@ -105,6 +105,14 @@ func TestEarlyStopWaitsForClaudeAndBoundsMissingReplay(t *testing.T) {
 			t.Fatal("interrupt sent before prompt acceptance")
 		}
 		c.handle(frame{Type: "user", UUID: "active", IsReplay: true})
+		select {
+		case ev := <-c.events:
+			if ev.Kind != ports.ChatEventTurnStarted || ev.ProviderTurnID != "active" {
+				t.Fatalf("unexpected start event: %+v", ev)
+			}
+		default:
+			t.Fatal("missing turn started event")
+		}
 		var sent struct {
 			Turn, ID string
 			Data     struct{ Request struct{ Subtype string } }
@@ -117,6 +125,19 @@ func TestEarlyStopWaitsForClaudeAndBoundsMissingReplay(t *testing.T) {
 		c.mu.Unlock()
 		if err := <-done; err != nil {
 			t.Fatal(err)
+		}
+		c.clearTurn()
+		c.turn = "running-state"
+		c.accepted = make(chan struct{})
+		c.handle(frame{Type: "system", Subtype: "session_state_changed", State: "running"})
+		if c.accepted != nil {
+			t.Fatal("session_state_changed running did not confirm turn")
+		}
+		if ev := <-c.events; ev.Kind != ports.ChatEventTurnStarted || ev.ProviderTurnID != "running-state" {
+			t.Fatalf("unexpected running-state start event: %+v", ev)
+		}
+		if ev := <-c.events; ev.Kind != ports.ChatEventProviderState {
+			t.Fatalf("unexpected provider state event: %+v", ev)
 		}
 		c.clearTurn()
 		c.turn = "second"
