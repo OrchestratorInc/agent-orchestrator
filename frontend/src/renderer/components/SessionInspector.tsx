@@ -128,7 +128,7 @@ import { getAgentActivityView, getSessionStatusDotView, getSessionTimelinePillVi
 import { BrowserPanelView, BrowserTabIcon, type BrowserAnnotationQueueModel } from "./BrowserPanel";
 import { browserTabLabel } from "../lib/browser-tab-label";
 import { terminalTabActionClassName } from "./TerminalTabFrame";
-import type { BrowserViewModel } from "../hooks/useBrowserView";
+import type { BrowserViewModel, ClosedBrowserTab } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { isBrowserInspectorView, mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
@@ -336,6 +336,11 @@ export const SessionInspector = memo(function SessionInspector({
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	// The `+` button's menu of panels.
 	const [tabMenuOpen, setTabMenuOpen] = useState(false);
+	// A launcher row whose submenu is open stays one until the menu closes, whatever its list does meanwhile.
+	const [openLauncherSubmenu, setOpenLauncherSubmenu] = useState<string>();
+	useEffect(() => {
+		if (!tabMenuOpen) setOpenLauncherSubmenu(undefined);
+	}, [tabMenuOpen]);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
@@ -1194,11 +1199,19 @@ export const SessionInspector = memo(function SessionInspector({
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
 	const openSessionPullRequest = (url: string) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url));
-	const reopenClosedBrowserTab = (tabId: string) => {
+	const reopenClosedBrowserTab = (tab: ClosedBrowserTab) => {
 		if (!browserView) return;
 		setTabMenuOpen(false);
+		const prevIds = new Set(browserView.tabs.map((open) => open.id));
+		const settle = () => queueMicrotask(() => {
+			if (!browserTabsRef.current.some((open) => !prevIds.has(open.id))) pendingNewBrowserTabRef.current = false;
+		});
 		pendingNewBrowserTabRef.current = true;
-		void browserView.reopenClosedTab(tabId);
+		// The list was read when it opened; the agent may have pushed this tab out of the history since.
+		const reopened: Promise<unknown> = browserView.closedTabs.some((closed) => closed.id === tab.id)
+			? browserView.reopenClosedTab(tab.id)
+			: browserView.openTab(tab.url);
+		void reopened.then(settle, settle);
 	};
 	// Opens the panel's tab, or goes to it when it is already open.
 	const openLauncherTab = (next: InspectorView) => {
@@ -1380,7 +1393,9 @@ export const SessionInspector = memo(function SessionInspector({
 										) : null}
 									</>
 								);
+								const keepSubmenu = openLauncherSubmenu === item.id;
 								const submenu = {
+									onOpenChange: (open: boolean) => setOpenLauncherSubmenu((current) => (open ? item.id : current === item.id ? undefined : current)),
 									trigger: row,
 									triggerTestId: `inspector-launcher-item-${item.id}`,
 									onTriggerSelect: () => {
@@ -1388,13 +1403,13 @@ export const SessionInspector = memo(function SessionInspector({
 										openLauncherTab(item.id);
 									},
 								};
-								if (item.id === "pullRequests" && session && sidebarPRs.length > 0) {
+								if (item.id === "pullRequests" && session && (keepSubmenu || sidebarPRs.length > 0)) {
 									return <PullRequestsSubmenu key={item.id} {...submenu} onOpen={openSessionPullRequest} prs={sidebarPRs} session={session} />;
 								}
-								if (item.id === "files" && onOpenReviewFile && item.count && menuFiles?.length) {
+								if (item.id === "files" && onOpenReviewFile && (keepSubmenu || (item.count && menuFiles?.length))) {
 									return <ChangedFilesSubmenu key={item.id} {...submenu} files={menuFiles} onOpen={(path) => onOpenReviewFile?.({ path })} />;
 								}
-								if (item.id === "browser" && modularBrowserTabs && browserView && browserView.closedTabs.length > 0) {
+								if (item.id === "browser" && modularBrowserTabs && browserView && (keepSubmenu || browserView.closedTabs.length > 0)) {
 									return <ClosedBrowserTabsSubmenu key={item.id} {...submenu} onReopen={reopenClosedBrowserTab} tabs={browserView.closedTabs} />;
 								}
 								return (

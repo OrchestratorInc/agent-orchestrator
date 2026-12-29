@@ -14,6 +14,7 @@ import { DropdownMenuItem, DropdownMenuLabel } from "./ui/dropdown-menu";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 
 type LauncherSubmenuProps = {
+	onOpenChange: (open: boolean) => void;
 	trigger: ReactNode;
 	triggerTestId: string;
 	onTriggerSelect: () => void;
@@ -30,19 +31,22 @@ const PR_STATE_ICON_CLASS: Record<PRState, string> = {
 const iconSlot = "inline-flex size-icon-sm shrink-0 items-center justify-center";
 const trailingMeta = "shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground";
 
-function useOpenedSnapshot<T>(live: T): [T, (open: boolean) => void] {
+function useOpenedSnapshot<T>(live: T, onOpenChange: (open: boolean) => void): [T, (open: boolean) => void] {
 	const [opened, setOpened] = useState<{ value: T }>();
-	return [opened ? opened.value : live, (open) => setOpened(open ? { value: live } : undefined)];
+	return [opened ? opened.value : live, (open) => {
+		setOpened(open ? { value: live } : undefined);
+		onOpenChange(open);
+	}];
 }
 
-export function PullRequestsSubmenu({ onOpen, prs, session, ...trigger }: LauncherSubmenuProps & {
+export function PullRequestsSubmenu({ onOpen, onOpenChange, prs, session, ...trigger }: LauncherSubmenuProps & {
 	prs: readonly SessionPRSummary[];
 	session: WorkspaceSession;
 	onOpen: (url: string) => void;
 }) {
 	const { t } = useTranslation();
 	const live = useMemo(() => sessionPullRequestRows(session, prs), [prs, session]);
-	const [rows, snapshot] = useOpenedSnapshot(live);
+	const [rows, snapshot] = useOpenedSnapshot(live, onOpenChange);
 	const stateLabel: Record<PRState, string> = {
 		open: t("pullRequests.tab.open"),
 		draft: t("pullRequests.tab.draft"),
@@ -68,14 +72,14 @@ export function PullRequestsSubmenu({ onOpen, prs, session, ...trigger }: Launch
 	);
 }
 
-export function ChangedFilesSubmenu({ files: allFiles, onOpen, ...trigger }: LauncherSubmenuProps & {
+export function ChangedFilesSubmenu({ files: allFiles, onOpen, onOpenChange, ...trigger }: LauncherSubmenuProps & {
 	files: readonly WorkspaceFileSummary[] | undefined;
 	onOpen: (path: string) => void;
 }) {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
 	const live = useMemo(() => (allFiles ?? []).filter(isChangedWorkspaceFile).sort((a, b) => a.path.localeCompare(b.path)), [allFiles]);
-	const [files, snapshot] = useOpenedSnapshot(live);
+	const [files, snapshot] = useOpenedSnapshot(live, onOpenChange);
 	const needle = query.trim().toLowerCase();
 	const shown = needle ? files.filter((file) => file.path.toLowerCase().includes(needle)) : files;
 	return (
@@ -110,19 +114,19 @@ export function ChangedFilesSubmenu({ files: allFiles, onOpen, ...trigger }: Lau
 	);
 }
 
-export function ClosedBrowserTabsSubmenu({ onReopen, tabs: liveTabs, ...trigger }: LauncherSubmenuProps & {
+export function ClosedBrowserTabsSubmenu({ onOpenChange, onReopen, tabs: liveTabs, ...trigger }: LauncherSubmenuProps & {
 	tabs: readonly ClosedBrowserTab[];
-	onReopen: (tabId: string) => void;
+	onReopen: (tab: ClosedBrowserTab) => void;
 }) {
 	const { t } = useTranslation();
-	const [tabs, snapshot] = useOpenedSnapshot(liveTabs);
+	const [tabs, snapshot] = useOpenedSnapshot(liveTabs, onOpenChange);
 	return (
 		<ListSubmenu onOpenChange={snapshot} testId="inspector-browser-menu" {...trigger}>
 			<DropdownMenuLabel>{t("browser.reopenClosedTab")}</DropdownMenuLabel>
 			{tabs.map((tab) => {
 				const label = browserTabLabel(tab.title, tab.url).title;
 				return (
-					<DropdownMenuItem data-closed-browser-tab={tab.id} key={tab.id} onSelect={() => onReopen(tab.id)} textValue={label}>
+					<DropdownMenuItem data-closed-browser-tab={tab.id} key={tab.id} onSelect={() => onReopen(tab)} textValue={label}>
 						<span className={iconSlot}>
 							<BrowserTabIcon favicon={tab.favicon} />
 						</span>
