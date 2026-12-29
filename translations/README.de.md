@@ -201,7 +201,51 @@ Lade die App von [orchestrator.inc/download](https://orchestrator.inc/download/)
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Öffne Orchestrator.inc und wähle das Repository aus, das es verwalten soll. Die Desktop-App startet den Daemon und bringt die CLI `ao` mit. Im [Installationsleitfaden](https://docs.orchestrator.inc/installation) findest du Hinweise zur Einrichtung der Agenten-CLI und zur Fehlerbehebung.
+Öffne die App und [starte deinen ersten Worker](#schnellstart). Der [Installationsleitfaden](https://docs.orchestrator.inc/installation/) hilft dir bei der Einrichtung der Agenten und der Fehlerbehebung.
+
+### Installation mit einem Paketmanager
+
+Diese Befehle installieren dieselbe Desktop-App.
+
+```bash
+# macOS – installiert die App und macht `ao` über den `PATH` verfügbar
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### Installation mit deinem Coding-Agenten
+
+Bitte deinen Coding-Agenten, Orchestrator einzurichten, und gib ihm für die CLI-Einrichtung [orchestrator.inc/install.md](https://orchestrator.inc/install.md) oder die [Anleitung für Agenten](https://docs.orchestrator.inc/agent-setup/). Wenn du zur Anmeldung aufgefordert wirst, melde dich selbst an.
+
+Die Desktop-App enthält die CLI `ao` und macht sie beim ersten Start nach Möglichkeit über den `PATH` verfügbar. Wenn du die App unter macOS im Ordner „Programme“ installiert hast, findest du `ao` unter `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Für andere Installationen siehe [Speicherort von `ao`](https://docs.orchestrator.inc/installation/#where-ao-is).
+
+Unter macOS und Linux kannst du `ao` auch ohne die Desktop-App installieren.
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+Das Installationsskript legt die CLI unter `~/.ao/host` ab und erstellt `~/.local/bin/ao`, sofern dieser Pfad nicht schon von einem anderen Programm belegt ist. Fehlt `~/.local/bin` im `PATH` oder hat ein anderes `ao` Vorrang, ersetze `ao` in den folgenden Befehlen durch den vollständigen Pfad, den das Skript ausgibt.
+
+Führe außerhalb einer Orchestrator-Sitzung diesen Befehl im Repository aus.
+
+```bash
+ao setup --json
+```
+
+`ao setup` startet den Daemon oder nutzt einen bereits laufenden Daemon, prüft deine Werkzeuge, wählt einen Agenten aus und registriert das Projekt. Starte die Aufgabe erst, wenn die Einrichtung erfolgreich war (`"ready": true`). Ersetze die Beispielaufgabe durch deine eigene.
+
+```bash
+ao task start "Behebe den sporadischen Fehler im Anmeldetest" --worker --wait
+```
+
+Wie **New task** auf dem Board übergibt `--worker` die Aufgabe direkt an einen einzelnen Worker. Ohne `--worker` erhält sie der Orchestrator des Projekts und kann sie auf mehrere Worker verteilen. `--wait` wartet auf die Bestätigung, dass die Aufgabe gestartet wurde. Sie kann danach noch laufen.
+
+Wenn du innerhalb einer Orchestrator-Sitzung das Repository wechselst, hat `AO_PROJECT_ID` Vorrang vor dem aktuellen Verzeichnis. Führe für das neue Repository wie in `install.md` beschrieben `ao setup --path /absolute/path/to/repo --json` mit dessen absolutem Pfad aus. Füge nach erfolgreicher Einrichtung `--project <project-id>` zu `ao task start` hinzu und ersetze `<project-id>` durch den Wert von `project.id` aus der Ausgabe.
 
 ## Dokumentation
 

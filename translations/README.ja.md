@@ -201,7 +201,51 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc を開き、管理させたいリポジトリを指定します。デスクトップアプリには `ao` CLI が同梱されており、デーモンは自動で起動します。エージェント CLI のセットアップとトラブルシューティングは[インストールガイド](https://docs.orchestrator.inc/installation)を参照してください。
+アプリを開いたら、[最初のワーカーを起動](#クイックスタート)しましょう。エージェントの設定方法やトラブルシューティングについては、[インストールガイド](https://docs.orchestrator.inc/installation/)をご覧ください。
+
+### パッケージマネージャーでインストールする
+
+以下のコマンドでも同じデスクトップアプリをインストールできます。
+
+```bash
+# macOS ではアプリをインストールし、`ao` にパスを通します
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### コーディングエージェントにインストールを依頼する
+
+CLI を設定するには、コーディングエージェントに「Orchestrator をセットアップして」と頼み、[orchestrator.inc/install.md](https://orchestrator.inc/install.md) または[エージェント向けのセットアップガイド](https://docs.orchestrator.inc/agent-setup/)を渡します。サインインを求められたら、自分で行ってください。
+
+デスクトップアプリには `ao` CLI が同梱されています。初回起動時に、可能であれば `PATH` の通った場所に `ao` へのリンクが作成されます。macOS で「アプリケーション」フォルダにインストールした場合、実行ファイルは `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` にあります。それ以外の場合は、[`ao` の場所](https://docs.orchestrator.inc/installation/#where-ao-is)をご覧ください。
+
+macOS と Linux では、デスクトップアプリなしで `ao` をインストールできます。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+インストーラーは CLI を `~/.ao/host` に配置し、ほかのプログラムが使用していなければ `~/.local/bin/ao` を作成します。`~/.local/bin` が `PATH` に含まれていない場合や別の `ao` が優先される場合は、以降のコマンドの `ao` をインストーラーが表示したフルパスに置き換えてください。
+
+Orchestrator のセッション外で、リポジトリのディレクトリから次のコマンドを実行します。
+
+```bash
+ao setup --json
+```
+
+`ao setup` はデーモンを起動します。すでに起動している場合はそのまま利用します。続いてツールを確認し、エージェントを選び、プロジェクトを登録します。セットアップの成功（`"ready": true`）を確認してから、次の例の依頼文を自分のタスクに書き換えて実行してください。
+
+```bash
+ao task start "ときどき失敗するログインテストを修正してください" --worker --wait
+```
+
+ボードの **New task** と同様に、`--worker` を付けると、1 つのワーカーに直接タスクを渡します。省略するとプロジェクトのオーケストレーターがタスクを受け取り、必要に応じて複数のワーカーに分担させます。`--wait` はタスクの開始を確認するまで待ちます。タスクの完了までは待ちません。
+
+Orchestrator のセッション内でリポジトリを切り替えても、カレントディレクトリより `AO_PROJECT_ID` が優先されます。`install.md` の例に従い、新しいリポジトリの絶対パスを指定して `ao setup --path /absolute/path/to/repo --json` を実行します。成功したら、`ao task start` に `--project <project-id>` を追加し、`<project-id>` を出力の `project.id` の値に置き換えてください。
 
 ## ドキュメント
 
