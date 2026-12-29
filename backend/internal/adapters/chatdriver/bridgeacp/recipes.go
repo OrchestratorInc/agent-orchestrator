@@ -433,7 +433,7 @@ var perplexityRecipe = Recipe{
 	// `perplexity` documents 5 as interaction_required.
 	QuestionExitCode: 5,
 	Build: func(t Turn) (Invocation, error) {
-		args := []string{"computer", "exec", "--json", "--on-interaction", "deny"}
+		args := []string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny"}
 		switch {
 		case t.NativeID == "":
 			args = append(args, "--device", "here", "--no-project", "--cwd", t.Cwd)
