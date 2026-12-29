@@ -15,6 +15,7 @@ import { useSettings } from "./useSettings";
 import { cloudSessionsQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
 
 type Harness = components["schemas"]["SpawnSessionRequest"]["harness"];
+type Agents = Parameters<typeof buildRankedAgentOptions>[0]["agents"];
 type ProjectAgents = { agent?: string; config?: { worker?: { agent?: string } } };
 
 /**
@@ -32,15 +33,8 @@ export function useCreateArtifactSession() {
 	const agentsQuery = useAgentReadinessQuery();
 	const { settings } = useSettings();
 	const [pending, setPending] = useState(false);
-	const readyAgent = useMemo(
-		() =>
-			buildRankedAgentOptions({
-				agents: agentsQuery.data?.agents,
-				priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-				fallbackAgents: [],
-			}).find(isReadyAgent)?.id ?? "",
-		[agentsQuery.data],
-	);
+	const { data: readiness, refetch: refetchReadiness } = agentsQuery;
+	const readyAgent = useMemo(() => firstReadyAgent(readiness?.agents), [readiness]);
 
 	const create = useCallback(
 		async (projectId?: string, cloudOrgId?: string) => {
@@ -68,7 +62,11 @@ export function useCreateArtifactSession() {
 					navigateToSession(projectId, session.id);
 					return;
 				}
-				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || readyAgent : readyAgent;
+				let harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || readyAgent : readyAgent;
+				if (!projectId && !harness) {
+					harness = firstReadyAgent((await refetchReadiness({ cancelRefetch: false, throwOnError: true })).data?.agents);
+					if (!harness) throw new Error(t("newTask.noReadyAgent"));
+				}
 				const { data, error, response } = await apiClient.POST("/api/v1/sessions", {
 					body: {
 						kind: "worker",
@@ -95,15 +93,19 @@ export function useCreateArtifactSession() {
 				setPending(false);
 			}
 		},
-		[cloudClient, navigateToSession, queryClient, readyAgent, settings, t],
+		[cloudClient, navigateToSession, queryClient, readyAgent, refetchReadiness, settings, t],
 	);
 
 	return {
 		create,
 		pending,
 		/** False once readiness has loaded and no agent can launch. */
-		agentReady: agentsQuery.data === undefined || readyAgent !== "",
+		agentReady: readiness === undefined || readyAgent !== "",
 	};
+}
+
+function firstReadyAgent(agents: Agents): string {
+	return buildRankedAgentOptions({ agents, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [] }).find(isReadyAgent)?.id ?? "";
 }
 
 /**

@@ -5450,6 +5450,28 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(task).toMatchObject({ agent: { value: "opencode-v2" }, canSubmit: true }));
 	});
 
+	it("starts a chat without a project on an agent with configured credentials before OpenCode 2 free models", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown", usageCount: 9 });
+		openCode.authentication.reasonCode = "auth_no_connections";
+		mockSettingsDefaults({ chatHarnesses: ["claude-code", "opencode-v2"] });
+		h.agentCatalog = { agents: [openCode, agentReadiness("claude-code", "Claude Code", { authentication: "configured" })] };
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task).toMatchObject({ agent: { value: "claude-code" }, canSubmit: true }));
+	});
+
+	it.each([
+		["offers", [agentReadiness("codex", "Codex")], "codex"],
+		["starts on", [], "goose"],
+	])("%s an installed agent with an unknown sign-in for a chat without a project", async (_, others, started) => {
+		mockSettingsDefaults({ chatHarnesses: ["codex", "goose"] });
+		h.agentCatalog = { agents: [agentReadiness("goose", "Goose", { authentication: "unknown" }), ...others] };
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task).toMatchObject({ agent: { value: started }, canSubmit: true }));
+		expect(ref.task?.agentChoices).toContainEqual({ id: "goose", label: "Goose" });
+		act(() => ref.task?.agent.onChange("goose"));
+		await waitFor(() => expect(ref.task).toMatchObject({ agent: { value: "goose" }, canSubmit: true }));
+	});
+
 	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
 		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-gone" } } }, { worker: { agent: "codex" } });
 		const ref = launcher("proj-1");
