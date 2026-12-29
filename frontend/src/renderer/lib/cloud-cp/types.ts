@@ -1936,7 +1936,13 @@ export interface CloudCpAOReviewRun {
 	createdAt: string;
 	deliveredAt?: string;
 	autoInjectReview: boolean;
+	reviewerModel?: string;
+	reviewerEffort?: string;
+	/** What this pass was asked to focus on. */
+	instructions?: string;
 }
+
+export type CloudCpTriggerReviewsRequest = import("../../../../../packages/cloud-client/src/schema").components["schemas"]["TriggerSessionReviewsRequest"];
 
 /** The reviewer conversation a Cloud session shows: its newest review that runs in Chat. */
 export interface CloudCpReviewerSurface {
@@ -1973,6 +1979,8 @@ export interface CloudCpSessionReviewState {
 	runs: CloudCpAOReviewRun[];
 	/** Absent from an older control plane, whose reviews all run in a terminal. */
 	reviewerSurface?: CloudCpReviewerSurface;
+	/** Whether a review can be given one pull request and a focus; an older control plane ignores both. */
+	scopedReviews?: boolean;
 }
 
 export interface CloudCpHarnessStatus {

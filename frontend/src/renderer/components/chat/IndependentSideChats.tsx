@@ -16,6 +16,7 @@ import type { ChatConfigOption, ChatModel } from "../../types/conversation";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ApprovalCard } from "./ChatTimelineItems";
+import { ElicitationDock, type InputAction } from "./ElicitationDock";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
@@ -46,7 +47,6 @@ import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
 import { appI18n } from "../../i18n";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { ChatMarkdown } from "./ChatMarkdown";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
 
@@ -590,6 +590,7 @@ export function useIndependentSideChats(
 	panelShown = true,
 	onTabsChange?: (tabs: SideChatTabs) => void,
 	docked = false,
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -694,7 +695,6 @@ export function useIndependentSideChats(
 	const [queuedEditors, setQueuedEditors] = useState<Record<string, { turnId: string; text: string }>>({});
 	const editingTurnId = activeId ? queuedEditors[activeId]?.turnId : undefined;
 	const editingText = activeId ? queuedEditors[activeId]?.text ?? "" : "";
-	const [inputAnswers, setInputAnswers] = useState<Record<string, Record<string, Record<string, string>>>>({});
 	const activeIdRef = useRef(activeId);
 	activeIdRef.current = activeId;
 	// The open side's draft files are renewed whenever they change, so a draft
@@ -935,7 +935,6 @@ export function useIndependentSideChats(
 		setRenameText(undefined);
 		setConfirmClose(undefined);
 		setQueuedEditors({});
-		setInputAnswers({});
 		setError(undefined);
 		setListError(undefined);
 		setPending(false);
@@ -958,11 +957,6 @@ export function useIndependentSideChats(
 		retainedSnapshots.current.delete(sideId);
 		clearSideError(sideId);
 		setQueuedEditors(current => { const next = { ...current }; delete next[sideId]; return next; });
-		setInputAnswers(current => {
-			const next = { ...current };
-			delete next[sideId];
-			return next;
-		});
 		const current = sidesRef.current;
 		const targetFocused = document.activeElement?.closest("[data-side-id]")?.getAttribute("data-side-id") === sideId;
 		const scope = creationScopeRef.current;
@@ -1971,10 +1965,10 @@ export function useIndependentSideChats(
 		return answer;
 	}, [creationScope, runSideMutation]);
 	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => answerRequest(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, answerRequest, backend]);
-	const resolveInput = useCallback(async (sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => {
-		const failure = await answerRequest(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {}));
+	const resolveInput = useCallback(async (sideId: string, requestId: string, action: InputAction, content: Record<string, unknown> = {}) => {
+		const failure = await answerRequest(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, content));
 		if (failure) throw apiErrorException(failure);
-	}, [sessionId, inputAnswers, answerRequest, backend]);
+	}, [sessionId, answerRequest, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;
@@ -2084,7 +2078,7 @@ export function useIndependentSideChats(
 			activity.requestId &&
 			(activity.kind === "approval" || ((activity.kind === "user_input" || activity.kind === "input") && activity.input)),
 	);
-	const activeError = error || listError || (activeId ? Object.entries(sideErrors[activeId] ?? {}).filter(([kind]) => !/^(approval|input):/.test(kind) || pendingInteractions.some((activity) => kind.endsWith(`:${activity.requestId}`))).at(-1)?.[1] : undefined);
+	const activeError = error || listError || (activeId ? Object.entries(sideErrors[activeId] ?? {}).filter(([kind]) => !kind.startsWith("input:") && (!kind.startsWith("approval:") || pendingInteractions.some((activity) => kind.endsWith(`:${activity.requestId}`)))).at(-1)?.[1] : undefined);
 	const { next: nextTurn, busy } = useMemo(() => snapshot ? sideQueue(snapshot, backend.supports.retry) : { next: undefined, busy: false }, [snapshot, backend]);
 	const activeEchos = useMemo(() => {
 		const known = new Set(snapshot?.turns?.map(turn => turn.clientMessageId));
@@ -2393,42 +2387,13 @@ export function useIndependentSideChats(
 					onDecide={(id, decisionId) => void resolveApproval(activeId, id, decisionId)}
 				/>
 			);
-		const input = activity.input!;
 		return (
-			<div key={activity.id} className="space-y-2 rounded-lg border border-border px-3 py-2 text-sm">
-				<ChatMarkdown safeOrigin text={input.message} className="whitespace-pre-wrap" />
-				{input.url && /^https?:\/\//i.test(input.url) ? (
-					<a className="underline" href={input.url} target="_blank" rel="noreferrer">
-						{t("sideChat.openRequestedUrl")}
-					</a>
-				) : null}
-				{Object.keys((input.schema?.properties ?? {}) as Record<string, unknown>).map((key) => (
-					<label key={key} className="block">
-						{key}
-						<input
-							data-field="compact"
-							className="ml-2 rounded border border-border bg-background p-1"
-							value={inputAnswers[activeId]?.[requestId]?.[key] ?? ""}
-							onChange={(event) => {
-								if (!operationCurrent(activeId)()) return;
-								const value = event.target.value;
-								setInputAnswers((current) => ({
-									...current,
-									[activeId]: { ...current[activeId], [requestId]: { ...current[activeId]?.[requestId], [key]: value } },
-								}));
-							}}
-						/>
-					</label>
-				))}
-				<div className="flex gap-2">
-					<Button type="button" size="sm" disabled={answering} onClick={() => void resolveInput(activeId, requestId, "accept").catch(() => undefined)}>
-						{t("sideChat.submit")}
-					</Button>
-					<Button type="button" size="sm" variant="secondary" disabled={answering} onClick={() => void resolveInput(activeId, requestId, "decline").catch(() => undefined)}>
-						{t("sideChat.decline")}
-					</Button>
-				</div>
-			</div>
+			<ElicitationDock
+				key={activity.id}
+				activity={sideConversationActivity(activity)}
+				harness={composerOptions.harness}
+				onResolve={answering ? undefined : (id, action, content) => resolveInput(activeId, id, action, content)}
+			/>
 		);
 	};
 	const chosen = activeId ? chosenSettings[activeId] : undefined;
@@ -2505,6 +2470,7 @@ export function useIndependentSideChats(
 										}));
 									}}
 									onForeignAnnotation={(annotation) => onNavigate?.(annotation)}
+									onOpenArtifact={onOpenArtifact}
 									onDecide={readOnly ? undefined : (requestId, decisionId) => void resolveApproval(activeId, requestId, decisionId)}
 									busy={!readOnly && conversation.controller.state === "busy"}
 									retryControl={readOnly || openingFailure || !backend.supports.retry ? undefined : { retry: (turnId) => retry(activeId, turnId) }}

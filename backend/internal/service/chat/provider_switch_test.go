@@ -1880,7 +1880,8 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 }
 
 func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
-	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond))
+	restoreLimit := chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond)
+	t.Cleanup(restoreLimit)
 	h, _, _ := newEditHarness(t, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1888,6 +1889,7 @@ func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
 	h.conv.closeStarted = make(chan struct{})
 	released := h.conv.closeStarted
 	h.conv.onSend = func(string) { <-released }
+	h.conv.onClose = restoreLimit
 	h.conv.mu.Unlock()
 	sent := make(chan error, 1)
 	go func() {

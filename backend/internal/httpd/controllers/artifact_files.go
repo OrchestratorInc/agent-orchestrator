@@ -290,10 +290,20 @@ func (c *SessionsController) registerArtifacts(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_ARTIFACT_PATHS", fmt.Sprintf("paths must list 1 to %d paths", domain.MaxArtifactRegistrationPaths), nil))
 		return
 	}
-	result, err := c.Svc.RegisterArtifacts(r.Context(), sessionID(r), in.WorkingDir, in.Paths)
+	caller := sessionID(r)
+	owner, side := caller, false
+	if c.SideChats != nil {
+		if parent, ok := c.SideChats.SideArtifactSession(caller); ok {
+			owner, side = parent, true
+		}
+	}
+	result, err := c.Svc.RegisterArtifacts(r.Context(), owner, in.WorkingDir, in.Paths)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if side {
+		c.SideChats.ClaimSideArtifacts(r.Context(), caller, result.Registered)
 	}
 	envelope.WriteJSON(w, http.StatusOK, RegisterArtifactsResponse{
 		Registered:     result.Registered,
@@ -454,7 +464,7 @@ func writeArtifactTemp(root *os.Root, name string, perm fs.FileMode, content []b
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
-	temp := filepath.Join(filepath.Dir(name), "."+filepath.Base(name)+".ao-save-"+hex.EncodeToString(suffix))
+	temp := filepath.Join(filepath.Dir(name), "._ao-save-"+hex.EncodeToString(suffix))
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return "", err
