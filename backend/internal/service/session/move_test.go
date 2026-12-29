@@ -693,20 +693,21 @@ func (m moveChatStore) ConversationForSession(context.Context, domain.SessionID)
 func TestMoveRefusesASessionInAskMode(t *testing.T) {
 	const ask, auto = domain.PermissionModeAsk, domain.PermissionModeAuto
 	for _, tc := range []struct {
-		mode        domain.SessionMode
-		saved, chat domain.PermissionMode
-		want        string
+		mode                domain.SessionMode
+		saved, raised, chat domain.PermissionMode
+		want                string
 	}{
-		{domain.SessionModeTUI, ask, "", "MOVE_READ_ONLY_SESSION"},
-		{domain.SessionModeChat, ask, ask, "MOVE_READ_ONLY_SESSION"},
-		{domain.SessionModeChat, auto, ask, "MOVE_READ_ONLY_SESSION"},
-		{domain.SessionModeChat, ask, auto, "MOVE_NO_ORIGIN"},
+		{domain.SessionModeTUI, ask, "", "", "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, ask, "", ask, "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, auto, "", ask, "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, ask, "", auto, "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, ask, auto, auto, "MOVE_NO_ORIGIN"},
 	} {
 		st := newFakeStore()
 		st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 		st.sessions["mer-2"] = domain.SessionRecord{
 			ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: tc.mode,
-			Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Permissions: tc.saved},
+			Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Permissions: tc.saved, RaisedPermissions: tc.raised},
 		}
 		svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveChatStore{moveStore{fakeStore: st}, tc.chat}})
 		_, err := svc.PreviewMove(context.Background(), "mer-2", false)

@@ -188,6 +188,49 @@ func AgentPermissionMode(harness AgentHarness, mode PermissionMode) PermissionMo
 	return mode
 }
 
+// RaisedPermissionMode is the limit a person's pick of mode for harness sets on a session that started in ask mode.
+func RaisedPermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
+	switch mode = PortablePermissionMode(harness, mode); mode {
+	case PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeBypassPermissions:
+		return mode
+	default:
+		return ""
+	}
+}
+
+// EffectivePermissions is the session's launch mode, or the one a person has raised it to.
+func (m SessionMetadata) EffectivePermissions() PermissionMode {
+	if m.Permissions == PermissionModeAsk && m.RaisedPermissions != "" {
+		return m.RaisedPermissions
+	}
+	return m.Permissions
+}
+
+// LimitPermission keeps Codex within ask, or within what a person chose since, in a session that started in ask mode.
+func (m SessionMetadata) LimitPermission(harness AgentHarness, mode PermissionMode) PermissionMode {
+	if harness != HarnessCodex || m.Permissions != PermissionModeAsk {
+		return mode
+	}
+	limit := m.EffectivePermissions()
+	if codexPermissionRank(mode) > codexPermissionRank(limit) {
+		return limit
+	}
+	return mode
+}
+
+func codexPermissionRank(mode PermissionMode) int {
+	switch mode {
+	case PermissionModeAsk:
+		return 0
+	case PermissionModeAcceptEdits:
+		return 1
+	case PermissionModeAuto:
+		return 2
+	default:
+		return 3
+	}
+}
+
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than silently dropped at spawn.
 func (c AgentConfig) Validate() error {

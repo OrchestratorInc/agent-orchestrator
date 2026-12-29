@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -794,6 +795,15 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		chosenPermissions = cfg.Permissions
 	}
+	limitMode, limited := anyMode, false
+	if owner.Kind == domain.ConversationOwnerSession {
+		if limitMode, limited, err = s.permissionLimit(ctx, cfg.SessionID, cfg.Harness); err != nil {
+			return nil, err
+		}
+		if cfg.ProviderSwitch == nil || !cfg.ProviderSwitch.PersonPickedMode {
+			cfg.Permissions, chosenPermissions = limitMode(cfg.Permissions), limitMode(chosenPermissions)
+		}
+	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
 		return nil, errors.New("invalid Chat history mode")
 	}
@@ -1249,8 +1259,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
-		// Clients show Codex with no saved mode as full access.
-		if cfg.Harness == domain.HarnessCodex && conversation.Settings.ApprovalMode == "" && cfg.Permissions == ports.PermissionModeAsk {
+		cfg.Permissions = limitMode(cfg.Permissions)
+		if limited && conversation.Settings.ApprovalMode != cfg.Permissions {
 			conversation.Settings.ApprovalMode = cfg.Permissions
 			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
 				return nil, errors.Errorf("record resumed conversation permissions: %w", err)
@@ -1541,6 +1551,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
 	controller.turnsDispatched = s.turnsDispatched
+	if limited {
+		controller.permissionLimit = s.permissionLimit
+	}
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
 	controller.onTurnFinished = s.notifyTurnFinished
@@ -3550,6 +3563,7 @@ func (s *Service) setConfigOptionLocked(
 			return nil, err
 		}
 	}
+	modePicked := false
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
 	if aoAutoApprove {
@@ -3569,12 +3583,13 @@ func (s *Service) setConfigOptionLocked(
 	settings, _ := settingsFromConfigOptions(record.Harness, previous, options, approvalFixed)
 	if configID == "mode" && !approvalFixed {
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
-			settings.ApprovalMode = mode
+			settings.ApprovalMode, modePicked = mode, true
 		}
 	}
 	if aoAutoApprove && !approvalFixed && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
 		settings.ApprovalMode = domain.PermissionModeAuto
 	}
+	modePicked = modePicked || aoAutoApprove && !approvalFixed
 	if record.Harness == domain.HarnessClaudeCode {
 		// A picked "default" is saved so a relaunch passes --model default and gets
 		// the model the picker showed; without it Claude uses settings.json's model.
@@ -3600,6 +3615,11 @@ func (s *Service) setConfigOptionLocked(
 		// Code's model menu) change the model; it must persist the pick the same
 		// way the turn-settings route does.
 		s.persistPickedSelection(id, previous, settings)
+	}
+	if modePicked {
+		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
+			return nil, err
+		}
 	}
 	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
 	if !storedSettingsChanged(previous, settings) {
@@ -3888,7 +3908,7 @@ func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (p
 		if conversation.ReplacedApprovalMode == nil {
 			return cfg.Permissions, nil
 		}
-		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, record.Metadata.Permissions, ports.PermissionModeAuto))
+		ceiling := domain.PortablePermissionMode(record.Harness, record.Metadata.LimitPermission(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, record.Metadata.Permissions, ports.PermissionModeAuto)))
 		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
 	}
 	return cfg.Permissions, nil
@@ -4033,6 +4053,69 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	return s.setTurnSettings(ctx, controller, owner, settings)
 }
 
+// ErrOnlyPersonRaisesMode refuses an agent more access than the read-only mode its session started in.
+var ErrOnlyPersonRaisesMode = errors.New("this session started read only; only a person can give Codex more access")
+
+type personPickKey struct{}
+
+// modeLimit brings a permission mode within what a session allows.
+type modeLimit func(ports.PermissionMode) ports.PermissionMode
+
+func anyMode(mode ports.PermissionMode) ports.PermissionMode { return mode }
+
+func pickedByPerson(ctx context.Context) bool {
+	picked, _ := ctx.Value(personPickKey{}).(bool)
+	return picked || access.IsPerson(ctx)
+}
+
+// permissionLimit reads how loose Codex may run in a session, and whether anything limits it.
+// Orchestrator V2 sets its orchestrators' mode itself.
+func (s *Service) permissionLimit(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (modeLimit, bool, error) {
+	if harness != domain.HarnessCodex || s.sessions == nil {
+		return anyMode, false, nil
+	}
+	record, found, err := s.sessions.GetSession(ctx, id)
+	if err != nil {
+		return nil, false, errors.Errorf("read session %s for its permission limit: %w", id, err)
+	}
+	if !found || record.Metadata.Permissions != domain.PermissionModeAsk {
+		return anyMode, false, nil
+	}
+	if fixed, err := s.heldByV2(ctx, record, harness); err != nil {
+		return nil, false, err
+	} else if fixed {
+		return anyMode, false, nil
+	}
+	return func(mode ports.PermissionMode) ports.PermissionMode {
+		return record.Metadata.LimitPermission(harness, mode)
+	}, true, nil
+}
+
+// recordPickedMode saves a mode a person picked as the limit of a session that started in ask mode.
+func (s *Service) recordPickedMode(ctx context.Context, controller *Controller, mode ports.PermissionMode) error {
+	if !pickedByPerson(ctx) || s.sessions == nil {
+		return nil
+	}
+	record, found, err := s.sessions.GetSession(ctx, controller.sessionID)
+	if err != nil {
+		return errors.Errorf("read session %s to save its permission mode: %w", controller.sessionID, err)
+	}
+	raised := domain.RaisedPermissionMode(controller.harness, mode)
+	if !found || record.Metadata.Permissions != domain.PermissionModeAsk || record.Metadata.RaisedPermissions == raised {
+		return nil
+	}
+	recorder, ok := s.sessions.(interface {
+		SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error
+	})
+	if !ok {
+		return errors.New("save the picked permission mode: session store is read only")
+	}
+	if err := recorder.SetSessionRaisedPermissions(ctx, controller.sessionID, raised); err != nil {
+		return errors.Errorf("save the picked permission mode: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	if err := controller.settingsGate.lock(ctx); err != nil {
 		return domain.ConversationSettings{}, err
@@ -4088,8 +4171,23 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 			return domain.ConversationSettings{}, err
 		}
 	}
+	modePicked := owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode
+	if modePicked && !pickedByPerson(ctx) {
+		limitMode, _, err := s.permissionLimit(ctx, controller.sessionID, controller.harness)
+		if err != nil {
+			return domain.ConversationSettings{}, err
+		}
+		if limitMode(settings.ApprovalMode) != settings.ApprovalMode {
+			return domain.ConversationSettings{}, ErrOnlyPersonRaisesMode
+		}
+	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
+	}
+	if modePicked {
+		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
+			return domain.ConversationSettings{}, errors.Join(err, controller.SetSettings(ctx, previous))
+		}
 	}
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.
 	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {

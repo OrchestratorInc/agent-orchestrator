@@ -543,7 +543,7 @@ func (m *Manager) subagentsOf(ctx context.Context, rec domain.SessionRecord) ([]
 
 func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecord) (domain.ConversationSettings, error) {
 	settings := domain.ConversationSettings{
-		Model: parent.Metadata.Model, ReasoningEffort: parent.Metadata.Effort, ApprovalMode: parent.Metadata.Permissions,
+		Model: parent.Metadata.Model, ReasoningEffort: parent.Metadata.Effort, ApprovalMode: parent.Metadata.EffectivePermissions(),
 	}
 	if store, ok := m.store.(conversationSettingsStore); ok && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeChat {
 		conversation, err := store.ConversationForSession(ctx, parent.ID)
@@ -567,7 +567,7 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 	if settings.ApprovalMode == "" {
 		settings.ApprovalMode = ports.PermissionModeAuto
 	}
-	settings.ApprovalMode = domain.PortablePermissionMode(parent.Harness, settings.ApprovalMode)
+	settings.ApprovalMode = domain.PortablePermissionMode(parent.Harness, parent.Metadata.LimitPermission(parent.Harness, settings.ApprovalMode))
 	return settings, nil
 }
 
@@ -609,7 +609,7 @@ func (m *Manager) modeOutsideV2(ctx context.Context, parent domain.SessionRecord
 		return mode, nil
 	}
 	return domain.PortablePermissionMode(parent.Harness,
-		cmp.Or(*conversation.ReplacedApprovalMode, parent.Metadata.Permissions, ports.PermissionModeAuto)), nil
+		parent.Metadata.LimitPermission(parent.Harness, cmp.Or(*conversation.ReplacedApprovalMode, parent.Metadata.Permissions, ports.PermissionModeAuto))), nil
 }
 
 // actsForV2Orchestrator reports a V2 orchestrator, or a subagent whose parents

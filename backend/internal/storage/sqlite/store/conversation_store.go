@@ -612,6 +612,9 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
 			return errors.Errorf("update switched session: %w", err)
 		}
+		if err := q.SetSessionRaisedPermissions(ctx, gen.SetSessionRaisedPermissionsParams{RaisedPermissions: string(rec.Metadata.RaisedPermissions), ID: rec.ID}); err != nil {
+			return errors.Errorf("save the switched session's permission limit: %w", err)
+		}
 		if err := syncOrchestratorDefaults(ctx, q, rec.ID, settings.Model); err != nil {
 			return errors.Errorf("save switched orchestrator defaults: %w", err)
 		}

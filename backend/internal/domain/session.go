@@ -359,6 +359,8 @@ type SessionMetadata struct {
 
 	// Permissions pins the resolved launch policy independently of future project defaults.
 	Permissions PermissionMode `json:"permissions,omitempty"`
+	// RaisedPermissions is the mode a person chose for a session that started in ask mode; only that choice sets it.
+	RaisedPermissions PermissionMode `json:"-"`
 
 	Branch            string `json:"branch,omitempty"`
 	WorkspacePath     string `json:"workspacePath,omitempty"`

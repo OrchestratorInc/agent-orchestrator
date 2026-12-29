@@ -268,7 +268,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary, raised_permissions
 FROM sessions WHERE id = ?
 `
 
@@ -366,6 +366,7 @@ type GetSessionRow struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	RaisedPermissions                string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -465,6 +466,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.StartedByUser,
 		&i.CloudOrigin,
 		&i.BrowserTemporary,
+		&i.RaisedPermissions,
 	)
 	return i, err
 }
@@ -489,7 +491,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary, raised_permissions
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -587,6 +589,7 @@ type GetSessionByAutomationRunIDRow struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	RaisedPermissions                string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -686,6 +689,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.StartedByUser,
 		&i.CloudOrigin,
 		&i.BrowserTemporary,
+		&i.RaisedPermissions,
 	)
 	return i, err
 }
@@ -901,7 +905,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary, raised_permissions
 FROM sessions ORDER BY project_id, num
 `
 
@@ -999,6 +1003,7 @@ type ListAllSessionsRow struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	RaisedPermissions                string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1104,6 +1109,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.StartedByUser,
 			&i.CloudOrigin,
 			&i.BrowserTemporary,
+			&i.RaisedPermissions,
 		); err != nil {
 			return nil, err
 		}
@@ -1217,7 +1223,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary, raised_permissions
 FROM sessions WHERE is_terminated = 0 ORDER BY +project_id, num
 `
 
@@ -1315,6 +1321,7 @@ type ListLiveSessionsRow struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	RaisedPermissions                string
 }
 
 // The unary + keeps SQLite on the live-row index; ordering by the project index reads every archived row.
@@ -1421,6 +1428,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 			&i.StartedByUser,
 			&i.CloudOrigin,
 			&i.BrowserTemporary,
+			&i.RaisedPermissions,
 		); err != nil {
 			return nil, err
 		}
@@ -1625,7 +1633,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary, raised_permissions
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1723,6 +1731,7 @@ type ListSessionsByProjectRow struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	RaisedPermissions                string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1828,6 +1837,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.StartedByUser,
 			&i.CloudOrigin,
 			&i.BrowserTemporary,
+			&i.RaisedPermissions,
 		); err != nil {
 			return nil, err
 		}
@@ -2716,6 +2726,20 @@ func (q *Queries) SetSessionProvisionedWorkspace(ctx context.Context, arg SetSes
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setSessionRaisedPermissions = `-- name: SetSessionRaisedPermissions :exec
+UPDATE sessions SET raised_permissions = ?1 WHERE id = ?2
+`
+
+type SetSessionRaisedPermissionsParams struct {
+	RaisedPermissions string
+	ID                domain.SessionID
+}
+
+func (q *Queries) SetSessionRaisedPermissions(ctx context.Context, arg SetSessionRaisedPermissionsParams) error {
+	_, err := q.db.ExecContext(ctx, setSessionRaisedPermissions, arg.RaisedPermissions, arg.ID)
+	return err
 }
 
 const setSessionReviewerConfig = `-- name: SetSessionReviewerConfig :execrows

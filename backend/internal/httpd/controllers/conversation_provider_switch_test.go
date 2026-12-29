@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -82,6 +83,19 @@ func TestProviderSwitchRoutePassesTheRequestAndAnswersOK(t *testing.T) {
 	}
 	if svc.switchRequest != want {
 		t.Fatalf("service request = %+v, want %+v", svc.switchRequest, want)
+	}
+}
+
+func TestProviderSwitchRouteTellsAPersonsPickFromAnAgents(t *testing.T) {
+	for kind, want := range map[string]bool{"": false, access.CallerUser: true, access.CallerDevice: true, access.CallerSession: false, access.CallerToken: false} {
+		svc := &fakeConversationService{}
+		req := httptest.NewRequest(http.MethodPost, "/sessions/p1-1/provider-switch", bytes.NewBufferString(`{"targetHarness":"codex","permissionMode":"auto"}`))
+		if kind != "" {
+			req = req.WithContext(access.WithCaller(req.Context(), access.Caller{Kind: kind}))
+		}
+		if rec := serveConversations(svc, req); rec.Code != http.StatusOK || svc.switchRequest.PickedByPerson != want {
+			t.Errorf("caller %q: status %d, picked by a person = %v, want %v", kind, rec.Code, svc.switchRequest.PickedByPerson, want)
+		}
 	}
 }
 

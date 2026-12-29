@@ -115,6 +115,12 @@ func WithCaller(ctx context.Context, caller Caller) context.Context {
 	return context.WithValue(ctx, callerKey{}, caller)
 }
 
+// IsPerson reports a request resolved to the user or their paired device, never an agent or the daemon's own work.
+func IsPerson(ctx context.Context) bool {
+	caller, ok := ctx.Value(callerKey{}).(Caller)
+	return ok && (caller.Kind == CallerUser || caller.Kind == CallerDevice)
+}
+
 // CallerFrom returns the resolved caller, or the local user when none was recorded.
 func CallerFrom(ctx context.Context) Caller {
 	if caller, ok := ctx.Value(callerKey{}).(Caller); ok {

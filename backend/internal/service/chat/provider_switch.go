@@ -290,6 +290,7 @@ type queuedProviderSwitch struct {
 	Effort            string                `json:"effort,omitempty"`
 	FastMode          bool                  `json:"fastMode,omitempty"`
 	PermissionMode    domain.PermissionMode `json:"permissionMode,omitempty"`
+	PickedByPerson    bool                  `json:"pickedByPerson,omitempty"`
 	Ultracode         bool                  `json:"ultracode,omitempty"`
 	AutoCompactWindow string                `json:"autoCompactWindow,omitempty"`
 }
@@ -298,7 +299,7 @@ func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, e
 	encoded, err := json.Marshal(queuedProviderSwitch{
 		TargetHarness: request.TargetHarness, IdempotencyKey: request.IdempotencyKey,
 		Model: request.Model, Effort: request.Effort, FastMode: request.FastMode,
-		PermissionMode: request.PermissionMode, Ultracode: request.Ultracode,
+		PermissionMode: request.PermissionMode, PickedByPerson: request.PickedByPerson, Ultracode: request.Ultracode,
 		AutoCompactWindow: request.AutoCompactWindow, ResetContext: request.ResetContext,
 	})
 	if err != nil {
@@ -425,7 +426,7 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 		request := domain.ProviderSwitchRequest{
 			TargetHarness: picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
 			Model: picked.Model, Effort: picked.Effort, FastMode: picked.FastMode,
-			PermissionMode: picked.PermissionMode, Ultracode: picked.Ultracode,
+			PermissionMode: picked.PermissionMode, PickedByPerson: picked.PickedByPerson, Ultracode: picked.Ultracode,
 			AutoCompactWindow: picked.AutoCompactWindow, QueuedTurnID: queued.TurnID, ResetContext: picked.ResetContext,
 		}
 		// The agent may be the picked one by now: another window switched to it, or
@@ -536,7 +537,8 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	unchanged := picked.Model == current.Model && picked.ReasoningEffort == current.ReasoningEffort &&
 		ports.NormalizePermissionMode(picked.ApprovalMode) == ports.NormalizePermissionMode(current.ApprovalMode)
 	if !unchanged {
-		if _, err := s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+		settingsCtx := context.WithValue(ctx, personPickKey{}, request.PickedByPerson)
+		if _, err := s.setTurnSettings(settingsCtx, controller, domain.SessionConversationOwner(id), picked); err != nil {
 			return false, &domain.ProviderSwitchError{
 				Kind:   domain.ProviderSwitchRefusalUnsupported,
 				Detail: fmt.Sprintf("%s is already active and did not take the picked settings: %v", request.TargetHarness, err),
@@ -936,7 +938,7 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote, ResetContext: request.ResetContext,
-		KeepQueue: source.queueKeptThroughHandoff(),
+		KeepQueue: source.queueKeptThroughHandoff(), PersonPickedMode: request.PermissionMode != "" && request.PickedByPerson,
 	}
 	if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 		targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
@@ -993,13 +995,14 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 // one it can: Kimi in its default, Pi with permissions bypassed, as the picker
 // shows beforehand.
 func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode, err error) {
-	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(ctx, source), request)
+	return s.switchPermissionsFrom(ctx, source.sessionID, source.conversation.ID, source.harness, s.sourcePermissions(ctx, source), request)
 }
 
 // switchPermissionsFrom is switchPermissions for a source whose current mode is
 // already known, including one with no running controller.
 func (s *Service) switchPermissionsFrom(
 	ctx context.Context,
+	id domain.SessionID,
 	conversationID string,
 	sourceHarness domain.AgentHarness,
 	mode ports.PermissionMode,
@@ -1017,6 +1020,21 @@ func (s *Service) switchPermissionsFrom(
 		if ok && marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
 			mode = marker.ChatPermissionMode
 		}
+	}
+	if request.PermissionMode == "" || !request.PickedByPerson {
+		limitMode, _, err := s.permissionLimit(ctx, id, request.TargetHarness)
+		if err != nil {
+			return "", "", &domain.ProviderSwitchError{
+				Kind: domain.ProviderSwitchRefusalUnavailable, Detail: "could not read this session's permission limit; try again", Cause: err,
+			}
+		}
+		within := limitMode(mode)
+		if within != mode && request.PermissionMode != "" {
+			return "", "", &domain.ProviderSwitchError{
+				Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ErrOnlyPersonRaisesMode.Error(), Cause: ErrOnlyPersonRaisesMode,
+			}
+		}
+		mode = within
 	}
 	start = mode
 	if mode == ports.PermissionModeAsk {

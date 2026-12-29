@@ -260,6 +260,7 @@ func (s *Service) switchAgentAndContinue(
 		Effort:            req.ReasoningEffort,
 		FastMode:          req.FastMode != nil && *req.FastMode,
 		PermissionMode:    req.PermissionMode,
+		PickedByPerson:    pickedByPerson(ctx),
 		Ultracode:         req.Ultracode,
 		AutoCompactWindow: req.AutoCompactWindow,
 		Force:             true,

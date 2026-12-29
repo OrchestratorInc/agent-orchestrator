@@ -3,14 +3,18 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	claudeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -362,16 +366,37 @@ func (d permissionRecordingDriver) Resume(ctx context.Context, cfg ports.ChatRes
 	return d.nativeOwnershipDriver.Resume(ctx, cfg)
 }
 
+type unreliableStore struct {
+	*sqlite.Store
+	failSettings, failRaise atomic.Bool
+}
+
+func (s *unreliableStore) SetConversationSettings(ctx context.Context, id string, settings domain.ConversationSettings, now time.Time) error {
+	if s.failSettings.Load() {
+		return errors.New("settings write failed")
+	}
+	return s.Store.SetConversationSettings(ctx, id, settings, now)
+}
+
+func (s *unreliableStore) SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error {
+	if s.failRaise.Load() {
+		return errors.New("raise write failed")
+	}
+	return s.Store.SetSessionRaisedPermissions(ctx, id, mode)
+}
+
 type readOnlyCodexFixture struct {
-	t         *testing.T
-	st        *sqlite.Store
-	svc       *chatsvc.Service
-	m         *Manager
-	lcm       *lifecycle.Manager
-	runtime   *transitionRuntime
-	configDir string
-	id        domain.SessionID
-	launched  []ports.PermissionMode
+	t              *testing.T
+	st             *unreliableStore
+	svc            *chatsvc.Service
+	m              *Manager
+	lcm            *lifecycle.Manager
+	runtime        *transitionRuntime
+	drivers        integrationChatRegistry
+	dir, configDir string
+	id             domain.SessionID
+	launched       []ports.PermissionMode
+	opened         []*nativeOwnershipHistory
 }
 
 // newReadOnlyCodexFixture starts a Codex worker under an orchestrator that asks.
@@ -382,7 +407,7 @@ func newReadOnlyCodexFixture(t *testing.T, mode domain.SessionMode) *readOnlyCod
 	tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll = 20*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll = settle, poll })
 	dir := t.TempDir()
-	f := &readOnlyCodexFixture{t: t, st: sqlitetest.MustOpenAt(t, dir), configDir: filepath.Join(dir, "native")}
+	f := &readOnlyCodexFixture{t: t, st: &unreliableStore{Store: sqlitetest.MustOpenAt(t, dir)}, drivers: integrationChatRegistry{}, dir: dir, configDir: filepath.Join(dir, "native")}
 	workspace := filepath.Join(dir, "workspace")
 	for _, path := range []string{workspace, filepath.Join(f.configDir, "projects", "scratch")} {
 		if err := os.MkdirAll(path, 0o700); err != nil {
@@ -402,37 +427,29 @@ func newReadOnlyCodexFixture(t *testing.T, mode domain.SessionMode) *readOnlyCod
 	if err != nil {
 		t.Fatal(err)
 	}
-	drivers := integrationChatRegistry{}
-	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessQwen} {
 		if err := os.WriteFile(f.transcript(harness), []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		open := func() ports.ChatConversation {
-			return &nativeOwnershipHistory{integrationChatConversation: newIntegrationChatConversation(f.nativeID(harness))}
+		open := func(id string) ports.ChatConversation {
+			f.opened = append(f.opened, &nativeOwnershipHistory{integrationChatConversation: newIntegrationChatConversation(id)})
+			return f.opened[len(f.opened)-1]
 		}
-		drivers[harness] = permissionRecordingDriver{nativeOwnershipDriver{integrationChatDriver{harness: harness, start: open, resume: open}}, &f.launched}
+		starts := 0
+		f.drivers[harness] = permissionRecordingDriver{nativeOwnershipDriver{integrationChatDriver{
+			harness: harness,
+			start: func() ports.ChatConversation {
+				starts++
+				if starts > 1 {
+					return open(fmt.Sprintf("%s-%d", f.nativeID(harness), starts))
+				}
+				return open(f.nativeID(harness))
+			},
+			resume: func() ports.ChatConversation { return open(f.nativeID(harness)) },
+		}}, &f.launched}
 	}
-	f.svc = chatsvc.New(chatsvc.Options{
-		Store: f.st, Sessions: f.st, Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString, Drivers: drivers,
-		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
-			r, err := f.st.LoadConversationSnapshot(ctx, id)
-			return chatsvc.ConversationRows{Conversation: r.Conversation, ActiveBranch: r.ActiveBranch, Turns: r.Turns, Messages: r.Messages, Activities: r.Activities}, err
-		}),
-	})
+	f.open()
 	t.Cleanup(func() { f.svc.StopAll(context.Background()) })
-	f.runtime = &transitionRuntime{fakeRuntime: &fakeRuntime{}, log: &[]string{}}
-	f.lcm = lifecycle.New(f.st, nil)
-	f.m = New(Deps{
-		Store: f.st, Lifecycle: f.lcm, Chat: integrationChatLauncher{f.svc}, Runtime: f.runtime,
-		Agents: testAgentRegistry{
-			domain.HarnessCodex:      nativeOwnershipAgent{configDir: f.configDir},
-			domain.HarnessClaudeCode: nativeOwnershipAgent{configDir: f.configDir},
-		},
-		Workspace: &fakeWorkspace{path: workspace}, Messenger: &fakeMessenger{}, DataDir: dir,
-		LookPath:   func(string) (string, error) { return "/bin/true", nil },
-		Executable: func() (string, error) { return filepath.Join(dir, "bin", "ao"), nil }, Logger: slog.New(slog.DiscardHandler),
-	})
-	useFastInterfaceTransitionTimings(f.m)
 	rec, _, _, err := f.m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: "readonly", Kind: domain.KindWorker, Harness: domain.HarnessCodex, ParentSessionID: parent.ID, RequestedMode: mode,
 	})
@@ -441,6 +458,61 @@ func newReadOnlyCodexFixture(t *testing.T, mode domain.SessionMode) *readOnlyCod
 	}
 	f.id = rec.ID
 	return f
+}
+
+func (f *readOnlyCodexFixture) open() {
+	f.svc = chatsvc.New(chatsvc.Options{
+		Store: f.st, Sessions: f.st, Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString, Drivers: f.drivers,
+		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
+			r, err := f.st.LoadConversationSnapshot(ctx, id)
+			return chatsvc.ConversationRows{Conversation: r.Conversation, ActiveBranch: r.ActiveBranch, Turns: r.Turns, Messages: r.Messages, Activities: r.Activities}, err
+		}),
+	})
+	f.runtime = &transitionRuntime{fakeRuntime: &fakeRuntime{}, log: &[]string{}}
+	f.lcm = lifecycle.New(f.st, nil)
+	f.m = New(Deps{
+		Store: f.st, Lifecycle: f.lcm, Chat: integrationChatLauncher{f.svc}, Runtime: f.runtime,
+		Agents: testAgentRegistry{
+			domain.HarnessCodex:      nativeOwnershipAgent{configDir: f.configDir},
+			domain.HarnessClaudeCode: nativeOwnershipAgent{configDir: f.configDir},
+			domain.HarnessQwen:       nativeOwnershipAgent{configDir: f.configDir},
+		},
+		Workspace: &fakeWorkspace{path: filepath.Join(f.dir, "workspace")}, Messenger: &fakeMessenger{}, DataDir: f.dir,
+		LookPath:   func(string) (string, error) { return "/bin/true", nil },
+		Executable: func() (string, error) { return filepath.Join(f.dir, "bin", "ao"), nil }, Logger: slog.New(slog.DiscardHandler),
+	})
+	useFastInterfaceTransitionTimings(f.m)
+}
+
+func (f *readOnlyCodexFixture) restart() {
+	f.t.Helper()
+	ctx := context.Background()
+	f.svc.StopAll(ctx)
+	at := time.Now().UTC()
+	if _, err := f.st.SetSessionHibernated(ctx, f.id, f.session().Revision, &at); err != nil {
+		f.t.Fatal(err)
+	}
+	f.open()
+	if err := f.m.WakeHibernatedChat(ctx, f.id); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *readOnlyCodexFixture) switchChat(request domain.ProviderSwitchRequest) {
+	f.t.Helper()
+	if err := f.svc.SwitchProvider(context.Background(), f.id, request); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *readOnlyCodexFixture) switchTerminal(target domain.AgentHarness, want domain.PermissionMode) {
+	f.t.Helper()
+	if err := f.m.SwitchTUIProvider(context.Background(), f.id, domain.ProviderSwitchRequest{TargetHarness: target, Force: true}); err != nil {
+		f.t.Fatal(err)
+	}
+	if got := f.runtime.lastCfg.Env[EnvPermissionMode]; got != string(want) {
+		f.t.Fatalf("%s in Terminal launched in %q, want %q", target, got, want)
+	}
 }
 
 func (*readOnlyCodexFixture) nativeID(harness domain.AgentHarness) string {
@@ -505,26 +577,126 @@ func (f *readOnlyCodexFixture) assertChatMode(want domain.PermissionMode) {
 }
 
 func TestReadOnlyCodexStaysReadOnlyAfterSwitchingAgentsInChatThenTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		via           domain.AgentHarness
+		settingsWrite bool
+	}{
+		{"straight back to Codex", "", true},
+		{"the settings write fails", "", false},
+		{"through a third agent", domain.HarnessQwen, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
+			f.assertChatMode(domain.PermissionModeAsk)
+			f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
+			f.assertChatMode(domain.PermissionModeDefault)
+			f.moveTo(domain.SessionModeTUI)
+			if tc.via != "" {
+				f.switchTerminal(tc.via, domain.PermissionModeDefault)
+				f.finishTerminalTurn()
+				f.moveTo(domain.SessionModeChat)
+				f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex})
+			} else {
+				f.st.failSettings.Store(!tc.settingsWrite)
+				f.switchTerminal(domain.HarnessCodex, domain.PermissionModeAsk)
+				f.st.failSettings.Store(false)
+				f.finishTerminalTurn()
+				f.moveTo(domain.SessionModeChat)
+			}
+			f.assertChatMode(domain.PermissionModeAsk)
+		})
+	}
+}
+
+func TestOnlyAPersonRaisesReadOnlyCodexAndTheRaiseLasts(t *testing.T) {
 	ctx := context.Background()
+	person := access.WithCaller(ctx, access.Caller{Kind: access.CallerUser})
+	agent := access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: "readonly-1"})
+	raise := domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}
 	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
+
+	if _, err := f.svc.SetTurnSettings(agent, f.id, raise); !errors.Is(err, chatsvc.ErrOnlyPersonRaisesMode) {
+		t.Fatalf("an agent raising the mode: %v, want refusal", err)
+	}
+	f.st.failRaise.Store(true)
+	if _, err := f.svc.SetTurnSettings(person, f.id, raise); err == nil {
+		t.Fatal("a raise that was not saved must fail")
+	}
+	f.st.failRaise.Store(false)
 	f.assertChatMode(domain.PermissionModeAsk)
 
-	if err := f.svc.SwitchProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
+	if _, err := f.svc.SetTurnSettings(person, f.id, raise); err != nil {
 		t.Fatal(err)
 	}
-	f.assertChatMode(domain.PermissionModeDefault)
-
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
 	f.moveTo(domain.SessionModeTUI)
-	if err := f.m.SwitchTUIProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Force: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.runtime.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAsk) {
-		t.Fatalf("Codex in Terminal launched in %q, want ask", got)
-	}
-
+	f.switchTerminal(domain.HarnessCodex, domain.PermissionModeAcceptEdits)
 	f.finishTerminalTurn()
 	f.moveTo(domain.SessionModeChat)
-	f.assertChatMode(domain.PermissionModeAsk)
+	f.assertChatMode(domain.PermissionModeAcceptEdits)
+	f.restart()
+	f.assertChatMode(domain.PermissionModeAcceptEdits)
+
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeBypassPermissions})
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex})
+	f.assertChatMode(domain.PermissionModeAcceptEdits)
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAuto, PickedByPerson: true})
+	f.assertChatMode(domain.PermissionModeAuto)
+	if got := f.session().Metadata.RaisedPermissions; got != domain.PermissionModeAuto {
+		t.Fatalf("saved raise = %q, want auto", got)
+	}
+}
+
+func TestReadOnlyCodexTurnIgnoresALooserSavedMode(t *testing.T) {
+	ctx := context.Background()
+	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
+	controller, err := f.svc.Controller(f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.SetSettings(ctx, domain.ConversationSettings{ApprovalMode: domain.PermissionModeDefault}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Send(ctx, f.id, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	conversation := f.opened[len(f.opened)-1]
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		conversation.mu.Lock()
+		sent := slices.Clone(conversation.sent)
+		conversation.mu.Unlock()
+		if len(sent) == 0 {
+			continue
+		}
+		if got := sent[0].Settings.Approval; got != domain.PermissionModeAsk {
+			t.Fatalf("turn sent in %q, want ask", got)
+		}
+		return
+	}
+	t.Fatal("the turn was never sent")
+}
+
+func TestOnlyAPersonRaisesReadOnlyCodexInTerminal(t *testing.T) {
+	ctx := context.Background()
+	f := newReadOnlyCodexFixture(t, domain.SessionModeTUI)
+	f.finishTerminalTurn()
+	for _, target := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode} {
+		var refusal *domain.ProviderSwitchError
+		err := f.m.SwitchTUIProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: target, PermissionMode: domain.PermissionModeBypassPermissions, Force: true})
+		if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported {
+			t.Fatalf("an agent raising the mode with %s: %v, want refusal", target, err)
+		}
+	}
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAcceptEdits, PickedByPerson: true, Force: true}
+	if err := f.m.SwitchTUIProvider(ctx, f.id, request); err != nil {
+		t.Fatal(err)
+	}
+	launched, raised := f.runtime.lastCfg.Env[EnvPermissionMode], f.session().Metadata.RaisedPermissions
+	if launched != string(domain.PermissionModeAcceptEdits) || raised != domain.PermissionModeAcceptEdits {
+		t.Fatalf("Terminal launched in %q with saved raise %q, want accept-edits for both", launched, raised)
+	}
 }
 
 func TestReadOnlyCodexTerminalSavesItsModeWhenFirstOpenedInChat(t *testing.T) {

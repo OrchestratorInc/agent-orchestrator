@@ -3024,11 +3024,11 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	}
 	conversations, ok := m.store.(conversationSettingsStore)
 	if !ok {
-		return parent.Harness, parent.Metadata.Permissions, true, true, nil
+		return parent.Harness, parent.Metadata.EffectivePermissions(), true, true, nil
 	}
 	conversation, err := conversations.ConversationForSession(ctx, parentID)
 	if errors.Is(err, domain.ErrNoConversation) {
-		return parent.Harness, parent.Metadata.Permissions, true, true, nil
+		return parent.Harness, parent.Metadata.EffectivePermissions(), true, true, nil
 	}
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
@@ -3038,9 +3038,9 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 		return "", "", false, false, err
 	}
 	if mode != "" {
-		return parent.Harness, mode, true, true, nil
+		return parent.Harness, parent.Metadata.LimitPermission(parent.Harness, mode), true, true, nil
 	}
-	return parent.Harness, parent.Metadata.Permissions, true, true, nil
+	return parent.Harness, parent.Metadata.EffectivePermissions(), true, true, nil
 }
 
 // loadProject loads the project record so spawn can resolve its per-project
@@ -3770,7 +3770,7 @@ func restoredAgentConfig(rec domain.SessionRecord, cfg domain.ProjectConfig) por
 	merged.Model = rec.Metadata.Model
 	merged.Effort = rec.Metadata.Effort
 	if rec.Metadata.Permissions != "" {
-		merged.Permissions = rec.Metadata.Permissions
+		merged.Permissions = rec.Metadata.EffectivePermissions()
 	}
 	return merged
 }

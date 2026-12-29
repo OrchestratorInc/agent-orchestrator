@@ -491,6 +491,13 @@ func (s *Store) UpdateSession(ctx context.Context, rec domain.SessionRecord) err
 	return s.inTx(ctx, "update session", func(q *gen.Queries) error { return updateSessionRow(ctx, q, rec) })
 }
 
+// SetSessionRaisedPermissions records the mode a person chose for a session that started in ask mode.
+func (s *Store) SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetSessionRaisedPermissions(ctx, gen.SetSessionRaisedPermissionsParams{RaisedPermissions: string(mode), ID: id})
+}
+
 // updateSessionRow writes the general session state plus, once, an import's
 // adoption. Other import facts change only through SetSessionImportWorkspace.
 func updateSessionRow(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
@@ -1620,6 +1627,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			Model:                            row.Model,
 			Effort:                           row.Effort,
 			Permissions:                      domain.PermissionMode(row.SessionPermissions),
+			RaisedPermissions:                domain.PermissionMode(row.RaisedPermissions),
 			RoleAgent:                        domain.AgentHarness(row.RoleAgent),
 		},
 		RequestedOutput:   domain.RequestedOutput(row.RequestedOutput),

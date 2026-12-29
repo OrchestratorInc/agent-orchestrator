@@ -289,9 +289,9 @@ type cloudTranscripts interface {
 	WriteCloudSidecar(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, w io.Writer, maxBytes int64) (bool, error)
 }
 
-// movePermissions is the session's mode, or its chat's when that has left ask mode since.
+// movePermissions is the session's mode, or ask while its chat runs in it.
 func (s *Service) movePermissions(ctx context.Context, rec domain.SessionRecord) (domain.PermissionMode, error) {
-	mode := rec.Metadata.Permissions
+	mode := rec.Metadata.EffectivePermissions()
 	store, ok := s.store.(interface {
 		ConversationForSession(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error)
 	})
@@ -305,9 +305,8 @@ func (s *Service) movePermissions(ctx context.Context, rec domain.SessionRecord)
 	if err != nil {
 		return "", err
 	}
-	saved := conversation.Settings.ApprovalMode
-	if saved != "" && (mode == domain.PermissionModeAsk || saved == domain.PermissionModeAsk) {
-		return saved, nil
+	if conversation.Settings.ApprovalMode == domain.PermissionModeAsk {
+		return domain.PermissionModeAsk, nil
 	}
 	return mode, nil
 }

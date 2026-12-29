@@ -336,6 +336,8 @@ type Controller struct {
 	dispatchedApproval    ports.PermissionMode
 	hasDispatchedApproval bool
 	approvalRev           uint64
+	// permissionLimit reads the session's limit on Codex, checked again at every turn.
+	permissionLimit func(context.Context, domain.SessionID, domain.AgentHarness) (modeLimit, bool, error)
 	// dispatchingTurnID is AO's durable turn row while SendTurn is in flight.
 	// Eager providers can emit turn/started before SendTurn returns with the
 	// provider id; that event must bind this row instead of adopting a duplicate.
@@ -2379,6 +2381,19 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 	return nil
 }
 
+// currentLimit reads the session's limit. An unreadable one leaves Codex read-only.
+func (c *Controller) currentLimit(ctx context.Context) modeLimit {
+	if c.permissionLimit == nil {
+		return anyMode
+	}
+	limit, _, err := c.permissionLimit(ctx, c.sessionID, c.harness)
+	if err != nil {
+		c.log.Warn("run Codex read-only: its permission limit is unreadable", "session", c.sessionID, "error", err)
+		return func(ports.PermissionMode) ports.PermissionMode { return ports.PermissionModeAsk }
+	}
+	return limit
+}
+
 // turnSettings converts the stored choices into what a driver takes per turn.
 func (c *Controller) turnSettings() ports.ChatTurnSettings {
 	current := c.Settings()
@@ -2595,6 +2610,7 @@ func (c *Controller) dispatch(
 			baselineDone = nil
 		}
 	}
+	limitMode := c.currentLimit(ctx)
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
 	c.activeTurnModel, c.activeTurnEffort = preModel, preEffort
@@ -2613,6 +2629,7 @@ func (c *Controller) dispatch(
 	} else {
 		msg.Settings.ApprovalRevision = c.approvalRev
 	}
+	msg.Settings.Approval = limitMode(msg.Settings.Approval)
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	msg.Settings.Approval = domain.AgentPermissionMode(c.harness, msg.Settings.Approval)
 	c.mu.Unlock()

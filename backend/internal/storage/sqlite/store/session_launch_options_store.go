@@ -39,6 +39,9 @@ func (s *Store) UpdateSessionWithLaunchOptions(ctx context.Context, rec domain.S
 		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
 			return err
 		}
+		if err := q.SetSessionRaisedPermissions(ctx, gen.SetSessionRaisedPermissionsParams{RaisedPermissions: string(rec.Metadata.RaisedPermissions), ID: rec.ID}); err != nil {
+			return err
+		}
 		return q.SetSessionLaunchOptions(ctx, gen.SetSessionLaunchOptionsParams{LaunchOptions: encodeLaunchOptions(options), ID: rec.ID})
 	})
 }

@@ -1033,6 +1033,7 @@ type Session struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	RaisedPermissions                string
 }
 
 type SessionAgentAccount struct {

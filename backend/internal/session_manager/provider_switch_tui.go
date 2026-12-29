@@ -49,6 +49,10 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if sameAgent && rec.Metadata.AgentSessionID == "" {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: fmt.Sprintf("%s has no conversation to resume on new settings yet; try again once it has replied", target)}
 	}
+	raised := domain.RaisedPermissionMode(target, request.PermissionMode)
+	if raised != "" && !request.PickedByPerson && rec.Metadata.LimitPermission(domain.HarnessCodex, raised) != raised {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "this session started read only; only a person can give it more access"}
+	}
 	if rec.NeedsImportResume() {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "open the imported chat before switching providers"}
 	}
@@ -180,7 +184,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		// replaying the task. Both move with ownership in one write.
 		targetLaunch.HandoffNote = request.HandoffNote
 	}
-	if request.PermissionMode != "" {
+	switch {
+	case request.PermissionMode == "":
+	case md.Permissions == ports.PermissionModeAsk:
+		md.RaisedPermissions = raised
+	default:
 		md.Permissions = request.PermissionMode
 	}
 	targetRecord.UpdatedAt = m.clock()
@@ -218,8 +226,6 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	adopt.Model, adopt.Effort = md.Model, md.Effort
 	if sameAgent {
 		adopt.AutoCompactWindow = sourceLaunch.AutoCompactWindow
-	} else if adopt.PermissionMode == "" && target == domain.HarnessCodex && md.Permissions == ports.PermissionModeAsk {
-		adopt.PermissionMode = ports.PermissionModeAsk
 	}
 	m.adoptTUISwitchSettings(ctx, id, adopt)
 	m.clearHandoffNote(ctx, id)
@@ -229,7 +235,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 func tuiSettingsChange(md domain.SessionMetadata, request domain.ProviderSwitchRequest) bool {
 	return (request.Model != "" && !strings.EqualFold(request.Model, md.Model)) ||
 		(request.Effort != "" && !strings.EqualFold(request.Effort, md.Effort)) ||
-		(request.PermissionMode != "" && ports.NormalizePermissionMode(request.PermissionMode) != ports.NormalizePermissionMode(md.Permissions))
+		(request.PermissionMode != "" && ports.NormalizePermissionMode(request.PermissionMode) != ports.NormalizePermissionMode(domain.AgentPermissionMode(request.TargetHarness, md.EffectivePermissions())))
 }
 
 // clearHandoffNote drops a switch target's saved note once the target has a

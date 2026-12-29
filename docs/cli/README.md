@@ -796,6 +796,10 @@ ceiling and default.
 When that ceiling asks before acting (`default`), a Codex worker started without
 `--permission` runs in Codex's read-only sandbox and asks before anything else,
 because Codex's own `default` is full access. Naming a looser mode is refused.
+That limit stays with the session through agent switches, resumes and restarts.
+Only a person can raise it, by picking a mode in the app or running
+`ao session switch --permission` in their own shell; an agent's request is
+refused. A fork of the session starts read-only again.
 Other spawns without a permission setting default to `auto`. An Unreal Agent
 spawn with no permission set at any level defaults to `bypass-permissions`;
 an implicit Unreal spawn is refused if the project or parent ceiling is stricter.

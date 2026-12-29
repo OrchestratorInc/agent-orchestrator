@@ -90,6 +90,9 @@ func (s *Service) commitProviderSwitch(
 		targetRecord.Metadata.ProviderConversationID = started.ProviderConversationID
 		targetRecord.Metadata.ControllerGeneration = started.ControllerGeneration
 		targetRecord.Metadata.Model, targetRecord.Metadata.Effort = request.Model, request.Effort
+		if request.PermissionMode != "" && request.PickedByPerson && targetRecord.Metadata.Permissions == domain.PermissionModeAsk {
+			targetRecord.Metadata.RaisedPermissions = domain.RaisedPermissionMode(request.TargetHarness, request.PermissionMode)
+		}
 		targetRecord.UpdatedAt = s.now()
 		marker := providerSwitchActivityDetail{
 			Event: "provider_switch", SourceHarness: source.harness,
@@ -206,7 +209,7 @@ func (s *Service) coldSwitchProvider(
 			preserveResetSettings(&request, conversation.Settings)
 		}
 		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeAuto))
-		permissions, chatPermissions, err := s.switchPermissionsFrom(ctx, conversation.ID, record.Harness, mode, request)
+		permissions, chatPermissions, err := s.switchPermissionsFrom(ctx, id, conversation.ID, record.Harness, mode, request)
 		if err != nil {
 			return err
 		}
@@ -258,7 +261,7 @@ func (s *Service) coldSwitchProvider(
 		targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 			ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote, ResetContext: request.ResetContext,
-			KeepQueue: keepQueue,
+			KeepQueue: keepQueue, PersonPickedMode: request.PermissionMode != "" && request.PickedByPerson,
 		}
 		if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 			targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
