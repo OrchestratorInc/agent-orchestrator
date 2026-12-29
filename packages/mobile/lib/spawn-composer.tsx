@@ -123,10 +123,12 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	// The editor places the field's caret without a selection event, so it says
 	// where: a `/` list read from the old caret came back on a collapse.
 	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused, onCursor: skills.onCursor });
-	const latest = useRef({ prompt, onChangePrompt, onSpawn });
-	latest.current = { prompt, onChangePrompt, onSpawn };
+	const latest = useRef({ prompt, onChangePrompt, onSpawn, disabled });
+	latest.current = { prompt, onChangePrompt, onSpawn, disabled };
 	const changePrompt = (value: string) => { latest.current.prompt = value; latest.current.onChangePrompt(value); };
-	const start = () => latest.current.onSpawn(latest.current.prompt);
+	const start = () => {
+		if (!latest.current.disabled) latest.current.onSpawn(latest.current.prompt);
+	};
 	const { settle, blurred } = useSettledField(field);
 	// The expand column is cleared from the first word, so the button showing rewraps nothing.
 	const expandColumn = !promptEmpty && !dictating;
