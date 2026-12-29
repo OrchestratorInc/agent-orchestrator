@@ -21,7 +21,10 @@ function isEnglish(text: string, language?: string): boolean {
 	const shared = words.filter((word) => SHARED_WORDS.has(word));
 	// Capitalized matches such as "Las Vegas" are usually names.
 	const foreign = (text.match(/[\p{L}']+/gu) ?? []).filter((word) => FOREIGN_WORDS.has(word)).length;
-	if (words.filter((word) => FUNCTION_WORDS.has(word)).length <= foreign) return false;
+	const evidence = words.filter((word) => FUNCTION_WORDS.has(word));
+	if (evidence.length <= foreign) return false;
+	// One keyword such as "for" beside loanwords is code, not English.
+	if (new Set(evidence).size < 2 && !evidence.some((word) => ENGLISH_WORDS.has(word))) return false;
 	return new Set(english).size > 1 && (english.length + shared.length) / words.length >= 0.15;
 }
 
