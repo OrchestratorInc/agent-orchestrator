@@ -711,6 +711,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// key included.
 	const refreshCliLogin = useCallback(async (agentId: AgentId): Promise<boolean | undefined> => {
 		const provider = agentAccountProviderFor(agentId);
+		if (agentId === "grok") void refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
 		if (!provider) return undefined;
 		const accounts = await refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
 		if (!accounts) return undefined;

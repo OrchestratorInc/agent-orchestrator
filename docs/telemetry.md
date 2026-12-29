@@ -349,7 +349,7 @@ Orchestrator.inc sends structured events in a few broad categories:
 - Daemon exits: when the desktop app's daemon stops on its own,
   `ao.daemon.failed` sends the failure `code`, the numeric `exit_code` or
   `signal`, and `exit_reason`, one of `already_running`, `data_dir_locked`,
-  `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
+  `update_copy_failed`, `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
   `port_in_use`, `disk_full`, `permission_denied`, `panic`, `crashed`, or
   `unknown`. `crashed` is a Windows native crash, read from its NTSTATUS exit
   code (for example `3221225477`, access violation). The reason is read from

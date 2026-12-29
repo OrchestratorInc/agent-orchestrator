@@ -1,3 +1,4 @@
+import type { TurnState, ActivityStatus, PlanStep, DiffFile, TurnDiff, DeliveryState, MessageFile, InputResponse, ConversationUsage } from "../../../shared/cloud/conversation-types";
 import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
@@ -10,8 +11,8 @@ export type SenderHost = { hostId: string; sessionId: string; projectId?: string
  * the provider did not report; the daemon swaps it for the known result when it
  * has one.
  */
-export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
-export type ActivityStatus = "running" | "completed" | "failed" | "cancelled" | "pending" | "resolved";
+export type { TurnState } from "../../../shared/cloud/conversation-types";
+export type { ActivityStatus } from "../../../shared/cloud/conversation-types";
 export type ActivityKind =
 	| "command"
 	| "file_change"
@@ -42,7 +43,7 @@ export type TurnSettings = {
 	autoCompactWindow?: string;
 };
 
-export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
+export type { PlanStep } from "../../../shared/cloud/conversation-types";
 export type ConversationPlan = {
 	explanation?: string;
 	steps: PlanStep[];
@@ -51,14 +52,8 @@ export type ConversationPlan = {
 	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
 	superseded?: boolean;
 };
-export type DiffFile = {
-	path: string;
-	oldPath?: string;
-	status: "added" | "modified" | "deleted" | "renamed";
-	additions: number;
-	deletions: number;
-};
-export type TurnDiff = { files: DiffFile[]; truncated?: boolean };
+export type { DiffFile } from "../../../shared/cloud/conversation-types";
+export type { TurnDiff } from "../../../shared/cloud/conversation-types";
 
 export type ConversationTurn = {
 	id: string;
@@ -108,14 +103,14 @@ export type ConversationUsageLimit = {
 	resumeError?: string;
 };
 
-export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
+export type { DeliveryState } from "../../../shared/cloud/conversation-types";
 /** The quoted text as it was when quoted, and where in its message it sits. */
 export type ExcerptSnapshot = { version: 1; referenceFormat?: "numbered-v1"; captureMode: "exact" | "block" | "legacy"; rawText: string; sourceTurnId?: string; sourceRange?: { start: number; end: number; offsetUnit: "utf-16" } };
 /** `id` and `order` are set on a reaction or a reply (messageReactions.ts). */
 export type ChatExcerpt = { id?: string; order?: number; conversationId: string; messageId: string; revision: number; text: string; snapshot?: ExcerptSnapshot };
 export type ConversationContentSummary = { type: string; text?: string; name?: string; comment?: string; annotationId?: string; annotationOrder?: number; sourceConversationId?: string; sourceMessageId?: string; sourceRevision?: number; snapshot?: ExcerptSnapshot };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
-export type MessageFile = { id: string; name: string; mimeType: string; size: number };
+export type { MessageFile } from "../../../shared/cloud/conversation-types";
 export type ConversationMessage = {
 	kind: "message";
 	id: string;
@@ -174,7 +169,7 @@ export type InputProperty = {
 };
 
 /** How a request for input was answered. */
-export type InputResponse = { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
+export type { InputResponse } from "../../../shared/cloud/conversation-types";
 
 /**
  * Provider-neutral activity payload. Every field is optional because providers
@@ -315,16 +310,7 @@ export type ConversationActivity = {
 };
 
 export type ConversationItem = ConversationMessage | ConversationActivity;
-export type ConversationUsage = {
-	contextUsed: number;
-	contextWindow: number;
-	inputTokens: number;
-	outputTokens: number;
-	cachedTokens: number;
-	totalTokens: number;
-	cost?: number | null;
-	currency?: string;
-};
+export type { ConversationUsage } from "../../../shared/cloud/conversation-types";
 export type ConversationRateLimits = {
 	primaryUsedPercent: number;
 	secondaryUsedPercent: number;

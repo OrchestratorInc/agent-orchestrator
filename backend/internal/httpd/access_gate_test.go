@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type gateFixture struct {
@@ -722,6 +723,57 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 		}
 		if hasBrowser := strings.Contains(string(body), `"name":"browser"`); hasBrowser != tc.wantBrowser {
 			t.Fatalf("%s: hasBrowser = %v, want %v (body=%s)", name, hasBrowser, tc.wantBrowser, body)
+		}
+	}
+}
+
+func TestMessageFilesUseTextGrants(t *testing.T) {
+	f := newGateFixture(t)
+	token := f.token("scoped", access.LevelOperate, "api")
+	read := f.token("read", access.LevelRead)
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: f.registry}, ControlDeps{})
+	for _, tc := range []struct{ path, token string }{
+		{"/sessions", token}, {"/sessions/web-1/send", read}, {"/sessions/web-1/conversation/steer-or-send", read},
+	} {
+		body, typ, _, err := messagefiles.Encode(json.RawMessage(`{"projectId":"web","message":"hi","clientMessageId":"test"}`), []messagefiles.File{{Name: "notes.txt", Size: 1, SHA256: strings.Repeat("0", 64)}}, []io.Reader{strings.NewReader("a")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, body)
+		req.Header.Set("Content-Type", typ)
+		req.Header.Set("X-AO-Attachment-Upload", "1")
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "GRANT_REFUSED") {
+			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestMessageFilesRejectInvalidCallerBeforeReadingManifest(t *testing.T) {
+	f := newGateFixture(t)
+	read := f.token("scoped", access.LevelRead, "api")
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: f.registry}, ControlDeps{})
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{"/sessions", access.TokenPrefix + "invalid", http.StatusUnauthorized},
+		{"/sessions", read, http.StatusForbidden},
+		{"/sessions/api-1/send", read, http.StatusForbidden},
+		{"/sessions/api-1/conversation/steer-or-send", read, http.StatusForbidden},
+	} {
+		const invalid = "invalid multipart request"
+		body := strings.NewReader(invalid)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, body)
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=example")
+		req.Header.Set(attachmentUploadHeader, "1")
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.status || body.Len() != len(invalid) {
+			t.Fatalf("%s: %d, unread %d: %s", tc.path, w.Code, body.Len(), w.Body.String())
 		}
 	}
 }
