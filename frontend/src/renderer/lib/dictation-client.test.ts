@@ -267,7 +267,7 @@ it("explains that the saved microphone is not connected, although the browser gi
 	await dictationClient.start();
 	await vi.waitFor(() => expect(events).toHaveLength(1));
 	expect(microphone).toHaveBeenCalledWith(expect.objectContaining({ audio: expect.objectContaining({ deviceId: { exact: "unplugged-headset" } }) }));
-	expect(events).toEqual([{ type: "error", message: expect.stringContaining("selected microphone isn’t connected") }]);
+	expect(events).toEqual([{ type: "error", message: "Your selected microphone isn’t connected. Connect it, or choose another in Settings → Dictation." }]);
 	off();
 });
 it("uses the native helper only when native macOS is selected", async () => {

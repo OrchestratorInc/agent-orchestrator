@@ -1,4 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
@@ -22,8 +23,8 @@ const emit = (event: DictationEvent) => {
 
 function captureFailure(error: unknown): string {
 	if (error instanceof Error && error.name === "OverconstrainedError")
-		return "Your selected microphone isn’t connected. Connect it, or choose another in Settings → Dictation.";
-	return (error instanceof Error && error.message) || "Could not start the microphone.";
+		return appI18n.t("dictation.microphoneNotConnected", { settings: appI18n.t("settings.title"), dictation: appI18n.t("settings.dictation") });
+	return (error instanceof Error && error.message) || appI18n.t("dictation.microphoneFailed");
 }
 
 /** Native macOS dictation runs in the desktop app's helper; a plain browser has no bridge to it. */
