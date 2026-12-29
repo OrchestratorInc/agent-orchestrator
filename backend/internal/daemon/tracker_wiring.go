@@ -19,8 +19,8 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-func newGitHubTracker() (ports.Tracker, error) {
-	return trackergithub.New(trackergithub.Options{Token: &ghTokenSource{}})
+func newGitHubTracker(ctx context.Context) (ports.Tracker, error) {
+	return trackergithub.NewWithContext(ctx, trackergithub.Options{Token: &ghTokenSource{}})
 }
 
 // ghTokenSource mirrors the SCM credential precedence: AO_GITHUB_TOKEN →
@@ -109,7 +109,7 @@ func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.T
 	// env token exists do we defer to the gh CLI fallback, lazily.
 	env := trackergithub.EnvTokenSource{EnvVars: []string{"AO_GITHUB_TOKEN"}}
 	if _, err := env.Token(context.Background()); err == nil {
-		if t, err := newGitHubTracker(); err != nil {
+		if t, err := newGitHubTracker(context.Background()); err != nil {
 			logTrackerDisabled(logger, "github", err)
 		} else {
 			named = append(named, trackermulti.NamedTracker{Key: "github", Tracker: t})
@@ -140,14 +140,14 @@ func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.T
 type lazyTracker struct {
 	name   string
 	logger *slog.Logger
-	build  func() (ports.Tracker, error)
+	build  func(context.Context) (ports.Tracker, error)
 
 	mu      sync.Mutex
 	tracker ports.Tracker
 }
 
 func (t *lazyTracker) Get(ctx context.Context, id domain.TrackerID) (domain.Issue, error) {
-	tracker, err := t.resolve()
+	tracker, err := t.resolve(ctx)
 	if err != nil {
 		return domain.Issue{}, err
 	}
@@ -155,7 +155,7 @@ func (t *lazyTracker) Get(ctx context.Context, id domain.TrackerID) (domain.Issu
 }
 
 func (t *lazyTracker) List(ctx context.Context, repo domain.TrackerRepo, filter domain.ListFilter) ([]domain.Issue, error) {
-	tracker, err := t.resolve()
+	tracker, err := t.resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -163,20 +163,20 @@ func (t *lazyTracker) List(ctx context.Context, repo domain.TrackerRepo, filter 
 }
 
 func (t *lazyTracker) Preflight(ctx context.Context) error {
-	tracker, err := t.resolve()
+	tracker, err := t.resolve(ctx)
 	if err != nil {
 		return err
 	}
 	return tracker.Preflight(ctx)
 }
 
-func (t *lazyTracker) resolve() (ports.Tracker, error) {
+func (t *lazyTracker) resolve(ctx context.Context) (ports.Tracker, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.tracker != nil {
 		return t.tracker, nil
 	}
-	tracker, err := t.build()
+	tracker, err := t.build(ctx)
 	if err != nil {
 		if t.logger != nil {
 			logTrackerDisabled(t.logger, t.name, err)

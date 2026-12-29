@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -19,13 +18,36 @@ import (
 
 type lookupCacheKey struct{}
 
-// WithLookupCache shares login-shell lookup results across repositories in one poll.
-func WithLookupCache(ctx context.Context) context.Context {
-	return context.WithValue(ctx, lookupCacheKey{}, new(sync.Map))
+type lookupEntry struct {
+	lock    chan struct{}
+	path    string
+	expires time.Time
+}
+
+// LookupCache bounds background login-shell probes across projects and polls.
+type LookupCache struct {
+	clock   func() time.Time
+	entries map[string]*lookupEntry
+}
+
+// NewLookupCache creates an independent cache for a background worker.
+func NewLookupCache(clock func() time.Time) *LookupCache {
+	return &LookupCache{clock: clock, entries: map[string]*lookupEntry{
+		"gh":   {lock: make(chan struct{}, 1)},
+		"glab": {lock: make(chan struct{}, 1)},
+	}}
+}
+
+// WithContext keeps an enclosing daemon cache when multiple workers share one.
+func (c *LookupCache) WithContext(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(lookupCacheKey{}).(*LookupCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, lookupCacheKey{}, c)
 }
 
 // LookPath checks the daemon PATH first, then the current Unix login environment.
-func LookPath(ctx context.Context, name string) (path string, err error) {
+func LookPath(ctx context.Context, name string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -37,20 +59,38 @@ func LookPath(ctx context.Context, name string) (path string, err error) {
 	if !filepath.IsAbs(shell) {
 		return "", miss
 	}
-	if cache, ok := ctx.Value(lookupCacheKey{}).(*sync.Map); ok {
-		if cached, found := cache.Load(name); found {
-			if resolved, ok := cached.(string); ok && resolved != "" {
-				return exec.LookPath(resolved)
-			}
-			return "", miss
-		}
-		defer func() {
-			if err == nil || errors.Is(err, exec.ErrNotFound) {
-				cache.Store(name, path)
-			}
-		}()
+	cache, _ := ctx.Value(lookupCacheKey{}).(*LookupCache)
+	if cache == nil {
+		return shellLookup(ctx, shell, name, miss)
 	}
-	probe, cancel := context.WithTimeout(ctx, 1250*time.Millisecond)
+	entry := cache.entries[name]
+	select {
+	case entry.lock <- struct{}{}:
+		defer func() { <-entry.lock }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if cache.clock().Before(entry.expires) {
+		if entry.path != "" {
+			if path, err := exec.LookPath(entry.path); err == nil {
+				return path, nil
+			}
+		}
+		return "", miss
+	}
+	path, err := shellLookup(ctx, shell, name, miss)
+	if ctx.Err() == nil {
+		entry.path = path
+		entry.expires = cache.clock().Add(10 * time.Minute)
+	}
+	return path, err
+}
+
+func shellLookup(ctx context.Context, shell, name string, miss error) (string, error) {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probe, shell, "-l", "-i", "-c", `exec /bin/sh -c 'printf "\000"; command -v `+name+`'`)
 	aoprocess.ConfigureTreeCancellation(cmd)
@@ -61,7 +101,7 @@ func LookPath(ctx context.Context, name string) (path string, err error) {
 	cmd.WaitDelay = 250 * time.Millisecond
 	var out probeOutput
 	cmd.Stdout = &out
-	err = cmd.Run()
+	err := cmd.Run()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -72,7 +112,7 @@ func LookPath(ctx context.Context, name string) (path string, err error) {
 	if marker < 0 {
 		return "", miss
 	}
-	path = strings.TrimSuffix(string(out[marker+1:]), "\n")
+	path := strings.TrimSuffix(string(out[marker+1:]), "\n")
 	if !filepath.IsAbs(path) || filepath.Base(path) != name || strings.ContainsAny(path, "\r\n") {
 		return "", miss
 	}

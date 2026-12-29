@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -55,10 +56,11 @@ type executableFinder interface {
 
 // Service runs the startup requirements gate.
 type Service struct {
-	harnesses   HarnessCatalog
-	executables executableFinder
-	commands    ports.CommandRunner
-	terminals   GitHubAuthTerminalOpener
+	harnesses      HarnessCatalog
+	executables    executableFinder
+	commands       ports.CommandRunner
+	terminals      GitHubAuthTerminalOpener
+	startupChecked atomic.Bool
 }
 
 // SetGitHubAuthTerminalOpener late-binds the shell terminal service, which is
@@ -91,18 +93,21 @@ func NewWithLookPath(harnesses HarnessCatalog, lookPath func(string) (string, er
 	return New(harnesses, executableFinderFunc(lookPath))
 }
 
-// CheckStartup runs only the inexpensive prerequisite probes needed before AO
-// presents its primary session UI. It deliberately excludes authentication
-// probes because they can invoke CLIs or credential stores and must not delay
-// first render.
+// CheckStartup skips the login shell on the first request, which gates initial rendering.
 func (s *Service) CheckStartup(ctx context.Context) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
+	var path string
+	if s.startupChecked.Swap(true) {
+		path = s.githubPath(ctx)
+	} else if found, err := s.executables.LookPath("gh"); err == nil {
+		path = found
+	}
 	return reportFor([]Requirement{
 		s.checkGit(),
 		s.checkStartupHarness(ctx),
-		ghRequirement(s.githubPath(ctx)),
+		ghRequirement(path),
 	}), ctx.Err()
 }
 

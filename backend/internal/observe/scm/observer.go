@@ -310,6 +310,7 @@ type Observer struct {
 	logger *slog.Logger
 	// credentialsChecked records whether an optional provider credential gate ran.
 	credentialsChecked bool
+	forgeLookups       *forgecli.LookupCache
 	// disabled is set while the credential gate reports unavailable credentials.
 	disabled bool
 	// scopedIdentityResolver resolves the authenticated identity per provider key.
@@ -402,6 +403,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 	if o.clock == nil {
 		o.clock = time.Now
 	}
+	o.forgeLookups = forgecli.NewLookupCache(o.clock)
 	if o.logger == nil {
 		o.logger = slog.Default()
 	}
@@ -426,7 +428,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 	var credentialGate sync.Once
 	poll := func(ctx context.Context) error {
 		credentialGate.Do(func() {
-			if _, err := o.checkCredentials(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			if _, err := o.checkCredentials(o.forgeLookups.WithContext(ctx)); err != nil && !errors.Is(err, context.Canceled) {
 				o.logger.Error("scm observer: initial credential check failed", "err", err)
 			}
 		})
@@ -1182,7 +1184,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	if len(sessionRepos) == 0 && len(subjects) == 0 {
 		return nil
 	}
-	ctx = forgecli.WithLookupCache(ctx)
+	ctx = o.forgeLookups.WithContext(ctx)
 	proceed, err := o.checkCredentials(ctx)
 	if err != nil {
 		return err

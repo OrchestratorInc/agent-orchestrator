@@ -275,7 +275,7 @@ func TestLazyTracker_ConstructionDeferredAndStickyOnlyOnSuccess(t *testing.T) {
 	lt := &lazyTracker{
 		name:   "github",
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		build: func() (ports.Tracker, error) {
+		build: func(context.Context) (ports.Tracker, error) {
 			builds++
 			if !succeed {
 				return nil, errors.New("no token")
