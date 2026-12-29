@@ -218,6 +218,8 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	adopt.Model, adopt.Effort = md.Model, md.Effort
 	if sameAgent {
 		adopt.AutoCompactWindow = sourceLaunch.AutoCompactWindow
+	} else if adopt.PermissionMode == "" && target == domain.HarnessCodex && md.Permissions == ports.PermissionModeAsk {
+		adopt.PermissionMode = ports.PermissionModeAsk
 	}
 	m.adoptTUISwitchSettings(ctx, id, adopt)
 	m.clearHandoffNote(ctx, id)

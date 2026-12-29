@@ -1244,6 +1244,13 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
+		// Clients show Codex with no saved mode as full access.
+		if cfg.Harness == domain.HarnessCodex && conversation.Settings.ApprovalMode == "" && cfg.Permissions == ports.PermissionModeAsk {
+			conversation.Settings.ApprovalMode = cfg.Permissions
+			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+				return nil, errors.Errorf("record resumed conversation permissions: %w", err)
+			}
+		}
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
