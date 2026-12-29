@@ -6008,11 +6008,12 @@ AssertionError: expected refusal telemetry to match
 	});
 
 	it.each([
-		["get what changed during its first read", "2026-01-01T00:00:00Z", 0],
-		["read again when its first page began after it opened", undefined, 1],
-	])("starts an uncached chat's stream just before it opened, so the panels %s", async (_, oldestAt, skips) => {
+		["get what changed during its first read", "2026-01-01T00:00:00Z", 0, 0],
+		["get what changed during its first read when the computer's clock is ahead", "2026-01-01T00:00:00Z", 0, 60_000],
+		["read again when its first page began after it opened", undefined, 1, 0],
+	])("starts an uncached chat's stream just before it opened, so the panels %s", async (_, oldestAt, skips, clockAheadMs) => {
 		const event = (sequence: number, type: string, createdAt: string): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload: { text: `Message ${sequence}`, turnId: `turn-${sequence}` }, createdAt });
-		const now = new Date().toISOString();
+		const now = new Date(Date.now() - clockAheadMs).toISOString();
 		const events = [event(7, "chat.user_message", oldestAt ?? now), event(8, "workspace.changed", now), event(9, "chat.user_message", now)];
 		cloudSetup.baseUrl = "https://cloud.test";
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });

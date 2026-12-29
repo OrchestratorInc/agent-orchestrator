@@ -99,6 +99,7 @@ describe("loadCloudChatHistory", () => {
 	it.each([
 		["asks again when a read hangs", [Infinity, Infinity, 1_000], 46_000, 3],
 		["takes a slow read's answer when it lands before the next one's", [20_000, 20_000], 20_000, 2],
+		["takes the first answer when every read is slow", [180_000, 180_000, 180_000, 180_000, 180_000], 180_000, 5],
 		["keeps a slow read when the one beside it fails", [20_000, -1_000, Infinity], 20_000, 3],
 		["asks again soon when later reads fail beside one that hangs", [Infinity, -500, -500, 200], 18_200, 4],
 	])("%s", async (_, answers, takes, asks) => {
@@ -136,6 +137,44 @@ describe("loadCloudChatHistory", () => {
 		expect(sequences(observer.getCurrentResult().data)).toEqual([40]);
 	});
 
+	it("asks again for a chat reopened during a wait once its newest request is as old as a first one gets", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		cp.listChatEvents.mockReturnValue(new Promise(() => undefined));
+		const queryClient = new QueryClient();
+		const observer = new QueryObserver(queryClient, { queryKey: cloudChatEventsKey(ORG, SESSION), queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
+		const close = observer.subscribe(() => undefined);
+		await vi.advanceTimersByTimeAsync(46_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(3);
+		close();
+		await vi.advanceTimersByTimeAsync(4_000);
+		cp.listChatEvents.mockResolvedValue(back([event(40)], true));
+		onTestFinished(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(9_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(3);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(4);
+		expect(sequences(observer.getCurrentResult().data)).toEqual([40]);
+	});
+
+	it("stops asking once a newer read replaces it", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		cp.listChatEvents.mockReturnValue(new Promise(() => undefined));
+		const queryClient = new QueryClient();
+		const queryKey = cloudChatEventsKey(ORG, SESSION);
+		queryClient.setQueryData(queryKey, [event(40)]);
+		const observer = new QueryObserver(queryClient, { queryKey, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
+		onTestFinished(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(1);
+		void queryClient.invalidateQueries({ queryKey });
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(3);
+	});
+
 	it("reports a refused read as it came, and one that never answers", async () => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });
@@ -144,7 +183,7 @@ describe("loadCloudChatHistory", () => {
 		cp.listChatEvents.mockRejectedValueOnce(refusal).mockReturnValue(new Promise(() => undefined));
 		await expect(loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION)).rejects.toBe(refusal);
 		const unanswered = expect(loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION)).rejects.toMatchObject({ name: "TimeoutError" });
-		await vi.advanceTimersByTimeAsync(165_000);
+		await vi.advanceTimersByTimeAsync(300_000);
 		await unanswered;
 	});
 

@@ -123,7 +123,7 @@ describe("CloudSessionChatSurface event stream", () => {
 		view.unmount();
 	});
 
-	it("opens exactly one stream for a session view, resumed after the loaded chat, and closes it on leaving", async () => {
+	it("opens exactly one stream for a session view, resumed just before the loaded chat's newest event, and closes it on leaving", async () => {
 		const view = renderView(
 			<>
 				<CloudSessionChatSurface session={session} />
@@ -131,7 +131,7 @@ describe("CloudSessionChatSurface event stream", () => {
 			</>,
 		);
 		await waitFor(() => expect(streams).toHaveLength(1));
-		expect(streams[0].path).toBe("/api/cloud/v1/orgs/org-1/sessions/session-1/events?after=3&live=1");
+		expect(streams[0].path).toBe("/api/cloud/v1/orgs/org-1/sessions/session-1/events?after=2&live=1");
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(streams).toHaveLength(1);
 

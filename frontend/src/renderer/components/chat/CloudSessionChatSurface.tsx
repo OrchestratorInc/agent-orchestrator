@@ -624,7 +624,7 @@ const STREAM_CAUGHT_UP_MS = 30_000;
 /** Where the clock is further off, a reconnect that has brought this few events after this long is a reply under way, not a long replay. */
 const STREAM_RECONNECT_SETTLE_MS = 2_500;
 const STREAM_REPLY_MAX_EVENTS = 50;
-/** How far before a chat opened its stream starts, allowing for clock skew, when nothing was cached. */
+/** How far before a chat opened its stream starts when nothing was cached, as events can carry slightly older times. */
 const STREAM_OPEN_OVERLAP_MS = 30_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
@@ -696,12 +696,14 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	// Before the poll's first page there is nothing to resume from, and the
 	// poll loads the history: the stream waits for it. A reopened chat starts
 	// where its cache ended, and one with no cache just before it opened, so the
-	// panels sharing the stream miss nothing.
+	// panels sharing the stream miss nothing. That moment is counted back from the
+	// newest event, not read off this computer's clock, which can be wrong.
 	const resumeAfter = useCallback(() => {
 		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
 		if (!loaded) return "loading" as const;
 		if (openedAfter.current !== undefined) return openedAfter.current;
-		const since = openedAt.current === undefined ? Infinity : openedAt.current - STREAM_OPEN_OVERLAP_MS;
+		const since = openedAt.current === undefined ? Infinity
+			: Date.parse(loaded.at(-1)?.createdAt ?? "") - (Date.now() - openedAt.current) - STREAM_OPEN_OVERLAP_MS;
 		const recent = loaded.find((event) => Date.parse(event.createdAt) >= since);
 		startedLate.current = recent !== undefined && recent === loaded[0] && cloudChatHistoryPartial(queryClient, orgId ?? "", sessionId);
 		return recent ? recent.sequence - 1 : loaded.at(-1)?.sequence ?? 0;

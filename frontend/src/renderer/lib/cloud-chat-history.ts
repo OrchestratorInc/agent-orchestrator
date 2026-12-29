@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import type { CloudCpClient, CloudCpClientEvent } from "./cloud-cp";
 
 import {
@@ -20,9 +20,9 @@ export {
  * history again behind a blank screen.
  */
 export const CHAT_EVENTS_CACHE_MS = 60 * 60_000;
-/** How long a chat's read waits for a page before it asks again, beside the requests still running. */
-const CLOUD_CHAT_PAGE_WAITS_MS = [15_000, 30_000, 60_000, 60_000];
-/** How soon it asks again when the newest request fails while earlier ones still run, or the chat reopens. */
+/** How long a chat's read waits for a page before it asks again, beside the requests still running. In all, the 300 s the desktop app gives a request. */
+const CLOUD_CHAT_PAGE_WAITS_MS = [15_000, 30_000, 60_000, 60_000, 135_000];
+/** How soon it asks again when the newest request fails while earlier ones still run, and how often a closed chat's read looks whether it is open. */
 const CLOUD_CHAT_PAGE_RETRY_MS = 1_000;
 
 type ChatEventsClient = Pick<CloudCpClient, "listChatEvents">;
@@ -113,28 +113,62 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
 }
 
 
+/** The newest read of each chat: one it replaced asks for nothing more. */
+const newestReads = new WeakMap<Query, symbol>();
+
 /** Asks again when no answer comes in time, or soon after a failure beside a request still running, so a hung request cannot stall the chat. Takes whichever answer lands first. While the chat is closed it only waits. */
-async function firstAnswer<T>(ask: () => Promise<T>, open: () => boolean): Promise<T> {
+async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean; replaced: () => boolean; onReopen: (reopened: () => void) => () => void }): Promise<T> {
 	const late = Symbol("late");
 	const asked: Promise<T>[] = [];
-	for (const waitMs of CLOUD_CHAT_PAGE_WAITS_MS) {
-		const until = Date.now() + waitMs;
-		while (Date.now() < until) {
-			const asks = !asked.length || open();
-			if (asks) asked.push(ask());
-			const timers: ReturnType<typeof setTimeout>[] = [];
-			const after = (ms: number) => new Promise<typeof late>((resolve) => { timers.push(setTimeout(() => resolve(late), ms)); });
-			try {
-				const answer = await Promise.race([Promise.any(asked), after(until - Date.now()), asks ? asked.at(-1)!.catch(() => after(CLOUD_CHAT_PAGE_RETRY_MS)) : after(CLOUD_CHAT_PAGE_RETRY_MS)]);
-				if (answer !== late) return answer as T;
-			} catch (error) {
-				throw error instanceof AggregateError ? error.errors.at(-1) : error;
-			} finally {
-				timers.forEach(clearTimeout);
+	let askedAt = 0;
+	let wake = () => {};
+	const unsubscribe = chat.onReopen(() => wake());
+	try {
+		for (const waitMs of CLOUD_CHAT_PAGE_WAITS_MS) {
+			const until = Date.now() + waitMs;
+			while (Date.now() < until) {
+				const asks = !asked.length || chat.open();
+				if (asks) {
+					asked.push(ask());
+					askedAt = Date.now();
+				}
+				const reopened = new Promise<void>((resolve) => { wake = resolve; });
+				const timers: ReturnType<typeof setTimeout>[] = [];
+				const after = (ms: number) => new Promise<typeof late>((resolve) => { timers.push(setTimeout(() => resolve(late), ms)); });
+				try {
+					const answer = await Promise.race([
+						Promise.any(asked),
+						after(until - Date.now()),
+						asks ? asked.at(-1)!.catch(() => after(CLOUD_CHAT_PAGE_RETRY_MS)) : after(CLOUD_CHAT_PAGE_RETRY_MS),
+						reopened.then(() => after(askedAt + CLOUD_CHAT_PAGE_WAITS_MS[0] - Date.now())),
+					]);
+					if (chat.replaced()) throw new DOMException("A newer read replaced this one.", "AbortError");
+					if (answer !== late) return answer as T;
+				} catch (error) {
+					throw error instanceof AggregateError ? error.errors.at(-1) : error;
+				} finally {
+					timers.forEach(clearTimeout);
+				}
 			}
 		}
+		throw new DOMException("Orchestrator Cloud did not answer in time.", "TimeoutError");
+	} finally {
+		unsubscribe();
 	}
-	throw new DOMException("Orchestrator Cloud did not answer in time.", "TimeoutError");
+}
+
+/** Calls `reopened` each time the chat reading the query closes and opens again. */
+function onChatReopen(queryClient: QueryClient, query: Query | undefined, reopened: () => void): () => void {
+	if (!query) return () => {};
+	let wasOpen = query.isActive();
+	let closed = false;
+	return queryClient.getQueryCache().subscribe((event) => {
+		if (event.query !== query) return;
+		const isOpen = query.isActive();
+		if (isOpen && closed) reopened();
+		closed = !isOpen && (closed || wasOpen);
+		wasOpen = isOpen;
+	});
 }
 
 /**
@@ -146,7 +180,14 @@ async function firstAnswer<T>(ask: () => Promise<T>, open: () => boolean): Promi
 export async function loadCloudChatHistory(queryClient: QueryClient, client: ChatEventsClient, orgId: string, sessionId: string): Promise<CloudCpClientEvent[]> {
 	const eventsKey = cloudChatEventsKey(orgId, sessionId);
 	const query = queryClient.getQueryCache().find({ queryKey: eventsKey, exact: true });
-	const patient: ChatEventsClient = { listChatEvents: (...args) => firstAnswer(() => client.listChatEvents(...args), () => !query || query.isActive()) };
+	const thisRead = Symbol("read");
+	if (query) newestReads.set(query, thisRead);
+	const chat = {
+		open: () => !query || query.isActive(),
+		replaced: () => query !== undefined && newestReads.get(query) !== thisRead,
+		onReopen: (reopened: () => void) => onChatReopen(queryClient, query, reopened),
+	};
+	const patient: ChatEventsClient = { listChatEvents: (...args) => firstAnswer(() => client.listChatEvents(...args), chat) };
 	const read = await readCloudChatEvents(patient, orgId, sessionId, queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey));
 	const current = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey) ?? [];
 	if (!read.startOver) return mergeCloudEvents(current, read.events);
