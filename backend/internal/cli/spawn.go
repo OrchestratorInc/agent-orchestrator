@@ -70,7 +70,6 @@ type spawnRequest struct {
 	Prompt              string `json:"prompt,omitempty"`
 	Model               string `json:"model,omitempty"`
 	DefaultModel        bool   `json:"defaultModel,omitempty"`
-	AgentMode           string `json:"agentMode,omitempty"`
 	Effort              string `json:"effort,omitempty"`
 	EffortOverride      *bool  `json:"effortOverride,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
@@ -211,7 +210,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			reviewerHarnessMatches := false
 			approvalMode := strings.TrimSpace(opts.permission)
 			defaultModel := false
-			agentMode := ""
 			inheritedEffort := false
 			namedHarness := strings.TrimSpace(opts.harness)
 			explicitModel := strings.TrimSpace(opts.model) != ""
@@ -244,7 +242,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if role == "reviewer" {
 				if reviewerHarnessMatches && !explicitModel && reviewer != nil && reviewer.AgentConfig != nil {
 					opts.model = strings.TrimSpace(reviewer.AgentConfig.Model)
-					agentMode = strings.TrimSpace(reviewer.AgentConfig.Mode)
 				} else if !explicitModel && namedHarness != "" && project.Config != nil &&
 					strings.TrimSpace(project.Config.Worker.Agent) == opts.harness {
 					if m := strings.TrimSpace(project.Config.Worker.AgentConfig.Model); m != "" {
@@ -320,7 +317,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Prompt:              opts.prompt,
 				Model:               strings.TrimSpace(opts.model),
 				DefaultModel:        defaultModel,
-				AgentMode:           agentMode,
 				Effort:              strings.TrimSpace(opts.effort),
 				EffortOverride:      effortOverride,
 				ApprovalMode:        approvalMode,

@@ -42048,13 +42048,6 @@ components:
         accountId:
           maxLength: 128
           type: string
-        agentMode:
-          enum:
-          - low
-          - medium
-          - high
-          - ultra
-          type: string
         approvalMode:
           enum:
           - default

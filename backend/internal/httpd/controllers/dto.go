@@ -927,8 +927,6 @@ type SpawnSessionRequest struct {
 	Model string `json:"model,omitempty" maxLength:"256"`
 	// DefaultModel clears inherited project/role model so the agent uses its own default.
 	DefaultModel bool `json:"defaultModel,omitempty"`
-	// AgentMode is an optional agent-owned mode (e.g. Amp's low/medium/high/ultra).
-	AgentMode string `json:"agentMode,omitempty" enum:"low,medium,high,ultra"`
 	// Effort is the optional reasoning level for the selected model.
 	Effort string `json:"effort,omitempty" maxLength:"32"`
 	// EffortOverride preserves whether effort was explicitly supplied by the caller.
