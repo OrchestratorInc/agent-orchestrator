@@ -2719,7 +2719,6 @@
 	"settings.harness.perplexityConnectAccess": "Perplexity hesabınız, web'de başlatılan oturumlar dahil, bu bilgisayarda komut çalıştırabilir, dosyaları okuyabilir ve değiştirebilir.",
 	"settings.harness.perplexityConnectAccessRemote": "Perplexity hesabınız, web'de başlatılan oturumlar dahil, {{host}} üzerinde komut çalıştırabilir, dosyaları okuyabilir ve değiştirebilir.",
 	"settings.harness.perplexityConnectBackground": "Bu işlem perplexity connect komutunu çalıştırır. Bağlantı, terminali kapattıktan sonra arka planda çalışmaya devam eder. Durdurmak için perplexity device disconnect komutunu çalıştırın.",
-	"settings.harness.perplexityConnectDone": "Bağlandı. Bu terminali kapatabilirsiniz.",
 	"settings.harness.perplexityConnectUnconfirmed": "Bağlantı doğrulanamadı. Aşağıdaki terminal çıktısını kontrol edin.",
 	"settings.harness.signedInAs": "{{account}} olarak oturum açıldı",
 	"settings.harness.usingApiKey": "API anahtarı kullanılıyor",

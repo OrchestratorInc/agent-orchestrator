@@ -4014,7 +4014,6 @@
 	"settings.harness.perplexityConnectAccess": "Dein Perplexity-Konto kann dann auf diesem Computer Befehle ausführen sowie Dateien lesen und ändern, auch aus im Web gestarteten Sitzungen.",
 	"settings.harness.perplexityConnectAccessRemote": "Dein Perplexity-Konto kann dann auf {{host}} Befehle ausführen sowie Dateien lesen und ändern, auch aus im Web gestarteten Sitzungen.",
 	"settings.harness.perplexityConnectBackground": "Dies führt perplexity connect aus. Die Verbindung läuft im Hintergrund weiter, nachdem du das Terminal geschlossen hast. Zum Beenden führe perplexity device disconnect aus.",
-	"settings.harness.perplexityConnectDone": "Verbunden. Du kannst dieses Terminal schließen.",
 	"settings.harness.perplexityConnectUnconfirmed": "Die Verbindung konnte nicht bestätigt werden. Prüfe die Terminalausgabe unten.",
 	"settings.harness.signedInAs": "Angemeldet als {{account}}",
 	"settings.harness.usingApiKey": "Mit API-Schlüssel",

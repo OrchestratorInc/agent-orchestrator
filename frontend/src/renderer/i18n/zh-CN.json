@@ -4064,7 +4064,6 @@
 	"settings.harness.perplexityConnectAccess": "你的 Perplexity 账户将能够在这台电脑上运行命令、读取和更改文件，包括通过在网页上启动的会话。",
 	"settings.harness.perplexityConnectAccessRemote": "你的 Perplexity 账户将能够在 {{host}} 上运行命令、读取和更改文件，包括通过在网页上启动的会话。",
 	"settings.harness.perplexityConnectBackground": "这将运行 perplexity connect。关闭终端后，连接会继续在后台运行。要停止连接，请运行 perplexity device disconnect。",
-	"settings.harness.perplexityConnectDone": "已连接。你可以关闭此终端。",
 	"settings.harness.perplexityConnectUnconfirmed": "无法确认连接。请查看下方的终端输出。",
 	"settings.harness.signedInAs": "已登录为 {{account}}",
 	"settings.harness.usingApiKey": "正在使用 API 密钥",
