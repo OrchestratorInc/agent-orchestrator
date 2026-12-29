@@ -105,8 +105,16 @@ func TestCustomShellPathPrefersTheEarlierAbsoluteDirectory(t *testing.T) {
 	if got, err := lookBareShellOnPath("nu..custom.exe", first, ".COM;.EXE"); err != nil || got != embeddedName {
 		t.Fatalf("embedded dots in executable name = %q, %v", got, err)
 	}
+	plain := filepath.Join(first, "nu")
+	writeTestExecutable(t, plain)
+	if got, err := lookBareShellOnPath("nu", first, ";"); err != nil || got != plain {
+		t.Fatalf("empty PATHEXT = %q, %v; want the extensionless %s", got, err, plain)
+	}
 	if runtime.GOOS != "windows" {
 		return
+	}
+	if err := os.MkdirAll(filepath.Join(cwd, "nu"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("PATH", pathEnv)
 	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")

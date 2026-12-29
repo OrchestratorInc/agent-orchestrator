@@ -68,15 +68,15 @@ func CheckShellPath(candidate string) (string, error) {
 	if strings.ContainsAny(candidate, `/\`) && !filepath.IsAbs(candidate) {
 		return "", errors.New("use an absolute path")
 	}
-	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-		return "", errors.New("this is a folder, not an executable")
-	}
 	if bareCommandName(candidate) && runtime.GOOS == "windows" {
 		found, err := lookBareShellOnPath(candidate, os.Getenv("PATH"), os.Getenv("PATHEXT"))
 		if err != nil {
 			return "", errors.New("no executable found at this path")
 		}
 		return found, nil
+	}
+	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		return "", errors.New("this is a folder, not an executable")
 	}
 	path, err := exec.LookPath(candidate)
 	if err != nil {
@@ -129,7 +129,7 @@ func executableInDir(dir, name string, exts []string) string {
 		dirPrefix += string(filepath.Separator)
 	}
 	names := make([]string, 0, len(exts)+1)
-	if commandHasExt(name) {
+	if commandHasExt(name) || len(exts) == 0 {
 		names = append(names, name)
 	}
 	for _, ext := range exts {
