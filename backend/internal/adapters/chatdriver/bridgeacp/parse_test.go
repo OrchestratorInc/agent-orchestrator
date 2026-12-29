@@ -30,6 +30,7 @@ func (r *recordedSink) ToolFinished(id, output string, failed bool) {
 	r.events = append(r.events, "done:"+id+":"+status+":"+output)
 }
 func (r *recordedSink) NativeSession(id string) { r.nativeID = id }
+func (r *recordedSink) DeviceReached()          {}
 func (r *recordedSink) Failed(message string)   { r.failure = message }
 
 func TestParseClaudeStreamJSON(t *testing.T) {

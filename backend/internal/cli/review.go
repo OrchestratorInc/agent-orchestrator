@@ -382,6 +382,10 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if reviewerWorker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID")); reviewerWorker != "" && session != reviewerWorker {
 		return errors.New("submit review: target worker does not match the reviewer worker")
 	}
+	bodyJSONPath := strings.TrimSpace(opts.bodyJSON)
+	if cmd.Flags().Changed("body-json") && bodyJSONPath == "" {
+		return usageError{errors.New("usage: --body-json requires a non-blank path or - for stdin")}
+	}
 	if strings.TrimSpace(opts.reviews) != "" {
 		return c.submitReviewBatch(cmd, session, opts)
 	}
@@ -393,7 +397,7 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if verdict == "" {
 		return usageError{errors.New("usage: --verdict is required (approved or changes_requested)")}
 	}
-	bodyPath, bodyJSONPath := strings.TrimSpace(opts.body), strings.TrimSpace(opts.bodyJSON)
+	bodyPath := strings.TrimSpace(opts.body)
 	if bodyPath != "" && bodyJSONPath != "" {
 		return usageError{errors.New("usage: use either --body or --body-json, not both")}
 	}

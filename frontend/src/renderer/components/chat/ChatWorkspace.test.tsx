@@ -3003,9 +3003,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(onResolveInput).not.toHaveBeenCalled();
 	});
 
-	it("still takes answers on a bubbles chat's question after a routine's message", () => {
-		const routine = { kind: "message" as const, id: "routine", sequence: 2, revision: 0, role: "user" as const, origin: "automation" as const, text: "Daily digest", streaming: false, createdAt: "2026-08-11T10:02:00Z" };
-		openQuestionChat({ after: [routine] });
+	it.each(["automation", "human"] as const)("still takes answers on a bubbles chat's pending question after a later %s message", (origin) => {
+		const later = { kind: "message" as const, id: "later", sequence: 2, revision: 0, role: "user" as const, origin, text: "Daily digest", streaming: false, createdAt: "2026-08-11T10:02:00Z" };
+		openQuestionChat({ after: [later] });
 		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /api/ })).toBeEnabled();
 	});
 

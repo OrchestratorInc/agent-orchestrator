@@ -418,6 +418,7 @@ func TestBridgeSwitchesModelAndEffortForRecipesThatListThem(t *testing.T) {
 	open := func() *agent {
 		a := newTestAgent(t, provider, stateDir, &recordingUpdater{})
 		a.cfg.Recipe = perplexityRecipe
+		a.cfg.Recipe.Device = nil // the fake provider logs every call as a turn
 		a.cfg.Recipe.Models = func(context.Context, string) ([]ports.AgentModelInfo, error) {
 			return []ports.AgentModelInfo{{ID: "standard", IsDefault: true}, {ID: "glm", Efforts: []string{"low", "high"}, DefaultEffort: "high"}}, nil
 		}
