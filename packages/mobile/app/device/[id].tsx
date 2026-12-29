@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { Feather } from "../../lib/icons";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -5,7 +6,7 @@ import { useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEvent } from "@expo/ui/community/menu";
-import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
+import { Alert, Image, Platform, Pressable, StatusBar, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { daemonDetail, userFacingError } from "../../lib/connectionError";
@@ -63,7 +64,6 @@ function SessionDeviceContent() {
 	// Read via useApp() so device requests queue ahead of selector-driven covered chats on resume.
 	const { config, currentHostId, connection } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [held, setHeld] = useState<SessionDevices | undefined>(undefined);
 	const [error, setError] = useState<string>();
@@ -107,7 +107,7 @@ function SessionDeviceContent() {
 	if (!config && connection === "closed") return <View style={styles.center}><MachineOfflineState message="The device shows once the app reconnects." /></View>;
 	if (!config || lease === undefined) {
 		return <View style={styles.center}>
-			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <ActivityIndicator color={t.accent} />}
+			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <LoadingState label="Loading device" />}
 		</View>;
 	}
 	// Running now: shown from the open's own answer rather than the next read,
@@ -152,7 +152,6 @@ function DevicePicker({ config, sessionID, onOpened, releases }: {
 	onOpened: (lease: SessionDeviceLease) => void;
 	releases: ReleaseGuard;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [status, setStatus] = useState<DeviceStatus>();
 	const [loadError, setLoadError] = useState<string>();
@@ -187,7 +186,7 @@ function DevicePicker({ config, sessionID, onOpened, releases }: {
 
 	if (!status) {
 		return <View style={styles.center}>
-			{loadError ? <EmptyState icon="alert-triangle" title="Couldn't load devices" message={loadError} /> : <ActivityIndicator color={t.accent} />}
+			{loadError ? <EmptyState icon="alert-triangle" title="Couldn't load devices" message={loadError} /> : <LoadingState label="Loading devices" />}
 		</View>;
 	}
 	const missing = missingPlatforms(status.platforms);

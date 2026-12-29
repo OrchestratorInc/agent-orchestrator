@@ -171,7 +171,7 @@ export type InspectorSessionState = {
 	browserUnseen?: boolean;
 	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
 	subagentsAvailable?: boolean;
-	/** An artifact was registered while the user was busy in Browser or Files. */
+	/** An artifact was registered while the user was busy in the inspector. */
 	artifactsUnseen?: boolean;
 	/** The agent drew on the design canvas while Canvas was not visible. */
 	canvasUnseen?: boolean;

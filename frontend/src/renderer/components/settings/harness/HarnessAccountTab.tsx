@@ -10,7 +10,6 @@ import { aoBridge } from "../../../lib/bridge";
 import { labelForHost } from "../../../lib/host-clients";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
-import { CursorLimitsNote } from "../../usage/CursorLimits";
 import { AgentAccountsPanel } from "../AgentAccountsSection";
 import { KeyWarning } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
@@ -181,9 +180,10 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 			onSignIn: onLogin,
 			onLogout,
 		}} /> : null}
-		{details.agentId === "cursor" && isInstalled && (details.authStatus === "authorized" || details.authStatus === "configured") && !authBusy ? <CursorLimitsNote className="-mt-3" /> : null}
 		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
 		{details.perplexityNotConnected && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{hostId ? t(details.canConnect ? "settings.harness.perplexityConnectHintRemote" : "settings.harness.perplexityNotConnectedHintRemote", { host: labelForHost(hostId) ?? hostId }) : t(details.canConnect ? "settings.harness.perplexityConnectHint" : "settings.harness.perplexityNotConnectedHint")}</p> : null}
+		{details.perplexityFolderMissing && !authBusy ? <p className="-mt-3 text-xs text-muted-foreground">{t("settings.harness.perplexityFolderMissingHint")}</p> : null}
+		{authPlan?.connectCommand && (loginPanel || rowAuthWorkflow?.action === "login" || (details.needsLogin && !authBusy)) ? <p className="-mt-3 text-xs text-muted-foreground">{hostId ? t("settings.harness.perplexityConnectAccessRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectAccess")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}

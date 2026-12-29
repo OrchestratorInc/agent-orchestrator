@@ -13,9 +13,9 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 type recordingUpdater struct {
@@ -47,6 +47,22 @@ func (r *recordingUpdater) texts() []string {
 		}
 	}
 	return out
+}
+
+func TestCommandOutputReachesTheFieldChatShows(t *testing.T) {
+	updates := &recordingUpdater{}
+	sink := &notifySink{ctx: context.Background(), conn: updates, sessionID: "s1"}
+	sink.ToolStarted("cmd", "Running ls", map[string]any{"command": "ls"})
+	sink.ToolFinished("cmd", "cart.js", false)
+	sink.ToolStarted("read", "Read notes", nil)
+	sink.ToolFinished("read", "notes", false)
+	command, read := updates.updates[1].ToolCallUpdate, updates.updates[3].ToolCallUpdate
+	if command.RawOutput != "cart.js" || command.Content != nil {
+		t.Fatalf("command update = %+v, want its output in rawOutput", command)
+	}
+	if read.RawOutput != nil || len(read.Content) != 1 {
+		t.Fatalf("read update = %+v, want its output in content", read)
+	}
 }
 
 // fakeProvider writes a shell script that records its argv and stdin, then runs body.
@@ -402,6 +418,7 @@ func TestBridgeSwitchesModelAndEffortForRecipesThatListThem(t *testing.T) {
 	open := func() *agent {
 		a := newTestAgent(t, provider, stateDir, &recordingUpdater{})
 		a.cfg.Recipe = perplexityRecipe
+		a.cfg.Recipe.Device = nil // the fake provider logs every call as a turn
 		a.cfg.Recipe.Models = func(context.Context, string) ([]ports.AgentModelInfo, error) {
 			return []ports.AgentModelInfo{{ID: "standard", IsDefault: true}, {ID: "glm", Efforts: []string{"low", "high"}, DefaultEffort: "high"}}, nil
 		}

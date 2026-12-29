@@ -13,8 +13,11 @@ import {
 	ChevronsUpDown,
 	Clock,
 	CircleCheck,
+	CircleAlert,
+	CircleHelp,
 	CircleX,
 	Cloud,
+	Eye,
 	FileDiff,
 	Frame,
 	GitBranch,
@@ -28,11 +31,13 @@ import {
 	MoreHorizontal,
 	Package,
 	Settings2,
+	ShieldQuestion,
 } from "@/components/app-icons";
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
+import type { NeedsYouItem } from "../hooks/useNeedsYou";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
-import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
@@ -40,6 +45,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
+import { formatTimeCompact } from "../lib/format-time";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
@@ -76,12 +82,13 @@ import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
-import { subagentsToList, type SubagentEntry } from "./chat/subagent-team";
+import { isUnfinished, subagentsToList, type SubagentEntry } from "./chat/subagent-team";
 import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { QuickSessionControls } from "./SessionInspector";
 import { QuickAccountRow } from "./SessionQuickAccount";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -112,8 +119,10 @@ export const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: 
 	closed: { icon: GitPullRequestClosed, className: "text-error" },
 };
 
-/** How many of a bot's sessions its card lists before Show more. */
-const BOT_SESSION_LIMIT = 3;
+/** How many of a bot's subagents its card lists before Show more. */
+const BOT_SUBAGENT_LIMIT = 3;
+/** How many items its card lists before Show more, besides permission requests. */
+const NEEDS_YOU_LIMIT = 3;
 /** How many of a bot's routines its card lists before Show more. */
 const BOT_ROUTINE_LIMIT = 3;
 
@@ -130,14 +139,11 @@ export type SessionQuickDetailsProps = {
 	onRequestArchive?: () => void;
 	/** Heads the card in place of the project's name and its "..." menu: a bot's face and name on its page. */
 	heading?: { icon: ReactNode; label: string };
-	/**
-	 * The sessions a bot started, on its page, newest first. They are listed under a
-	 * Sessions row that opens Summary, which lists them all; the card then has no View all.
-	 */
-	botSessions?: WorkspaceSession[];
-	/** Opens one of the bot's sessions from its row. */
-	onOpenSession?: (sessionId: string, options?: SessionOpenOptions) => void;
-	/** The subagents its chat started, listed under its sessions. */
+	/** On a bot's page: what waits for the user there, listed first. The card then has no View all. */
+	needsYou?: readonly NeedsYouItem[];
+	/** Opens an item: a worker's session, or the orchestrator's own question in the chat. */
+	onOpenNeedsYou?: (item: NeedsYouItem, options?: SessionOpenOptions) => void;
+	/** The subagents its chat started. Those at work are listed. */
 	botSubagents?: readonly SubagentEntry[];
 	onOpenSubagent?: (id: string) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
@@ -183,6 +189,11 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 				loaded: true,
 			};
 		}
+		// Until the worktree is read, a lone unfinished PR's own diff against its base stands in for it.
+		const [pr] = session.prs;
+		if (!session.needsResume && session.prs.length === 1 && (pr.state === "open" || pr.state === "draft") && pr.changedFiles) {
+			return { files: pr.changedFiles, additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, loaded: true };
+		}
 		return { files: 0, additions: 0, deletions: 0, loaded: false };
 	}
 
@@ -218,8 +229,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	heading,
 	botSubagents,
 	onOpenSubagent,
-	botSessions,
-	onOpenSession,
+	needsYou,
+	onOpenNeedsYou,
 	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
@@ -227,20 +238,20 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
 	// V2 has no Summary tab: the card holds what it had, and has no View all. A bot's card keeps its own.
-	const summaryGone = useOrchestratorV2Cached() && !heading && !botSessions;
+	const botCard = needsYou !== undefined;
+	const summaryGone = useOrchestratorV2Cached() && !heading && !botCard;
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// Capped like the board's cards; each list expands in place.
 	const [prsExpanded, setPrsExpanded] = useState(false);
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
-	const [sessionsExpanded, setSessionsExpanded] = useState(false);
 	const [subagentsExpanded, setSubagentsExpanded] = useState(false);
-	const listedSubagents = useMemo(() => subagentsToList(botSubagents ?? []), [botSubagents]);
+	const listedSubagents = useMemo(() => subagentsToList(botSubagents ?? []).filter(isUnfinished), [botSubagents]);
 	const [routinesExpanded, setRoutinesExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
-	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
+	const canvasAvailable = !session.cloud && !hostId;
 	// The inspector beside this card keeps the canvas current; no second stream.
 	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);
@@ -251,9 +262,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
-	// The session's PR summary has each PR's title and lists its checks, so a row
-	// can name the PR and say how far its checks have got. The sidebar reads the
-	// same cached query.
+	// The session list's facts already name each PR and count its checks, so a row
+	// is complete at once. The PR summary, the sidebar's cached query too, adds the
+	// reviewers and what the row's menu needs.
 	const scmSummary = useSessionScmSummary(
 		session.id,
 		prs.length > 0,
@@ -302,7 +313,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		onOpenInspectorView(view);
 	};
 
-	// Artifacts with thumbnail previews. A bot's card shows them last, under its sessions.
+	// Artifacts with thumbnail previews. A bot's card shows them last.
 	const artifactsSection = artifactCount > 0 ? (
 		<>
 			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
@@ -331,8 +342,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					))}
 				</div>
 				{artifactCount > BOARD_ARTIFACT_LIMIT ? (
-					<div className={cn("flex flex-wrap items-center gap-x-3", !botSessions && "-mt-1 pb-1")}>
-						{botSessions ? (
+					<div className={cn("flex flex-wrap items-center gap-x-3", !botCard && "-mt-1 pb-1")}>
+						{botCard ? (
 							// On a bot's page, the same Show more row its sessions and routines have.
 							<Pressable
 								aria-expanded={artifactsExpanded}
@@ -470,6 +481,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				)}
 			</div>
 
+			{needsYou?.length ? <NeedsYouSection items={needsYou} onOpen={onOpenNeedsYou} onOpenPR={openPR} /> : null}
+
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
 				<Pressable
@@ -525,14 +538,19 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
-			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
+			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row
+			    (styles.css hides it once the row is there). A bot's card holds no room: its chat may never fill the row. */}
+			{connectorsRef ? (
+				<div data-quick-details-connectors-slot="">
+					<div ref={connectorsRef} />
+					{heading ? null : <QuickRowSkeleton />}
+				</div>
+			) : null}
 
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
 
-			{summaryGone || botSessions ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+			{summaryGone || botCard ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -541,7 +559,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const summary = prSummary(pr);
-							const effectiveState = pr.state === "open" && summary?.state === "merged" ? "merged" : pr.state;
+							const effectiveState = summary?.state === "merged" ? "merged" : pr.state;
 							const PrIcon = prIcons[effectiveState].icon;
 							const effectiveFacts = summary
 								? {
@@ -551,9 +569,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									review: pr.review && pr.review !== "none" ? pr.review : (summary.review?.decision ?? pr.review),
 								}
 								: pr;
-							const status = prQuickStatus(effectiveFacts, summary?.ci.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
+							const status = prQuickStatus(effectiveFacts, summary?.ci.checks ?? pr.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
 							const number = t("pr.others.short", { number: pr.number });
-							const fullTitle = summary?.title?.trim();
+							const fullTitle = (summary?.title || pr.title)?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
 							// Everyone who has reviewed or commented, from their submitted reviews: a
 							// request still unanswered isn't shown, and a re-request doesn't hide
@@ -597,38 +615,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</>
 			) : null}
 
-			{botSessions ? null : artifactsSection}
+			{botCard ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
-			{(botSessions || summaryGone) && (botSessions?.length ?? 0) === 0 && listedSubagents.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
+			{(botCard || summaryGone) && listedSubagents.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
-				{botSessions?.length ? (
-					<>
-						<QuickRow
-							arrow
-							icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
-							label={t("bots.sessions.title")}
-							muted
-							onClick={() => jumpTo("summary")}
-							testId="quick-details-link-sessions"
-						/>
-						{(sessionsExpanded ? botSessions : botSessions.slice(0, BOT_SESSION_LIMIT)).map((botSession) => (
-							<QuickRow
-								icon={botSession.provider
-									? <AgentAvatar className="size-icon-sm shrink-0" decorative provider={botSession.provider} />
-									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
-								key={botSession.id}
-								label={botSession.title || botSession.id}
-								onClick={(event) => (opensInMainView(event) ? onOpenSession?.(botSession.id, { mainView: true }) : onOpenSession?.(botSession.id))}
-								testId="quick-details-bot-session"
-							/>
-						))}
-						{botSessions.length > BOT_SESSION_LIMIT ? (
-							<QuickShowMore expanded={sessionsExpanded} onToggle={() => setSessionsExpanded((current) => !current)} testId="quick-details-session-overflow-toggle" />
-						) : null}
-						{listedSubagents.length > 0 || subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
-					</>
-				) : null}
 				{listedSubagents.length > 0 ? (
 					<>
 						<QuickRow
@@ -639,7 +630,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							onClick={() => jumpTo("summary")}
 							testId="quick-details-link-bot-subagents"
 						/>
-						{(subagentsExpanded ? listedSubagents : listedSubagents.slice(0, BOT_SESSION_LIMIT)).map((agent) => (
+						{(subagentsExpanded ? listedSubagents : listedSubagents.slice(0, BOT_SUBAGENT_LIMIT)).map((agent) => (
 							<QuickRow
 								icon={<AgentAvatar className="size-icon-sm shrink-0" decorative provider={agent.harness ?? "claude-code"} />}
 								key={agent.id}
@@ -648,7 +639,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								testId="quick-details-bot-subagent"
 							/>
 						))}
-						{listedSubagents.length > BOT_SESSION_LIMIT ? (
+						{listedSubagents.length > BOT_SUBAGENT_LIMIT ? (
 							<QuickShowMore expanded={subagentsExpanded} onToggle={() => setSubagentsExpanded((current) => !current)} testId="quick-details-subagent-overflow-toggle" />
 						) : null}
 						{showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
@@ -665,14 +656,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				{subagentsAvailable ? (
 					<QuickRow
 						icon={<SubagentIcon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
-						arrow={botSessions !== undefined}
+						arrow={botCard}
 						label={t("inspector.subagents")}
 						onClick={() => jumpTo("subagents")}
 						testId="quick-details-link-subagents"
 					/>
 				) : null}
-				{/* A bot's card opens Summary from its Sessions row. */}
-				{botSessions || summaryGone ? null : <QuickRow
+				{/* A bot's card opens Summary from its Subagents and Routines rows. */}
+				{botCard || summaryGone ? null : <QuickRow
 					icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 					label={t("quickDetails.viewAll")}
 					muted
@@ -721,7 +712,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					</div>
 				</>
 			) : null}
-			{botSessions ? artifactsSection : null}
+			{botCard ? artifactsSection : null}
 		</div>
 	);
 });
@@ -1608,5 +1599,95 @@ function QuickShowMore({ expanded, onToggle, testId }: { expanded: boolean; onTo
 			<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", expanded && "rotate-180")} />
 			<span className="truncate">{expanded ? t("shell.showLess") : t("shell.showMore")}</span>
 		</Pressable>
+	);
+}
+
+const NEEDS_YOU_LOOK: Record<NeedsYouItem["kind"], { icon: typeof Eye; tone: string; action: "approve" | "answer" | "review" | "merge" | "look" }> = {
+	permission: { icon: ShieldQuestion, tone: "text-status-needs-you", action: "approve" },
+	question: { icon: CircleHelp, tone: "text-caution", action: "answer" },
+	review: { icon: Eye, tone: "text-caution", action: "review" },
+	merge: { icon: GitPullRequest, tone: "text-success", action: "merge" },
+	failed: { icon: CircleX, tone: "text-destructive", action: "look" },
+	stuck: { icon: CircleAlert, tone: "text-status-needs-you", action: "look" },
+};
+
+/** What waits for the user, in the daemon's order. Permission requests come first and are never behind Show more. */
+export function NeedsYouSection({ items, onOpen, onOpenPR, tooltipSide = "left" }: {
+	items: readonly NeedsYouItem[];
+	onOpen?: (item: NeedsYouItem, options?: SessionOpenOptions) => void;
+	onOpenPR: (url: string, event?: { metaKey: boolean; ctrlKey: boolean }) => void;
+	tooltipSide?: "left" | "right";
+}) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const permissions = items.filter((item) => item.kind === "permission").length;
+	const limit = permissions + NEEDS_YOU_LIMIT;
+	return (
+		<>
+			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			<div className="flex flex-col gap-0.5" data-testid="quick-details-needs-you">
+				<div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground" data-quick-details-static-row="">
+					<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
+					<span className="min-w-0 flex-1 truncate">{t("needsYou.title")}</span>
+					<span className="font-mono text-xs tabular-nums text-passive">{items.length}</span>
+				</div>
+				{(expanded ? items : items.slice(0, limit)).map((item) => (
+					<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
+				))}
+				{items.length > limit ? (
+					<QuickShowMore expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
+				) : null}
+			</div>
+		</>
+	);
+}
+
+function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
+	item: NeedsYouItem;
+	onOpen?: (item: NeedsYouItem, options?: SessionOpenOptions) => void;
+	onOpenPR: (url: string, event?: { metaKey: boolean; ctrlKey: boolean }) => void;
+	tooltipSide: "left" | "right";
+}) {
+	const { t } = useTranslation();
+	const look = NEEDS_YOU_LOOK[item.kind];
+	const Icon = look.icon;
+	const title = item.title || t(`needsYou.untitled.${item.kind}`);
+	const action = t(`needsYou.action.${look.action}`);
+	const { prUrl } = item;
+	const wait = item.since ? formatTimeCompact(item.since) : "";
+	const detail = [item.sessionName, wait].filter(Boolean).join(" · ");
+	return (
+		<div className="flex min-w-0 items-start" data-kind={item.kind} data-testid="quick-details-needs-you-row">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-sm text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
+						data-quick-details-row=""
+						onClick={(event) => (opensInMainView(event) ? onOpen?.(item, { mainView: true }) : onOpen?.(item))}
+					>
+						<span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className={cn("size-icon-sm", look.tone)} /></span>
+						<span className="flex min-w-0 flex-1 flex-col">
+							<span className="flex min-w-0 gap-1">
+								<span className="truncate">{title}</span>
+								{item.more ? <span className="shrink-0 text-muted-foreground">{t("needsYou.more", { more: item.more })}</span> : null}
+							</span>
+							{detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+						</span>
+						{prUrl ? null : <span className={cn("shrink-0", look.tone)}>{action}</span>}
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side={tooltipSide}>{item.text || title}</TooltipContent>
+			</Tooltip>
+			{prUrl ? (
+				<Pressable
+					aria-label={t("needsYou.openPR", { action, title })}
+					className={cn("shrink-0 rounded-md px-2 py-1.5 text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring/60", look.tone)}
+					data-quick-details-static-row=""
+					onClick={(event) => onOpenPR(prUrl, event)}
+				>
+					{action}
+				</Pressable>
+			) : null}
+		</div>
 	);
 }

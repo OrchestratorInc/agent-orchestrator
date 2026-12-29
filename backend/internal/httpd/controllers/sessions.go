@@ -109,9 +109,10 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
-	DeleteArtifacts(ctx context.Context, id domain.SessionID) error
+	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error)
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
+	KeepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
 	Cleanup(ctx context.Context, project domain.ProjectID) (sessionsvc.CleanupOutcome, error)
 	Rename(ctx context.Context, id domain.SessionID, displayName string) error
@@ -174,6 +175,12 @@ type sessionMessageDeliveryStateSender interface {
 	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
 }
 
+type sessionPRSubscriptionService interface {
+	CreatePRSubscription(ctx context.Context, id domain.SessionID, in sessionsvc.CreatePRSubscriptionInput) (sessionsvc.CreatePRSubscriptionResult, error)
+	ListPRSubscriptions(ctx context.Context, id domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error)
+	CancelPRSubscription(ctx context.Context, id domain.SessionID, subscriptionID string) (domain.PRSubscription, error)
+}
+
 // ActivityRecorder applies an agent activity-state signal to a session. It is
 // satisfied directly by *lifecycle.Manager: an activity signal is a pure
 // lifecycle reduction (no runtime/workspace teardown), so it bypasses
@@ -222,6 +229,12 @@ type UsageHookRecorder interface {
 	RecordHook(ctx context.Context, id domain.SessionID, signal usagesvc.HookSignal) error
 }
 
+// SideArtifactOwner maps a side chat's own session ID to the session its artifacts belong to.
+type SideArtifactOwner interface {
+	SideArtifactSession(hostID domain.SessionID) (domain.SessionID, bool)
+	ClaimSideArtifacts(ctx context.Context, hostID domain.SessionID, paths []string)
+}
+
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
@@ -246,6 +259,8 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	// SideChats saves a side chat's artifacts to its parent session; nil leaves them unregistrable.
+	SideChats SideArtifactOwner
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
@@ -340,6 +355,9 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/pr/subscriptions", c.listPRSubscriptions)
+	r.Post("/sessions/{sessionId}/pr/subscriptions", c.createPRSubscription)
+	r.Delete("/sessions/{sessionId}/pr/subscriptions/{subscriptionId}", c.cancelPRSubscription)
 	r.Get("/sessions/{sessionId}/transfer", c.transferState)
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
@@ -367,6 +385,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/exit-agent", c.exitAgent)
 	r.Post("/sessions/{sessionId}/resume-agent", c.resumeAgent)
 	r.Get("/sessions/{sessionId}/interface-transition", c.interfaceTransitionStatus)
+	r.Get("/sessions/{sessionId}/saved-terminal", c.savedTerminal)
 	r.Post("/sessions/{sessionId}/interface-transition", c.startInterfaceTransition)
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
@@ -1186,6 +1205,10 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
+	if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		c.serveInlineArtifactVersion(w, r, id, version)
+		return
+	}
 	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -1478,7 +1501,7 @@ func (c *SessionsController) listWorkspaceFilePaths(w http.ResponseWriter, r *ht
 	if paths.Paths == nil {
 		paths.Paths = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
+	writeJSONWithETag(w, r, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
 }
 
 func (c *SessionsController) getWorkspaceManifest(w http.ResponseWriter, r *http.Request) {
@@ -2414,6 +2437,104 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
 }
 
+func (c *SessionsController) listPRSubscriptions(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/sessions/{sessionId}/pr/subscriptions")
+		return
+	}
+	all := r.URL.Query().Get("all") == "true"
+	subs, err := svc.ListPRSubscriptions(r.Context(), sessionID(r), all)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := make([]PRSubscriptionDTO, len(subs))
+	for i, sub := range subs {
+		out[i] = prSubscriptionDTO(sub)
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListPRSubscriptionsResponse{Subscriptions: out})
+}
+
+func (c *SessionsController) createPRSubscription(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/pr/subscriptions")
+		return
+	}
+	var in CreatePRSubscriptionRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	events := make([]domain.PRSubscriptionEvent, len(in.Events))
+	for i, e := range in.Events {
+		events[i] = domain.PRSubscriptionEvent(e)
+	}
+	res, err := svc.CreatePRSubscription(r.Context(), sessionID(r), sessionsvc.CreatePRSubscriptionInput{
+		PR:      in.PR,
+		Events:  events,
+		Note:    in.Note,
+		HeadSHA: in.HeadSHA,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if refresh, ok := c.PRRefresh.(interface{ RequestReviewRefresh(string) }); ok {
+		refresh.RequestReviewRefresh(res.Subscription.PRURL)
+	}
+	envelope.WriteJSON(w, http.StatusCreated, CreatePRSubscriptionResponse{
+		Subscription: prSubscriptionDTO(res.Subscription),
+		CurrentState: PRSubscriptionCurrentState{
+			CI:           string(res.CurrentCI),
+			Review:       string(res.CurrentReview),
+			Mergeability: string(res.CurrentMergeability),
+			HeadSHA:      res.CurrentHeadSHA,
+		},
+		Next: "Subscription active. If you are waiting, report --waiting when required and end your turn. Orchestrator will wake you when the event occurs.",
+	})
+}
+
+func (c *SessionsController) cancelPRSubscription(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodDelete, "/api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}")
+		return
+	}
+	sub, err := svc.CancelPRSubscription(r.Context(), sessionID(r), chi.URLParam(r, "subscriptionId"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, CancelPRSubscriptionResponse{Subscription: prSubscriptionDTO(sub)})
+}
+
+func prSubscriptionDTO(sub domain.PRSubscription) PRSubscriptionDTO {
+	events := make([]string, len(sub.Events))
+	for i, e := range sub.Events {
+		events[i] = string(e)
+	}
+	out := PRSubscriptionDTO{
+		ID:           sub.ID,
+		SessionID:    sub.SessionID,
+		PRURL:        sub.PRURL,
+		PRNumber:     sub.PRNumber,
+		Events:       events,
+		Note:         sub.Note,
+		HeadSHA:      sub.HeadSHA,
+		Status:       string(sub.Status),
+		FiredEvent:   string(sub.FiredEvent),
+		FiredSummary: sub.FiredSummary,
+		CreatedAt:    sub.CreatedAt,
+	}
+	if !sub.ClosedAt.IsZero() {
+		closed := sub.ClosedAt
+		out.ClosedAt = &closed
+	}
+	return out
+}
+
 func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}")
@@ -2701,15 +2822,27 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
 	// response reports it instead and the files stay on disk.
+	ids := make(map[string]domain.CountedArtifact, len(in.DeleteArtifactFiles))
+	conflictingIDs := false
+	for _, file := range in.DeleteArtifactFiles {
+		ref := domain.CountedArtifact{ID: file.ID, DeleteToken: file.DeleteToken}
+		if id, seen := ids[file.Path]; seen && id != ref {
+			conflictingIDs = true
+		}
+		ids[file.Path] = ref
+	}
 	artifactsDeleted := false
-	if in.DeleteArtifacts {
-		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r)); err != nil {
+	var kept []string
+	if conflictingIDs {
+		slog.WarnContext(r.Context(), "skip deleting session artifacts after archive: a file has conflicting references", "session", sessionID(r))
+	} else if in.DeleteArtifacts || len(ids) > 0 {
+		if kept, err = c.Svc.DeleteArtifacts(r.Context(), sessionID(r), ids); err != nil {
 			slog.WarnContext(r.Context(), "delete session artifacts after archive", "session", sessionID(r), "err", err)
 		} else {
 			artifactsDeleted = true
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, KeptArtifactIDs: kept})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in
@@ -3361,7 +3494,7 @@ func capActivityText(v string, maxLen int) string {
 // It is separate from SessionService so services that predate V2 need not
 // implement it.
 type OrchestratorChatEnsurer interface {
-	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in sessionsvc.EnsureChatInput) (sessionsvc.EnsureChatResult, error)
 }
 
 // ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
@@ -3372,7 +3505,12 @@ func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *ht
 		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
 		return
 	}
-	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	var in sessionsvc.EnsureChatInput
+	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")), in)
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
 		return
@@ -3778,10 +3916,11 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage: metadataLatestMessage(s.Metadata),
-		LastEventAt:   s.LastEventAt(),
-		PRs:           sessionPRFacts(s.PRs),
-		ArtifactFiles: sessionArtifactFiles(r, s),
+		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LastEventAt:                   s.LastEventAt(),
+		PRs:                           sessionPRFacts(s.PRs),
+		ArtifactFiles:                 sessionArtifactFiles(r, s),
+		ArtifactDeleteKeepsOtherFiles: true,
 	}
 	return view
 }
@@ -3889,6 +4028,7 @@ func sessionArtifactFiles(r *http.Request, s domain.Session) []SessionArtifactVi
 	for _, artifact := range s.ArtifactFiles {
 		view := SessionArtifactView{
 			ID:            artifact.ID,
+			DeleteToken:   artifact.DeleteToken,
 			Path:          artifact.Path,
 			Name:          artifact.Name,
 			Kind:          artifact.Kind,
@@ -3938,9 +4078,17 @@ func artifactRawURL(r *http.Request, id domain.SessionID, filePath string) (stri
 func sessionPRFacts(prs []domain.PRFacts) []SessionPRFacts {
 	out := make([]SessionPRFacts, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent})
+		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Checks: sessionPRCheckCounts(pr.Checks)})
 	}
 	return out
+}
+
+func sessionPRCheckCounts(counts domain.PRCheckCounts) *SessionPRCheckCounts {
+	if counts == (domain.PRCheckCounts{}) {
+		return nil
+	}
+	out := SessionPRCheckCounts(counts)
+	return &out
 }
 
 func sessionPRSummaries(prs []sessionsvc.PRSummary) []SessionPRSummary {

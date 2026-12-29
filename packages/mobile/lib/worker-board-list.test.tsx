@@ -133,6 +133,28 @@ describe("WorkerBoardList's pull to refresh", () => {
 });
 
 describe("WorkerBoardList's order", () => {
+	it("keeps Android's reading position through arrivals while applying edits and removals, then catches up at the top", () => {
+		fixtures.platform = "android";
+		const scroll = (y: number) => act(() => {
+			renderer.root.findByType("FlatList" as never).props.onScroll({ nativeEvent: { contentOffset: { y } } });
+		});
+		const arrival = worker("arrival", "2026-11-01T04:00:00Z");
+		const edited = { ...older, displayName: "Revised", lastInteractionAt: "2026-11-01T03:00:00Z" };
+		act(() => { renderer = create(board([older, newer])); });
+		scroll(850);
+		act(() => { renderer.update(board([arrival, edited, newer])); });
+		expect(shownOrder()).toEqual(["newer", "older"]);
+		expect(renderer.root.findAllByType("WorkerListRow" as never)[1].props.session.displayName).toBe("Revised");
+		const history = worker("history", "2026-11-01T00:00:00Z");
+		act(() => { renderer.update(board([arrival, edited, history])); });
+		expect(shownOrder()).toEqual(["older", "history"]);
+		const updatedHistory = { ...history, lastInteractionAt: "2026-11-01T05:00:00Z" };
+		act(() => { renderer.update(board([arrival, edited, updatedHistory])); });
+		expect(shownOrder()).toEqual(["older", "history"]);
+		scroll(0);
+		expect(shownOrder()).toEqual(["history", "arrival", "older"]);
+	});
+
 	it("keeps a worker in place for its own activity and moves it for a new message, with no pill", () => {
 		act(() => { renderer = create(board([older, newer])); });
 		expect(shownOrder()).toEqual(["newer", "older"]);

@@ -144,3 +144,17 @@ func TestIsLocalCommandMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeQueueKeepsWhatClaudeHasNotTakenUp(t *testing.T) {
+	op := func(operation, id, text string) string {
+		return `{"type":"queue-operation","operation":"` + operation + `","timestamp":"` + id + `","content":"` + text + `"}` + "\n"
+	}
+	records := op("enqueue", "1", "first") + op("enqueue", "2", "second") + op("enqueue", "3", "third") + op("enqueue", "4", "<task-notification>done") +
+		`{"type":"user","message":{"content":"a \"queue-operation\" in text"}}` + "\n" + op("dequeue", "5", "") + op("remove", "6", "second")
+	if got := claudeQueue([]byte(records)); len(got) != 1 || got[0].ID != "3" || got[0].Text != "third" {
+		t.Fatalf("queue = %+v, want only the third message", got)
+	}
+	if got := claudeQueue([]byte(records + op("popAll", "7", ""))); len(got) != 0 {
+		t.Fatalf("queue after popAll = %+v", got)
+	}
+}

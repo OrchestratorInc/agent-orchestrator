@@ -1,3 +1,4 @@
+import { MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -251,7 +252,6 @@ export function retryWorkspaceRead(failureCount: number, error: Error): boolean 
 export const sessionWorkspaceFilesQueryKey = (sessionId: string, hostId?: string) =>
 	hostId ? ["session-workspace-files", hostId, sessionId] as const : ["session-workspace-files", sessionId] as const;
 const WORKSPACE_FILES_DEGRADED_REFETCH_MS = 30_000;
-const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
 
 async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: string, hostId?: string, signal?: AbortSignal): Promise<WorkspaceFilesResponse> {
 	const missing = knownMissingWorkspace(sessionId, hostId);
@@ -474,6 +474,19 @@ async function readArtifactTextResponse(response: Response): Promise<{ binary: b
 	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
 	const decoded = decodeArtifactText(bytes, truncated);
 	return { ...decoded, bytes, size, truncated };
+}
+
+export type ArtifactSource = { content: string; fingerprint: string };
+
+/** A local text artifact's whole content as it is now, past what the file view shows, with the fingerprint a save must name. */
+export async function fetchArtifactSource(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string): Promise<ArtifactSource> {
+	const url = artifactContentUrl(sessionId, path, rawUrl);
+	const response = url ? await fetch(url, { cache: "no-store" }) : undefined;
+	if (!response?.ok) throw new Error(errorMessage);
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_SOURCE_BYTES);
+	const { binary, content } = decodeArtifactText(bytes, truncated);
+	if (binary || truncated) throw new Error(errorMessage);
+	return { content, fingerprint: await artifactFingerprint(bytes) };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */
