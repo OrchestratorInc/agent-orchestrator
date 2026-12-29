@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -593,6 +596,74 @@ func TestStartAsyncPerformsImmediatePollAndStopsOnCancel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("observer did not exit after context cancellation")
 	}
+}
+
+type signedOutProvider struct {
+	*fakeProvider
+	paths []string
+}
+
+func (p *signedOutProvider) SCMCredentialsAvailable(ctx context.Context) (bool, error) {
+	p.paths = nil
+	for _, name := range []string{"gh", "glab"} {
+		if path, err := forgecli.LookPath(ctx, name); err == nil {
+			p.paths = append(p.paths, path)
+		}
+	}
+	return false, nil
+}
+
+func TestPoll_ReusesForgeShellLookupsAcrossTicks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix login shell")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	t.Setenv("SHELL", filepath.Join(home, "shell"))
+	write := func(name, script string) string {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("shell", `#!/bin/sh
+echo x >> "$HOME/starts"
+export PATH="$HOME/install"
+shift 2
+exec /bin/sh "$@"
+`)
+	now := time.Unix(1, 0)
+	provider := &signedOutProvider{fakeProvider: &fakeProvider{}}
+	obs := New(provider, testStoreWithSession(), &fakeLifecycle{}, Config{Clock: func() time.Time { return now }, Logger: quietSlog()})
+	poll := func(after time.Duration, starts int, paths ...string) {
+		t.Helper()
+		now = now.Add(after)
+		if err := obs.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(home, "starts"))
+		if err != nil || strings.Count(string(data), "x") != starts || !slices.Equal(provider.paths, paths) {
+			t.Fatalf("starts=%q err=%v paths=%v, want %d starts and %v", data, err, provider.paths, starts, paths)
+		}
+	}
+	poll(0, 2)
+	poll(DefaultTickInterval, 2)
+	if err := os.Mkdir(filepath.Join(home, "install"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gh := write("install/gh", "#!/bin/sh\nexit 1\n")
+	glab := write("install/glab", "#!/bin/sh\nexit 1\n")
+	poll(9*time.Minute, 2)
+	poll(DefaultTickInterval, 4, gh, glab)
+	poll(DefaultTickInterval, 4, gh, glab)
+	if err := os.Remove(gh); err != nil {
+		t.Fatal(err)
+	}
+	direct := write("glab", "#!/bin/sh\nexit 1\n")
+	poll(DefaultTickInterval, 4, direct)
 }
 
 func TestPoll_SkipsProviderWhenCredentialsUnavailable(t *testing.T) {
