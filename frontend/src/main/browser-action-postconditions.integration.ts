@@ -1183,7 +1183,11 @@ async function run(): Promise<void> {
 					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
 					`expected 0.5x desktop-fit zoom at 640px, got ${agentContents.getZoomFactor()}`,
 				);
-				const fittedInnerWidth = (await agentContents.executeJavaScript("window.innerWidth")) as number;
+				// The page may still be laid out for its parked size just after the switch.
+				const readInnerWidth = () => agentContents.executeJavaScript("window.innerWidth") as Promise<number>;
+				let fittedInnerWidth = await readInnerWidth();
+				for (const until = Date.now() + 5_000; fittedInnerWidth > 1320 && Date.now() < until; fittedInnerWidth = await readInnerWidth())
+					await new Promise((resolve) => setTimeout(resolve, 20));
 				assert.ok(
 					fittedInnerWidth >= 1240 && fittedInnerWidth <= 1320,
 					`expected ~1280px innerWidth at 0.5x zoom, got ${fittedInnerWidth}`,
@@ -1402,7 +1406,7 @@ async function run(): Promise<void> {
 				] as const) {
 					const sessionId = `repl-e2e-takeover-${takes}-${label.length}`;
 					const { viewId } = (await ipcHandlers.get("browser:ensure")!(person, sessionId)) as { viewId: string };
-					await ipcHandlers.get("browser:navigate")!(person, { viewId, url: limitsUrl });
+					await ipcHandlers.get("browser:navigate")!(person, { viewId, url: `${limitsUrl}?r2=1` });
 					const front = activeWebContents();
 					await ipcHandlers.get("browser:agentTurns")!(person, [{ sessionId, turn: true, composer: true }]);
 					const script = clickHost.execute(sessionId, "run", { code: `${code} await sleep(1500); console.log("went on");` });
@@ -1412,6 +1416,7 @@ async function run(): Promise<void> {
 					const result = (await script) as { output: string; userControl?: string };
 					assert.equal(result.userControl, takes ? "interrupted" : undefined, `${label}: ${JSON.stringify(result)}`);
 					assert.equal(result.output.includes("went on"), !takes, `${label}: ${JSON.stringify(result)}`);
+					if (takes) assert.ok(result.output.includes(`${limitsUrl}?r2=1`), `page address changed: ${JSON.stringify(result)}`);
 					await clickHost.execute(sessionId, "__destroy-session");
 				}
 				process.stdout.write("REPL click on the user's front tab during the first script passed\n");

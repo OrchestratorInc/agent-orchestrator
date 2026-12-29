@@ -1,4 +1,5 @@
 import {
+  browserPageURL,
   sanitizeBrowserTitle,
   sanitizeBrowserURL,
   sanitizeURLsInText,
@@ -4522,13 +4523,13 @@ export function createBrowserViewHost(
       pageUrl: (sessionId) => {
         const session = sessionById(sessionId);
         const entry = session && liveAgentTargetTab(session);
-        return entry ? sanitizeBrowserURL(entry.view.webContents.getURL()) : "";
+        return entry ? browserPageURL(entry.view.webContents.getURL()) : "";
       },
       tabUrls: (sessionId, tabIds) => {
         const session = sessionById(sessionId);
         return tabIds.flatMap((tabId) => {
           const contents = session?.tabs.get(tabId)?.view.webContents;
-          return contents && !contents.isDestroyed?.() ? [sanitizeBrowserURL(contents.getURL())] : [];
+          return contents && !contents.isDestroyed?.() ? [browserPageURL(contents.getURL())] : [];
         });
       },
       maxWaitMs: PERSON_CONTROL_WAIT_MS,

@@ -21,8 +21,8 @@ import type {
   BrowserViewHostOptions,
 } from "./types";
 import {
+  browserPageURL,
   sanitizeBrowserTitle,
-  sanitizeBrowserURL,
 } from "../../shared/browser-sanitize";
 import { ensureDebugger } from "./network-capture";
 import {
@@ -409,7 +409,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       if (!entry || (entry.agentDebugger ?? entry.view.webContents.debugger) !== created.debugger)
         throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while opening it");
       if (url !== "about:blank" && created.url === "about:blank")
-        run.notes.push(`[system] openTab: ${sanitizeBrowserURL(url)} did not respond within 15 s, so its tab was returned still loading`);
+        run.notes.push(`[system] openTab: ${browserPageURL(url)} did not respond within 15 s, so its tab was returned still loading`);
       liveSession.snapshotDeltaBaseline = undefined;
       return created;
     };
@@ -654,7 +654,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
           const safeTitle = sanitizeBrowserTitle(
             entry.view.webContents.getTitle() || entry.state.title || "Untitled",
           );
-          const safeUrl = sanitizeBrowserURL(entry.view.webContents.getURL() || entry.state.url || "");
+          const safeUrl = browserPageURL(entry.view.webContents.getURL() || entry.state.url || "");
           retargetNote = `[system] previous active tab was closed; switched to ${safeTitle} (${safeUrl})`;
         }
       }
