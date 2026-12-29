@@ -476,16 +476,19 @@ func TestUsageDropsMalformedResetsWithoutLosingSiblings(t *testing.T) {
 	}
 }
 
-func TestClaudeMalformedResetCannotOpenFullScope(t *testing.T) {
+func TestClaudeMalformedResetCannotOpenAffectedScope(t *testing.T) {
 	var body claudeUsageBody
-	if err := json.Unmarshal([]byte(`{"rate_limits":{"five_hour":{"utilization":0,"resets_at":null},"seven_day_opus":{"utilization":100,"resets_at":"broken"}}}`), &body); err != nil {
+	if err := json.Unmarshal([]byte(`{"rate_limits":{"five_hour":{"utilization":0,"resets_at":null},"seven_day_opus":{"utilization":99,"resets_at":"broken"}}}`), &body); err != nil {
 		t.Fatal(err)
 	}
 	got := body.limits(time.Unix(1, 0))
 	if !got.Incomplete || len(got.Windows) != 1 || got.Windows[0].ID != "five_hour" {
 		t.Fatalf("limits = %+v", got)
 	}
-	if _, ok := got.HandoffHeadroom(domain.AgentAccountProviderClaude, "opus"); ok {
-		t.Fatal("dropped full window allowed handoff")
+	if room, ok := got.HandoffHeadroom(domain.AgentAccountProviderClaude, "opus"); ok {
+		t.Fatalf("hidden Opus meter allowed handoff with %v%% headroom", room)
+	}
+	if room, ok := got.HandoffHeadroom(domain.AgentAccountProviderClaude, "sonnet"); !ok || room != 100 {
+		t.Fatalf("unaffected Sonnet headroom = %v, %v", room, ok)
 	}
 }

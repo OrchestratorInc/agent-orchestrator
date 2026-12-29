@@ -355,9 +355,7 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 		}
 		if w.ResetsAt.invalid {
 			out.Incomplete = true
-			if *w.Utilization >= 100 {
-				out.ReachedScopes = append(out.ReachedScopes, scope)
-			}
+			out.IncompleteScopes = append(out.IncompleteScopes, scope)
 			return
 		}
 		if *w.Utilization < 0 || *w.Utilization > 100 {

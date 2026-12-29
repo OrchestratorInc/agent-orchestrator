@@ -235,7 +235,8 @@ type AgentAccountLimits struct {
 	// Incomplete is set when the provider reported a window without a valid
 	// utilization, or a limit state Windows does not show, so Windows alone
 	// cannot establish available capacity.
-	Incomplete bool `json:"-"`
+	Incomplete       bool     `json:"-"`
+	IncompleteScopes []string `json:"-"`
 	// ReachedScopes are the meter scopes the provider reports as exhausted.
 	ReachedScopes []string `json:"-"`
 	// ExtraUsage is Claude's paid usage beyond the plan, in the plan's currency.
@@ -254,6 +255,11 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		return 0, false
 	}
 	model = normalizeLimitScope(model)
+	for _, scope := range l.IncompleteScopes {
+		if limitScopeMatches(p, scope, model) {
+			return 0, false
+		}
+	}
 	fullest, relevant := 0.0, false
 	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
 	for _, scope := range l.ReachedScopes {
