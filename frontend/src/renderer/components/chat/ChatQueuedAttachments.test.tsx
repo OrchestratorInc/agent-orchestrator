@@ -120,16 +120,15 @@ describe("queued message attachments", () => {
 		expect(within(row).queryByRole("button", { name: "Open image: Image 1" })).not.toBeInTheDocument();
 	});
 
-	it("draws a staged image once when it was also sent inline, reading the inline copy if its file fails", () => {
+	it("draws a staged image once when it was also sent inline, and names it if its file fails", () => {
 		setup(suffix, [{ type: "image", mimeType: "image/png" }]);
 		const row = screen.getByTestId("queued-message-q1");
-		const image = () => within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")!;
-		expect(image().getAttribute("src")).toContain("/preview/files/.ao/attachments/attachment-shot.png");
+		const image = within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")!;
+		expect(image.getAttribute("src")).toContain("/preview/files/.ao/attachments/attachment-shot.png");
 		expect(within(row).queryByRole("button", { name: "Open image: Image 2" })).not.toBeInTheDocument();
-		fireEvent.error(image());
-		expect(image().getAttribute("src")).toContain("/conversation/turns/q1/queue/images/0?revision=0");
-		fireEvent.error(image());
+		fireEvent.error(image);
 		expect(within(row).queryByRole("button", { name: "Open image: Image 1" })).not.toBeInTheDocument();
+		expect(within(row).queryByRole("img", { name: "Image 1" })).not.toBeInTheDocument();
 		expect(row).toHaveTextContent("Image 1");
 	});
 

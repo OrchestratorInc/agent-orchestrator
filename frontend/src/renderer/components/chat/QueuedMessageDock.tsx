@@ -70,13 +70,13 @@ export type QueuedAttachmentSource = { sessionId: string; apiBaseUrl: string | n
  * One attached image as a small thumbnail that opens at full size. A message
  * just sent draws from the composer's copy; otherwise the daemon serves it.
  */
-function QueuedImageThumbnail({ path, src, fallbackSrc, name }: { path?: string; src: string; fallbackSrc?: string; name: string }) {
+function QueuedImageThumbnail({ path, src, name }: { path?: string; src: string; name: string }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const local = useSentAttachmentPreview(path);
-	const [failed, setFailed] = useState<readonly string[]>([]);
-	const url = local.url ?? [src, fallbackSrc].find((candidate) => candidate && !failed.includes(candidate));
-	if (!url) {
+	const [failedUrl, setFailedUrl] = useState<string>();
+	const url = local.url ?? src;
+	if (url === failedUrl) {
 		return path
 			? <span className="max-w-32 truncate text-xs text-muted-foreground" title={name}>{name}</span>
 			: <QueuedImagePlaceholder name={name} />;
@@ -94,7 +94,7 @@ function QueuedImageThumbnail({ path, src, fallbackSrc, name }: { path?: string;
 					loading="lazy"
 					src={url}
 					alt=""
-					onError={local.onError ?? (() => setFailed((current) => [...current, url]))}
+					onError={local.onError ?? (() => setFailedUrl(url))}
 					className="block size-full object-cover"
 				/>
 			</Pressable>
@@ -284,18 +284,9 @@ function QueuedMessageRowContent({
 			<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
 				{shownImages.length + shownInlineImages.length > 0 ? (
 					<span className="flex shrink-0 items-center gap-1" data-testid="queued-message-images">
-						{imageSource ? shownImages.map((path, position) => {
-							const inlineCopy = imageBlocks[position];
-							return (
-								<QueuedImageThumbnail
-									key={path}
-									path={path}
-									name={imageName(path)}
-									src={attachmentURL(imageSource.apiBaseUrl, imageSource.sessionId, path)}
-									fallbackSrc={inlineSource && inlineCopy !== undefined ? queuedImageURL(inlineSource, turnId, inlineCopy, message.revision) : undefined}
-								/>
-							);
-						}) : null}
+						{imageSource ? shownImages.map((path) => (
+							<QueuedImageThumbnail key={path} path={path} name={imageName(path)} src={attachmentURL(imageSource.apiBaseUrl, imageSource.sessionId, path)} />
+						)) : null}
 						{shownInlineImages.map(({ contentIndex, name }) => inlineSource
 							? <QueuedImageThumbnail key={contentIndex} name={name} src={queuedImageURL(inlineSource, turnId, contentIndex, message.revision)} />
 							: <QueuedImagePlaceholder key={contentIndex} name={name} />)}
