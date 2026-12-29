@@ -40,7 +40,8 @@ type AppSettings struct {
 	SkillSharing bool
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
-	Canvas bool
+	Canvas       bool
+	BackgroundCI bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Developer mode). Off by default.
 	NotificationsRevamp bool
@@ -85,6 +86,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		CommitAttribution:   row.CommitAttribution,
 		SkillSharing:        row.SkillSharing,
 		Canvas:              row.Canvas,
+		BackgroundCI:        row.BackgroundCI,
 		NotificationsRevamp: row.NotificationsRevamp,
 		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		OrchestratorNotifications: domain.OrchestratorNotifications{
@@ -202,6 +204,16 @@ func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) erro
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
 		return errors.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBackgroundCI persists the Background CI switch.
+func (s *Store) SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBackgroundCI(ctx, gen.SetBackgroundCIParams{BackgroundCI: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set background-ci: %w", err)
 	}
 	return nil
 }

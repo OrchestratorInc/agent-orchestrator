@@ -10026,9 +10026,15 @@ describe("ChatWorkspace message actions", () => {
 		const copies = screen.getAllByRole("button", {
 			name: /copy message as markdown/i,
 		});
-		expect(copies).toHaveLength(1);
-		const copy = copies[0]!;
-		await user.click(copy);
+		expect(copies).toHaveLength(2);
+		const turn1 = screen
+			.getByText(/Two files are modified against the base commit/)
+			.closest<HTMLElement>("[data-chat-turn]")!;
+		const turn1Copies = within(turn1).getAllByRole("button", {
+			name: /copy message as markdown/i,
+		});
+		expect(turn1Copies).toHaveLength(1);
+		await user.click(turn1Copies[0]!);
 
 		expect(writeText).toHaveBeenCalledTimes(1);
 		const copied = writeText.mock.calls[0]![0];

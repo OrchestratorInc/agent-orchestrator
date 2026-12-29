@@ -475,6 +475,9 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 }
 
 func movePRAliasRows(ctx context.Context, q *gen.Queries, previousURL, canonicalURL string) error {
+	if err := q.MovePRAliasSubscriptions(ctx, gen.MovePRAliasSubscriptionsParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
+		return err
+	}
 	if err := q.MovePRAliasChecks(ctx, gen.MovePRAliasChecksParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
 		return err
 	}

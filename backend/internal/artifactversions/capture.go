@@ -53,6 +53,7 @@ type versionStore interface {
 	CountSessionArtifactVersionsBySHA(ctx context.Context, id domain.SessionID, sha string) (int64, error)
 	ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error
 	DeleteSessionArtifactWithVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error)
+	DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord, replaced func(domain.SessionArtifactRecord) bool) ([]string, error)
 	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
 	ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error
 }

@@ -13,6 +13,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useSideChatSurface } from "./sideChatSelection";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
@@ -37,6 +38,7 @@ import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
+import { clearChatItemFocus, useChatItemFocus } from "../../lib/chat-item-focus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
@@ -740,6 +742,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const annotationNavigation = useChatNavigationRequest<{ id: string; text: string; snapshot?: import("../../../shared/chat-excerpt").ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }>(uiSessionId);
 	const navigateToAnnotation = annotationNavigation.navigate;
 	useChatMessageFocus(uiSessionId, undefined, Boolean(snapshot), navigateToAnnotation);
+	const itemFocus = useChatItemFocus(uiSessionId);
+	const focusMessage = useMemo(() => (itemFocus ? { messageId: itemFocus.itemId, key: itemFocus.nonce } : undefined), [itemFocus]);
+	const onFocusMessageDone = useCallback((key: string | number) => clearChatItemFocus(uiSessionId, Number(key)), [uiSessionId]);
 	// A search result hands its matched message over out-of-band (see
 	// session-search-reveal): the search view navigates, and this surface takes
 	// the target and holds it until the chat shows the conversation the daemon
@@ -835,6 +840,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		true,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
+		onOpenArtifact,
 	);
 	const { attachToSide, openSideInspector, panel: sideChatPanel, working: sideWork } = useSideChatSurface(
 		uiSessionId, snapshot?.conversationId, sideChats, {
@@ -1141,6 +1147,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
+		configOptions.clearError();
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
 			const submittedReconciledSeq = reconciledSeqRef.current;
@@ -1404,7 +1411,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatPanel}
+			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
@@ -1415,6 +1422,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				checkingSideChatAvailability={sideEnabled && !sideChats.activeId && (!snapshot || snapshot.capabilities === undefined)}
 				annotationNavigationRequest={annotationNavigation.request}
 				onAnnotationNavigationHandled={annotationNavigation.handled}
+				focusMessage={conversationShown ? focusMessage : undefined}
+				onFocusMessageDone={onFocusMessageDone}
 				findRequest={findNavigation.request}
 				onFindRequestHandled={findNavigation.handled}
 				key={uiSessionId}

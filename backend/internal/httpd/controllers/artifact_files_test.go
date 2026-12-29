@@ -30,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
@@ -537,7 +538,7 @@ func TestDeleteArtifactFileRefusesAnythingButAListedRegularFile(t *testing.T) {
 
 // artifactRegistrationServer serves a session listing plan.md and returns its
 // fake service, which the registration routes call.
-func artifactRegistrationServer(t *testing.T) (*httptest.Server, *fakeSessionService) {
+func artifactRegistrationServer(t *testing.T, sides ...controllers.SideArtifactOwner) (*httptest.Server, *fakeSessionService) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("plan"), 0o600); err != nil {
@@ -549,9 +550,41 @@ func artifactRegistrationServer(t *testing.T) (*httptest.Server, *fakeSessionSer
 	s.ArtifactFiles = []domain.SessionArtifactFile{{Path: "plan.md", Name: "plan.md"}}
 	svc.sessions["ao-1"] = s
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	deps := httpd.APIDeps{Sessions: svc}
+	if len(sides) > 0 {
+		deps.SideArtifacts = sides[0]
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, deps, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 	return srv, svc
+}
+
+type fakeSideArtifacts struct{ claimed []string }
+
+func (f *fakeSideArtifacts) SideArtifactSession(host domain.SessionID) (domain.SessionID, bool) {
+	return "ao-1", host == "btw-run-side"
+}
+
+func (f *fakeSideArtifacts) ClaimSideArtifacts(_ context.Context, _ domain.SessionID, paths []string) {
+	f.claimed = append(f.claimed, paths...)
+}
+
+func TestRegisterArtifactsFromSideChatUsesParentSession(t *testing.T) {
+	sides := &fakeSideArtifacts{}
+	srv, fake := artifactRegistrationServer(t, sides)
+	for _, host := range []string{"btw-run-side", "ao-1"} {
+		resp, err := http.Post(srv.URL+"/api/v1/sessions/"+host+"/artifact-registrations", "application/json", strings.NewReader(`{"paths":["plan.md"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || fake.artifactsSession != "ao-1" {
+			t.Fatalf("%s: status %d, registered on %q", host, resp.StatusCode, fake.artifactsSession)
+		}
+	}
+	if len(sides.claimed) != 1 || sides.claimed[0] != "plan.md" {
+		t.Fatalf("claimed %v, want only the side chat's plan.md", sides.claimed)
+	}
 }
 
 func TestRegisterArtifacts(t *testing.T) {
