@@ -192,6 +192,10 @@ type Config struct {
 	// session/load with "already loaded". It applies only when the agent
 	// advertises session/close.
 	CloseSessionBeforeReload bool
+	// ReopenOnStop closes and resumes the session when the user stops a turn.
+	// Set it for agents whose session/cancel leaves subagents working. It
+	// applies only when the agent advertises session/close and session/resume.
+	ReopenOnStop bool
 	// PermissionPolicy lets a provider binding resolve permission requests that
 	// have an exact AO policy mapping before the generic client parks them for a
 	// human. Returning handled=false preserves the ordinary approval flow.
@@ -1169,6 +1173,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.setSessionPreamble(d.sessionPreamble(launchCfg))
 		// The snapshot's current values are the agent's launch defaults; the
 		// provider process is in the state these restored settings describe.
+		conv.mu.Lock()
+		conv.optionsStale = true
+		conv.mu.Unlock()
 		conv.markSettingsApplied(ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions})
 		if staleAOMCP && canRestore && !live.ActivePrompt && !live.ActiveCompaction && live.PendingResultEventID == "" {
 			if conv.hibernationCheck != nil && conv.proc.gate != nil {
@@ -1489,6 +1496,7 @@ func (d *Driver) initialize(
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
 	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
+	conv.reopenOnStop = d.cfg.ReopenOnStop
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
@@ -2136,6 +2144,10 @@ func (e promptStalledError) Unwrap() error { return e.error }
 
 func (e promptStalledError) Is(target error) bool { return target == ports.ErrChatPromptStalled }
 
+// fxNoActiveSession is fx's answer to session/prompt when no session is open,
+// as after a daemon that died between session/close and session/resume.
+const fxNoActiveSession = "No active session"
+
 // acpSessionNotFoundDetail is the text claude-agent-acp throws from every
 // session-scoped handler (session/prompt, set_config_option, set_mode, close,
 // steering) once its sessions map no longer holds the id.
@@ -2148,7 +2160,13 @@ const acpSessionNotFoundDetail = "session not found"
 // inferred from a generic -32603.
 func isACPSessionMissing(err error) bool {
 	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	if requestErr.Code == -32602 && requestErr.Message == fxNoActiveSession {
+		return true
+	}
+	if requestErr.Code != -32603 {
 		return false
 	}
 	data, _ := requestErr.Data.(map[string]any)

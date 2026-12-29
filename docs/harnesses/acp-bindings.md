@@ -156,7 +156,12 @@ advertise `session/load`, so the driver checks `prime-agent --version` before
 launch instead of starting a Chat that cannot resume after a restart.
 
 fx refuses `initialize` until `fx login` (or `AI_GATEWAY_API_KEY`) is set; AO
-surfaces that as an auth failure. Stakpak's `session/load` neither reloads nor replays
+surfaces that as an auth failure. fx's `session/cancel` ends the prompt but leaves
+its subagents working (checked on 0.0.19 and 0.0.21), so Stop also closes and
+resumes the session (`ReopenOnStop`), then restores the model and mode picked since
+launch. If that fails, or the daemon restarted and those choices are unknown, AO
+stops the fx process and the Chat resumes in a new one. Shell commands fx already
+moved to the background survive the reopen. Stakpak's `session/load` neither reloads nor replays
 stored messages, so restoring a Stakpak Chat whose process has exited fails with
 `CHAT_RESUME_FAILED` (the binding sets `LoadLosesContext`) instead of continuing
 without the earlier turns in context. Reattaching to a running process is unaffected.

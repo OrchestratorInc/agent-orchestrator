@@ -204,6 +204,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	changed := !reflect.DeepEqual(c.configOptions, normalized)
 	c.configOptions = normalized
 	c.restoredFrom = nil // the provider has stated every current value
+	c.optionsStale = false
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}

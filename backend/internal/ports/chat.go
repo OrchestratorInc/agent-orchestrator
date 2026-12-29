@@ -753,6 +753,12 @@ type ChatModelSwitchValidator interface {
 	ValidateModelSwitch(ctx context.Context, model string) error
 }
 
+// ChatTurnWorkStopper is implemented by drivers whose agent keeps a turn's
+// subagents working after Interrupt. StopTurn interrupts the turn and ends them.
+type ChatTurnWorkStopper interface {
+	StopTurn(ctx context.Context, providerTurnID string) error
+}
+
 // ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
 // unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
 type ChatTurnIdleWaiter interface {

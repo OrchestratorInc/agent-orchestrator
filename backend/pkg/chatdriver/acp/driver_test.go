@@ -857,6 +857,7 @@ type fakeAgent struct {
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
 	blockResume       bool
+	resumeConfig      []acpsdk.SessionConfigOption
 	blockInitialize   bool
 	onInitialize      func()
 	loadStarted       chan struct{}
@@ -1191,12 +1192,13 @@ func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessi
 	a.resumeParams = params
 	a.resumeCalls++
 	block := a.blockResume
+	config := a.resumeConfig
 	a.mu.Unlock()
 	if block {
 		<-ctx.Done()
 		return acpsdk.ResumeSessionResponse{}, ctx.Err()
 	}
-	return acpsdk.ResumeSessionResponse{}, nil
+	return acpsdk.ResumeSessionResponse{ConfigOptions: config}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
 	a.mu.Lock()

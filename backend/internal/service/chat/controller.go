@@ -4007,6 +4007,10 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			return err
 		}
 	}
+	interrupt := c.conv.Interrupt
+	if stopper, ok := c.conv.(ports.ChatTurnWorkStopper); ok && !preserveQueue {
+		interrupt = stopper.StopTurn
+	}
 	c.mu.Lock()
 	c.interrupts++
 	if c.forkCancel != nil {
@@ -4121,7 +4125,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			providerTurnID = target.ProviderTurnID
 		}
 		c.notifyInterrupt()
-		if err := c.conv.Interrupt(ctx, providerTurnID); err != nil &&
+		if err := interrupt(ctx, providerTurnID); err != nil &&
 			!errors.Is(err, ports.ErrChatNoActiveTurn) {
 			c.log.Warn("provider interrupt during reconciliation failed",
 				"session", c.sessionID, "turn", providerTurnID, "error", err)
@@ -4144,7 +4148,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 	}
 
 	c.notifyInterrupt()
-	if err := c.conv.Interrupt(ctx, turn); err != nil {
+	if err := interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
 			// Serialize durable settlement, memory cleanup, and queue promotion so
 			// a message arriving after Stop cannot slip between those steps.

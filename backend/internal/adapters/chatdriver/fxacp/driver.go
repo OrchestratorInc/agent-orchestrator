@@ -23,6 +23,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Harness:              domain.HarnessFX,
 		Configure:            launch,
 		SessionPreamble:      acpdriver.StandingPreamble,
+		ReopenOnStop:         true,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("fx permission mode", permissionMode),
 	}, log)

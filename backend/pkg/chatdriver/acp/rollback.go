@@ -146,7 +146,7 @@ func (c *conversation) RollbackToMessage(ctx context.Context, target ports.ChatR
 	// The agent has forgotten the turns, so the rollback stands whatever
 	// happens next: AO must hide them too, or the timeline would show turns the
 	// agent no longer has.
-	if err := c.reopenSession(ctx, sessionID); err != nil {
+	if _, err := c.reopenSession(ctx, sessionID); err != nil {
 		c.log.Warn("chat: ACP session could not be reopened after rollback; stopping the provider so the next turn reloads it",
 			"providerSession", sessionID, "error", err)
 		c.mu.Lock()
@@ -167,26 +167,27 @@ func (c *conversation) RollbackToMessage(ctx context.Context, target ports.ChatR
 // arrive"). Closing and resuming makes it read the history again. session/load
 // would too, but it replays the transcript as updates, which this live
 // conversation would take for new activity; session/resume replays nothing.
-func (c *conversation) reopenSession(ctx context.Context, sessionID string) error {
+func (c *conversation) reopenSession(ctx context.Context, sessionID string) (acpsdk.ResumeSessionResponse, error) {
 	c.mu.Lock()
 	params := c.openedWith
 	c.mu.Unlock()
 	if params == nil {
-		return errors.New("the session's open parameters are unknown")
+		return acpsdk.ResumeSessionResponse{}, errors.New("the session's open parameters are unknown")
 	}
 	reopenCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	if _, err := c.conn.CloseSession(reopenCtx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)}); err != nil {
-		return errors.Errorf("session/close: %w", err)
+		return acpsdk.ResumeSessionResponse{}, errors.Errorf("session/close: %w", err)
 	}
-	if _, err := c.conn.ResumeSession(reopenCtx, acpsdk.ResumeSessionRequest{
+	resp, err := c.conn.ResumeSession(reopenCtx, acpsdk.ResumeSessionRequest{
 		Meta:                  params.meta,
 		SessionId:             acpsdk.SessionId(sessionID),
 		Cwd:                   params.cwd,
 		AdditionalDirectories: params.additional,
 		McpServers:            params.mcpServers,
-	}); err != nil {
-		return errors.Errorf("session/resume: %w", err)
+	})
+	if err != nil {
+		return acpsdk.ResumeSessionResponse{}, errors.Errorf("session/resume: %w", err)
 	}
-	return nil
+	return resp, nil
 }

@@ -64,6 +64,8 @@ type interruptAttempt struct {
 	turnID string
 	done   chan struct{}
 	err    error
+	// stopWork asks for the turn's subagents to end too. Guarded by mu.
+	stopWork bool
 }
 
 type parkedPermission struct {
@@ -163,8 +165,12 @@ type conversation struct {
 	rollback       *Rollback
 	rollbackLaunch LaunchConfig
 	// openedWith is how the live session was opened, to reopen it after a
-	// rollback. Guarded by mu.
-	openedWith *sessionParams
+	// rollback or a Stop. Guarded by mu.
+	openedWith   *sessionParams
+	reopenOnStop bool
+	// optionsStale is set when a live reconnect rebuilt configOptions from the
+	// host's session/new snapshot, until the agent states them again. Guarded by mu.
+	optionsStale bool
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -1567,6 +1573,8 @@ func (c *conversation) finishPrompt(
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
+	// Before the turn settles, so nothing of it still runs once it reads as stopped.
+	reopenFailed := c.stopsWork(interrupt, turnID) && !isACPSessionMissing(err) && !c.endTurnWork(turnID)
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.
 	c.drainSubagentJournal()
@@ -1583,7 +1591,7 @@ func (c *conversation) finishPrompt(
 	var state domain.TurnState
 	var turnErr error
 	var failureCode domain.ConversationFailureCode
-	sessionLost := false
+	sessionLost := reopenFailed
 	if err != nil {
 		if isACPSessionMissing(err) {
 			// The prompt never reached a session. Fail this turn with the cause,
@@ -2365,6 +2373,10 @@ func turnState(reason acpsdk.StopReason) domain.TurnState {
 }
 
 func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) error {
+	return c.interruptTurn(ctx, providerTurnID, false)
+}
+
+func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string, stopWork bool) error {
 	c.mu.Lock()
 	active := c.activeTurn
 	sessionID := c.sessionID
@@ -2373,6 +2385,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		return ports.ErrChatNoActiveTurn
 	}
 	if prior := c.interrupt; prior != nil {
+		prior.stopWork = prior.stopWork || stopWork
 		c.mu.Unlock()
 		// A repeated Stop for the turn already being cancelled is the same request,
 		// not a new one: ACP's session/cancel is a notification with no turn id, so
@@ -2391,7 +2404,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		}
 		return nil
 	}
-	attempt := &interruptAttempt{turnID: active, done: make(chan struct{})}
+	attempt := &interruptAttempt{turnID: active, done: make(chan struct{}), stopWork: stopWork}
 	c.interrupt = attempt
 	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()

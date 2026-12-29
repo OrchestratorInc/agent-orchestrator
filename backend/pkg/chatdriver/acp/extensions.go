@@ -132,12 +132,21 @@ func (c *conversation) HandleExtensionMethod(
 		if turnID == "" {
 			return nil, errors.New("persistent ACP prompt result has no durable active turn")
 		}
-		if adopted {
-			// A steer prompt this attachment sent may still be answering.
-			c.finishTurnPrompt(turnID, adoptedPromptSeq, response, promptErr)
+		finish := func() {
+			if adopted {
+				// A steer prompt this attachment sent may still be answering.
+				c.finishTurnPrompt(turnID, adoptedPromptSeq, response, promptErr)
+				return
+			}
+			c.finishPrompt(turnID, response, promptErr)
+		}
+		if !c.reopenOnStop {
+			finish()
 			return nil, nil
 		}
-		c.finishPrompt(turnID, response, promptErr)
+		// The SDK holds a response until this notification returns, so settling
+		// a stopped turn here would wait on its own session/close.
+		go finish()
 		return nil, nil
 	}
 	original, configured := c.extensionMethods[method]
