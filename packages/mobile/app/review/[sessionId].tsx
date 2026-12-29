@@ -80,6 +80,8 @@ function ReviewDetailContent() {
 	// A guest in a shared Cloud session reads the review and asks the owner to merge; the rest is the owner's.
 	const guest = Boolean(backend?.guest);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
+	const { account: cloudAccount, org: cloudOrg } = useCloud();
+	const scope = isCloudHost(currentHostId) ? `${cloudAccount?.id ?? ""}/${cloudOrg?.id ?? ""}` : "";
 	const listedWorker = useAppSelector(
 		(state) => state.sessions.find((session) => session.id === sessionId),
 		sameSessionRow,
@@ -97,7 +99,7 @@ function ReviewDetailContent() {
 		let current = true;
 		void backend.worker(sessionId).then((read) => read, () => null).then((read) => { if (current) setReadWorker(read); });
 		return () => { current = false; };
-	}, [backend, hostMatches, listed, sessionId]);
+	}, [backend, hostMatches, listed, scope, sessionId]);
 	const worker = listedWorker ?? readWorker ?? undefined;
 	const autoReviewEnabled = worker?.autoReviewEnabled === true;
 	const [data, setDataState] = useState<SessionReviews>();
@@ -133,20 +135,19 @@ function ReviewDetailContent() {
 	// whose width follows the label and the text size.
 	const [trailingWidth, setTrailingWidth] = useState<number>();
 	const dismissFeedback = usePressFeedback("icon");
-	const latestLoad = useRef(0);
-	// A Cloud review belongs to one account and organization: another one
-	// (a sign-out, a switch) clears what this page shows and drops its loads still out.
-	const { account: cloudAccount, org: cloudOrg } = useCloud();
-	const scope = isCloudHost(currentHostId) ? `${cloudAccount?.id ?? ""}/${cloudOrg?.id ?? ""}` : "";
-	const shownScope = useRef(scope);
-	useEffect(() => {
-		if (shownScope.current === scope) return;
-		shownScope.current = scope;
-		latestLoad.current++;
+	// Reads can overlap when a pull, refocus or action needs a fresher answer.
+	// Keep the count with its connection so an old completion can't unblock a
+	// poll on a new account or hold one up there.
+	const reads = useRef({ scope, sessionId, latest: 0, pending: 0 });
+	useLayoutEffect(() => {
+		const previous = reads.current;
+		reads.current = { scope, sessionId, latest: 0, pending: 0 };
+		if (previous.scope === scope) return;
 		setData(undefined);
 		setPRs([]);
 		setReadWorker(undefined);
-	}, [scope]);
+		setError("");
+	}, [backend, scope, sessionId, setData, setPRs]);
 
 	// The backend on screen: a reload started by an earlier scope's action (a
 	// review requested, a merge) finishing later must not show that scope's review.
@@ -160,20 +161,28 @@ function ReviewDetailContent() {
 		return shownBackend.current;
 	};
 	const load = useCallback(async (quiet = false) => {
-		if (!hostMatches || !backend || !sessionId || shownBackend.current !== backend) return;
-		const request = ++latestLoad.current;
+		const group = reads.current;
+		if (!hostMatches || !backend || !sessionId || shownBackend.current !== backend || group.scope !== scope || group.sessionId !== sessionId) return;
+		const request = ++group.latest;
+		const current = () => group === reads.current && request === group.latest && shownBackend.current === backend;
 		if (!quiet) setError("");
 		try {
-			const [next, nextPRs] = await Promise.all([backend.reviews(sessionId), backend.pullRequests(sessionId).catch(() => undefined)]);
-			if (request === latestLoad.current && shownBackend.current === backend) {
+			const reviews = backend.reviews(sessionId);
+			const summaries = backend.pullRequests(sessionId).catch(() => undefined);
+			// A failed review should report its error immediately, but the paired
+			// PR read may still be running when Promise.all rejects.
+			group.pending++;
+			void Promise.allSettled([reviews, summaries]).then(() => { group.pending--; });
+			const [next, nextPRs] = await Promise.all([reviews, summaries]);
+			if (current()) {
 				setData(next);
 				if (nextPRs) setPRs(nextPRs);
 				setError("");
 			}
 		} catch (value) {
-			if (!quiet && request === latestLoad.current && shownBackend.current === backend) setError(userFacingError(value, "Could not load this review."));
+			if (!quiet && current()) setError(userFacingError(value, "Could not load this review."));
 		}
-	}, [backend, hostMatches, sessionId]);
+	}, [backend, hostMatches, scope, sessionId, setData, setPRs]);
 
 	useFocusEffect(useCallback(() => { void load(); }, [load]));
 	// After a change on the provider (a reply, a resolve, its threads read): quiet, so a failed read keeps what shows.
@@ -263,17 +272,16 @@ function ReviewDetailContent() {
 		return () => clearTimeout(timer);
 	}, [leftQueue, observedPR?.url, stillListed]);
 	const awaitingRead = awaitingMerge || awaitingQueue || awaitingDequeue;
-	useEffect(() => {
-		if (!awaitingRead) return;
-		void load(true);
-		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
+	useFocusEffect(useCallback(() => {
+		if (!awaitingRead && review?.status !== "running" && !autoReviewEnabled) return;
+		// A timer must let a slow answer land. Only deliberate reloads can supersede it.
+		const poll = () => {
+			if (isAppActive() && !reads.current.pending) void load(true);
+		};
+		if (awaitingRead) poll();
+		const timer = setInterval(poll, 2_000);
 		return () => clearInterval(timer);
-	}, [awaitingRead, load]);
-	useEffect(() => {
-		if (review?.status !== "running" && !autoReviewEnabled) return;
-		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
-		return () => clearInterval(timer);
-	}, [autoReviewEnabled, load, review?.status]);
+	}, [autoReviewEnabled, awaitingRead, load, review?.status]));
 
 	const refresh = async () => {
 		if (!connection()) return;
