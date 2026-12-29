@@ -4,11 +4,10 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(new URL("./ReviewerComposer.tsx", import.meta.url), "utf8");
 
 describe("reviewer attachment composer", () => {
-	it("supports photos and bounded embedded text files", () => {
+	it("supports photos and any file", () => {
 		expect(source).toContain("pickWithPreviews");
 		expect(source).toContain("base64: true");
-		expect(source).toContain("DocumentPicker.getDocumentAsync");
-		expect(source).toContain("MAX_FILE_BYTES = 500_000");
+		expect(source).toContain("attachUploadFiles(key, MACHINE_FILE_MAX_BYTES, true)");
 		expect(source).toContain("<ChatAttachmentMenu");
 	});
 

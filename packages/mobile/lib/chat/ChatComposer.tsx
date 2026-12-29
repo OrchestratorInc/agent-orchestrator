@@ -1,6 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
-import * as DocumentPicker from "expo-document-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
@@ -86,19 +85,17 @@ import { isReplyId } from "./messageReactions";
 import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
-import { attachUploadFiles } from "./pickedDocuments";
+import { attachUploadFiles, MACHINE_FILE_MAX_BYTES } from "./pickedDocuments";
 import { pickWithPreviews } from "./pickedPhotos";
 import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
 import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
-import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { attachComposerImages } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
 import { isAbortError } from "../request";
 
-const MAX_EMBEDDED_FILE_BYTES = 500_000;
-/** Under the 100 MB one request through a machine's Cloudflare address may carry. */
-const MACHINE_FILE_UPLOADS = { maxBytes: 95 * 1024 * 1024 };
+const MACHINE_FILE_UPLOADS = { maxBytes: MACHINE_FILE_MAX_BYTES };
 
 const CORNER_CONTROL = COMPOSER_CORNER_COLUMN;
 /**
@@ -514,7 +511,7 @@ function Composer({
 	) : null);
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
-	const fileUploads = sessionUploads ?? (canEmbedFiles || cloud ? undefined : MACHINE_FILE_UPLOADS);
+	const fileUploads = sessionUploads ?? (cloud ? undefined : MACHINE_FILE_UPLOADS);
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
 	const hasDraft = Boolean(text.trim() || quotes.length);
 	/** A reply says something of its own; quotes alone can go as context. */
@@ -870,8 +867,8 @@ function Composer({
 	const takeTyped = (value: string) => {
 		watchFieldBriefly();
 		// Before the draft is read back its files are not counted, so a long paste stays text.
-		const paste = attachOff || (draftKey && !draftLoaded) || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
-		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
+		const paste = attachOff || (draftKey && !draftLoaded) || !fileUploads ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
+		const file = paste && fileUploads && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads.maxBytes);
 		const next = paste && file ? paste.rest : value;
 		if (file) {
 			updateComposerAttachments(attachmentKey, (current) => ({ items: [...current.items, file], notice: current.notice }));
@@ -898,43 +895,15 @@ function Composer({
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
-	const addFile = async () => {
-		if (fileUploads) return addUploadFile(fileUploads.maxBytes);
-		const key = attachmentKey;
-		const currentScope = attachmentScope(key);
-		setLocalError(undefined);
-		dismissAttachmentNotice();
-		try {
-			// Inside the try: a picker that fails says so rather than rejecting unseen.
-			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: ["text/*", "application/json", "application/xml", "application/yaml"] });
-			if (result.canceled || !currentScope()) return;
-			const existing = readComposerAttachments(key).items.length;
-			const added: Attachment[] = [];
-			for (const asset of result.assets) {
-				if (existing + added.length >= MAX_ATTACHMENTS) throw new Error(`You can attach up to ${MAX_ATTACHMENTS} items.`);
-				if ((asset.size ?? 0) > MAX_EMBEDDED_FILE_BYTES) throw new Error(`${asset.name} is larger than 500 KB. Reference a worktree file with @ instead.`);
-				const body = await fetch(asset.uri).then((response) => response.text());
-				const bytes = new TextEncoder().encode(body).byteLength;
-				if (bytes > MAX_EMBEDDED_FILE_BYTES) throw new Error(`${asset.name} is too large to embed. Reference a worktree file with @ instead.`);
-				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: `mobile-attachment://${encodeURIComponent(asset.name)}`, name: asset.name, mimeType: asset.mimeType || "text/plain", text: body } });
-			}
-			if (!currentScope()) return;
-			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
-		} catch (cause) {
-			const notice = userFacingError(cause);
-			if (!currentScope()) return;
-			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
-		}
-	};
-
 	// Any file, kept as a local copy and uploaded with the message (see `fileUploads`).
-	const addUploadFile = async (maxBytes: number) => {
+	const addFile = async () => {
+		if (!fileUploads) return;
 		const key = attachmentKey;
 		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			await attachUploadFiles(key, maxBytes);
+			await attachUploadFiles(key, fileUploads.maxBytes, !sessionUploads && canEmbedFiles);
 		} catch (cause) {
 			const notice = userFacingError(cause);
 			if (!currentScope()) return;
@@ -1220,7 +1189,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";

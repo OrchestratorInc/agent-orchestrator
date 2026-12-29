@@ -9,6 +9,10 @@ type Picker = {
 	getDocumentAsync(options: DocumentPicker.DocumentPickerOptions & { localSelectionToken: string }): Promise<DocumentPicker.DocumentPickerResult>;
 };
 let sequence = 0;
+/** Under the 100 MB one request through a machine's Cloudflare address may carry. */
+export const MACHINE_FILE_MAX_BYTES = 95 * 1024 * 1024;
+const MAX_EMBEDDED_FILE_BYTES = 500_000;
+const EMBEDDABLE_TYPE = /^(text\/|application\/(json|xml|yaml)$)/;
 
 // The public wrapper drops custom options. Pass its normalized options to the
 // native picker so a result can only reach the caller that opened this dialog.
@@ -35,8 +39,9 @@ export async function pickDocuments(preview: (assets: ComposerImageAsset[]) => v
 }
 
 // Keep the provider URI out of the resource payload. Only the app-owned copy
-// can become sendable, and removal while copying is final.
-export async function attachUploadFiles(key: string, maxBytes: number) {
+// can become sendable, and removal while copying is final. With `embedText`, a
+// small text file is read here, for an agent that takes text in the message.
+export async function attachUploadFiles(key: string, maxBytes: number, embedText = false) {
 	const current = attachmentScope(key);
 	let slots: ComposerAttachment[] | undefined;
 	let ready: (ComposerAttachment | undefined)[] = [];
@@ -52,13 +57,19 @@ export async function attachUploadFiles(key: string, maxBytes: number) {
 		});
 		if (result.canceled || !current()) return;
 		const live = readComposerAttachments(key).items;
-		ready = result.assets.map((asset, index) => {
+		ready = await Promise.all(result.assets.map(async (asset, index): Promise<ComposerAttachment | undefined> => {
 			const slot = slots?.[index];
 			if (slot && !live.includes(slot)) return undefined;
 			const bytes = asset.size ?? 0;
 			if (bytes > maxBytes) throw new Error(`${asset.name} is larger than ${Math.round(maxBytes / (1 << 20))} MB, the most this session takes.`);
-			return { id: slot?.id ?? `document-${++sequence}`, kind: "resource", name: asset.name, bytes, resource: { uri: asset.uri, name: asset.name, mimeType: asset.mimeType || "application/octet-stream" } };
-		});
+			const text = embedText && bytes > 0 && bytes <= MAX_EMBEDDED_FILE_BYTES && EMBEDDABLE_TYPE.test(asset.mimeType ?? "")
+				? await fetch(asset.uri).then((response) => response.text())
+				: undefined;
+			return { id: slot?.id ?? `document-${++sequence}`, kind: "resource", name: asset.name, bytes, resource: {
+				uri: text === undefined ? asset.uri : `mobile-attachment://${encodeURIComponent(asset.name)}`,
+				name: asset.name, mimeType: asset.mimeType || "application/octet-stream", ...(text === undefined ? {} : { text }),
+			} };
+		}));
 	} finally {
 		if (current()) updateComposerAttachments(key, (state) => {
 			const remaining = state.items.filter((item) => !slots?.includes(item));

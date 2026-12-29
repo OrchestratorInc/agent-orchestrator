@@ -60,3 +60,18 @@ it("still rejects a selected oversized document", async () => {
 	await expect(copy.done).rejects.toThrow("a is larger");
 	expect(readComposerAttachments("large.documents").items).toEqual([]);
 });
+
+it("reads small text for an agent that embeds it, and leaves everything else to upload", async () => {
+	const key = "embed.documents";
+	const pick = (name: string, mimeType: string, size: number) => ({ name, uri: `file:///cache/${name}`, mimeType, size });
+	const assets = [pick("notes.txt", "text/plain", 5), pick("plan.pdf", "application/pdf", 5), pick("clip.mp4", "video/mp4", 5), pick("big.log", "text/plain", 500_001)];
+	vi.stubGlobal("expo", { modules: { ExpoDocumentPicker: { addListener: () => ({ remove() {} }), getDocumentAsync: async () => ({ canceled: false, assets }) } } });
+	const read = vi.fn(async () => new Response("hello"));
+	vi.stubGlobal("fetch", read);
+	await attachUploadFiles(key, 1024 * 1024, true);
+	expect(read.mock.calls).toEqual([["file:///cache/notes.txt"]]);
+	expect(readComposerAttachments(key).items.map((item) => item.kind === "resource" && item.resource)).toEqual([
+		{ uri: "mobile-attachment://notes.txt", name: "notes.txt", mimeType: "text/plain", text: "hello" },
+		...assets.slice(1).map(({ name, uri, mimeType }) => ({ uri, name, mimeType })),
+	]);
+});

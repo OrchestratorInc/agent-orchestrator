@@ -933,10 +933,11 @@ it("gives an agent that can't embed files their paths, streaming the ones only o
 	expect(body("/messages").resources).toBeUndefined();
 });
 
-it("keeps embedding text for an agent that takes it", async () => {
+it("keeps embedding text for an agent that takes it, and gives it other files by path", async () => {
 	await mountForFiles(["images", "embedded_context"]);
-	await act(async () => { await conversation.send("Read this", undefined, [note]); });
-	expect(posts("/attachments")).toEqual([]);
+	await act(async () => { await conversation.send("Read these", undefined, [note, pdf]); });
+	expect(body("/attachments")).toEqual({ attachments: [{ mimeType: "application/pdf", uploadId: `up:${pdf.uri}` }] });
+	expect(body("/messages").text).toContain("- .ao/attachments/new.png");
 	expect(body("/messages").resources).toEqual([note]);
 });
 
