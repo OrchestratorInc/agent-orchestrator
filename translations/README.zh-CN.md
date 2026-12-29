@@ -201,7 +201,51 @@
 | **Linux**（Debian/Ubuntu） | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux**（Fedora/RHEL） | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-打开 Orchestrator.inc，并选择你希望它管理的仓库。桌面应用内置了 `ao` 命令行工具，会自动启动守护进程。有关智能体 CLI 的设置和故障排除，请参阅[安装指南](https://docs.orchestrator.inc/installation)。
+打开应用后，[启动第一个 worker](#快速开始)。有关智能体配置和故障排除，请参阅[安装指南](https://docs.orchestrator.inc/installation/)。
+
+### 使用包管理器安装
+
+以下命令安装的是同一个桌面应用。
+
+```bash
+# macOS 安装桌面应用并将 `ao` 加入 `PATH`
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### 让编程智能体协助安装
+
+要配置 CLI，请让编程智能体“设置 Orchestrator”，并向它提供 [orchestrator.inc/install.md](https://orchestrator.inc/install.md) 或[智能体设置指南](https://docs.orchestrator.inc/agent-setup/)。如果系统提示登录，请自行完成。
+
+桌面应用内置了 `ao` 命令行工具。首次启动时，应用会尽可能在 `PATH` 中的目录里创建指向 `ao` 的链接。在 macOS 上，如果你将应用安装在“应用程序”文件夹中，可执行文件的路径是 `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`。其他安装方式请参阅[如何找到 `ao`](https://docs.orchestrator.inc/installation/#where-ao-is)。
+
+在 macOS 和 Linux 上，你可以单独安装 `ao`，无需安装桌面应用。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+安装脚本会将 CLI 安装到 `~/.ao/host`，并创建启动脚本 `~/.local/bin/ao`。如果其他程序已占用该路径，安装脚本会保留原文件。如果 `~/.local/bin` 不在 `PATH` 中，或另一个 `ao` 的优先级更高，请将下方命令中的 `ao` 替换为安装脚本输出的完整路径。
+
+在 Orchestrator 会话之外，进入仓库目录并运行以下命令。
+
+```bash
+ao setup --json
+```
+
+`ao setup` 会启动守护进程或复用正在运行的守护进程，检查工具、选择智能体并注册项目。确认设置成功（`"ready": true`）后再启动任务。请将示例中的任务描述替换为你自己的需求。
+
+```bash
+ao task start "修复偶尔失败的登录测试" --worker --wait
+```
+
+与看板上的 **New task** 一样，`--worker` 会将任务直接交给一个 worker。省略 `--worker` 时，项目的编排器会接收任务，并可将其分配给多个 worker。`--wait` 只等到任务确认启动，任务此时可能仍在运行。
+
+在 Orchestrator 会话内切换仓库时，`AO_PROJECT_ID` 的优先级高于当前目录。请参照 `install.md`，用新仓库的绝对路径运行 `ao setup --path /absolute/path/to/repo --json`。设置成功后，在 `ao task start` 命令中添加 `--project <project-id>`，并将 `<project-id>` 替换为设置命令输出的 `project.id` 值。
 
 ## 文档
 

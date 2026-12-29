@@ -201,7 +201,51 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 앱은 데몬을 시작하며 `ao` CLI를 기본으로 제공합니다. 에이전트 CLI 설정 및 문제 해결은 [설치 가이드](https://docs.orchestrator.inc/installation)를 참고하세요.
+앱을 열고 [첫 워커를 시작하세요](#빠른-시작). 에이전트 설정과 문제 해결 방법은 [설치 가이드](https://docs.orchestrator.inc/installation/)를 참고하세요.
+
+### 패키지 관리자로 설치하기
+
+다음 명령으로도 같은 데스크톱 앱을 설치할 수 있습니다.
+
+```bash
+# macOS에서 앱을 설치하고 `ao`를 `PATH`에 추가합니다
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### 코딩 에이전트로 설치하기
+
+CLI를 설정하려면 코딩 에이전트에게 “Orchestrator를 설정해 줘”라고 요청하고 [orchestrator.inc/install.md](https://orchestrator.inc/install.md) 또는 [에이전트용 설정 가이드](https://docs.orchestrator.inc/agent-setup/)를 전달하세요. 로그인 요청이 표시되면 직접 로그인하세요.
+
+데스크톱 앱에는 `ao` CLI가 포함되어 있습니다. 앱을 처음 실행할 때 가능한 경우 `PATH`에 있는 디렉터리에 `ao` 링크를 만듭니다. macOS의 응용 프로그램 폴더에 앱을 설치했다면 실행 파일은 `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`에 있습니다. 다른 방식으로 설치했다면 [`ao` 위치 찾기](https://docs.orchestrator.inc/installation/#where-ao-is)를 참고하세요.
+
+macOS와 Linux에서는 데스크톱 앱 없이 `ao`를 설치할 수 있습니다.
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+설치 프로그램은 CLI를 `~/.ao/host`에 설치하고 다른 프로그램이 해당 경로를 사용하지 않는 경우 `~/.local/bin/ao`를 만듭니다. `~/.local/bin`이 `PATH`에 없거나 다른 `ao`가 우선 실행된다면 아래 명령의 `ao`를 설치 프로그램이 표시한 전체 경로로 바꾸세요.
+
+Orchestrator 세션 밖에서 저장소 디렉터리로 이동해 다음 명령을 실행하세요.
+
+```bash
+ao setup --json
+```
+
+`ao setup`은 데몬을 시작하거나 실행 중인 데몬을 재사용하고, 도구를 확인한 뒤 에이전트를 선택하고 프로젝트를 등록합니다. 설정이 성공적으로 끝난 것을 확인한 뒤(`"ready": true`) 작업을 시작하세요. 예시의 작업 설명은 원하는 내용으로 바꾸세요.
+
+```bash
+ao task start "간헐적으로 실패하는 로그인 테스트를 수정해 줘" --worker --wait
+```
+
+`--worker`를 사용하면 보드의 **New task**와 마찬가지로 워커 하나에 작업을 직접 전달합니다. `--worker`를 생략하면 프로젝트 오케스트레이터가 작업을 받아 여러 워커에게 나눠 줄 수 있습니다. `--wait`는 작업 시작이 확인될 때까지만 기다립니다. 작업은 그 후에도 계속될 수 있습니다.
+
+Orchestrator 세션 안에서 저장소를 바꾸면 현재 디렉터리보다 `AO_PROJECT_ID`가 우선합니다. `install.md`의 예시처럼 새 저장소의 절대 경로를 지정해 `ao setup --path /absolute/path/to/repo --json`을 실행하세요. 설정에 성공하면 `ao task start`에 `--project <project-id>`를 추가하고 `<project-id>`를 출력에 표시된 `project.id` 값으로 바꾸세요.
 
 ## 문서
 
