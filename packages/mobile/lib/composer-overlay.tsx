@@ -1,6 +1,6 @@
 import { useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { DeviceEventEmitter, Keyboard, Platform, Pressable, StyleSheet, Text, View, type DimensionValue, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import { DeviceEventEmitter, Dimensions, Keyboard, Platform, Pressable, StyleSheet, Text, View, type DimensionValue, type GestureResponderEvent, type LayoutChangeEvent, type PressableProps, type ViewStyle } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { OverKeyboardView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -76,6 +76,8 @@ const TOUCH_REGION_ID = "RNKC_OverKeyboardTouchRegion";
 const FADE_ID = "RNKC_OverKeyboardFade";
 const TOUCH_OUTSIDE_EVENT = "KeyboardController::overKeyboardTouchOutside";
 const ANDROID_TOUCHABLE_REGION = 33;
+// As far in from either side as Android's back gesture can start.
+const BACK_EDGE = 40;
 // The header's room below the status bar: taps there go through to it on iOS.
 const HEADER_ROOM = 64;
 /**
@@ -87,6 +89,17 @@ export const COMPOSER_CONTROL_RISE = 37;
 // Over the keyboard: the veil's reach above the content.
 const KEYS_RISE = 160;
 const CARD_SHADOW = "#000000";
+
+/** Android's back gesture starts as a touch at the edge and must find the picker open, so there it waits for the lift. */
+function dismissOnTouch(onDismiss: (() => void) | undefined): Pick<PressableProps, "onTouchStart" | "onPressIn" | "onTouchEnd"> {
+	if (Platform.OS !== "android") return { onPressIn: onDismiss };
+	const atEdge = ({ nativeEvent: { pageX } }: GestureResponderEvent) => pageX < BACK_EDGE || pageX > Dimensions.get("window").width - BACK_EDGE;
+	return {
+		onTouchStart: (event) => { if (atEdge(event)) markTouchInside(); },
+		onPressIn: (event) => { if (!atEdge(event)) onDismiss?.(); },
+		onTouchEnd: onDismiss,
+	};
+}
 
 /**
  * The veil's and the content's opacity at `shown` (0 hidden, 1 up) of the
@@ -361,9 +374,9 @@ function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill
 	return (
 		<OverKeyboardView visible={windowUp}>
 			<View style={styles.window} pointerEvents={visible ? "box-none" : "none"}>
-				{passThrough ? null : <Pressable style={StyleSheet.absoluteFill} onPressIn={onDismiss} accessible={false} />}
+				{passThrough ? null : <Pressable style={StyleSheet.absoluteFill} {...dismissOnTouch(onDismiss)} accessible={false} />}
 				<Animated.View pointerEvents="box-none" style={[styles.band, { top: passThrough ? insets.top + HEADER_ROOM : 0 }, band]}>
-					{passThrough ? <Pressable style={StyleSheet.absoluteFill} onPressIn={onDismiss} accessible={false} /> : null}
+					{passThrough ? <Pressable style={StyleSheet.absoluteFill} {...dismissOnTouch(onDismiss)} accessible={false} /> : null}
 					{/* Android: the part of the screen the overlay's window keeps. The
 					    patched window ends at this view's foot, so the keys below it
 					    are the keyboard's own, and on Android 13+ it is untouchable

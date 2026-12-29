@@ -3,6 +3,7 @@
 import { humanVisibleText, sharedFrom } from "../chat/automationMessages";
 import { botReplyOf, replacedBotNotices } from "../chat/botMentions";
 import { stagedAttachmentParts } from "../chat/messageAttachments";
+import { reactionOf } from "../chat/messageReactions";
 import { cardQuestions } from "../chat/orchestratorQuestion";
 import { isUserWritten, orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import { isAutomationSteer } from "../chat/timelineModel";
@@ -48,7 +49,7 @@ export function latestShownMessage(snapshot: ConversationSnapshot, v2: boolean, 
 	const replies: number[] = [];
 	const replaced = replacedBotNotices(snapshot.items);
 	for (const item of items) {
-		if (replaced.has(item.id)) continue;
+		if (replaced.has(item.id) || reactionOf(item)) continue;
 		const message = messageOf(item, snapshot.harness);
 		if (message?.reply) replies.push(Date.parse(message.at) || 0);
 		if (message && !(newest && item.sequence <= newest.sequence)) newest = { sequence: item.sequence, message };

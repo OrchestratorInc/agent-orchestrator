@@ -349,7 +349,7 @@ Orchestrator.inc sends structured events in a few broad categories:
 - Daemon exits: when the desktop app's daemon stops on its own,
   `ao.daemon.failed` sends the failure `code`, the numeric `exit_code` or
   `signal`, and `exit_reason`, one of `already_running`, `data_dir_locked`,
-  `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
+  `update_copy_failed`, `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
   `port_in_use`, `disk_full`, `permission_denied`, `panic`, `crashed`, or
   `unknown`. `crashed` is a Windows native crash, read from its NTSTATUS exit
   code (for example `3221225477`, access violation). The reason is read from
@@ -534,10 +534,16 @@ Orchestrator.inc sends structured events in a few broad categories:
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
   yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
-  `v2`, and `source`) when you change it in Settings. `source` is `settings`
-  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
-  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
-  on and answering Not now. Never a project, session, or path
+  `v2`, and `source`) when you change it. `source` is `settings` for the switch
+  in Settings, `intro_offer` for turning V2 on from the one-time offer, and
+  `intro_not_now` (`from` and `to` both `v1`) for closing that pop-up without
+  turning V2 on. `ao.orchestrators.v2_intro_action`, and on the phone
+  `mobile.app.orchestrator_v2_intro_action`, count what people do with the Try
+  Orchestrator V2 pop-up: `action` is `shown`, `turn_on` or `not_now` for a
+  click on that button, or `dismissed` for closing it any other way, and
+  `opened_from` is `offer` (the one-time offer) or `settings` (the switch).
+  `turn_on` is the click, sent even if saving then fails, so a retry sends it
+  again. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -1012,6 +1018,7 @@ AO Cloud and send none of these.
   `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
   usage credits, extra usage or prepaid balance), `plan` (the seat or the
   admin does not allow usage), or `usage` (a limit the refusal does not name).
+  A Codex plan limit is `usage`, even when its text offers more credits.
 - `model` is the session's chosen model when the refusal arrives, as a
   family alias or `custom`, and absent when no model was chosen (the
   provider's default). A model changed while the refused turn was still
@@ -1380,7 +1387,7 @@ above.
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
   `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
-  `settings_updates`, `settings_help`, or `settings_project`. A settings page
+  `settings_storage`, `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.
 - `opened_by` is `click`, `keyboard` (Enter, Space, Escape, Tab or an arrow key
   on a focused control), `shortcut` (a key chord or a swipe gesture), `cmdk`
@@ -1437,7 +1444,8 @@ above.
   `BOT_MENTION_NEEDS_MESSAGE_ID`, `BOT_MENTIONS_ORCHESTRATOR_ONLY`,
   `TOO_MANY_BOT_MENTIONS`, `BOT_MENTION_SELF`, `BOT_REMOVED`, `BOT_PAUSED`,
   `BOT_UNAVAILABLE`, `BOT_MENTIONS_UNSUPPORTED`, `BOT_MENTIONS_USER_ONLY`,
-  `BOT_MENTION_ATTACHMENTS`, `BOT_MENTION_UNSUPPORTED`). Any other code is dropped, and it is
+  `BOT_MENTION_ATTACHMENTS`, `BOT_MENTION_UNSUPPORTED`,
+  `BOT_MESSAGE_TOO_LONG`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
 - A failed agent switch shows in its own notice above the composer, not as a
   send error, and reports `composer_send_failed` with `AGENT_SWITCH_FAILED`
@@ -2042,11 +2050,11 @@ so `step_index` is an order, not a dense funnel:
 - `dependencies` shows only when git or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened while
-  the first project is being added, only while the GitHub CLI needs
-  installing or signing in. Your tools is always shown, so it is never
-  passed over as `already_done`. The clone dialog
-  outside onboarding sends nothing.
+- `github_auth` counts a view when Your tools offers GitHub sign-in, even
+  when the authentication check failed and only manual sign-in is available.
+  The clone dialog also counts this step during first-project setup when
+  GitHub CLI needs installing or signing in. Outside onboarding the clone
+  dialog sends nothing. Your tools is never passed over as `already_done`.
 - `import_chats` is not reachable today.
 
 Every step is identified by `step` and its position in the flow,
@@ -2258,6 +2266,12 @@ install (`sample_rate` `1`); the daily caps above still apply.
     resolve it).
   - `verify_failed`: the program was found but did not start or report the
     expected version.
+  - `version_unreadable`: an update finished, but what now runs did not
+    report a version of this agent.
+  - `version_unsupported`: the installed version is one Orchestrator does not
+    support yet.
+  - `login_rejected`: the vendor's update service rejected the agent's saved
+    login.
   - `node_missing`, `npm_missing`, `brew_missing`: Node.js, npm or Homebrew
     is not installed or not on PATH.
   - `tool_missing`: another program the installer runs (`curl`, `bash`,
@@ -2275,6 +2289,8 @@ install (`sample_rate` `1`); the daily caps above still apply.
   - `other`: anything else, including a cause this build does not know.
 
   A daemon too old to report a cause sends none, so the property is absent.
+- The daemon's `ao.harnesses.updated` carries the same `failure_cause` when
+  its `result` is `failed`, and never on any other result.
 
 `ao.renderer.cloud_signed_in` also carries `source` `onboarding` when the
 sign-in finished within 30 minutes of clicking Sign in on onboarding's account
@@ -2967,6 +2983,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
 | (new) | `ao.orchestrators.mode_changed` |
+| (new) | `ao.orchestrators.v2_intro_action`, `mobile.app.orchestrator_v2_intro_action` |
 
 
 ## Questions or corrections

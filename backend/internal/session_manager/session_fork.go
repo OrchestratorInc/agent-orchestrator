@@ -1,12 +1,14 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -155,21 +157,108 @@ func plainFolderProject(project domain.ProjectRecord, rec domain.SessionRecord) 
 }
 
 // copyForkFiles copies the source's artifacts into the fork's artifact
-// folder, as of the forked turn when the fork has one, and its message
+// folder, as of the forked turn when the fork has one, registers the ones
+// registered there, and copies its message
 // attachments into the fork's own store.
 func (m *Manager) copyForkFiles(ctx context.Context, fork *ports.SpawnFork, id domain.SessionID, artifactDir string) error {
 	if artifactDir != "" {
 		var err error
 		if fork.ArtifactsAsOf.IsZero() && fork.ArtifactsTurnID == "" {
-			err = m.copyForkArtifacts(ctx, fork.SourceSessionID, artifactDir)
+			if err = m.scanForkSource(ctx, fork.SourceSessionID); err == nil {
+				err = m.copyForkArtifacts(ctx, fork.SourceSessionID, artifactDir)
+			}
 		} else {
 			err = m.copyForkArtifactsAsOf(ctx, fork.SourceSessionID, artifactDir, fork.ArtifactsAsOf, fork.ArtifactsTurnID)
 		}
 		if err != nil {
 			return err
 		}
+		if err := m.registerForkArtifacts(ctx, fork, id, artifactDir); err != nil {
+			return err
+		}
 	}
 	return m.copyForkAttachments(ctx, fork, id)
+}
+
+// ArtifactScanner brings a session's artifact rows up to date with its files.
+type ArtifactScanner interface {
+	Scan(ctx context.Context, sess domain.SessionRecord) error
+}
+
+// SetArtifactScanner lets a fork notice a file its original just renamed.
+func (m *Manager) SetArtifactScanner(scanner ArtifactScanner) { m.artifactScanner = scanner }
+
+func (m *Manager) scanForkSource(ctx context.Context, source domain.SessionID) error {
+	if m.artifactScanner == nil || source == "" {
+		return nil
+	}
+	rec, ok, err := m.store.GetSession(ctx, source)
+	if err != nil || !ok {
+		return err
+	}
+	return m.artifactScanner.Scan(ctx, rec)
+}
+
+type artifactRegistrar interface {
+	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
+	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
+}
+
+// registerForkArtifacts registers the copied files that were registered in the
+// source by the forked turn. They are new artifacts of the fork, so the
+// source's published links stay its own.
+func (m *Manager) registerForkArtifacts(ctx context.Context, fork *ports.SpawnFork, id domain.SessionID, dir string) error {
+	store, ok := m.store.(artifactRegistrar)
+	if !ok || fork.SourceSessionID == "" {
+		return nil
+	}
+	rows, err := store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{fork.SourceSessionID})
+	if err != nil {
+		return errors.Errorf("list artifacts of %s: %w", fork.SourceSessionID, err)
+	}
+	// Each registered artifact, by the paths it may have in the fork, the
+	// likeliest first.
+	var artifacts [][]string
+	turnPaths, known, err := sessionartifacts.TurnRegistered(m.artifactDir(fork.SourceSessionID), fork.ArtifactsTurnID)
+	if err != nil {
+		return err
+	}
+	if known {
+		for _, path := range turnPaths {
+			artifacts = append(artifacts, []string{path})
+		}
+	} else {
+		olderTurn := !fork.ArtifactsAsOf.IsZero() || fork.ArtifactsTurnID != ""
+		for _, row := range rows[fork.SourceSessionID] {
+			if row.RegisteredAt == nil || (!fork.ArtifactsAsOf.IsZero() && row.RegisteredAt.After(fork.ArtifactsAsOf)) {
+				continue
+			}
+			paths := []string{row.Path}
+			if olderTurn {
+				// A later turn may have renamed it; the newest earlier path is last.
+				for _, previous := range slices.Backward(row.PreviousPaths) {
+					paths = append(paths, previous)
+				}
+			}
+			artifacts = append(artifacts, paths)
+		}
+	}
+	var registrations []domain.SessionArtifactRegistration
+	for _, paths := range artifacts {
+		for _, path := range paths {
+			if registration, err := sessionartifacts.Registrable(dir, path); err == nil {
+				registrations = append(registrations, registration)
+				break
+			}
+		}
+	}
+	if len(registrations) == 0 {
+		return nil
+	}
+	if _, _, err := store.AddSessionArtifacts(ctx, id, registrations, m.clock()); err != nil {
+		return errors.Errorf("register artifacts of %s: %w", id, err)
+	}
+	return nil
 }
 
 // copyForkArtifacts copies the source's artifact files into the fork's own
@@ -402,17 +491,18 @@ func (m *Manager) pointForkLinksAtFork(ctx context.Context, project domain.Proje
 		m.logger.Warn("session fork: find conversation for link rewrite", "session", fork, "err", err)
 		return
 	}
-	from := "ao://sessions/" + string(project) + "/" + string(source) + "/artifacts/"
-	to := "ao://sessions/" + string(project) + "/" + string(fork) + "/artifacts/"
-	if _, err := rewriter.RewriteConversationText(ctx, conversation.ID, from, to); err != nil {
-		m.logger.Warn("session fork: point artifact links at the fork", "session", fork, "err", err)
-	}
 	// The agent's history writes pasted images as "[Image]"; take them back
-	// from the original's messages.
+	// from the original's messages first: they are matched by unchanged text.
 	if original, err := rewriter.ConversationForSession(ctx, source); err != nil {
 		m.logger.Warn("session fork: find the original's conversation", "session", source, "err", err)
 	} else if _, err := rewriter.CopyForkMessageContent(ctx, original.ID, conversation.ID); err != nil {
 		m.logger.Warn("session fork: copy images from the original", "session", fork, "err", err)
+	}
+	prefix := "ao://sessions/" + string(cmp.Or(project, domain.StandaloneLinkProject)) + "/"
+	from := prefix + string(source) + "/artifacts/"
+	to := prefix + string(fork) + "/artifacts/"
+	if _, err := rewriter.RewriteConversationText(ctx, conversation.ID, from, to); err != nil {
+		m.logger.Warn("session fork: point artifact links at the fork", "session", fork, "err", err)
 	}
 }
 

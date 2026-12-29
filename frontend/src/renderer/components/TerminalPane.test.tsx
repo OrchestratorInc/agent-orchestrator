@@ -916,7 +916,7 @@ describe("TerminalPane replay cover", () => {
 			view.rerender(
 				<QueryClientProvider client={view.queryClient}>
 					<TooltipProvider>
-						<TerminalPane daemonReady fontSize={12} onTerminalContentReadyChange={onContentReady} session={session} theme="dark" />
+						<TerminalPane daemonReady fontSize={12} onTerminalContentReadyChange={onContentReady} session={{ ...session }} theme="dark" />
 					</TooltipProvider>
 				</QueryClientProvider>,
 			);

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { CloudProjectScriptsSettings } from "./ProjectScriptsSettings";
+import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -38,7 +39,7 @@ beforeEach(() => {
 
 function renderScripts(onSaveState?: (state: { phase: string; dirty?: boolean }) => void) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>, { wrapper: TooltipProvider });
 }
 
 it("edits a Cloud project's Setup and Cleanup and saves only the two lists", async () => {

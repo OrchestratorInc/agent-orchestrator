@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
@@ -11,11 +12,11 @@ import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
 import { cn } from "../lib/utils";
-import { sanitizeWorkerMessagePart } from "../lib/worker-message";
+import { quoteForChat } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
-import { PRMarkdown } from "./PRMarkdown";
+import { pauseVideos, PRMarkdown } from "./PRMarkdown";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
@@ -46,12 +47,6 @@ const time = (value?: string | null) => {
 // font (styles.css), so the containers carry the text size.
 const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
 const showMoreClass = "inline-flex items-center rounded-sm font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-
-/** Quotes a comment as markdown for the chat: who, where, and what they wrote. */
-export function quoteForChat(author: string, body: string, where: string, url?: string): string {
-	const head = `**@${sanitizeWorkerMessagePart(author)}** ${sanitizeWorkerMessagePart(where)}${url ? ` (${sanitizeWorkerMessagePart(url)})` : ""}:`;
-	return [head, ...sanitizeWorkerMessagePart(body.trim()).split("\n")].map((line) => `> ${line}`).join("\n");
-}
 
 /** How long a comment's menu says "Added to chat" before offering it again. */
 export const ADDED_TO_CHAT_MS = 2500;
@@ -128,11 +123,16 @@ const roomyTextClass = "text-sm leading-[1.6]";
 
 function useCommentFold(body: string) {
 	const [expanded, setExpanded] = useState<boolean>();
-	const open = expanded ?? /<details[\s>]/i.test(body);
+	// Sections and media start open: six lines would cut a picture in half.
+	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\//i.test(body);
 	const long = isLong(body);
 	const id = useId();
 	return {
-		long, open, id, setOpen: setExpanded,
+		long, open, id,
+		setOpen: (next: boolean) => {
+			if (!next) pauseVideos(document.getElementById(id));
+			setExpanded(next);
+		},
 		contentProps: {
 			id,
 			className: cn("min-w-0", long && !open && clampClass),
@@ -390,10 +390,28 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const addToChat = useAddTextToChat(session.id, hostId);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
-	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
-	const localLogin = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
-	// The local GitHub account is not the person's on AO Cloud, even from a cached read.
-	const login = session.cloud ? undefined : localLogin;
+	// A Cloud session posts as the person's linked GitHub account; a remote one as its host's.
+	const { client: cloudClient, baseUrl: cloudBaseUrl, ready: cloudReady } = useCloudCp(Boolean(session.cloud));
+	const daemonLogin = useQuery({
+		queryKey: hostId ? ["github-status", hostId] : ["github-status"],
+		queryFn: hostId
+			? async () => {
+				const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/github/status");
+				if (error) throw apiErrorException(error, `Failed to read GitHub status (${response.status})`);
+				return data;
+			}
+			: getGitHubStatus,
+		staleTime: 5 * 60_000,
+		enabled: canWrite && !session.cloud,
+	}).data?.login;
+	const cloudLogin = useQuery({
+		queryKey: ["cloud-github-user", cloudBaseUrl],
+		queryFn: ({ signal }) => cloudClient.getGitHubUser({ signal }),
+		staleTime: 5 * 60_000,
+		enabled: canWrite && Boolean(session.cloud) && cloudReady,
+	}).data?.login;
+	// This computer's GitHub account is not the person's on AO Cloud, even from a cached read.
+	const login = session.cloud ? cloudLogin : daemonLogin;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({

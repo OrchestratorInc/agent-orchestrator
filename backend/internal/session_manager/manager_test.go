@@ -1878,24 +1878,40 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	}
 }
 
-// A moved session's artifact files must be in place before its agent can look.
+// A moved session's artifact files must be in place before its agent can look,
+// and a move cancelled by then must not leave a session here.
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	rt := &fakeRuntime{}
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	ws := &fakeWorkspace{}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
 	var before domain.SessionRecord
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) {
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
 		if rt.created != 0 {
 			t.Error("the agent started first")
 		}
 		before = rec
+		return nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if before.ID != rec.ID || before.Metadata.ArtifactDir == "" {
 		t.Fatalf("called with %q and artifact directory %q; want %q with one", before.ID, before.Metadata.ArtifactDir, rec.ID)
+	}
+
+	cancelled := errors.New("cancelled")
+	_, _, _, err = m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
+		before = rec
+		return cancelled
+	}})
+	if !errors.Is(err, cancelled) || rt.created != 1 || ws.destroyed != 1 {
+		t.Fatalf("refused: %v, with %d agents started and %d worktrees removed; want the refusal, only the first agent and the second worktree", err, rt.created, ws.destroyed)
+	}
+	_, statErr := os.Stat(before.Metadata.ArtifactDir)
+	if _, kept := st.sessions[before.ID]; kept || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the refused session %s stayed (its artifact directory: %v)", before.ID, statErr)
 	}
 }
 
@@ -5522,7 +5538,7 @@ func TestKill_WorkspaceProjectAlreadyAbsentStaysFreed(t *testing.T) {
 	}
 }
 
-func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
+func TestKill_WorkspaceProjectPreservesWorktreesOnUnregisteredChildRows(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
@@ -5539,17 +5555,17 @@ func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
 	}
 
 	freed, err := m.Kill(ctx, "mer-1")
-	if err == nil || !strings.Contains(err.Error(), "old-api") {
-		t.Fatalf("freed=%v err=%v, want unresolved historical row error", freed, err)
-	}
-	if freed {
-		t.Fatal("workspace must not be reported freed when historical rows are unresolved")
+	if err != nil || freed {
+		t.Fatalf("freed=%v err=%v, want the session archived with its workspace preserved", freed, err)
 	}
 	if len(ws.calls) != 0 {
 		t.Fatalf("destroy calls = %v, want none", ws.calls)
 	}
-	if st.sessions["mer-1"].IsTerminated {
-		t.Fatal("session must remain active when workspace rows cannot be resolved")
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("session must be terminated when a repo was removed from its project")
+	}
+	if rows := st.worktrees["mer-1"]; len(rows) != 3 {
+		t.Fatalf("worktree rows = %+v, want all three kept for a later cleanup", rows)
 	}
 }
 
@@ -7973,7 +7989,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Showing pages in chat") {
 		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
 	}
-	chatPointer := m.aoSkillPointer(true)
+	chatPointer := m.aoSkillPointer(true, true)
 	for _, want := range []string{
 		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
 			"call `html_preview` then `html_render` (search tools if hidden; else read `",
@@ -12960,6 +12976,23 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	}
 }
 
+func TestFileSendIgnoresUnrelatedTerminalAcknowledgement(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{
+		ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1"},
+	})
+	receipts := newFakeSemanticReceiptStore(st)
+	receipts.accept("s1", "launch-1", "orbit")
+	msg := &fakeMessenger{}
+	m := New(Deps{Store: receipts, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}})
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "read the notes", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
+	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 1 {
+		t.Fatalf("delivery = %s, writes = %d, %v", state, len(msg.msgs), err)
+	}
+}
+
 func TestSendSemanticTUIReadsReceiptBeforeLaterOwnerExit(t *testing.T) {
 	const deliveryID = "report-batch:late123"
 	st := newFakeStore()
@@ -14482,7 +14515,7 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{
 		"Remote Browser panel",
 		"`commands/browser-remote.md`",
@@ -14503,7 +14536,7 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 	m := &Manager{dataDir: dir}
 	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
 	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat)
+		pointer := m.aoSkillPointer(chat, chat)
 		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
 			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
 		}
@@ -14511,13 +14544,44 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 }
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
+	pointer := m.aoSkillPointer(false, false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
+	if !strings.Contains(pointer, "Use `ao browser` directly") {
+		t.Fatalf("terminal desktop pointer should still direct to ao browser:\n%s", pointer)
+	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
+	}
+	if strings.Contains(pointer, "browser_run") {
+		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+	}
+
+	chatPointer := m.aoSkillPointer(true, true)
+	for _, want := range []string{
+		"call Orchestrator's `ao` tool `browser_run` directly",
+		"`display()` for screenshots",
+		"Read `commands/browser-run.md` first",
+		"Scope reads to the requested records",
+		"Never automatically repeat a write",
+		"if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE`",
+		"Do not use a Codex/host in-app browser connector",
+		"Network capture is off by default",
+	} {
+		if !strings.Contains(chatPointer, want) {
+			t.Fatalf("chat desktop pointer missing %q:\n%s", want, chatPointer)
+		}
+	}
+	if strings.Contains(chatPointer, "Use `ao browser` directly") {
+		t.Fatalf("chat desktop pointer should send chat agents to browser_run first:\n%s", chatPointer)
+	}
+
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true, true)
+	if strings.Contains(remoteChatPointer, "browser_run") {
+		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
 	}
 }
 
@@ -14815,16 +14879,16 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present with no devices gate:\n%s", pointer)
 	}
 	offered := false
 	m.SetDevicesOffered(func() bool { return offered })
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present while devices are not offered:\n%s", pointer)
 	}
 	offered = true
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)

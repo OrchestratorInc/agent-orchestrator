@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
-vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("../orchestrator/v2Setting", () => ({ useOrchestratorV2: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
@@ -99,4 +99,18 @@ it("prefers the queue placeholder over an orchestrator's idle one", async () => 
 	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} idlePlaceholder="Describe a task, or several at once" />); });
 	expect(field().props.placeholder).toBe("Describe a task, or several at once");
+});
+
+it("shimmers and names the account while the chat switches to it, over what a turn or a queued message would say", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("running")} switchingAccount="work@example.com" queuePlaceholder="Queued until Claude Code is ready" />); });
+	expect(renderer.root.findAllByType(ComposerStartingShimmer)).toHaveLength(1);
+	expect(field().props.placeholder).toBe("Switching to work@example.com…");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} />); });
+	expect(renderer.root.findAllByType(ComposerStartingShimmer)).toHaveLength(0);
+	expect(field().props.placeholder).not.toContain("Switching");
+});
+
+it("keeps a long account name to one line, so the pill does not grow for the switch", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} switchingAccount="alexandra.montgomery@northwind-example.com" />); });
+	expect(field().props.placeholder).toBe("Switching to alexandra.montgomery@…");
 });

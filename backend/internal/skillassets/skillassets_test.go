@@ -127,6 +127,67 @@ func TestEmbeddedLinksGuidanceDocumentsPlaceLinks(t *testing.T) {
 	}
 }
 
+func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
+	body, err := files.ReadFile("using-ao/commands/browser.md")
+	if err != nil {
+		t.Fatalf("read embedded browser guidance: %v", err)
+	}
+	text := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{
+		"browser_run",
+		"reset: true",
+		"display(await annotatedScreenshot(page))",
+		"display(await page.screenshot())",
+		"Browser panel",
+		"Chrome mode",
+		"AO_AGENT_BROWSER_URL",
+		"snapshot(page)",
+		"snapshot(page, { interactive: true })",
+		"setViewportSize",
+		"viewportSize()",
+		"selectOption",
+		"no routine `waitFor()`, `waitForFunction()` or fixed `sleep()`",
+		"An error or explicit no-results message is an outcome",
+		"An empty extraction alone is not evidence",
+		"Only if the page you just read shows it is still loading",
+		"never hide it with `catch(() => {})`",
+		"document.body.innerText",
+		`never pass ` + "`{ selector: 'main, [role=\"main\"]' }`" + ` or guessed selectors before confirming`,
+		"resolve relative paths against the active/target tab",
+		"selectTab(tab)",
+		"up to 4 images per call",
+		"console.log(s)",
+		"annotatedScreenshot(page)",
+		"Never bypass CAPTCHAs",
+		"{ tree, diff, refs }",
+		"`s.tree` always holds the full tree (or pass `{ full: true }`)",
+		"`const s1`, `const s2`",
+		"NEVER cut a snapshot by length with `.split()`, `.slice()`, or `.substring()`",
+		"page.ref('e14').click()",
+		"comma-separated selectors",
+		"STRICT_MODE_VIOLATION",
+		"are synchronous and return plain values, not Promises",
+		`page.scroll("down", { pages: 1 })`,
+		`{ viewport: true | "auto" | { margin } }`,
+		"work only on local test sites (`localhost`, `127.x.x.x`, `*.test`)",
+		"`COOKIE_ACCESS_DENIED`",
+		"open/closed Shadow DOM",
+		"cross-origin iframes (OOPIFs)",
+		"viewport- and occlusion-filtered across frames",
+		"anything that changes data runs one at a time",
+		"do **not** use `exact: true` on stateful controls",
+		"`{ human: true }`",
+		"`# modal: ...`",
+		"`[hint=\"...\"]`",
+		"`aria-haspopup=\"listbox\"`",
+		"`tabs.find(...)`",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("browser run guidance missing %q:\n%s", required, body)
+		}
+	}
+}
+
 func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/session.md")
 	if err != nil {
@@ -434,6 +495,25 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 	}
 	if _, err := InstallManaged(skills); err == nil {
 		t.Fatal("install replaced a using-ao folder the user made after removing ours")
+	}
+}
+
+func TestEmbeddedFolderGuidanceOrganizesSessionsDirectly(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"using-ao/commands/folder.md", "It is not a feature request: do it yourself, right away. Don't start a worker, open an issue or change code for it."},
+		{"using-ao/commands/folder.md", `"Here", "these" and "my sessions" mean your own list`},
+		{"using-ao/commands/folder.md", "belongs to another orchestrator or another computer, you can't change it from here. Say so"},
+		{"using-ao/commands/folder.md", "Only when the user asks. Never make, fill, rename or delete folders on your own."},
+		{"using-ao/orchestrator-v2.md", "do it yourself right away, never through a worker"},
+		{"using-ao/SKILL.md", "do it yourself, not as a code change"},
+	} {
+		body, err := files.ReadFile(tc.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.path, err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(body)), " "), tc.want) {
+			t.Errorf("%s is missing %q", tc.path, tc.want)
+		}
 	}
 }
 

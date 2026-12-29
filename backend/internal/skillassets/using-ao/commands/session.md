@@ -241,7 +241,8 @@ ao session answer <id> --decline [--request <request-id>]
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
 order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3.
+inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+Cloud decides which approvals an agent may give.
 
 ```bash
 ao session answer mer-3
@@ -412,10 +413,57 @@ models (Claude Code, Codex). A running Chat agent only takes a model from its
 own list, and the refusal names them.
 
 A switch that has to stop the agent is refused while it is working or waiting
-on an approval. `--force` stops the current turn, cancels queued messages and
+on an approval. Wait for it with `ao session wait`, or use `--force`, which stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. Use it when the agent is stuck. On a
 Chat settings change, `--force` stops the current turn so the next one runs on
 the new settings.
+
+`--resume` is for a worker stopped at its usage limit. The new agent gets the
+stopped request in its handoff note and runs it first, on its own. The messages
+queued behind it run after it, whoever sent them. A `-m` message comes last; the
+agent can get it together with messages still in the queue. If an earlier resume is still waiting in the queue, that
+one is sent, so the request runs once. If the request already ran again, or its
+resume was cancelled, the switch is refused and nothing changes. `--resume` does
+not go with `--force` or `--from`. With no agent or setting named, it runs the
+stopped request again where the session is. That is refused while the session is
+moving: rerun it once the move ends.
+
+If the agent changed and the resume then failed, the command fails and says
+which of these happened:
+
+- "was not resumed" (`CHAT_RESUME_QUEUED`, `CHAT_RETRY_BUSY`): the request was
+  not sent. Run `ao session switch <id> --resume` to send it.
+- "unconfirmed": the new agent may have the request. Check the chat before you
+  resume it or send it again.
+
+In both cases a `-m` message is not sent and the queue waits. If the new agent
+stopped, messages queued by other agents fail, as after any agent stop: send them
+again.
+
+With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
+the change and runs the stopped request on it once, ahead of the messages queued
+behind it. If either cannot be done, neither is, unless the daemon stops in
+between: then the new settings can stay with the request still stopped. They also
+stay if the request is left in the queue (`CHAT_RESUME_QUEUED`), so that it runs
+on them: run `--resume` again to send it. The chat can show a message queued
+before the resume above it, although the request runs first. A model outside the agent's
+list is refused, and so is a session that has ended: restore it first. Running
+the same command again after it worked is refused and changes nothing.
+
+Without `--resume`, changing the settings does not run the stopped request. On
+this machine it keeps waiting for its limit to reset, with the messages behind
+it. A Cloud worker moved to another model loses that scheduled retry, and the
+messages behind it run.
+
+To keep the agent and change its account, use
+`ao account switch <id> <account-id> --resume` ([account.md](account.md)).
+
+If a switch times out or its answer is lost, it may still complete. Check
+`ao session get <id>` before you run it or send its message again. With
+`--resume`, check the chat too: the request may be running.
+
+In Orchestrator V2 an agent can switch only itself and the workers it started.
+Any other session is refused with `NOT_YOUR_WORKER`, and `--from` skips it.
 
 `--from <agent>` makes the same change to every session on that agent,
 orchestrators included, except the agent session running the command. It runs
@@ -438,6 +486,26 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--resume` | Also resume the request a usage limit stopped, keeping the queue | - |
+| `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
+
+After a switch attempt, check `outcome` separately from `messageSent`.
+When `messageSent` is true, the daemon accepted the follow-up.
+`messageDelivery` reports the same receipt as `ao send` (`seen_active`,
+`dispatched`, `queued`, or `accepted`). Older daemons without a receipt
+count as `accepted`. Only `seen_active` confirms the agent took up the message.
+Do not resend a queued or accepted message. When `messageSent` is false,
+`messageDelivery` distinguishes `not_sent` from `unconfirmed`. The CLI
+omits it if it skipped the send.
+If the switch reply is lost, `unknown` means you should check
+`ao session get <id>` before retrying. A confirmed switch keeps its outcome
+even when the follow-up message fails. If delivery is uncertain, inspect
+the live chat or terminal on the selected host before sending again.
+A message missing from `ao session history <id>` may still be queued or
+running. For `SESSION_DELIVERY_UNCONFIRMED`, the prompt may already be in
+the terminal. Keep the same `--host` on recovery reads. A switch with an uncertain
+outcome exits `1`. This command has no wait timeout and is unavailable with
+`--host cloud`.
 
 **Examples:**
 
@@ -457,6 +525,16 @@ ao session switch mer-3 codex --model gpt-6.1-sol --effort low --permission acce
 ```
 
 ```bash
+# mer-3 hit its Claude limit: carry on in Codex
+ao session switch mer-3 codex --resume
+```
+
+```bash
+# mer-3 hit one model's limit: run the stopped request on another model
+ao session switch mer-3 --model sonnet --resume
+```
+
+```bash
 # Claude is down: move every Claude session to Codex, even mid-turn
 ao session switch --from claude codex --force -m "Claude is down. Take over."
 ```
@@ -469,11 +547,19 @@ Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
 repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops.
+the move, so it finishes even if the command stops. It is not available in a
+Cloud session.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
 as a new session, and this one stops.
+
+In Chat, an open question or approval counts as part of the turn, and so do
+queued messages. A waiting move lets them finish. `--stop-turn` does not wait:
+the queued messages go along, and the agent is told which question was left
+unanswered. A message queued for another agent is not sent: the move names it in
+a `warning:` line and in the chat, to send again. While a move waits or runs, asking for the same machine joins it
+(`--stop-turn` ends its wait); another machine is refused until `--cancel`.
 
 A move whose last step got no answer stays unfinished: run the same command
 again to finish it, or `--cancel` to keep the session here.

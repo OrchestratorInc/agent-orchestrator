@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -450,4 +451,72 @@ func TestTheSweepDeletesSavedBuildsNobodyNeeds(t *testing.T) {
 			t.Fatal("kept a copy a crash left behind")
 		}
 	})
+}
+
+func TestSavedBuildsAreListedAndDeleted(t *testing.T) {
+	lab := newBuildLab(t, ports.DevicePlatformIOS)
+	lab.session("s1", "app", ports.DevicePlatformIOS)
+	lab.session("s2", "app", ports.DevicePlatformIOS)
+	lab.share("s1", printA, "app one")
+	if err := os.Remove(markerPath(lab.svc.cfg.DataDir)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	builds := func() []StorageItem {
+		return slices.DeleteFunc(lab.svc.Storage(ctx).Items, func(item StorageItem) bool { return item.Kind != StorageBuild })
+	}
+	got := builds()
+	if len(got) != 1 || got[0].Name != "iOS" || got[0].Detail != "app" || got[0].Bytes <= 0 || !got[0].UsedAt.Equal(lab.now) || got[0].State != StorageFree {
+		t.Fatalf("listed %+v", got)
+	}
+	id := got[0].ID
+	if err := os.WriteFile(markerPath(lab.svc.cfg.DataDir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var during []StorageItem
+	var refused error
+	lab.p.onInstall = func(string) {
+		during, refused = builds(), lab.svc.DeleteStorage(ctx, StorageBuild, id)
+	}
+	if _, err := lab.find("s2", printA); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].State != StorageInUse || errorCode(refused) != codeStorageInUse {
+		t.Fatalf("while it installs: %+v, delete: %v", during, refused)
+	}
+	outside := filepath.Join(lab.svc.cfg.DataDir, "devices", "outside")
+	mkfile(t, filepath.Join(outside, savedBuildFile), `{"file":"App.app"}`)
+	if err := lab.svc.DeleteStorage(ctx, StorageBuild, "../outside"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(outside); err != nil || len(lab.saved()) != 1 {
+		t.Fatalf("an id that is a path deleted something: %v, saved %v", err, lab.saved())
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		app := filepath.Join(lab.svc.buildsDir(), id, "App.app")
+		mkfile(t, filepath.Join(app, "left"), strings.Repeat("x", 20_000))
+		if err := os.Chmod(app, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); errorCode(err) != codeStorageFailed || len(builds()) != 1 || builds()[0].Bytes != dirSize(app) {
+				t.Fatalf("a delete that failed: %v, listed %+v, left %d", err, builds(), dirSize(app))
+			}
+		}
+		lab.wantNone("s2", printA)
+		if err := os.Chmod(app, 0o700); err != nil { //nolint:gosec // a folder
+			t.Fatal(err)
+		}
+	}
+	// A full disk: the record cannot be written again.
+	mkfile(t, filepath.Join(lab.svc.buildsDir(), id, savedBuildFile+".tmp", "full"), "")
+	for range 2 {
+		if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(lab.saved()) != 0 || len(builds()) != 0 {
+		t.Fatalf("after the delete: %v", lab.saved())
+	}
+	lab.wantNone("s2", printA)
 }

@@ -11,14 +11,15 @@ import { LeaveShareDialog } from "./LeaveShareDialog";
 
 const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
+	userId: "u-me",
 	params: {} as { projectId?: string; sessionId?: string; hostId?: string },
 	client: { leaveSharedProject: vi.fn(), leaveSharedSession: vi.fn() },
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => mocks.params }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, client: mocks.client, baseUrl: "https://cp.test", userId: "u-me" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, client: mocks.client, baseUrl: "https://cp.test", userId: mocks.userId }) }));
 
-const listKey = [...sharedCloudWorkspacesQueryKey, "https://cp.test"];
+const listKey = [...sharedCloudWorkspacesQueryKey, "https://cp.test", "u-me"];
 
 function sharedSession(id: string): WorkspaceSession {
 	return { id, title: id, workspaceId: "proj-1", cloud: { orgId: "org-2", shared: true } } as WorkspaceSession;
@@ -50,6 +51,7 @@ beforeEach(() => {
 	mocks.client.leaveSharedProject.mockReset().mockResolvedValue(undefined);
 	mocks.client.leaveSharedSession.mockReset().mockResolvedValue(undefined);
 	mocks.params = {};
+	mocks.userId = "u-me";
 	useLeaveShareSupportStore.setState({ unsupported: false });
 	useUiStore.getState().clearGlobalToast();
 });
@@ -72,12 +74,33 @@ describe("LeaveShareDialog", () => {
 	it("leaves a project, takes it off the list at once and goes home from its page", async () => {
 		mocks.params = { projectId: "proj-1" };
 		const queryClient = mount(projectTarget);
+		const otherKey = [...sharedCloudWorkspacesQueryKey, "https://cp.test", "other-user"];
+		queryClient.setQueryData(otherKey, [wholeProject]);
 		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
 		await waitFor(() => expect(mocks.client.leaveSharedProject).toHaveBeenCalledWith("org-2", "proj-1"));
 		await waitFor(() => expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)?.map((workspace) => workspace.id)).toEqual(["proj-2"]));
+		expect(queryClient.getQueryData(otherKey)).toEqual([wholeProject]);
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
 		expect(useUiStore.getState().leaveShareTarget).toBeNull();
 		expect(useUiStore.getState().globalToast).toMatchObject({ title: "You left Project One" });
+	});
+
+	it("applies a late leave only to the account that confirmed it", async () => {
+		let resolve!: () => void;
+		mocks.client.leaveSharedProject.mockReturnValue(new Promise<void>((done) => { resolve = done; }));
+		mocks.params = { projectId: "proj-1" };
+		const queryClient = mount(projectTarget);
+		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(mocks.client.leaveSharedProject).toHaveBeenCalled());
+		mocks.userId = "another";
+		const otherKey = [...sharedCloudWorkspacesQueryKey, "https://cp.test", mocks.userId];
+		queryClient.setQueryData(otherKey, [wholeProject]);
+		useUiStore.setState({ leaveShareTarget: { ...projectTarget } });
+		await screen.findByRole("dialog");
+		resolve();
+		await waitFor(() => expect(queryClient.getQueryData(listKey)).toEqual([other]));
+		expect(queryClient.getQueryData(otherKey)).toEqual([wholeProject]);
+		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 
 	it("takes a left project off the list with the sessions shared on their own, and leaves their page", async () => {

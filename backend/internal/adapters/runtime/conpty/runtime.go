@@ -421,7 +421,8 @@ func (r *Runtime) IsUnsupervisedReviewerAlive(ctx context.Context, handle ports.
 
 // ProbeFencedRuntime returns liveness evidence for the exact fenced runtime identity.
 func (r *Runtime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
-	if ref.Handle.ID == "" || ref.SessionID == "" || ref.Generation == "" || r.sessionID(ref.Handle.ID) != string(ref.SessionID) {
+	sessionID := r.sessionID(string(ref.SessionID))
+	if sessionID == "" || ref.Generation == "" || r.sessionID(ref.Handle.ID) != sessionID {
 		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonIdentityMissing}
 	}
 	sess, err := r.resolveWithEvidence(ctx, ref.Handle.ID)

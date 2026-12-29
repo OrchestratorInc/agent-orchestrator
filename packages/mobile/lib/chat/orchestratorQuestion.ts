@@ -8,7 +8,7 @@ export type CardQuestion = {
 	options: ReturnType<typeof inputOptions>;
 	multi: boolean;
 	/** The field that takes a "Something else" answer, when the question has one. */
-	other?: { name: string; maxLength?: number };
+	other?: { name: string; label: string; maxLength?: number };
 	required: boolean;
 };
 
@@ -48,9 +48,16 @@ function questionFields(activity: ConversationActivity, harness: string | undefi
 	return undefined;
 }
 
+const writtenAnswerMark = (property: InputProperty) => property._meta?._askUserQuestionCustomAnswer as { isCustomAnswer?: unknown; questionId?: unknown; label?: unknown } | undefined;
+
+function writtenAnswerLabel(property: InputProperty): string {
+	const label = writtenAnswerMark(property)?.label;
+	return typeof label === "string" && label.trim() ? label.trim() : "Something else";
+}
+
 /** The daemon reads the same mark: only a field that carries it takes a written answer. */
 function isWrittenAnswerTo(property: InputProperty, question: string): boolean {
-	const mark = property._meta?._askUserQuestionCustomAnswer as { isCustomAnswer?: unknown; questionId?: unknown } | undefined;
+	const mark = writtenAnswerMark(property);
 	return mark?.isCustomAnswer === true && mark.questionId === question;
 }
 
@@ -62,7 +69,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 	const questions = fields?.flatMap(({ prompt, question: [name, property], other }): CardQuestion[] => {
 		const options = inputOptions(property);
 		if (!options.length || (other && (other[1].type !== "string" || (use === "ask" && !isWrittenAnswerTo(other[1], name))))) return [];
-		return [{ name, prompt, options, multi: property.type === "array", other: other && { name: other[0], maxLength: other[1].maxLength }, required: required.includes(name) }];
+		return [{ name, prompt, options, multi: property.type === "array", other: other && { name: other[0], label: writtenAnswerLabel(other[1]), maxLength: other[1].maxLength }, required: required.includes(name) }];
 	});
 	return questions?.length === fields?.length ? questions : undefined;
 }
@@ -80,14 +87,6 @@ function newestQuestion(items: readonly ConversationItem[]): ConversationActivit
 export function questionInChat(snapshot: ConversationSnapshot | undefined, orchestratorChat: boolean): ConversationActivity | undefined {
 	const input = orchestratorChat && snapshot ? newestQuestion(snapshot.items) : undefined;
 	return input?.requestId && cardQuestions(input, snapshot?.harness) ? input : undefined;
-}
-
-/** Whether the person wrote something after a question: that is not an answer to it, and the card stops taking one. */
-export function questionSuperseded(items: readonly ConversationItem[], questionId: string): boolean {
-	const at = items.findIndex((item) => item.id === questionId);
-	return at >= 0 && items.slice(at + 1).some((item) => item.kind === "message"
-		? item.role === "user" && item.origin === "human"
-		: item.activityKind === "system" && item.detail?.event === "steer" && (item.detail.origin ?? "human") === "human" && !item.detail.senderSessionId);
 }
 
 export type InputAnswers = Record<string, unknown>;
@@ -144,25 +143,27 @@ export function answerWords(property: InputProperty, value: unknown): string {
 	}).join(", ");
 }
 
-/** A request a card cannot draw, as it was said: each question with the answer it got. */
-export function askedAndAnswered(activity: ConversationActivity, harness: string | undefined): { key: string; asked: string; answered?: string }[] {
+/** An answer in words. A plain form's fields keep their names, which tell them apart. */
+export type AnswerGiven = { label?: string; text: string };
+
+/** A request as it was said: each question with the answers it got. */
+export function askedAndAnswered(activity: ConversationActivity, harness: string | undefined): { key: string; asked: string; answered: AnswerGiven[] }[] {
 	const answers = givenAnswers(activity);
+	const given = (entries: InputPropertyEntry[], labelled: boolean) => !answers ? [] : entries.flatMap(([name, property]): AnswerGiven[] => isBlank(answers[name]) ? []
+		: [{ label: labelled ? property.title?.trim() || humanizeInputName(name) : undefined, text: answerWords(property, answers[name]) }]);
 	const fields = questionFields(activity, harness);
 	if (fields) {
 		return fields.map(({ prompt, question, other }) => ({
 			key: question[0],
 			asked: prompt,
-			answered: answers && [question, ...(other ? [other] : [])].flatMap(([name, property]) => isBlank(answers[name]) ? [] : [answerWords(property, answers[name])]).join("\n") || undefined,
+			answered: given(other ? [question, other] : [question], false),
 		}));
 	}
 	const { message, schema, url } = activity.detail ?? {};
-	const properties = Object.entries(schema?.properties ?? {});
-	const lines = answers && properties.flatMap(([name, property]) => isBlank(answers[name]) ? []
-		: [`${properties.length > 1 ? `${property.title?.trim() || humanizeInputName(name)}: ` : ""}${answerWords(property, answers[name])}`]);
 	return [{
 		key: "question",
 		asked: [message || schema?.title || activity.summary, schema?.description, url].filter(Boolean).join("\n\n"),
-		answered: lines?.join("\n") || undefined,
+		answered: given(Object.entries(schema?.properties ?? {}), true),
 	}];
 }
 
@@ -173,12 +174,14 @@ export function givenAnswers(activity: ConversationActivity): InputAnswers | und
 }
 
 /** How a request ended without an answer to show. */
-export function questionEnding(activity: ConversationActivity): string {
+export function questionEnding(activity: ConversationActivity, unanswered = "This question was not answered."): string {
 	const action = activity.inputResponse?.action;
 	if (activity.status === "failed") return "Question expired";
 	if (activity.status === "cancelled" || action === "cancel") return "Cancelled";
 	if (action === "decline") return "Skipped";
-	return action === "accept" ? "Answered" : "This question was not answered.";
+	if (action !== "accept") return unanswered;
+	if (!Object.keys(activity.detail?.schema?.properties ?? {}).length) return "Answered";
+	return activity.inputResponse?.content ? "No answer provided" : "Answer unavailable";
 }
 
 /** Answers given so far to an open question, kept while its card is off screen. */
