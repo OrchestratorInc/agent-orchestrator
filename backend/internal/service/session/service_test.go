@@ -1642,8 +1642,8 @@ func TestWorkspaceFilesIncludeCommittedBranchDiffAgainstRecordedBase(t *testing.
 	if readme.Additions == 0 {
 		t.Fatalf("README additions = %d, want committed branch additions", readme.Additions)
 	}
-	if files.CompareMode != WorkspaceCompareBase || files.CompareBaseSHA != base || files.CompareBaseRef != "main" {
-		t.Fatalf("compare metadata = mode:%q sha:%q ref:%q, want base %s main", files.CompareMode, files.CompareBaseSHA, files.CompareBaseRef, base)
+	if files.CompareMode != WorkspaceCompareBase || files.CompareBaseSHA != base || files.CompareBaseRef != "refs/heads/main" {
+		t.Fatalf("compare metadata = mode:%q sha:%q ref:%q, want base %s refs/heads/main", files.CompareMode, files.CompareBaseSHA, files.CompareBaseRef, base)
 	}
 
 	detail, err := (&Service{store: st}).GetWorkspaceFile(context.Background(), "ao-1", "README.md", "")
@@ -1656,8 +1656,8 @@ func TestWorkspaceFilesIncludeCommittedBranchDiffAgainstRecordedBase(t *testing.
 	if !strings.Contains(detail.Diff, "+committed change") {
 		t.Fatalf("diff did not include committed branch change:\n%s", detail.Diff)
 	}
-	if detail.CompareMode != WorkspaceCompareBase || detail.CompareBaseSHA != base || detail.CompareBaseRef != "main" {
-		t.Fatalf("detail compare metadata = mode:%q sha:%q ref:%q, want base %s main", detail.CompareMode, detail.CompareBaseSHA, detail.CompareBaseRef, base)
+	if detail.CompareMode != WorkspaceCompareBase || detail.CompareBaseSHA != base || detail.CompareBaseRef != "refs/heads/main" {
+		t.Fatalf("detail compare metadata = mode:%q sha:%q ref:%q, want base %s refs/heads/main", detail.CompareMode, detail.CompareBaseSHA, detail.CompareBaseRef, base)
 	}
 }
 
@@ -2654,9 +2654,21 @@ func TestAppendWorkspaceFilesWithCapEnforcesGlobalLimit(t *testing.T) {
 
 func TestWorkspaceBaseRefCandidatesPreferRemoteDefault(t *testing.T) {
 	got := workspaceBaseRefCandidates("main")
-	want := []string{"origin/main", "refs/remotes/origin/main", "main"}
+	want := []string{"refs/remotes/origin/main", "refs/heads/main"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("workspace base candidates = %#v, want %#v", got, want)
+	}
+
+	got = workspaceBaseRefCandidates("origin/main")
+	want = []string{"refs/remotes/origin/main", "refs/heads/origin/main"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("origin base candidates = %#v, want %#v", got, want)
+	}
+
+	got = workspaceBaseRefCandidates("refs/tags/v1")
+	want = []string{"refs/tags/v1"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("explicit full ref candidates = %#v, want %#v", got, want)
 	}
 
 	got = workspaceBaseRefCandidates("")

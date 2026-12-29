@@ -70,7 +70,7 @@ func TestBranchViewListsCommitsSinceDefaultMergeBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: "feature", TipSHA: tip, BaseSHA: base, BaseRef: "main", RangeMode: WorkspaceRangeSinceBase}
+	want := WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: "feature", TipSHA: tip, BaseSHA: base, BaseRef: "refs/heads/main", RangeMode: WorkspaceRangeSinceBase}
 	if history.View != want {
 		t.Fatalf("view = %+v, want %+v", history.View, want)
 	}
@@ -149,6 +149,7 @@ func TestBranchViewOnDefaultBranchListsLatestFirstParentCommits(t *testing.T) {
 
 func TestBranchViewWithoutDefaultBranchStartsAtTheRootCommit(t *testing.T) {
 	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "config", "log.showRoot", "false")
 	runGit(t, repo, "branch", "-M", "main")
 	runGit(t, repo, "switch", "-c", "feature")
 	tip := commitWorkspaceFile(t, repo, "feature.txt", "feature\n", "add feature")
@@ -166,9 +167,90 @@ func TestBranchViewWithoutDefaultBranchStartsAtTheRootCommit(t *testing.T) {
 	if len(history.Commits) != 2 || history.CommitsTruncated {
 		t.Fatalf("commits = %+v, want the whole two-commit history", history.Commits)
 	}
+	rootFiles := history.Commits[1].Files
+	rootAdditions := 0
+	for _, file := range rootFiles {
+		if file.Status != WorkspaceFileAdded || file.Additions == 0 {
+			t.Fatalf("root commit file = %+v, want added with line count", file)
+		}
+		rootAdditions += file.Additions
+	}
+	if len(rootFiles) != 3 || rootAdditions != 3 {
+		t.Fatalf("root commit files = %+v, want 3 added files with 3 additions total", rootFiles)
+	}
 	// The range starts from the empty tree, so the root commit's files count.
 	if history.RangeSummary == nil || *history.RangeSummary != (WorkspaceSummary{Files: 4, Additions: 4}) {
 		t.Fatalf("range summary = %+v, want every file from the root commit on", history.RangeSummary)
+	}
+}
+
+func TestWorkspaceCompareIgnoresSameNamedTag(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "branch", "-M", "main")
+	olderTagSHA := gitHead(t, repo)
+	runGit(t, repo, "tag", "origin/main", olderTagSHA)
+	baseSHA := commitWorkspaceFile(t, repo, "already-on-main.txt", "on main\n", "already on main")
+	runGit(t, repo, "update-ref", "refs/remotes/origin/main", baseSHA)
+	runGit(t, repo, "switch", "-c", "feature", baseSHA)
+	tip := commitWorkspaceFile(t, repo, "topic.txt", "topic\n", "topic change")
+
+	st := newFakeStore()
+	st.projects["proj"] = domain.ProjectRecord{ID: "proj", Path: repo, Config: domain.ProjectConfig{DefaultBranch: "main"}}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "proj", Metadata: domain.SessionMetadata{Branch: "feature", WorkspacePath: repo, DiffBaseRef: "origin/main", DiffBaseSHA: baseSHA}}
+	svc := &Service{store: st}
+	ctx := context.Background()
+
+	changedPaths := func(files []WorkspaceFileSummary) []string {
+		var paths []string
+		for _, file := range files {
+			if file.Status != WorkspaceFileUnmodified {
+				paths = append(paths, file.Path)
+			}
+		}
+		return paths
+	}
+
+	files, err := svc.ListWorkspaceFiles(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files.CompareBaseSHA != baseSHA || files.CompareBaseRef != "refs/remotes/origin/main" {
+		t.Fatalf("compare = %s (%q), want %s (refs/remotes/origin/main)", files.CompareBaseSHA, files.CompareBaseRef, baseSHA)
+	}
+	if got := changedPaths(files.Files); len(got) != 1 || got[0] != "topic.txt" {
+		t.Fatalf("changed files = %v, want only [topic.txt]", got)
+	}
+
+	history, err := svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history.View.BaseSHA != baseSHA || history.View.BaseRef != "refs/remotes/origin/main" || history.View.TipSHA != tip {
+		t.Fatalf("history view = %+v, want base %s (refs/remotes/origin/main)", history.View, baseSHA)
+	}
+	if len(history.Commits) != 1 || history.Commits[0].Subject != "topic change" {
+		t.Fatalf("history commits = %+v, want only topic change", history.Commits)
+	}
+
+	runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
+	files, err = svc.ListWorkspaceFiles(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files.CompareBaseSHA != baseSHA {
+		t.Fatalf("fallback compare = %s, want recorded base %s", files.CompareBaseSHA, baseSHA)
+	}
+	if got := changedPaths(files.Files); len(got) != 1 || got[0] != "topic.txt" {
+		t.Fatalf("fallback changed files = %v, want only [topic.txt]", got)
+	}
+
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "proj", Metadata: domain.SessionMetadata{Branch: "feature", WorkspacePath: repo, DiffBaseRef: "refs/tags/origin/main"}}
+	files, err = svc.ListWorkspaceFiles(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files.CompareBaseSHA != olderTagSHA || files.CompareBaseRef != "refs/tags/origin/main" {
+		t.Fatalf("explicit full ref compare = %s (%q), want %s (refs/tags/origin/main)", files.CompareBaseSHA, files.CompareBaseRef, olderTagSHA)
 	}
 }
 
