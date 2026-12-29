@@ -7,10 +7,11 @@ import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
 import { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useReadDraft, useSharedDraft } from "../../hooks/useSharedDraft";
 import { PASTED_MARK } from "../../lib/shared-draft";
-import type { ConversationActivity, ConversationItem } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
 import { RemoteDraft, SharedComposerNotice } from "./SharedComposerNotice";
+import { useSharedComposer } from "./useSharedComposer";
 import { SharedDraftReader } from "./SharedComposerStrip";
 
 const mocks = vi.hoisted(() => ({
@@ -99,7 +100,10 @@ const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 	composerNotice?: unknown;
 	canInterrupt?: boolean;
 	canAnswerRequest?: (request: ConversationActivity) => boolean;
-	snapshot: { items: ConversationItem[] };
+	queuedInChat: boolean;
+	steerHint?: string;
+	canSteerQueuedMessage?: (message: ConversationMessage) => boolean;
+	snapshot: { items: ConversationItem[]; turns: { state: string }[] };
 };
 
 describe("shared session chat", () => {
@@ -128,6 +132,60 @@ describe("shared session chat", () => {
 		expect(items.map((item) => (item as { authorName?: string }).authorName)).toEqual(["Alice", undefined, undefined, undefined]);
 		// Without a known viewer nothing is attributed.
 		expect((toSnapshot(session, [event(1, { text: "x", authorUserId: "user-alice", authorName: "Alice" })]).items[0] as { authorName?: string }).authorName).toBeUndefined();
+	});
+
+	it("moves a busy worker's queue back to the dock as soon as the last guest leaves or presence is lost", async () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown>) => ({
+			sessionId: session.id, sequence, type, payload, createdAt: new Date().toISOString(),
+		});
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			event(1, "chat.user_message", { text: "working", turnId: "run", authorUserId: me.userId }),
+			event(2, "chat.turn_started", { turnId: "run", attempt: 1 }),
+			event(3, "chat.user_message", { text: "unknown", turnId: "queued" }),
+			event(4, "chat.user_message", { text: "later", turnId: "other", authorUserId: alice.userId, authorName: alice.name }),
+		], hasMore: false, nextAfter: 4 });
+		const frame = (...viewers: CloudCpSessionViewer[]): CloudCpSessionLive => ({
+			...liveState({}, viewers), collaboration: { steer: "own", people: [] },
+		});
+		mocks.live = frame(me);
+		const view = renderSurface();
+		await waitFor(() => expect(lastProps().snapshot.turns).toHaveLength(3));
+		const check = (live: CloudCpSessionLive | undefined, together: boolean) => {
+			mocks.live = live;
+			view.rerender(<QueryClientProvider client={view.queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+			const props = lastProps();
+			expect(props.queuedInChat).toBe(together);
+			expect(Boolean(props.steerHint)).toBe(together);
+			expect(props.snapshot.turns.map((turn) => turn.state)).toEqual(["running", "queued", "queued"]);
+			const other = props.snapshot.items.find((item) => item.kind === "message" && item.turnId === "other");
+			if (other?.kind !== "message") throw new Error("Missing queued message");
+			expect(other.authorName).toBe("Alice");
+			expect(props.canSteerQueuedMessage?.(other)).toBe(false);
+		};
+		check(frame(me), false);
+		check(frame(me, me), false);
+		check(frame(me, { ...alice, role: "member" }), false);
+		check(frame(me, alice), true);
+		check(frame(me), false);
+		check(frame(me, { ...alice, role: "viewer" }), true);
+		check(frame(me, { ...alice, role: "member" }), false);
+		check(frame(me, alice), true);
+		check(undefined, false);
+		check(frame(alice), false);
+	});
+
+	it("uses the current viewer's grant on the guest side and keeps read-only access when alone", async () => {
+		const guest = { ...session, cloud: { ...session.cloud, shared: true } };
+		const viewer = { ...alice, role: "viewer" as const };
+		mocks.live = { ...liveState({}, [me, viewer], false, alice.userId), collaboration: { steer: "none", people: [] } };
+		const view = renderSurface(guest);
+		await waitFor(() => expect(lastProps().queuedInChat).toBe(true));
+		expect(lastProps().composerLockedPlaceholder).toBeTruthy();
+		mocks.live = { ...mocks.live, viewers: [viewer, viewer] };
+		view.rerender(<QueryClientProvider client={view.queryClient}><CloudSessionChatSurface session={guest} /></QueryClientProvider>);
+		expect(lastProps().queuedInChat).toBe(false);
+		expect(lastProps().composerLockedPlaceholder).toBeTruthy();
+		expect(lastProps().onSteer).toBeUndefined();
 	});
 
 	it("sends as before, with no grant, while nobody else is in the session", async () => {
@@ -542,6 +600,26 @@ describe("useSharedDraft", () => {
 		cleanup();
 		vi.runOnlyPendingTimers();
 		vi.useRealTimers();
+	});
+
+	it("withdraws the shared draft on revocation and keeps subsequent edits private across session switches", async () => {
+		const frame = (role: CloudCpSessionViewer["role"]): CloudCpSessionLive => ({
+			...liveState({}, [me, { ...alice, role }]), collaboration: { steer: "own", people: [] },
+		});
+		const composer = (sessionId: string, live?: CloudCpSessionLive) => ({ sessionId, live });
+		const writer = { ...client, askToWrite: vi.fn(), decideWriteRequest: vi.fn() };
+		const { result, rerender } = renderHook(({ sessionId, live }) => useSharedComposer({
+			client: writer, orgId: "org-1", sessionId, live, canWrite: true,
+		}), { initialProps: composer("busy", frame("editor")) });
+		await act(async () => { result.current.draft.noteDraft("a"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		rerender(composer("busy", frame("member")));
+		await act(async () => { result.current.draft.noteDraft("a private edit"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent()).toEqual([["busy", "a"], ["busy", ""]]);
+		rerender(composer("other"));
+		expect(result.current.people).toEqual([]);
+		rerender(composer("busy", frame("editor")));
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent().at(-1)).toEqual(["busy", PASTED_MARK]);
 	});
 
 	it("never sends one session's draft to the people of another", async () => {
