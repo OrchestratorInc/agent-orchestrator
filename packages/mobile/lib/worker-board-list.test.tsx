@@ -148,8 +148,11 @@ describe("WorkerBoardList's order", () => {
 		const history = worker("history", "2026-11-01T00:00:00Z");
 		act(() => { renderer.update(board([arrival, edited, history])); });
 		expect(shownOrder()).toEqual(["older", "history"]);
+		const updatedHistory = { ...history, lastInteractionAt: "2026-11-01T05:00:00Z" };
+		act(() => { renderer.update(board([arrival, edited, updatedHistory])); });
+		expect(shownOrder()).toEqual(["older", "history"]);
 		scroll(0);
-		expect(shownOrder()).toEqual(["arrival", "older", "history"]);
+		expect(shownOrder()).toEqual(["history", "arrival", "older"]);
 	});
 
 	it("keeps a worker in place for its own activity and moves it for a new message, with no pill", () => {

@@ -85,6 +85,10 @@ const sessionRow = (session: DashboardSession): BoardRow =>
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
 const ANDROID_BOARD_LIST_WINDOW = { ...BOARD_LIST_WINDOW, maxToRenderPerBatch: 4, updateCellsBatchingPeriod: 10 } as const;
 const FLING_SPEED_DP_PER_MS = 4;
+const ramGiB = (totalMemory ?? 0) / 1024 ** 3;
+const FLING_WINDOW = ramGiB > 12 ? 45 : ramGiB > 6 ? 25 : 13;
+const WARM_WINDOW = 15;
+const ANDROID_FLING_BATCH = ramGiB > 12 ? { maxToRenderPerBatch: 2, updateCellsBatchingPeriod: 1 } : { maxToRenderPerBatch: 6 };
 
 /** A row any part of which shows counts as on screen, so its lattice is never seen still. */
 // How far a worker row runs on below its rename field (its subtitle line and
@@ -292,8 +296,18 @@ function WorkerBoard({
 	const [flingWindow, setFlingWindow] = useState<number | null>(null);
 	const [shownIdentity, setShownIdentity] = useState(identityKey);
 	const boardMoved = shownIdentity !== identityKey;
+	const recent = fresh.sections.find((section) => section.zone === "recent")?.data;
 	const [readingOrder, setReadingOrder] = useState<Set<string> | null>(null);
-	if (readingOrder && (boardMoved || searching)) setReadingOrder(null);
+	if (readingOrder) {
+		const tail = recent?.at(-1);
+		if (boardMoved || searching || !recent || !tail) {
+			setReadingOrder(null);
+		} else if (!readingOrder.has(hostedSessionKey(tail))) {
+			const lastKnown = recent.findLastIndex((session) => readingOrder.has(hostedSessionKey(session)));
+			const appended = recent.slice(lastKnown + 1).map(hostedSessionKey);
+			setReadingOrder(new Set(lastKnown < 0 ? appended : [...readingOrder, ...appended]));
+		}
+	}
 	if (boardMoved) {
 		setFlingWindow(null);
 		setShownIdentity(identityKey);
@@ -329,13 +343,22 @@ function WorkerBoard({
 			visibleRows.focus(false);
 		};
 	}, [visibleRows]));
+	const warmBoard = Platform.OS === "android" && ramGiB > 12 && !searching && (recent?.length ?? 0) > 48
+		? identityKey ?? ""
+		: null;
+	useFocusEffect(useCallback(() => {
+		if (warmBoard === null) return;
+		const timer = setTimeout(() => {
+			if (canExpand.current) setFlingWindow((current) => current ?? WARM_WINDOW);
+		}, 750);
+		return () => clearTimeout(timer);
+	}, [warmBoard]));
 	// Where the list's top rests: iOS insets a list under a clear header by the
 	// bars' share of its safe area (`contentInsetAdjustmentBehavior`), so the top
 	// is at minus that, and offset 0 leaves the first rows under the bar. Measured
 	// with the empty board's height below; zero where nothing covers the list.
 	const restingTop = useRef(0);
 	const scrollY = useRef<number | null>(null);
-	const recent = fresh.sections.find((section) => section.zone === "recent")?.data;
 	const trackPosition = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		const offset = event.nativeEvent.contentOffset.y;
 		scrollY.current = offset;
@@ -347,9 +370,8 @@ function WorkerBoard({
 		}
 	}, [readingOrder, recent, searching]);
 	const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		if (canExpand.current && !flingWindow && Math.abs(event.nativeEvent.velocity?.y ?? 0) > FLING_SPEED_DP_PER_MS) {
-			const ram = (totalMemory ?? 0) / 1024 ** 3;
-			setFlingWindow(ram > 12 ? 45 : ram > 6 ? 25 : 13);
+		if (canExpand.current && flingWindow !== FLING_WINDOW && Math.abs(event.nativeEvent.velocity?.y ?? 0) > FLING_SPEED_DP_PER_MS) {
+			setFlingWindow(FLING_WINDOW);
 		}
 		trackPosition(event);
 		onScroll?.(event);
@@ -386,10 +408,7 @@ function WorkerBoard({
 	const sections = useMemo(() => {
 		if (!readingOrder || !recent) return fresh.sections;
 		const current = new Map(recent.map((session) => [hostedSessionKey(session), session]));
-		const lastKnown = recent.findLastIndex((session) => readingOrder.has(hostedSessionKey(session)));
-		if (lastKnown < 0) return fresh.sections;
 		const retained = Array.from(readingOrder, (key) => current.get(key)).filter((session) => session !== undefined);
-		retained.push(...recent.slice(lastKnown + 1));
 		return fresh.sections.map((section) => section.zone === "recent" ? { ...section, data: retained } : section);
 	}, [fresh.sections, readingOrder, recent]);
 	// A new board opens at its top with no rail left open on a row it kept.
@@ -658,9 +677,9 @@ function WorkerBoard({
 		// insets the list by: the top is where "Show latest" scrolls back to.
 		restingTop.current = insets.top;
 	}, []);
-	const androidWindow = flingWindow
-		? { ...ANDROID_BOARD_LIST_WINDOW, windowSize: flingWindow, maxToRenderPerBatch: 6 }
-		: ANDROID_BOARD_LIST_WINDOW;
+	const androidWindow = flingWindow === null
+		? ANDROID_BOARD_LIST_WINDOW
+		: { ...ANDROID_BOARD_LIST_WINDOW, ...ANDROID_FLING_BATCH, windowSize: flingWindow };
 	const insetsForBars = Platform.OS === "ios" && contentInsetAdjustmentBehavior === "automatic";
 	const { indicator, props: scrollbarProps, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
 	const handleScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
