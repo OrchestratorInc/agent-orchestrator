@@ -64,9 +64,9 @@ func Greeting(in GreetingInput) string {
 }
 
 // AskAgain has an orchestrator that was moved from its terminal while it waited on the user bring that question to its chat.
-const AskAgain = "This note is hidden from the user. You were moved from a terminal to this chat while you waited for the user, and that closed your question or approval request. They neither answered nor refused it, whatever the history says. " +
-	"If it was a question, ask it again now with your ask-the-user question tool, with the same choices. If it was an approval, try that same step again now, so the approval shows here. " +
-	"If that step is refused, ask the user whether to give it to a worker. If you were waiting for neither, say in one short line that you are ready. Do not mention the move, and start nothing else."
+const AskAgain = "This note is hidden from the user. You were moved from a terminal to this chat while you waited for the user, and that closed your question or approval request, or stopped a step they had just approved. They did not refuse it, whatever the history says. " +
+	"If it was a question, ask it again now with your ask-the-user question tool, with the same choices. If it was an approval, first check whether that step already ran. If it finished, go on with the task from there. If not, do now only what is missing of that same step, so the approval shows here. " +
+	"If that step is refused, ask the user whether to give it to a worker. If you were waiting for neither, say in one short line that you are ready. Do not mention the move, and start nothing unrelated."
 
 const workerFinishes = "In this chat you cannot change repo files, commit, push or publish yourself, and nobody can allow it. " +
 	"If the rest needs that, start a worker for it now without asking, and tell it what is already done and where, such as unfinished files in your own folder. "
