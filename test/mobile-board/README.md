@@ -4,7 +4,7 @@ Build a private x86_64 Release APK with the real Workers and Projects tabs and a
 
 Use a disposable Linux environment with a fresh home, no credentials, Node 24, JDK 17, Android SDK command-line tools under `cmdline-tools/latest`, and the SDK licenses for these packages. Set `ANDROID_HOME` and `JAVA_HOME`. Build **only trusted commits**. The build downloads and runs their dependencies.
 
-From the repository root, try the example below. Alternatively pass a JSON array of synthetic `HostedSession` rows, using host IDs `lab-local` and `orchestrator-cloud`. Every host and project combination gets a V2 identity. Row order uses the app's normal grouping and timestamps.
+From the repository root, try the example below. Alternatively pass a JSON array of synthetic `HostedSession` rows, using host IDs `lab-local` and `orchestrator-cloud`. Every host and project combination gets a V2 identity. The ID `owner-<projectId>` is reserved for its orchestrator on that host. Local-only input omits Cloud. Row order uses the app's normal grouping and timestamps.
 
 ```bash
 sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
@@ -26,4 +26,4 @@ JS
 bash test/mobile-board/build.sh "$(git rev-parse HEAD)" "$rows"
 ```
 
-The script exports the committed packages, checks the fixture types, prebuilds Android and checks the signed APK. It never installs or launches anything. Use the printed verified APK only on your own fresh emulator. Keep the same temporary home and test key for both arms. The test key uses Android's conventional debug credentials and expires after 30 days. Compare the installed digest against the output, verify the faces and row labels, and run identical APK controls before changing commits. Software emulation can show functional issues but cannot establish device performance. Remove the disposable home and printed export directories after use. Never distribute these builds.
+The script exports the committed packages, checks the fixture types and the Workers and Projects machine identities, prebuilds Android and checks the signed APK. It never installs or launches anything. Use the printed verified APK only on your own fresh emulator. Keep the same temporary home and test key for both arms. The test key uses Android's conventional debug credentials and expires after 30 days. Compare the installed digest against the output, verify the faces and row labels, and run identical APK controls before changing commits. Software emulation can show functional issues but cannot establish device performance. Remove the disposable home and printed export directories after use. Never distribute these builds.

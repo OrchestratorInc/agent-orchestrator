@@ -25,7 +25,10 @@ fixture=$1 rows=$2 out=$3
 node -v
 npm ci
 node "$fixture/prepare.mjs" "$rows"
+cp "$fixture/fixture.test.ts" lib/boardFixture.test.ts
 GOMEMLIMIT=800MiB GOMAXPROCS=2 npm run typecheck
+node_modules/.bin/vitest run lib/boardFixture.test.ts
+rm lib/boardFixture.test.ts
 node_modules/.bin/expo prebuild --platform android --no-install
 cd android
 key="$HOME/.android/offline-board.jks"

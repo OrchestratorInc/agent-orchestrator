@@ -1,5 +1,5 @@
 import { totalMemory } from "expo-device";
-import { CLOUD_HOST_ID, type CloudEnvironment } from "./cloud/mapping";
+import { CLOUD_APPEARANCE, CLOUD_HOST_ID, type CloudEnvironment } from "./cloud/mapping";
 import { setExperiment, setExperimentsEnabled } from "./experiments/store";
 import type { HostedOrchestrator, HostedProject, HostedSession } from "./hostedRows";
 import { UNKNOWN_PHONE_NETWORK } from "./linkHealth";
@@ -10,6 +10,7 @@ import { rows } from "./syntheticRows";
 import type { useApp } from "./store";
 
 const localId = "lab-local";
+const localAppearance = { symbol: "laptop" } as const;
 const colors = ["blue", "amber", "green", "violet"];
 const noop = async () => {};
 const disconnected = async (): Promise<never> => { throw new Error("Offline board"); };
@@ -24,6 +25,7 @@ export function boardFixture(): ReturnType<typeof useApp> {
 	const allOrchestrators: HostedOrchestrator[] = [];
 	const allSessions: HostedSession[] = rows.map((row) => {
 		const { hostId, hostName, projectId } = row;
+		const hostAppearance = hostId === CLOUD_HOST_ID ? CLOUD_APPEARANCE : localAppearance;
 		const parentSessionId = "owner-" + projectId;
 		if (!allProjects.some((item) => item.hostId === hostId && item.id === projectId)) {
 			const index = allProjects.length;
@@ -31,13 +33,13 @@ export function boardFixture(): ReturnType<typeof useApp> {
 				orchestratorId: parentSessionId, name: "Pilot " + projectId, nameSet: true,
 				color: colors[index % colors.length], setUp: true, chatUnsupported: false,
 			};
-			allProjects.push({ id: projectId, hostId, hostName, name: projectId, identity });
+			allProjects.push({ id: projectId, hostId, hostName, hostAppearance, name: projectId, identity });
 			allOrchestrators.push({
 				id: parentSessionId, hostId, hostName, projectId, projectName: projectId, identity,
 				mode: "chat", status: index % 3 ? "idle" : "working", hasRuntime: true,
 			});
 		}
-		return { ...row, parentSessionId };
+		return { ...row, hostAppearance, parentSessionId };
 	});
 	const onHost = (hostId: string) => ({
 		projects: allProjects.filter((item) => item.hostId === hostId),
@@ -45,14 +47,14 @@ export function boardFixture(): ReturnType<typeof useApp> {
 		orchestrators: allOrchestrators.filter((item) => item.hostId === hostId),
 	});
 	const local: HostSnapshot = {
-		...onHost(localId), hostId: localId, name: "Long machine label for QA", appearance: { symbol: "laptop" },
+		...onHost(localId), hostId: localId, name: "Long machine label for QA", appearance: localAppearance,
 		config: null, endpoints: [], reach: { phase: "connected", attempting: false }, connection: "open",
 		loading: false, error: null, errorStatus: null, projectsKnown: true, orchestratorId: null,
 		stats: {}, notificationsUnread: 0, lastSyncAt: 0,
 	};
-	const cloud: CloudEnvironment = {
-		...onHost(CLOUD_HOST_ID), hostId: CLOUD_HOST_ID, name: "Cloud", appearance: { symbol: "cloud" }, connection: "open",
-	};
+	const cloud: CloudEnvironment | null = allSessions.some((row) => row.hostId === CLOUD_HOST_ID) ? {
+		...onHost(CLOUD_HOST_ID), hostId: CLOUD_HOST_ID, name: "Cloud", appearance: CLOUD_APPEARANCE, connection: "open",
+	} : null;
 	console.log("Offline board", allSessions.length, allProjects.length, totalMemory);
 	return {
 		...local, configured: true, paired: true, machine: localId, currentHostId: localId, selectedHostName: local.name,
