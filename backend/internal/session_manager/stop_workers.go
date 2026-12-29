@@ -21,6 +21,8 @@ import (
 const (
 	terminationReceiptsDirName = "terminations"
 	workerRootStartSlack       = 2 * time.Second
+	survivorPollTimeout        = 1 * time.Second
+	survivorPollInterval       = 25 * time.Millisecond
 )
 
 // TerminationReceipt records the PIDs terminated for a session during forced daemon stop.
@@ -164,15 +166,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 				}
 			}
 
-			terminatedPIDs := make([]int, 0, len(t.pids))
-			var survivingPIDs []int
-			for _, pid := range t.pids {
-				if processalive.Alive(pid) {
-					survivingPIDs = append(survivingPIDs, pid)
-				} else {
-					terminatedPIDs = append(terminatedPIDs, pid)
-				}
-			}
+			terminatedPIDs, survivingPIDs := waitForPIDsExit(ctx, t.pids, survivorPollTimeout)
 
 			cleanupErr := errors.Join(t.inspectErr, shellErr, reviewErr, stopErr)
 			if cleanupErr != nil || len(survivingPIDs) > 0 {
@@ -346,4 +340,40 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 	}
 	slices.Sort(pids)
 	return pids, inspectErr
+}
+
+func waitForPIDsExit(ctx context.Context, pids []int, timeout time.Duration) (terminated, surviving []int) {
+	terminated = make([]int, 0, len(pids))
+	surviving = make([]int, 0, len(pids))
+	for _, pid := range pids {
+		if processalive.Alive(pid) {
+			surviving = append(surviving, pid)
+		} else {
+			terminated = append(terminated, pid)
+		}
+	}
+	if len(surviving) == 0 || timeout <= 0 {
+		return terminated, surviving
+	}
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(survivorPollInterval)
+	defer ticker.Stop()
+	for len(surviving) > 0 && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return terminated, surviving
+		case <-ticker.C:
+		}
+		stillAlive := surviving[:0]
+		for _, pid := range surviving {
+			if processalive.Alive(pid) {
+				stillAlive = append(stillAlive, pid)
+			} else {
+				terminated = append(terminated, pid)
+			}
+		}
+		surviving = stillAlive
+	}
+	slices.Sort(terminated)
+	return terminated, surviving
 }
