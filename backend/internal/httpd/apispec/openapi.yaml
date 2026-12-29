@@ -16764,6 +16764,63 @@ paths:
       summary: Promote a queued message into the in-flight turn
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/usage-limit/resume:
+    post:
+      operationId: resumeSessionUsageLimit
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeUsageLimitRequest'
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryTurnResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run the request the chat's usage limit stopped again, ahead of its
+        queue
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/device:
     get:
       operationId: getSessionDevice
@@ -37524,6 +37581,8 @@ components:
         resumeTurnId:
           maxLength: 200
           type: string
+        resumeUsageLimit:
+          type: boolean
         targetHarness:
           type: string
         ultracode:
@@ -37539,6 +37598,8 @@ components:
           type: boolean
         message:
           $ref: '#/components/schemas/SendConversationMessageResponse'
+        resumed:
+          type: boolean
         settingsUpdated:
           type: boolean
         state:
@@ -38623,6 +38684,18 @@ components:
       - sessionId
       - resumeMode
       - session
+      type: object
+    ResumeUsageLimitRequest:
+      properties:
+        accountId:
+          maxLength: 200
+          type: string
+        harness:
+          maxLength: 64
+          type: string
+        turnId:
+          maxLength: 200
+          type: string
       type: object
     RetryTurnResponse:
       properties:
@@ -42453,6 +42526,10 @@ components:
       properties:
         ok:
           type: boolean
+        resumeHarness:
+          type: string
+        resumeTurnId:
+          type: string
         sessionId:
           type: string
         transition:
@@ -42699,6 +42776,8 @@ components:
         accountId:
           minLength: 1
           type: string
+        resumeUsageLimit:
+          type: boolean
         stopTurn:
           type: boolean
       required:

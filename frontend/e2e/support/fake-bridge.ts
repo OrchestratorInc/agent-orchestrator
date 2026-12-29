@@ -188,6 +188,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -1321,6 +1322,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
