@@ -1272,6 +1272,18 @@ function nameSharedModels(source: PickerSource): PickerSource {
 	return { ...source, models, modelLabel: source.models[chosen]?.label === source.modelLabel ? models[chosen].label : source.modelLabel };
 }
 
+function isUsableModelID(id: string) {
+	if (id.startsWith("[")) {
+		try {
+			const parts: unknown = JSON.parse(id);
+			return Array.isArray(parts) && parts.length > 0 && parts.every((part: unknown) => typeof part === "string" && part.length > 0);
+		} catch {
+			return false;
+		}
+	}
+	return !/\s/.test(id);
+}
+
 /** Another agent's models and settings. Nothing changes until the switch runs; each pick is held as pending. */
 function otherAgentSource(
 	harness: string,
@@ -1281,7 +1293,7 @@ function otherAgentSource(
 	t: TFunction,
 ): PickerSource {
 	const listed = nameSharedLabels((catalog ?? [])
-		.filter((model) => !/^\[|\s/.test(model.id))
+		.filter((model) => isUsableModelID(model.id))
 		.map((model) => ({
 			id: model.id,
 			label: readableModelLabel(agentModelDisplayLabel(harness, model.label)),
