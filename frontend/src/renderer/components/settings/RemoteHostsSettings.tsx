@@ -4,6 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
+import { parsePairingLink } from "../../lib/pairing-payload";
+import { hostConnectionState, hostStatusText } from "../../lib/remote-host-offline";
+import { useShellMaybe } from "../../lib/shell-context";
+import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
 import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, useHostUpdateStore } from "../../hooks/useHostUpdates";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
@@ -13,16 +17,29 @@ import { removeRemoteHost } from "../../lib/remote-host-removal";
 import { useSettings } from "../../hooks/useSettings";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
+import { fitHostLabel } from "../../../../../packages/shared/hosts/host-label";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { fetchMobileStatus } from "./ConnectMobileContent";
+import { MobileDevicesSection } from "./MobileDevicesSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 import { ThisComputerPairing } from "./ThisComputerPairing";
 
 type SavedHost = { hostId: string; label: string; url: string };
+
+function withScheme(address: string): string {
+	if (!address || address.includes("://")) return address;
+	return `${/:\d+$/.test(address) ? "http" : "https"}://${address}`;
+}
+
+async function tailscaleIsOff(url: string): Promise<boolean> {
+	if (!new URL(url).hostname.endsWith(".ts.net")) return false;
+	return fetchMobileStatus().then((status) => !status.tailscaleHost, () => false);
+}
 
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { status, session } = useCloudSession();
@@ -33,6 +50,9 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
+	const closeSettings = useUiStore((state) => state.closeSettings);
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const shell = useShellMaybe();
 	const autoUpdate = useUiStore((state) => state.autoUpdateRemoteHosts);
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
@@ -49,6 +69,8 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
+	const [link, setLink] = useState("");
+	const [byAddress, setByAddress] = useState(false);
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
@@ -100,18 +122,28 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		setLabel("");
 		setUrl("");
 		setPassword("");
+		setLink("");
 		setFormError("");
 	};
+	const pasting = !editing && !byAddress;
+	const incomplete = pasting ? !link.trim() : !label.trim() || !url.trim() || (!editing?.hostId && !password);
 
 	const save = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		const nextLabel = label.trim();
-		const nextUrl = url.trim();
-		if (!nextLabel || !nextUrl || (!editing?.hostId && !password)) return;
+		if (incomplete) return;
+		const pasted = pasting ? parsePairingLink(link) : null;
+		if (pasting && !pasted) {
+			setFormError(t("remote.pairingLinkInvalid"));
+			return;
+		}
+		const known = pasted?.hostId ? saved.find((host) => host.hostId === pasted.hostId) : undefined;
+		const nextLabel = pasted ? known?.label ?? fitHostLabel(pasted.name) : label.trim();
+		const nextUrl = pasted?.url ?? withScheme(url.trim());
+		const secret = pasted?.code ?? password;
 		setBusy(true);
 		setFormError("");
 		try {
-			const onlyRenamed = editing?.hostId && cloudBaseUrl && !password && nextUrl === editing.url && nextLabel !== editing.label;
+			const onlyRenamed = editing?.hostId && cloudBaseUrl && !secret && nextUrl === editing.url && nextLabel !== editing.label;
 			if (onlyRenamed && await aoBridge.remotes.rename(editing.url, nextLabel)) {
 				await load();
 				resetForm();
@@ -123,10 +155,10 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 				? await aoBridge.remotes.update(editing.url, {
 					label: nextLabel,
 					url: nextUrl,
-					...(password ? { password } : {}),
+					...(secret ? { password: secret } : {}),
 				})
-				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password });
-			if (health === "offline") throw new Error(t("remote.hostOffline"));
+				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password: secret });
+			if (health === "offline") throw new Error(t(await tailscaleIsOff(nextUrl) ? "remote.tailscaleOffHere" : "remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
 			if (health === "not-a-daemon") throw new Error(t("remote.hostNotDaemon"));
 			if (health === "incompatible") throw new Error(t("remote.hostIncompatible"));
@@ -176,6 +208,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 
 		{signedIn ? <ThisComputerAccess /> : null}
 		{status === "unauthenticated" ? <ThisComputerPairing /> : null}
+		<MobileDevicesSection />
 
 		<SettingsSection title={t("remote.savedHosts")} grouped>
 			{loading && saved.length === 0 ? <div className="settings-row-bar text-sm text-settings-muted" role="status">{t("remote.loadingHosts")}</div> : null}
@@ -191,6 +224,8 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 				</SettingsRow>
 			) : null}
 			{saved.map((host) => {
+				const live = shell?.remoteHosts?.find((candidate) => candidate.url === host.url);
+				const state = live && hostConnectionState(live, true);
 				const version = hostUpdates[host.url]?.view?.version;
 				const update = hostUpdateAction(hostUpdates[host.url], localVersion);
 				const appHost = hostUpdates[host.url]?.view?.method === "app";
@@ -203,6 +238,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 					description={host.hostId ? (
 						<>
 							{host.url}
+							{state ? <span role="status">{` · ${state === "connected" ? t("devices.connected") : hostStatusText(state, "", t)}`}</span> : null}
 							{version ? <span className="tabular-nums">{` · v${version.replace(/^v/i, "")}`}{target && appHost ? ` · ${t("remote.thisComputerVersion", { version: localVersion?.replace(/^v/i, "") })}` : null}{target && !appHost ? <>{" → "}<span className="text-foreground">{`v${target}`}</span></> : null}</span> : null}
 							{update?.kind === "manual" ? <span className="mt-0.5 block text-warning">{t("shell.updateOnThatComputer")}</span> : null}
 							{update?.kind === "failed" ? <span className="mt-0.5 block text-error" role="alert">{update.error || (update.unconfirmed ? t("remote.updateUnconfirmed") : t("shell.updateFailed"))}</span> : null}
@@ -220,6 +256,11 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 						{askingUpdate !== host.url && (update?.kind === "update" || update?.kind === "failed") ? (
 							<Button aria-label={t("shell.updateMachine", { name: host.label })} disabled={appHost && askingUpdate !== ""} onClick={() => { if (appHost) void askAppHost(host); else void startHostUpdate(host.url); }} size="sm" type="button" variant="quiet">
 								{update.kind === "failed" ? t("notify.retry") : t("shell.update")}
+							</Button>
+						) : null}
+						{state === "connected" ? (
+							<Button aria-label={t("remote.newTaskOn", { label: host.label })} onClick={() => { closeSettings(); requestNewTask(STANDALONE_WORKSPACE_ID, host.hostId); }} size="sm" type="button" variant="quiet">
+								{t("shell.newTask")}
 							</Button>
 						) : null}
 						<Button aria-label={t("remote.editHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
@@ -249,14 +290,21 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		    the grouped card and pick up the card's dividers. */}
 		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
-				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(signedIn ? "remote.setupHint" : "remote.setupHintSignedOut")}</p>
-				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
-				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
-				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
+				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}</p>
+				{pasting ? (
+					<SettingsRow label={t("remote.pairingLink")}><Input aria-label={t("remote.pairingLink")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setLink(event.target.value)} required value={link} /></SettingsRow>
+				) : (
+					<>
+						<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
+						<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
+						<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
+					</>
+				)}
 				<div className="settings-content-row flex items-center justify-end gap-2">
 					{formError ? <p className="mr-auto min-w-0 text-xs text-error" role="alert">{formError}</p> : null}
+					{editing ? null : <Button disabled={busy} onClick={() => { setByAddress(!byAddress); setFormError(""); }} size="sm" type="button" variant="quiet">{t(byAddress ? "remote.usePairingLink" : "remote.useAddressAndCode")}</Button>}
 					{editing ? <Button disabled={busy} onClick={resetForm} size="sm" type="button" variant="quiet">{t("confirm.cancel")}</Button> : null}
-					<Button loading={busy} loadingLabel={t("remote.saving")} disabled={!label.trim() || !url.trim() || (!editing?.hostId && !password)} size="sm" type="submit" variant="quiet">{editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
+					<Button loading={busy} loadingLabel={t("remote.saving")} disabled={incomplete} size="sm" type="submit" variant="quiet">{editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
 				</div>
 			</SettingsSection>
 		</form>

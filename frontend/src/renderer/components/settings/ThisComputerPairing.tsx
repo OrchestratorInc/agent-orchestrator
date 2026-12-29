@@ -1,15 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePairingCode } from "../../hooks/usePairingCode";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { aoBridge } from "../../lib/bridge";
+import { buildPairingOffer, endpointUrl, PAIRING_LINK_BASE, pairingCodeUrl } from "../../lib/pairing-payload";
 import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
-import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tailnetUrl, tunnelUrl } from "./ConnectMobileContent";
+import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl } from "./ConnectMobileContent";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
-import { UseTailscaleRow } from "./UseTailscaleSection";
+import { setUseTailscale, TailscaleFailureNote, UseTailscaleRow } from "./UseTailscaleSection";
+
+type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
+type AccessChange = { enabled: boolean; overInternet?: boolean };
 
 export function ThisComputerPairing() {
 	const { t } = useTranslation();
@@ -20,32 +26,42 @@ export function ThisComputerPairing() {
 		refetchInterval: (current) => mobileStatusRefetchInterval(current.state.data),
 	});
 	const status = query.data;
-	const { pairing, pairingCode } = usePairingCode(true, status);
+	const refresh = () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
 	const change = useMutation({
-		mutationFn: async (enabled: boolean) => {
+		mutationFn: async ({ enabled, overInternet }: AccessChange) => {
+			if (enabled && !overInternet && status?.tailscaleHost && !status.useTailscale) {
+				const failure = await setUseTailscale(true);
+				if (failure) return failure;
+				await refresh();
+			}
 			const { error } = await apiClient.POST(enabled ? "/api/v1/mobile/enable" : "/api/v1/mobile/disable");
 			if (error) throw apiErrorException(error);
+			return null;
 		},
-		onSettled: () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey }),
+		onSettled: refresh,
 	});
 
-	const local = status?.endpoints?.[0];
-	let address = "";
-	if (status?.useTailscale) address = tailnetUrl(status) ?? "";
-	else if (status) address = tunnelUrl(status) ?? (local ? `http://${local.host}:${local.port}` : "");
-	const on = change.isPending ? change.variables : status?.enabled === true;
-	const codeFailed = status?.enabled === true && pairing.isError && !pairingCode;
-	const failure = change.error ?? query.error ?? (codeFailed ? pairing.error : null);
+	const on = change.isPending ? change.variables.enabled : status?.enabled === true;
+	const viaTailscale = status?.useTailscale || (!status?.enabled && status?.tailscaleHost);
+	const failure = change.error ?? query.error;
 
 	return (
 		<SettingsSection title={t("remote.thisComputer")} grouped>
-			<UseTailscaleRow />
 			<SettingsRow
 				label={t("remote.shareThisComputer")}
 				description={
 					<>
 						<span className="block">{t("remote.pairThisComputerDescription")}</span>
-						{status && !status.useTailscale ? <span className="mt-1 block">{t("remote.pairThisComputerTunnel")}</span> : null}
+						{status && !viaTailscale ? <span className="mt-1 block">{t("remote.pairThisComputerTunnel")}</span> : null}
+						{change.data ? (
+							<span className="mt-1 block" role="alert">
+								<TailscaleFailureNote failure={change.data} onRetry={() => change.mutate({ enabled: true })}>
+									<Button type="button" variant="quiet" size="sm" onClick={() => change.mutate({ enabled: true, overInternet: true })}>
+										{t("remote.pairOverInternet")}
+									</Button>
+								</TailscaleFailureNote>
+							</span>
+						) : null}
 						{failure ? <span className="mt-1 block text-error" role="alert">{failure.message}</span> : null}
 					</>
 				}
@@ -54,21 +70,67 @@ export function ThisComputerPairing() {
 					aria-label={t("remote.shareThisComputer")}
 					checked={on}
 					disabled={!status || change.isPending}
-					onCheckedChange={(next) => change.mutate(next)}
+					onCheckedChange={(enabled) => change.mutate({ enabled })}
 				/>
 			</SettingsRow>
-			{on && status?.enabled && address && pairingCode ? (
+			{on && status && (status.useTailscale || (status.enabled && status.tailscaleHost)) ? <UseTailscaleRow /> : null}
+			{on && status?.enabled ? <PairingLinkRows status={status} description={t("remote.pairingLinkDescription")} /> : null}
+		</SettingsSection>
+	);
+}
+
+export function PairingLinkRows({ status, description }: { status: MobileStatus; description: string }) {
+	const { t } = useTranslation();
+	const [showDetails, setShowDetails] = useState(false);
+	const { pairing, pairingCode } = usePairingCode(true, status);
+	const name = useQuery({ queryKey: ["computer-name"], queryFn: () => aoBridge.remotes.computerName().catch(() => "") }).data ?? "";
+	const label = t("remote.pairingLink");
+	const tunnelError = !status.useTailscale && !tunnelUrl(status) ? status.tunnel?.lastError : "";
+	const endpoint = status.useTailscale
+		? status.endpoints?.find((candidate) => candidate.kind === "tailscale" && candidate.secure)
+		: status.endpoints?.find((candidate) => candidate.kind === "tunnel" && candidate.secure) ?? status.endpoints?.[0];
+
+	if (pairing.isError && !pairingCode) {
+		return (
+			<SettingsRow label={label} description={<span className="text-error" role="alert">{pairing.error.message}</span>}>
+				<Button loading={pairing.isFetching} onClick={() => void pairing.refetch()} size="sm" type="button" variant="quiet">{t("notify.retry")}</Button>
+			</SettingsRow>
+		);
+	}
+	if (!status.useTailscale && mobileStatusRefetchInterval(status) !== false) {
+		return <SettingsRow label={label} description={<span role="status">{t("remote.shareThisComputerStarting")}</span>} />;
+	}
+	if (!endpoint || !pairingCode) return null;
+
+	const link = pairingCodeUrl(
+		buildPairingOffer({ endpoints: [endpoint], password: pairingCode, hostId: status.hostId ?? "", name, platform: "" }),
+		PAIRING_LINK_BASE,
+	);
+	return (
+		<>
+			<SettingsRow
+				label={label}
+				description={
+					<>
+						<span className="block">{description}</span>
+						{tunnelError ? <span className="mt-1 block text-error" role="alert">{tunnelError}</span> : null}
+					</>
+				}
+			>
+				<div className="flex items-center gap-1">
+					<Button aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)} size="sm" type="button" variant="quiet">
+						{t(showDetails ? "remote.hidePairingDetails" : "remote.showPairingDetails")}
+					</Button>
+					<CopyButton text={link} label={t("remote.copyPairingLink")} copiedLabel={t("remote.pairingLinkCopied")} />
+				</div>
+			</SettingsRow>
+			{showDetails ? (
 				<>
-					<PairingValue label={t("mobile.address")} value={address} copyLabel={t("mobile.copyAddress")} copiedLabel={t("mobile.addressCopied")} />
+					<PairingValue label={t("mobile.address")} value={endpointUrl(endpoint)} copyLabel={t("mobile.copyAddress")} copiedLabel={t("mobile.addressCopied")} />
 					<PairingValue label={t("mobile.pairingCode")} value={pairingCode} copyLabel={t("mobile.copyPairingCode")} copiedLabel={t("mobile.pairingCodeCopied")} />
 				</>
 			) : null}
-			{codeFailed ? (
-				<SettingsRow label={t("mobile.pairingCode")}>
-					<Button loading={pairing.isFetching} onClick={() => void pairing.refetch()} size="sm" type="button" variant="quiet">{t("notify.retry")}</Button>
-				</SettingsRow>
-			) : null}
-		</SettingsSection>
+		</>
 	);
 }
 

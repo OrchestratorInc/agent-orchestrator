@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
@@ -10,7 +10,7 @@ const remotes = vi.hoisted(() => ({
 	list: vi.fn(async () => saved.entries),
 	add: vi.fn(async ({ label, url }: { label: string; url: string }) => {
 		saved.entries = [{ hostId: "box-a", label, url }];
-		return "online" as "online" | "incompatible";
+		return "online" as "online" | "incompatible" | "offline";
 	}),
 	connect: vi.fn(async (url: string) => ({ hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000" })),
 	disconnect: vi.fn(async () => undefined),
@@ -22,13 +22,15 @@ const remotes = vi.hoisted(() => ({
 		return true;
 	}),
 	linkAccountHost: vi.fn(async () => undefined),
+	computerName: vi.fn(async () => "Sam’s Mac mini"),
 	update: vi.fn(async (_oldUrl: string, changes: { label?: string; url?: string }) => {
 		saved.entries = saved.entries.map((host) => ({ ...host, label: changes.label ?? host.label, url: changes.url ?? host.url }));
 		return "online" as const;
 	}),
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes } }));
-const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[], codeFails: false }));
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn(async (_text: string) => undefined) }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes, clipboard } }));
+const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[], codeFails: false, tailscaleReason: "" }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: {
 		GET: vi.fn(async (path: string) => ({ data: path.endsWith("/status") ? mobile.status : { devices: [] } })),
@@ -36,7 +38,19 @@ vi.mock("../../lib/api-client", () => ({
 			mobile.calls.push(path);
 			if (path.endsWith("/pairing-code") && mobile.codeFails) return { error: { message: "code failed" } };
 			if (path.endsWith("/pairing-code")) return { data: { code: "ABCD-1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } };
-			mobile.status = { ...mobile.status, enabled: true, securePairing: { active: true, host: "mac-mini.example.ts.net" } };
+			if (path.endsWith("/tailscale")) {
+				if (mobile.tailscaleReason) return { error: { details: { reason: mobile.tailscaleReason, detail: "" } } };
+				mobile.status = { ...mobile.status, useTailscale: true };
+				return { data: mobile.status };
+			}
+			mobile.status = {
+				...mobile.status,
+				enabled: true,
+				endpoints: mobile.status.useTailscale
+					? [{ kind: "lan", host: "192.168.1.20", port: 3011, secure: false }, { kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }]
+					: [{ kind: "tunnel", host: "mac-mini.example.com", port: 443, secure: true }],
+				securePairing: { active: mobile.status.useTailscale === true, host: "mac-mini.example.ts.net" },
+			};
 			return { data: mobile.status };
 		}),
 	},
@@ -49,9 +63,13 @@ const localUpdate = vi.hoisted(() => ({ status: { state: "idle" } as { state: st
 vi.mock("../../hooks/useUpdateStatus", () => ({ useUpdateStatus: () => localUpdate.status }));
 
 import { TooltipProvider } from "../ui/tooltip";
+import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
+import { buildPairingOffer, PAIRING_LINK_BASE, pairingCodeUrl, parsePairingLink } from "../../lib/pairing-payload";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
 const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
+
+const useAddressForm = () => fireEvent.click(screen.getByRole("button", { name: "Enter address and code instead" }));
 
 afterEach(() => {
 	account.status = "authenticated";
@@ -60,6 +78,8 @@ afterEach(() => {
 	mobile.status = {};
 	mobile.calls = [];
 	mobile.codeFails = false;
+	mobile.tailscaleReason = "";
+	clipboard.writeText.mockClear();
 	useUiStore.setState({ remoteHosts: false });
 	remotes.connect.mockClear();
 	remotes.list.mockClear();
@@ -76,6 +96,7 @@ it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 	remotes.linkAccountHost.mockClear();
 	renderSettings();
 	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
+	useAddressForm();
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "https://box-a.example.ts.net" } });
 	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "secret123" } });
@@ -84,30 +105,110 @@ it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 	expect(remotes.linkAccountHost).not.toHaveBeenCalled();
 });
 
-it("lets another computer pair with this one signed out, over Tailscale", async () => {
-	account.status = "unauthenticated";
-	mobile.status = { enabled: false, useTailscale: true, noPublicTunnel: false, password: "secret", endpoints: [], securePairing: { active: false, host: "" } };
-	renderSettings();
+const offAccess = (tailscaleHost: string) => ({ enabled: false, useTailscale: false, noPublicTunnel: false, tailscaleHost, hostId: "h_mini", password: "secret", endpoints: [], securePairing: { active: false, host: "" } });
+const turnOnAccess = async () => {
 	const access = screen.getByRole("switch", { name: "Allow access from your devices" });
 	await waitFor(() => expect(access).toBeEnabled());
-	expect(screen.queryByText("ABCD-1234")).toBeNull();
+	expect(screen.queryByRole("switch", { name: "Use Tailscale" })).toBeNull();
 	fireEvent.click(access);
-	expect(await screen.findByText("ABCD-1234")).toBeVisible();
+};
+
+it("shares a pairing link over Tailscale without opening a tunnel first", async () => {
+	account.status = "unauthenticated";
+	mobile.status = offAccess("100.64.0.7");
+	renderSettings();
+	await turnOnAccess();
+	fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+	expect(mobile.calls.slice(0, 2)).toEqual(["/api/v1/mobile/tailscale", "/api/v1/mobile/enable"]);
+	expect(screen.getByRole("switch", { name: "Use Tailscale" })).toBeChecked();
+	await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
+	expect(parsePairingLink(clipboard.writeText.mock.calls[0][0])).toEqual({ hostId: "h_mini", name: "Sam’s Mac mini", url: "https://mac-mini.example.ts.net", code: "ABCD-1234" });
+	fireEvent.click(screen.getByRole("button", { name: "Show address and code" }));
 	expect(screen.getByText("https://mac-mini.example.ts.net")).toBeVisible();
-	expect(mobile.calls[0]).toBe("/api/v1/mobile/enable");
+	expect(screen.getByText("ABCD-1234")).toBeVisible();
 });
 
-it("shows the internet address without Tailscale, and retries a failed pairing code", async () => {
+it("never mentions Tailscale on a computer without it", async () => {
+	account.status = "unauthenticated";
+	mobile.status = offAccess("");
+	renderSettings();
+	await turnOnAccess();
+	expect(await screen.findByRole("button", { name: "Copy link" })).toBeVisible();
+	expect(mobile.calls).not.toContain("/api/v1/mobile/tailscale");
+	expect(screen.queryByText(/Tailscale/)).toBeNull();
+});
+
+it("stays off when Tailscale is not ready, until the internet is chosen", async () => {
+	account.status = "unauthenticated";
+	mobile.status = offAccess("100.64.0.7");
+	mobile.tailscaleReason = "no_certs";
+	renderSettings();
+	await turnOnAccess();
+	const internet = await screen.findByRole("button", { name: "Use the internet instead" });
+	expect(mobile.calls).toEqual(["/api/v1/mobile/tailscale"]);
+	expect(screen.getByRole("switch", { name: "Allow access from your devices" })).not.toBeChecked();
+	fireEvent.click(internet);
+	expect(await screen.findByRole("button", { name: "Copy link" })).toBeVisible();
+	expect(mobile.calls[1]).toBe("/api/v1/mobile/enable");
+});
+
+it("retries a failed pairing code", async () => {
 	account.status = "unauthenticated";
 	mobile.codeFails = true;
-	mobile.status = { enabled: true, useTailscale: false, noPublicTunnel: false, password: "secret", endpoints: [{ kind: "lan", host: "192.168.1.20", port: 3011 }, { kind: "tunnel", host: "mac-mini.example.com", port: 443, secure: true }], securePairing: { active: false, host: "" } };
+	mobile.status = { ...offAccess(""), enabled: true, endpoints: [{ kind: "lan", host: "192.168.1.20", port: 3011 }, { kind: "tunnel", host: "mac-mini.example.com", port: 443, secure: true }] };
 	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
 	const retry = await screen.findByRole("button", { name: "Retry" });
 	mobile.codeFails = false;
 	fireEvent.click(retry);
-	expect(await screen.findByText("ABCD-1234")).toBeVisible();
-	expect(screen.getByText("https://mac-mini.example.com:443")).toBeVisible();
+	fireEvent.click(await screen.findByRole("button", { name: "Show address and code" }));
+	expect(screen.getByText("https://mac-mini.example.com")).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("adds a host from its pairing link alone, and refuses other text", async () => {
+	const field = () => screen.getByRole("textbox", { name: "Pairing link" });
+	renderSettings();
+	fireEvent.change(field(), { target: { value: "https://mac-mini.example.ts.net" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("This isn't a pairing link");
+	expect(remotes.add).not.toHaveBeenCalled();
+	const link = pairingCodeUrl(buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], password: "ABCD-1234", hostId: "h_mini", name: "Sam’s Mac mini", platform: "" }), PAIRING_LINK_BASE);
+	fireEvent.change(field(), { target: { value: ` ${link}\n` } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "Sam’s Mac mini", url: "https://mac-mini.example.ts.net", password: "ABCD-1234" }));
+	saved.entries = [{ hostId: "h_mini", label: "Office", url: "https://old.example" }];
+	cleanup();
+	renderSettings();
+	await screen.findByText("Office");
+	fireEvent.change(field(), { target: { value: link } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Office", url: "https://mac-mini.example.ts.net", password: "ABCD-1234" }));
+});
+
+it("accepts an address without https, and says when Tailscale is off on this computer", async () => {
+	remotes.add.mockResolvedValueOnce("offline");
+	mobile.status = offAccess("");
+	renderSettings();
+	useAddressForm();
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Mini" } });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "mac-mini.example.ts.net" } });
+	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "ABCD-1234" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Tailscale isn't running on this computer");
+	expect(remotes.add).toHaveBeenCalledWith({ label: "Mini", url: "https://mac-mini.example.ts.net", password: "ABCD-1234" });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "192.168.1.20:3011" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Mini", url: "http://192.168.1.20:3011", password: "ABCD-1234" }));
+});
+
+it("shows a connected host and starts a task on it", async () => {
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "https://box-a.example" }];
+	const shell = { remoteHosts: [{ ...saved.entries[0], status: "connected" }] } as unknown as ShellContextValue;
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ShellProvider value={shell}><RemoteHostsSettings /></ShellProvider></TooltipProvider></QueryClientProvider>);
+	fireEvent.click(await screen.findByRole("button", { name: "New task on Box A" }));
+	expect(screen.getByText("· Connected", { exact: false })).toBeVisible();
+	expect(useUiStore.getState().newTaskRequest).toMatchObject({ hostId: "box-a" });
+	useUiStore.getState().clearNewTaskRequest();
 });
 
 it("drops the account's hosts on sign-out, even when the signed-out list fails", async () => {
@@ -126,6 +227,7 @@ it("does not connect a newly paired host after Remote hosts is turned off", asyn
 	let finishAdd: ((health: "online") => void) | undefined;
 	remotes.add.mockImplementationOnce(() => new Promise((resolve) => { finishAdd = resolve; }));
 	renderSettings();
+	useAddressForm();
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "http://box-a:3001" } });
 	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "secret123" } });
@@ -141,6 +243,7 @@ it("does not connect a newly paired host after Remote hosts is turned off", asyn
 it("pairs a host and shows it in the saved-host list", async () => {
 	renderSettings();
 	expect(screen.getByRole("switch", { name: "Connect to remote hosts" })).toHaveAttribute("aria-checked", "false");
+	useAddressForm();
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "http://box-a:3001" } });
 	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "secret123" } });
@@ -154,6 +257,7 @@ it("pairs a host and shows it in the saved-host list", async () => {
 it("explains an incompatible host without adding it", async () => {
 	remotes.add.mockResolvedValueOnce("incompatible");
 	renderSettings();
+	useAddressForm();
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "http://box-a:3001" } });
 	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "secret123" } });

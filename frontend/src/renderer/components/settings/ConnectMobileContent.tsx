@@ -62,6 +62,7 @@ const STORE_LINKS = [
 
 import {
 	buildPairingOffer,
+	PAIRING_LINK_BASE,
 	pairingCodeUrl,
 	type PairingEndpoint,
 } from "../../lib/pairing-payload";
@@ -198,7 +199,6 @@ let pairingHandledFor: unknown = null;
 /** The app's registered scheme (app.json `expo.scheme`), not a universal link:
  * it works today, with no association files to host and no store listing
  * required. Universal links can be added later without changing the payload. */
-const PAIRING_LINK_BASE = "aomobile://pair";
 
 /** A decoy with the same payload shape as a real pairing offer, drawn at the
  * same pinned QR version, so the blurred preview looks like the code it
