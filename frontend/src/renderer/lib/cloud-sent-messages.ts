@@ -68,15 +68,20 @@ export function cloudSendAttempt(queryClient: QueryClient, orgId: string, sessio
 	};
 }
 
+export function recordAcceptedCloudTurn(queryClient: QueryClient, orgId: string, sessionId: string, attempt: ReturnType<typeof cloudSendAttempt>, message: { sequence: number; turnId?: unknown }) {
+	const { turnId, sequence } = message;
+	if (sequence > attempt.after && typeof turnId === "string" && turnId) {
+		queryClient.setQueryData<ReadonlyMap<string, string>>(acceptedKey(orgId, sessionId), (current) =>
+			current?.has(turnId) ? current : new Map(current).set(turnId, attempt.at));
+	}
+}
+
 export async function trackCloudTurn<T extends { event: CloudCpClientEvent }>(queryClient: QueryClient, orgId: string, sessionId: string, request: Promise<T>): Promise<T> {
-	const { at: sentAt, after: before } = cloudSendAttempt(queryClient, orgId, sessionId);
+	const attempt = cloudSendAttempt(queryClient, orgId, sessionId);
 	const result = await request;
 	const event = result?.event;
-	if (event?.type !== "chat.user_message" || event.sessionId !== sessionId || event.sequence <= before) return result;
-	const turnId = payloadOf(event).turnId;
-	if (typeof turnId === "string" && turnId) {
-		queryClient.setQueryData<ReadonlyMap<string, string>>(acceptedKey(orgId, sessionId), (current) =>
-			current?.has(turnId) ? current : new Map(current).set(turnId, sentAt));
+	if (event?.type === "chat.user_message" && event.sessionId === sessionId) {
+		recordAcceptedCloudTurn(queryClient, orgId, sessionId, attempt, { sequence: event.sequence, turnId: payloadOf(event).turnId });
 	}
 	return result;
 }

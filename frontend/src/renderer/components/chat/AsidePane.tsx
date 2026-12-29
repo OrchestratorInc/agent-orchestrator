@@ -30,6 +30,7 @@ import {
 import { flashChatMessage } from "../../lib/chat-flash";
 import { requestMentionFocus } from "../../lib/cloud-mention-open";
 import { CHAT_EVENTS_CACHE_MS } from "../../lib/cloud-chat-history";
+import { cloudSendAttempt, recordAcceptedCloudTurn } from "../../lib/cloud-sent-messages";
 import { cloudMeQueryKey } from "../../lib/cloud-offering";
 import type {
 	CloudCpAside,
@@ -1322,9 +1323,11 @@ export function CloudAsidePane({
 		const shownVersions = seen;
 		try {
 			const body = { text, ...(mentions.length ? { mentions: mentions.map(mentionToken) } : {}), clientMessageId };
+			const attempt = sendToAgent ? cloudSendAttempt(queryClient, orgId, sessionId) : undefined;
 			const result = await client.replyToSessionAside(orgId, sessionId, asideId, sendToAgent
 				? { ...body, sendToAgent: true, throughSequence, seen: shownVersions }
 				: body);
+			if (attempt && result.sentMessage) recordAcceptedCloudTurn(queryClient, orgId, sessionId, attempt, result.sentMessage);
 			if (sendToAgent) setRefusedSeen(undefined);
 			const reply = result.reply;
 			if (reply) {

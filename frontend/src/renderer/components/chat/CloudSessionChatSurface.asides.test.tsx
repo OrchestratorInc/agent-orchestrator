@@ -621,13 +621,15 @@ describe("comment threads", () => {
 		cloudMocks.replyToSessionAside.mockImplementation(async (_o: string, _s: string, asideId: string, body: { text: string; clientMessageId: string }) => ({
 			reply: { replyId: "cr-2", asideId, text: body.text, mentions: [], authorUserId: "u-priya", authorName: "Priya Shah", createdAt: at },
 			aside: { ...commentAside, resolvedAt: at, resolvedBy: { userId: "u-priya", name: "Priya Shah" }, sentToAgentAt: at, sentToAgentBy: { userId: "u-priya", name: "Priya Shah" } },
-			sentMessage: { sequence: 60 },
+			sentMessage: { sequence: 60, turnId: "turn-3" },
 		}));
 		// The comment's event (50) is after its message's (41).
 		const read: CloudCpAsideThread = { ...commentThread, replies: [{ ...commentThread.replies[0]!, sequence: 50 }] };
 		cloudMocks.getSessionAside.mockImplementation(async (_o: string, _s: string, asideId: string) => (asideId === "c-1" ? read : thread));
 		openAside(session.id, "c-1");
-		renderSurface();
+		const history = [...events.slice(0, 2), { ...tagged, sequence: 42, type: "chat.turn_completed", payload: { turnId: "turn-1" } }];
+		cloudMocks.listChatEvents.mockResolvedValue({ events: history, hasMore: false, nextAfter: 42, hasOlder: false });
+		const { queryClient } = renderSurface(undefined, { ...session, kind: "orchestrator" });
 		const pane = await screen.findByTestId("aside-pane");
 		const checkbox = await within(pane).findByRole("checkbox", { name: "Also send to agent" });
 		expect(checkbox).not.toBeChecked();
@@ -642,6 +644,15 @@ describe("comment threads", () => {
 		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		expect(await within(pane).findByText(/Sent to the agent · resolved by Priya Shah/)).toBeInTheDocument();
 		expect(pane.querySelector("[data-comment-send-to-agent]")).toBeNull();
+		act(() => {
+			queryClient.setQueryData(cloudChatEventsKey("org-1", session.id), [...history, {
+				...tagged, sequence: 60, payload: { text: "Agreed, use jitter.", turnId: "turn-3", authorUserId: "u-priya", fromAside: { asideId: "c-1", anchorKind: "agent_message" } },
+			}]);
+		});
+		await waitFor(() => expect(lastProps()).toMatchObject({
+			snapshot: { turns: [{ id: "turn-1", state: "completed" }, { id: "turn-3", state: "running", unclaimed: true }] },
+			canInterrupt: false,
+		}));
 	});
 
 	it("sends the thread as it is with the box ticked and nothing typed", async () => {
