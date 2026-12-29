@@ -1,4 +1,4 @@
-import { createElement, useCallback, useLayoutEffect } from "react";
+import { createElement, useLayoutEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ vi.mock("react-native", () => ({ AppState: { currentState: "active" } }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => true }));
 vi.mock("../connectionError", () => ({ userFacingError: (_cause: unknown, fallback: string) => fallback }));
 
+import type { FilesBackend } from "./backend";
 import type { WorkspaceFileDetail, WorkspaceManifest } from "./api";
 import { cachedManifest, rememberManifest, useWorkspaceFile } from "./useWorkspace";
 
@@ -38,15 +39,16 @@ describe("the file viewer", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const first = { path: "a" } as WorkspaceFileDetail;
 		const second = { path: "b" } as WorkspaceFileDetail;
-		const file = vi.fn<(path: string) => Promise<WorkspaceFileDetail>>()
+		const file = vi.fn<FilesBackend["file"]>()
 			.mockResolvedValueOnce(first)
 			.mockRejectedValueOnce(new Error("offline"))
 			.mockResolvedValueOnce(second);
+		const backend = { file };
+		const read = {};
 		let current: ReturnType<typeof useWorkspaceFile>;
 		const stale: string[] = [];
 		function Viewer({ path, fingerprint }: { path: string; fingerprint: string }) {
-			const readFile = useCallback(() => file(path), [path]);
-			const state = useWorkspaceFile(readFile, fingerprint);
+			const state = useWorkspaceFile(backend, "session", path, read, fingerprint);
 			useLayoutEffect(() => {
 				current = state;
 				if (state.detail && state.detail.path !== path) stale.push(state.detail.path);
@@ -72,5 +74,13 @@ describe("the file viewer", () => {
 		await act(async () => { renderer!.update(view("b", "3")); });
 		expect(file).toHaveBeenCalledTimes(4);
 		expect(current!.detail).toBe(second);
+
+		file.mockImplementationOnce(() => new Promise(() => {}));
+		await act(async () => { renderer!.update(view("c", "4")); });
+		const signal = file.mock.calls.at(-1)?.[3];
+		expect(signal?.aborted).toBe(false);
+		act(() => renderer!.unmount());
+		renderer = undefined;
+		expect(signal?.aborted).toBe(true);
 	});
 });

@@ -131,8 +131,9 @@ describe("retained-stack host routes", () => {
 	// A read that waits for the connection is cancelled with the screen that asked for it.
 	it("cancels a file, folder, search or image read with the screen that asked for it", () => {
 		const file = source("../app/files/[sessionId]/file.tsx");
-		expect(file).toContain("useEffect(() => () => reading.current?.abort(), []);");
-		expect(file).toContain("await branchBackend.file(id, path, read, controller.signal);");
+		const workspace = source("./files/useWorkspace.ts");
+		expect(workspace).toContain("return () => reading.current?.abort();");
+		expect(workspace).toContain("await backend.file(sessionId, path, read, controller.signal);");
 		expect(file).toContain("retryWhenVerified(backend, (signal) => backend.imageSource(sessionId, path, which, version, read, signal), controller.signal)");
 		const folder = source("./files/FolderList.tsx");
 		expect(folder).toContain("useEffect(() => () => inFlight.current?.abort(), []);");

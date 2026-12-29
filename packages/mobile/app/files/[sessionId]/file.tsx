@@ -156,31 +156,13 @@ function SessionFileContent() {
 	// whole workspace version for a file the manifest does not list.
 	// Another branch moves on its own, with nothing in the worktree's version to say so.
 	const fingerprint = listed?.fileFingerprint || (viewing ? "" : manifest?.workspaceVersion) || "";
-	// The read in flight, cancelled by the next one and when the page closes, so
-	// one still waiting for the connection is never sent for a page that has gone.
-	const reading = useRef<AbortController | null>(null);
-	useEffect(() => () => reading.current?.abort(), []);
-	const readFile = useCallback(async () => {
-		reading.current?.abort();
-		if (!branchBackend || !hostMatches || !path) return;
-		const controller = new AbortController();
-		reading.current = controller;
-		try {
-			const detail = await branchBackend.file(id, path, read, controller.signal);
-			if (!controller.signal.aborted) return detail;
-		} catch (cause) {
-			if (!controller.signal.aborted) throw cause;
-		}
-	}, [branchBackend, hostMatches, id, path, read]);
-	const { detail, loading, error: loadError, load } = useWorkspaceFile(readFile, fingerprint);
+	const { detail, loading, error: loadError, load } = useWorkspaceFile(branchBackend, id, path, read, fingerprint);
 
-	// A new path starts from a clean slate; the same path reloads quietly when the
-	// agent edits it, keeping the reader's place.
 	useEffect(() => {
 		setRevealed({});
 		setSelection(null);
 		setActionError(undefined);
-	}, [readFile]);
+	}, [load]);
 
 	const changed = Boolean(detail ? detail.status !== "unmodified" || detail.diff : listed);
 	const effectiveMode: Mode = !changed ? "file" : detail?.deleted ? "diff" : mode;
