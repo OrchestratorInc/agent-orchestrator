@@ -1854,8 +1854,9 @@ func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
 }
 
 type deviceProberFake struct {
-	mu   sync.Mutex
-	auth domain.AgentAuthenticationObservation
+	mu     sync.Mutex
+	auth   domain.AgentAuthenticationObservation
+	probes int
 }
 
 func (f *deviceProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
@@ -1864,8 +1865,10 @@ func (f *deviceProberFake) ResolveAgentBinary(_ context.Context, agentID string)
 func (f *deviceProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.probes++
 	return f.auth, nil
 }
+func (f *deviceProberFake) wasProbed() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.probes > 0 }
 func (f *deviceProberFake) set(state domain.AgentAuthenticationState, code string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1876,7 +1879,7 @@ func (f *deviceProberFake) set(state domain.AgentAuthenticationState, code strin
 }
 
 // Connecting lets the account's web sessions use this computer, so it follows
-// only a confirmed sign-in, and only while the computer is known to be offline.
+// only a sign-in this login made, and only while the computer is known to be offline.
 func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
 	poll := deviceConnectPoll
 	deviceConnectPoll = 10 * time.Millisecond
@@ -1885,18 +1888,20 @@ func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
 	const screen = "  Terms of Service: https://www.perplexity.ai/hub/legal/terms-of-service\r\n\r\n  " + link + "\r\n\r\nCheck that the page shows the code ABV5-Z0VW.\r\nWaiting for approval…"
 	for _, tc := range []struct {
 		name, code, want string
-		state            domain.AgentAuthenticationState
+		before, state    domain.AgentAuthenticationState
 		opens            int
 	}{
-		{"offline", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationAuthorized, 2},
-		{"already connected", "perplexity_connected", "succeeded", domain.AgentAuthenticationAuthorized, 1},
-		{"device unknown", "", "succeeded", domain.AgentAuthenticationAuthorized, 1},
-		{"signed out", "", "failed", domain.AgentAuthenticationUnauthorized, 1},
+		{"offline", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized, 2},
+		{"already connected", "perplexity_connected", "succeeded", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized, 1},
+		{"device unknown", "", "succeeded", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized, 1},
+		{"signed out", "", "failed", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationUnauthorized, 1},
+		{"signed in before", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationAuthorized, domain.AgentAuthenticationAuthorized, 1},
+		{"unknown before", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationUnknown, domain.AgentAuthenticationAuthorized, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			terminal := &guidedTerminalFake{output: screen}
 			prober := &deviceProberFake{}
-			prober.set(tc.state, tc.code)
+			prober.set(tc.before, "")
 			svc := NewWithAgentResolver(nil, prober, terminal, t.TempDir())
 			started, err := svc.StartLogin(t.Context(), "perplexity", "native", "")
 			if err != nil {
@@ -1914,6 +1919,8 @@ func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
 			}
 			wait("the approval link and code", func(s LoginSnapshot) bool { return s.LoginURL == link && s.DeviceCode == "ABV5-Z0VW" })
 			exit := func() { terminal.mu.Lock(); terminal.alive = false; terminal.mu.Unlock() }
+			wait("the check before login", func(LoginSnapshot) bool { return prober.wasProbed() })
+			prober.set(tc.state, tc.code)
 			exit()
 			if tc.opens == 2 {
 				wait("the connection", func(s LoginSnapshot) bool {

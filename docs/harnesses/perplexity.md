@@ -28,9 +28,12 @@ the account's email and plan. Computer has to be available on the account.
 The computer AO runs on must also be connected with `perplexity connect`. It is
 separate from signing in, keeps running in the background, and also lets the
 account's sessions on the web use that computer. After a login started in
-Settings, AO confirms the sign-in and, if the computer is offline, runs it in
-the background; Settings states the access while signing in, and so does
-Perplexity's own login screen. AO never runs it at any other time unasked, so a
+Settings (in the panel or its terminal) or during first-run setup, AO confirms
+the sign-in and, if the computer is offline, runs it in the background; both
+screens state the access while signing in, and so does Perplexity's own login
+screen. AO does this only when a fresh check found the account signed out as the
+login started: a login can end without approval while an older sign-in still
+passes the check. AO never runs it at any other time unasked, so a
 computer you disconnected stays disconnected: **Connect** in Settings explains
 the access and asks first. Both pass the home folder as `--cwd`, the default
 folder for web sessions, because login terminals run in a folder AO deletes.

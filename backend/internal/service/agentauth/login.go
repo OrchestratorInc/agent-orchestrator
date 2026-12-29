@@ -669,6 +669,7 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	status := "running"
+	finishCtx := ctx
 	for status == "running" {
 		select {
 		case <-ctx.Done():
@@ -695,6 +696,10 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			}
 			if s.signedIn(ctx, op) {
 				status = "succeeded"
+				if ctx.Err() == nil {
+					// Connecting may outlast the login deadline.
+					finishCtx = context.WithoutCancel(ctx)
+				}
 				s.connectAfterSignIn(ctx, op.snapshot.AgentID, func() {
 					s.mu.Lock()
 					defer s.mu.Unlock()
@@ -710,7 +715,7 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 	op.clearPromptsLocked()
 	s.mu.Unlock()
 	closed := closeLoginTerminal(context.WithoutCancel(ctx), terminal, op.terminalID)
-	s.completeLogin(ctx, op, status, !closed)
+	s.completeLogin(finishCtx, op, status, !closed)
 }
 
 func closeLoginTerminal(ctx context.Context, terminal guidedAuthTerminal, id string) bool {

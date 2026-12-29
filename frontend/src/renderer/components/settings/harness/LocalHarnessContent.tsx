@@ -881,7 +881,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		try {
 			await closeAuthTerminal(workflow.terminal.handleId, hostId);
 			void queryClient.invalidateQueries({ queryKey: shellKey });
-			await checkAuth(workflow.agentId, { fresh: true });
+			const checked = await checkAuth(workflow.agentId, { fresh: true });
+			if (workflow.action === "login" && agentAuthPlans.get(workflow.agentId)?.connectCommand && authWorkflowSucceeded(workflow, checked?.agent?.authStatus)) {
+				await recordAgentSignIn(workflow.agentId, hostId).catch(() => undefined);
+				await checkAuth(workflow.agentId, { fresh: true });
+			}
 			if (authWorkflowRef.current?.terminal.handleId === workflow.terminal.handleId) {
 				authWorkflowRef.current = null;
 				setAuthWorkflow(null);
@@ -891,7 +895,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
 			return false;
 		}
-	}, [checkAuth, hostId, queryClient, shellKey, t]);
+	}, [agentAuthPlans, checkAuth, hostId, queryClient, shellKey, t]);
 
 	// A login the panel could not confirm may still have taken: the daemon keeps
 	// re-checking readiness. Once the harness reads as logged in, close the panel
@@ -982,7 +986,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
-				onClose={closeUILogin}
+				onClose={(signedIn) => {
+					closeUILogin(signedIn);
+					if (!signedIn && authPlan?.connectCommand) void checkAuth(agentId, { fresh: true });
+				}}
 				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
 				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {

@@ -50,7 +50,7 @@ Look for **perplexity** followed by a version number. The separate `pplx` comman
   Computer sessions on your account, including sessions started on the web, can use this device with your operating system permissions. Shell commands can run without prompting, even outside the worktree. Perplexity controls [which actions require approval](https://github.com/perplexityai/perplexity/blob/main/docs/security/privacy-and-enterprise.md#approvals).
 </Callout>
 
-1. Choose **Log in** in Perplexity’s agent settings or run `perplexity login`. Follow the browser or one-time code prompt. When you log in from the settings, Orchestrator checks the sign-in and connects this device for you. An API key alone won’t sign you in to Computer.
+1. Choose **Log in** in Perplexity’s agent settings or run `perplexity login`. Follow the browser or one-time code prompt. When you log in from the settings or during first-run setup, Orchestrator checks the sign-in and connects this device for you. An API key alone won’t sign you in to Computer.
 2. If Orchestrator still shows **Not connected**, or you disconnected the device earlier, select **Connect** in **Settings → Agents → Perplexity** and confirm the prompt that explains the access. For a remote host, choose it in the menu at the top of **Settings → Agents** first. Without the app, run `perplexity device status` on the session host, then `perplexity connect` if it reports an offline device. Check the status again.
 3. In **Perplexity → Health**, select **Check again**. From the Orchestrator CLI, use `ao agent ls --refresh`. Confirm that Orchestrator recognizes your account and the device connection is running.
 

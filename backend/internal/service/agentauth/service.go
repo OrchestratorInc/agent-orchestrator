@@ -223,9 +223,15 @@ type Service struct {
 	keysMu         sync.Mutex
 	operations     map[string]*loginOperation
 	terminalStarts map[string]bool
-	closed         bool
-	commandContext func(context.Context, string, ...string) *exec.Cmd
-	loginTimeout   time.Duration
+	// unclosedConnects holds, per harness, the hidden connect terminal that
+	// could not be closed, so the next login, logout or connect retries it.
+	unclosedConnects map[string]string
+	// signedOutBefore reports, per harness that needs connecting, whether a
+	// fresh check found it signed out when its latest login started.
+	signedOutBefore map[string]chan bool
+	closed          bool
+	commandContext  func(context.Context, string, ...string) *exec.Cmd
+	loginTimeout    time.Duration
 	// loginCommands caches hasLoginCommand's answer per binary file, so a
 	// sign-in does not wait for the CLI's help each time it starts.
 	loginCommandsMu sync.Mutex
@@ -267,7 +273,7 @@ func NewWithAgentResolver(executables ExecutableFinder, agents AgentBinaryResolv
 		// never delays daemon startup. A value the user set there since is
 		// left in place.
 	}
-	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), commandContext: process.CommandContext, loginTimeout: loginLifetime}
+	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), unclosedConnects: make(map[string]string), signedOutBefore: make(map[string]chan bool), commandContext: process.CommandContext, loginTimeout: loginLifetime}
 	if len(republish) > 0 {
 		go s.republishProviderKeys(republish)
 	}
@@ -380,9 +386,43 @@ var (
 
 const deviceConnectChecks = 4
 
-// connectAfterSignIn connects this computer in the background when a fresh
-// check says it is offline. A failure leaves the sign-in in place, and
-// Settings then offers Connect. The caller holds the harness's login exclusion.
+// noteSignedOut records whether agentID is signed out as its login starts. A
+// login can end without approval while an older sign-in still passes the check,
+// so only a sign-in that was missing before proves the user approved this one.
+func (s *Service) noteSignedOut(ctx context.Context, agentID string) {
+	result := make(chan bool, 1)
+	s.mu.Lock()
+	s.signedOutBefore[agentID] = result
+	s.mu.Unlock()
+	// #nosec G118 -- The bounded check must continue after its HTTP request returns.
+	go func() {
+		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		result <- s.nativeSignInState(probeCtx, agentID) == domain.AgentAuthenticationUnauthorized
+	}()
+}
+
+// wasSignedOut consumes noteSignedOut's answer; without one it is false.
+func (s *Service) wasSignedOut(ctx context.Context, agentID string) bool {
+	s.mu.Lock()
+	result := s.signedOutBefore[agentID]
+	delete(s.signedOutBefore, agentID)
+	s.mu.Unlock()
+	if result == nil {
+		return false
+	}
+	select {
+	case signedOut := <-result:
+		return signedOut
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// connectAfterSignIn connects this computer in the background when the login
+// just signed the user in and a fresh check says it is offline. Otherwise, and
+// after a failure, the sign-in stays in place and Settings offers Connect. The
+// caller holds the harness's login exclusion.
 func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starting func()) {
 	plan := planByAgentID[agentID]
 	terminal, ok := s.terminals.(guidedAuthTerminal)
@@ -391,7 +431,7 @@ func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starti
 	}
 	ctx, cancel := context.WithTimeout(ctx, deviceConnectTimeout)
 	defer cancel()
-	if !s.deviceOffline(ctx, agentID) || ctx.Err() != nil {
+	if !s.wasSignedOut(ctx, agentID) || !s.deviceOffline(ctx, agentID) || ctx.Err() != nil {
 		return
 	}
 	plan, err := connectPlan(plan)
@@ -404,7 +444,7 @@ func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starti
 	if err != nil {
 		return
 	}
-	defer closeLoginTerminal(context.WithoutCancel(ctx), terminal, result.Terminal.HandleID)
+	defer s.closeConnectTerminal(context.WithoutCancel(ctx), terminal, agentID, result.Terminal.HandleID)
 	ticker := time.NewTicker(deviceConnectPoll)
 	defer ticker.Stop()
 	for checks := 0; checks < deviceConnectChecks; {
@@ -421,6 +461,18 @@ func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starti
 		}
 		checks++
 	}
+}
+
+func (s *Service) closeConnectTerminal(ctx context.Context, terminal guidedAuthTerminal, agentID, handleID string) bool {
+	closed := closeLoginTerminal(ctx, terminal, handleID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if closed {
+		delete(s.unclosedConnects, agentID)
+	} else {
+		s.unclosedConnects[agentID] = handleID
+	}
+	return closed
 }
 
 // deviceOffline is false when the check fails, which proves neither state.
@@ -478,6 +530,7 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 	// Reserve this harness's startup, but never hold the output/polling lock
 	// across binary resolution, workspace preparation, or terminal startup I/O.
 	s.terminalStarts[agentID] = true
+	unclosedConnect := s.unclosedConnects[agentID]
 	s.mu.Unlock()
 	release := func() {
 		s.mu.Lock()
@@ -486,6 +539,10 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 	}
 	if s.terminals == nil {
 		return release, nil
+	}
+	if terminal, ok := s.terminals.(guidedAuthTerminal); ok && unclosedConnect != "" && !s.closeConnectTerminal(ctx, terminal, agentID, unclosedConnect) {
+		release()
+		return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous connect command could not be stopped. Try again in a moment.", nil)
 	}
 	// Shellterm persists command ownership across same-app daemon restarts.
 	// Reconcile every retained handle, not just commands started by this service.
@@ -610,6 +667,9 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 			return StartResult{}, err
 		}
 		input.WorkingDir = workingDir
+	}
+	if plan.Action == ActionLogin && plan.ConnectCommand != "" {
+		s.noteSignedOut(ctx, plan.AgentID)
 	}
 	terminal, err := s.terminals.OpenCommandTerminal(ctx, input)
 	if err != nil {

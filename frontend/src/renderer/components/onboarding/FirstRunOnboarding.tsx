@@ -1239,13 +1239,14 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	// ready (a login can finish while its terminal stays open), then close the
 	// terminal on the user's behalf.
 	useVerifyWhileSigningIn(signingInAgent, signingInReady, verify);
+	const needsConnection = useCallback((agentId: string) => Boolean(authPlans.data?.find((plan) => plan.agentId === agentId)?.connectCommand), [authPlans.data]);
 	useEffect(() => {
 		if (!signingInAgent || !signingInReady || !workflow) return;
-		const needsConnection = Boolean(authPlans.data?.find((plan) => plan.agentId === signingInAgent)?.connectCommand);
+		const connect = needsConnection(signingInAgent);
 		void closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed")).then(async (closed) => {
-			if (closed && needsConnection) await recordAgentSignIn(signingInAgent).catch(() => undefined);
+			if (closed && connect) await recordAgentSignIn(signingInAgent).catch(() => undefined);
 		});
-	}, [authPlans.data, signingInAgent, signingInReady, workflow, setWorkflow, t]);
+	}, [needsConnection, signingInAgent, signingInReady, workflow, setWorkflow, t]);
 
 	const signIn = async (agentId: string) => {
 		setAuthError(null);
@@ -1313,6 +1314,8 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 		const attempt = onboardingActionAttempt("agent_sign_in", workflow.agentId);
 		if (await closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed"))) {
 			await verify([workflow.agentId]);
+			const signedIn = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.some((agent) => agent.id === workflow.agentId && agent.effectiveReadiness === "ready");
+			if (signedIn && needsConnection(workflow.agentId)) await recordAgentSignIn(workflow.agentId).catch(() => undefined);
 			// Closed by the person before the harness was signed in.
 			if (attempt !== undefined) settleSignIn(workflow.agentId, "cancelled", attempt);
 		}
@@ -1506,6 +1509,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 					/>
 				</div>
 			) : null}
+			{workflow && needsConnection(workflow.agentId) ? <p className="text-xs text-muted-foreground">{t("settings.harness.perplexityConnectAccess")}</p> : null}
 			{authError ? <p className="text-xs text-destructive" role="alert">{authError}</p> : null}
 			<StepAction>
 				{/* At least one ready agent is needed to orchestrate anything; GitHub
