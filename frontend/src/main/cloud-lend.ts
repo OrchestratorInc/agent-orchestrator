@@ -5,7 +5,7 @@
 // computer: the row, the grant, its apps and budget, and the confirmations.
 // AO Cloud and the sandbox can't switch any of it on or widen it.
 import {
-	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, parseElements, planCall,
+	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, namedElement, parseElements, planCall,
 	readsIn, ScopeRefusal, type Snapshot, TEXT_TOOLS, tokenSnapshot, windowIdOf, type WindowRef,
 } from "./cloud-lend-scope";
 
@@ -377,6 +377,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 		if (call.tool === "launch_app") {
 			const extra = Object.keys(args).filter((key) => !LAUNCH_KEYS.has(key));
 			if (extra.length) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `launch_app on a lent screen opens an app by bundle_id or name only, not ${extra.join(", ")}.`);
+			if (["bundle_id", "name", "app"].filter((key) => args[key] !== undefined && args[key] !== null).length > 1) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "Name the app to open once, with bundle_id or name.");
+			}
 			const app = namedApp(args);
 			if (!app) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "Name the app to open with bundle_id or name.");
 			return { app, names: [app] };
@@ -409,6 +412,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 		let button: string | undefined;
 		for (const action of plan.actions) {
 			const element = elementOf(known, action.token, action.index, action.window);
+			if (!element && (TEXT_TOOLS.has(action.tool) || action.token || action.index !== undefined)) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer can't tell which element that is. Read the window with get_window_state and use an element_token from it.`);
+			}
+			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(namedElement(action.args));
 			if (!element) continue;
 			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
 				throw new ScopeRefusal("LOCAL_SECRET_FIELD", "That field takes a password, PIN or one-time code. Cloud sessions never type into one. Use request_sign_in so the person signs in themselves.");

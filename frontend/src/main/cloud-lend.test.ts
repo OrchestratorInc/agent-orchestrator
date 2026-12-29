@@ -163,16 +163,13 @@ describe("cloud lend", () => {
 		]);
 	});
 
-	it("confirms steps that send or submit, and long secret-looking text", async () => {
+	it("confirms steps that send or submit", async () => {
 		const { open, step, cards } = setup({ confirm: false });
 		const socket = await open();
 		await step(socket, "c1", "click", { pid: 7 });
 		const send = await step(socket, "c2", "press_key", { pid: 7, key: "Return" });
 		expect(cards.at(-1)).toMatchObject({ kind: "confirm", reason: "submit" });
 		expect(send).toMatchObject({ status: "denied", error: { code: "LOCAL_CONFIRMATION_DENIED" } });
-		// Built at runtime: a key-shaped literal trips the secret scan.
-		await step(socket, "c3", "type_text", { pid: 7, text: ["sk", "_live_9fA3kQ7zLm2XbV8wP1nR4tY6uE0cJ5hD"].join("") });
-		expect(cards.at(-1)).toMatchObject({ kind: "confirm", reason: "blob" });
 	});
 
 	it("allow once covers one step", async () => {
@@ -385,6 +382,9 @@ describe("window scope", () => {
 			{ steps: [] },
 			{ steps: [{ wait_for: { text: "Inbox" } }], observe: { include_screenshot: true } },
 			{ pid: 7, window_id: 1, steps: [{ wait_for: { pid: 9, window_id: 2, text: "Inbox" } }] },
+			{ pid: 7, window_id: 1, steps: [{ click: { x: 1, y: 1 }, type_text: { text: "x" } }] },
+			{ pid: 7, window_id: 1, steps: [{ tool: "scroll", args: {}, click: { x: 1, y: 1 } }] },
+			{ pid: 7, window_id: 1, steps: [{ press_key: "Return" }] },
 			{ pid: 7, window_id: 1, steps: [{ click: { element_index: 3, target: { element_index: 2 } } }] },
 			{ pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:3", target: { element_token: "s5:2" } } }] },
 		].entries()) {
@@ -418,6 +418,8 @@ describe("window scope", () => {
 		}
 		const step = await harness.step(socket, "c2", "run_steps", { pid: 7, window_id: 1, steps: [{ get_desktop_state: {} }] });
 		expect(step.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		const twoNames = await harness.step(socket, "c2-names", "launch_app", { bundle_id: "com.apple.Safari", name: "Terminal" });
+		expect(twoNames.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 		const launch = await harness.step(socket, "c3", "launch_app", { name: "Safari", urls: ["https://example.com"] });
 		expect(launch.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 	});
@@ -432,7 +434,7 @@ describe("window scope", () => {
 		expect(known).toMatchObject({ status: "ok", ranOn: { app: "Simulator" } });
 	});
 
-	it("never types into a password field, and confirms a Send button", async () => {
+	it("never types into a password field, and confirms a Send button and long secret-looking text", async () => {
 		const harness = withReads(setup({ confirm: false }));
 		const socket = await harness.open();
 		await harness.step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
@@ -445,7 +447,28 @@ describe("window scope", () => {
 		expect(send.error).toMatchObject({ code: "LOCAL_CONFIRMATION_DENIED" });
 		const search = await harness.step(socket, "c5", "type_text", { element_token: "s5:4", text: "weather" });
 		expect(search).toMatchObject({ status: "ok" });
+		// Built at runtime: a key-shaped literal trips the secret scan.
+		await harness.step(socket, "c6", "type_text", { element_token: "s5:4", text: ["sk", "_live_9fA3kQ7zLm2XbV8wP1nR4tY6uE0cJ5hD"].join("") });
+		expect(harness.cards.at(-1)).toMatchObject({ kind: "confirm", reason: "blob" });
 		expect(ran(harness.calls, "type_text")).toHaveLength(1);
+
+		for (const [index, target] of [
+			{ role: "AXSecureTextField", name: "Password" }, { target: { name: "Password" } }, { x: 10, y: 20 }, { element_index: 99 }, {},
+		].entries()) {
+			const unread = await harness.step(socket, `type-${index}`, "type_text", { pid: 7, window_id: 1, text: "hunter2", ...target });
+			expect(unread.error, JSON.stringify(target)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		}
+		expect(ran(harness.calls, "type_text")).toHaveLength(1);
+	});
+
+	it("confirms a consequential button found by its name", async () => {
+		const harness = setup({ confirm: false });
+		const socket = await harness.open();
+		for (const [index, target] of [{ role: "AXButton", name: "Pay Now" }, { target: { label: "Delete" } }].entries()) {
+			const click = await harness.step(socket, `c${index}`, "click", { pid: 7, window_id: 1, ...target });
+			expect(click.error, JSON.stringify(target)).toMatchObject({ code: "LOCAL_CONFIRMATION_DENIED" });
+		}
+		expect(ran(harness.calls, "click")).toHaveLength(0);
 	});
 
 	it("sees and does nothing while the person signs in, for every session", async () => {

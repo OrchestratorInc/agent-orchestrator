@@ -111,6 +111,13 @@ function indexOf(args: Record<string, unknown>, where: string): number | undefin
 	return typeof index === "number" && Number.isInteger(index) ? index : undefined;
 }
 
+/** What a click says about its element when it finds it by role or name; one with no role counts as a button. */
+export function namedElement(args: Record<string, unknown>): ElementInfo {
+	const given = [args, record(args.target)];
+	const text = (keys: string[]) => given.flatMap((item) => keys.map((key) => item[key])).filter((value) => typeof value === "string" && value).join(" ");
+	return { role: text(["role"]) || "button", label: text(["name", "label", "title", "text"]) };
+}
+
 /** A run_steps step's tool and arguments, written {tool, args} or {<tool>: args}. */
 function stepAction(step: Record<string, unknown>): { name: string; args: Record<string, unknown> } {
 	if (typeof step.tool === "string") return { name: step.tool, args: record(step.args) };
@@ -179,6 +186,10 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 		for (const key of ["wait_for", "expect"]) {
 			const own = windowOf(record(step[key]), `run_steps step ${index + 1} ${key}`);
 			if (own) windows.push(own);
+		}
+		const others = Object.keys(step).filter((key) => !STEP_KEYS.has(key));
+		if (others.length > (typeof step.tool === "string" ? 0 : 1) || others.some((key) => record(step[key]) !== step[key])) {
+			throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `run_steps step ${index + 1}: write one action per step, as {"tool": "click", "args": {…}}.`);
 		}
 		const { name, args: given } = stepAction(step);
 		if (!name) return [];
