@@ -206,6 +206,10 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		setOnboardingOpen(open);
 		return () => setOnboardingOpen(false);
 	}, [open, setOnboardingOpen]);
+	const settle = useUiStore((state) => state.settleFirstRunOnboarding);
+	useEffect(() => {
+		if (status === "seen") settle();
+	}, [settle, status]);
 	// Once closed, the startup screen may show again while the daemon starts.
 	useEffect(() => {
 		if (!open) endFirstRunLaunch();
@@ -1208,7 +1212,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	const gh = gate.requirements.find((requirement) => requirement.id === "gh");
 	const ghInstalled = gh?.satisfied === true;
 	const ghSignedIn = ghAuth.data?.satisfied === true;
-	const ghChecking = gate.checking || ghAuth.isPending;
+	const ghChecking = gate.checking || (ghAuth.isPending && !ghLogin.terminal);
 	const ghView = ghInstall.view;
 
 	const { agents, more, anyReady } = useToolAgents();
@@ -1433,8 +1437,6 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 									: <GitHubLoginActions login={ghLogin} />}
 								// Installing shows as a short bar on the row; a failed install says why.
 								below={ghView.ended && !ghInstalled ? <InstallProblem view={ghView} docsUrl={GITHUB_CLI_URL} docsLabel={t("firstRun.ghDocs")} />
-									// Installed but signed out: the `gh auth login` terminal Sign in
-									// with GitHub opens, in the card.
 									: ghInstalled && !ghSignedIn && (ghLogin.terminal || ghLogin.startError) ? <GitHubLoginTerminal login={ghLogin} />
 									: undefined}
 							/>

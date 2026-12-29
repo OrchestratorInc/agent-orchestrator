@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
@@ -85,6 +86,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	NeedsYou           controllers.NeedsYouService
 	Routines           controllers.RoutineStatusService
 	SessionFolders     controllers.SessionFolderService
 	NotificationStream controllers.NotificationStream
@@ -246,6 +248,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	needsYou      *controllers.NeedsYouController
 	routines      *controllers.RoutinesController
 	folders       *controllers.SessionFoldersController
 	push          *controllers.PushController
@@ -288,6 +291,13 @@ type API struct {
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
+	api := newAPIControllers(cfg, deps, log)
+	// The event stream pushes chat rows built by the conversation page's own read.
+	api.events.ChatPages = api.conversations
+	return api
+}
+
+func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	return &API{
 		cfg:  cfg,
 		deps: deps,
@@ -337,6 +347,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
@@ -373,7 +384,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
-		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, ChatDeltas: deps.ChatDeltas},
+		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, CredentialRevoked: accessDeviceRevoked(deps.AccessDevices), ChatDeltas: deps.ChatDeltas},
 	}
 }
 
@@ -620,6 +631,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.needsYou.Register(r)
 			a.routines.Register(r)
 			a.folders.Register(r)
 			a.push.Register(r)
@@ -809,6 +821,20 @@ func deviceCommandRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// accessDeviceRevoked reports whether a request's paired-device credential has
+// been revoked since it was accepted, or nil without a device registry. Unpairing
+// keeps the device's open connections (one carries the unpair response), and a
+// relayed connection is not closed by the LAN listener, so a long-lived stream
+// asks this before it reads a transcript.
+func accessDeviceRevoked(devices *mobilebridge.AccessDevices) func(requestscope.Credential) bool {
+	if devices == nil {
+		return nil
+	}
+	return func(credential requestscope.Credential) bool {
+		return credential.Kind == requestscope.CredentialDevice && !devices.Has(credential.DeviceID)
+	}
 }
 
 // accessDeviceName looks a paired device's name up by ID, or nil without a

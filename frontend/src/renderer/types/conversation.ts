@@ -17,6 +17,7 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ScriptRun } from "../lib/cloud-script-runs";
 import type { CloudAttachment } from "../lib/cloud-attachments";
 import type { PullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
+import { digestLines, withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
@@ -165,6 +166,8 @@ export interface ConversationTurn {
 	/** Durable human-prompt fact, independent of the loaded history page. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
+	/** The user wrote every prompt of the turn, automations they sent included. */
+	userPrompted?: boolean;
 	/**
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
@@ -659,6 +662,8 @@ export interface BotReplyDetail {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
+	private?: boolean;
 }
 
 /** The daemon's longest tell (MaxTellCharacters). */
@@ -682,7 +687,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:
