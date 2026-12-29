@@ -50,7 +50,7 @@ import type { ConversationRowsListener } from "./sse";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
-import { readLiveConversationPage } from "./liveConversationRead";
+import { LIVE_PAGE_FULL_READ_MS, readLiveConversationPage } from "./liveConversationRead";
 import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
@@ -445,6 +445,7 @@ export function useMobileConversation(
 	const holdingRows = useRef(false);
 	const applyRows = useRef<ConversationRowsListener>(() => {});
 	const untailedChat = useRef<string | undefined>(undefined);
+	const lastWholeRead = useRef<{ chat: string; at: number } | undefined>(undefined);
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -533,8 +534,9 @@ export function useMobileConversation(
 						full: () => getConversationPage(cfg, sessionId),
 						tail: (request) => getConversationTailSince(cfg, sessionId, request),
 						current: () => newestPages.current[0],
-					}, untailedChat.current !== cacheKey).then((read) => {
+					}, untailedChat.current !== cacheKey, lastWholeRead.current?.chat !== cacheKey || Date.now() - lastWholeRead.current.at >= LIVE_PAGE_FULL_READ_MS).then((read) => {
 						if (read.kind === "untailed") untailedChat.current = cacheKey;
+						if (read.kind !== "tail") lastWholeRead.current = { chat: cacheKey, at: Date.now() };
 						return read.page;
 					});
 				if (!mounted.current || !isCurrent()) return false;

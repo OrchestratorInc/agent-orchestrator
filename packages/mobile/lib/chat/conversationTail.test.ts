@@ -96,6 +96,14 @@ describe("a chat's tail", () => {
 		expect(ids(read.page)).toEqual(["m1", "a1", "r1", "m2", "a2", "a3", "r2"]);
 	});
 
+	it("reads whole when a whole read is due, so an older turn's later changes show", async () => {
+		const tail = vi.fn();
+		const whole = page(prior.turns, prior.items);
+		const read = await readLiveConversationPage(prior, { full: async () => whole, tail, current: () => prior }, true, true);
+		expect(tail).not.toHaveBeenCalled();
+		expect(read).toEqual({ page: whole, kind: "full" });
+	});
+
 	it("shows an older daemon's answer as the newest rows", async () => {
 		const newest = page(prior.turns, prior.items);
 		const full = vi.fn();
