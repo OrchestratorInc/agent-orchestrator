@@ -328,8 +328,8 @@ describe("spawn draft", () => {
 	it("drops attachments picked under the account that signed out while they loaded", () => {
 		const add = spawn.slice(spawn.indexOf("const addAttachments = async"), spawn.indexOf("const pickFiles = "));
 		expect(add).toContain("const pickedFor = draftAccountRef.current;");
-		expectBefore(add, "const picked = await pick();\n\t\t\tif (draftAccountRef.current !== pickedFor) return 0;", "const next = await readSpawnAttachments(before, picked, fileLimit);\n\t\t\tif (draftAccountRef.current !== pickedFor) return 0;");
-		expectBefore(add, "if (draftAccountRef.current !== pickedFor) return 0;\n\t\t\tconst merged", "attachmentsRef.current = merged.attachments;");
+		expectBefore(add, "const picked = await pick();\n\t\t\tif (draftAccountRef.current !== pickedFor || owner !== shareGeneration()) return 0;", "const next = await readSpawnAttachments(before, picked, fileLimit);\n\t\t\tif (draftAccountRef.current !== pickedFor || owner !== shareGeneration()) return 0;");
+		expectBefore(add, "if (draftAccountRef.current !== pickedFor || owner !== shareGeneration()) return 0;\n\t\t\tconst merged", "attachmentsRef.current = merged.attachments;");
 	});
 
 	// A save the account change or a forgotten machine dropped is not saved: the

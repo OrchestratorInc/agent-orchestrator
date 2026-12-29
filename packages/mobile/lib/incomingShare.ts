@@ -192,9 +192,27 @@ function fileName(uri: string): string | null {
 }
 
 let taking = false;
+let generation = 0;
+
+export function shareGeneration(): number {
+	return generation;
+}
+
+export function forgetPendingShares(): void {
+	generation += 1;
+	for (const pending of [takeHandedShare(), takeCarriedShare()]) {
+		if (pending) forgetSharedFiles(pending.files);
+	}
+}
 
 function joinShares(held: IncomingShare | null, share: IncomingShare): IncomingShare {
 	return held ? { text: [held.text, share.text].filter(Boolean).join("\n\n"), files: [...held.files, ...share.files] } : share;
+}
+
+export type TaskShare = IncomingShare & { owner: number };
+
+export function appendTaskShare(held: TaskShare | undefined, share: TaskShare): TaskShare {
+	return held?.owner === share.owner ? { ...joinShares(held, share), owner: share.owner } : share;
 }
 
 let carried: IncomingShare | null = null;
@@ -218,7 +236,11 @@ const handedListeners = new Set<() => void>();
  * Leaves a share already read for a New task page to take, as the share sheet
  * does when New task is picked: the system's copy is gone by then.
  */
-export function handOnShare(share: IncomingShare): void {
+export function handOnShare(share: IncomingShare, owner: number): void {
+	if (owner !== generation) {
+		forgetSharedFiles(share.files);
+		return;
+	}
 	handed = joinShares(handed, share);
 	for (const listener of [...handedListeners]) listener();
 }
@@ -253,12 +275,14 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	if (raw.length === 0) return null;
 	taking = true;
 	const read = shareIdentity(raw);
+	const owner = generation;
 	try {
 		const allowed = raw.filter(allowedPayload);
 		// Resolving fetches links: Android only without a file, iOS always.
 		const payloads = Platform.OS === "android" && holdsFiles(allowed)
 			? (await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(allowed))).filter(allowedPayload)
 			: unresolvedPayloads(allowed);
+		if (owner !== generation) return null;
 		let folder: Directory | undefined;
 		const share = sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
 		return share.text || share.files.length ? share : null;

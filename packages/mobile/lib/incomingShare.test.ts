@@ -43,7 +43,7 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "file:///cache" } } };
 });
 
-import { carryShare, forgetSharedFiles, keptAt, reachesIntoApp, sharedTask, sweepSharedFiles, takeCarriedShare, takeIncomingShare, type SharedFile } from "./incomingShare";
+import { carryShare, forgetPendingShares, forgetSharedFiles, keptAt, reachesIntoApp, shareGeneration, sharedTask, sweepSharedFiles, takeCarriedShare, takeIncomingShare, type SharedFile } from "./incomingShare";
 import { isShareLink, onShareWaiting } from "./shareLink";
 
 const image = (name: string | null, uri = `file:///share/${name}`): ResolvedSharePayload => ({
@@ -169,6 +169,16 @@ describe("takeIncomingShare", () => {
 		}
 	});
 
+	it("discards a late Android provider read when accounts change", async () => {
+		platform.OS = "android";
+		sharing.payloads = [image("a.png")];
+		sharing.resolve.mockResolvedValue(sharing.payloads);
+		const read = takeIncomingShare();
+		forgetPendingShares();
+		await expect(read).resolves.toBeNull();
+		expect(sharing.clear).toHaveBeenCalledTimes(1);
+	});
+
 	it("leaves a share that arrived during the read for the next one, and says one is waiting", async () => {
 		platform.OS = "android";
 		const waiting = vi.fn();
@@ -209,7 +219,7 @@ describe("handing a share on", () => {
 	it("gives the handed share to a New task page once, apart from the system's share", async () => {
 		const { handOnShare, takeHandedShare } = await import("./incomingShare");
 		const held = { text: "look", files: [] };
-		handOnShare(held);
+		handOnShare(held, shareGeneration());
 		sharing.payloads = [];
 		await expect(takeIncomingShare()).resolves.toBeNull();
 		expect(takeHandedShare()).toBe(held);
@@ -220,12 +230,12 @@ describe("handing a share on", () => {
 		const { handOnShare, onShareHanded, takeHandedShare } = await import("./incomingShare");
 		const told = vi.fn();
 		const stop = onShareHanded(told);
-		handOnShare({ text: "one", files: [] });
-		handOnShare({ text: "two", files: [] });
+		handOnShare({ text: "one", files: [] }, shareGeneration());
+		handOnShare({ text: "two", files: [] }, shareGeneration());
 		expect(told).toHaveBeenCalledTimes(2);
 		expect(takeHandedShare()).toEqual({ text: "one\n\ntwo", files: [] });
 		stop();
-		handOnShare({ text: "three", files: [] });
+		handOnShare({ text: "three", files: [] }, shareGeneration());
 		expect(told).toHaveBeenCalledTimes(2);
 		takeHandedShare();
 	});
