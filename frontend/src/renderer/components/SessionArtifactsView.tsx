@@ -655,6 +655,7 @@ function ArtifactViewerBody({
 					</ArtifactZoomContext.Provider>
 				) : null}
 				{previewing ? (
+					<ArtifactZoomContext.Provider value={zoomController}>
 					<ArtifactVersionPreview
 						active={active}
 						artifactOrigin={artifactOrigin}
@@ -672,6 +673,7 @@ function ArtifactViewerBody({
 						sessionId={sessionId}
 						version={previewVersion}
 					/>
+					</ArtifactZoomContext.Provider>
 				) : null}
 			</div>
 		</div>

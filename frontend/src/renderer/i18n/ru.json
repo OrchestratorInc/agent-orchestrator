@@ -3505,6 +3505,7 @@
 	"artifacts.history.restore": "Восстановить эту версию",
 	"artifacts.history.restoring": "Восстановление",
 	"artifacts.history.backToCurrent": "Вернуться к текущей",
+	"artifacts.history.retry": "Повторить",
 	"artifacts.history.truncated": "Показано начало этой версии. При восстановлении будет записан весь файл.",
 	"shell.workspaceCleanupPending": "Ожидание очистки: {{title}}",
 	"shell.workspaceCleanupFailed": "Не удалось очистить рабочую область. Повторите очистку в разделе «Скрипты» настроек проекта.",

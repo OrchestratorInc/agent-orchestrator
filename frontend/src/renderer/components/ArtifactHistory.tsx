@@ -231,6 +231,14 @@ export function ArtifactVersionPreview({
 				<span className="min-w-0 flex-1 truncate text-muted-foreground">
 					{createdAt ? t("artifacts.history.viewing", { time: formatVersionTime(createdAt) }) : ""}
 				</span>
+				{pageUrl && query.isError ? (
+					<>
+						<span className="truncate text-caption text-destructive">{query.error.message}</span>
+						<Button onClick={() => void query.refetch()} size="sm" type="button" variant="ghost">
+							{t("artifacts.history.retry")}
+						</Button>
+					</>
+				) : null}
 				{restoreError ? <span className="truncate text-caption text-destructive">{restoreError}</span> : null}
 				<Button onClick={onBack} size="sm" type="button" variant="ghost">
 					{t("artifacts.history.backToCurrent")}

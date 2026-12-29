@@ -3448,6 +3448,7 @@
 	"artifacts.history.restore": "Bu sürümü geri yükle",
 	"artifacts.history.restoring": "Geri yükleniyor",
 	"artifacts.history.backToCurrent": "Güncel sürüme dön",
+	"artifacts.history.retry": "Yeniden dene",
 	"artifacts.history.truncated": "Bu sürümün başlangıcı gösteriliyor. Geri yüklendiğinde dosyanın tamamı yazılır.",
 	"shell.workspaceCleanupPending": "Temizleme bekleniyor: {{title}}",
 	"shell.workspaceCleanupFailed": "Çalışma alanı temizlenemedi. Projenin Betikler ayarlarında temizlemeyi yeniden deneyin.",
