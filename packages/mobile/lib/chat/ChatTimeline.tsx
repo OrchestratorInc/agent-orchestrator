@@ -102,7 +102,7 @@ import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { ReaderOpens, useDisclosure } from "./disclosure";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
-import { askedAndAnswered, givenAnswers, questionEnding, questionInChat, questionSuperseded } from "./orchestratorQuestion";
+import { askedAndAnswered, givenAnswers, questionEnding, questionInChat } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
@@ -676,7 +676,6 @@ function Timeline({
 	const firstNewId = useMemo(() => visit && firstNewReplyId(beforeOrchestrator ? items.filter((item) => !beforeOrchestrator.has(item.id)) : items, visit), [beforeOrchestrator, items, visit]);
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
-	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
 	const queuedAnswersRef = useRef<ReadonlySet<string>>(new Set());
 	const queuedAnswers = useMemo(() => {
 		const next = queuedAnswerRequestIds(snapshot, sentTurnId);
@@ -685,7 +684,7 @@ function Timeline({
 		queuedAnswersRef.current = next;
 		return next;
 	}, [snapshot, sentTurnId]);
-	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
+	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -1898,7 +1897,7 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "user_input") {
-		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} superseded={question.superseded} onResolve={question.onResolve} /></View>;
+		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></View>;
 		if (question && item.status === "pending") return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;
