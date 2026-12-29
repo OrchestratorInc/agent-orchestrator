@@ -17,10 +17,10 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // ServeConfig starts one bridge process.
@@ -108,7 +108,9 @@ type sessionState struct {
 	// NativeModel is the model the provider session was started with.
 	NativeModel string `json:"nativeModel,omitempty"`
 	// NativeEffort is the reasoning effort the provider session was started with.
-	NativeEffort string          `json:"nativeEffort,omitempty"`
+	NativeEffort string `json:"nativeEffort,omitempty"`
+	// NativeDevice is this computer's device id when the provider session was last seen on a working device.
+	NativeDevice string          `json:"nativeDevice,omitempty"`
 	Transcript   []transcriptRow `json:"transcript,omitempty"`
 }
 
@@ -469,7 +471,8 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	s.cancel = cancel
 	turn := Turn{
 		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.state.NativeEffort,
-		Model: s.model, Effort: s.turnEffort(), Mode: s.mode,
+		NativeDevice: s.state.NativeDevice,
+		Model:        s.model, Effort: s.turnEffort(), Mode: s.mode,
 		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
 	}
 	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
@@ -491,6 +494,9 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		close(settled)
 	}()
 
+	if a.cfg.Recipe.Device != nil {
+		turn.Device = a.cfg.Recipe.Device(turnCtx, a.cfg.Provider, turn)
+	}
 	sink := &notifySink{ctx: turnCtx, conn: a.conn, sessionID: params.SessionId}
 	var runErr error
 	if a.cfg.Recipe.Live {
@@ -516,6 +522,9 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	}
 	if s.state.NativeID != turn.NativeID {
 		s.state.NativeModel, s.state.NativeEffort = turn.Model, turn.Effort
+	}
+	if turn.Device != "" && (sink.deviceReached || (succeeded && turn.NativeID == "")) {
+		s.state.NativeDevice = turn.Device
 	}
 	saveErr := a.save(s)
 	s.mu.Unlock()
@@ -775,6 +784,9 @@ type notifySink struct {
 	nativeID  string
 	mintedID  string
 	failure   string
+	commands  map[string]bool
+
+	deviceReached bool
 }
 
 func (n *notifySink) send(update acpsdk.SessionUpdate) {
@@ -797,11 +809,25 @@ func (n *notifySink) Thought(text string) {
 }
 
 func (n *notifySink) ToolStarted(id, title string, input any) {
-	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(toolKind(title))}
+	kind := toolKind(title)
+	if args, ok := input.(map[string]any); ok && stringField(args, "command") != "" {
+		kind = acpsdk.ToolKindExecute
+	}
+	if kind == acpsdk.ToolKindExecute {
+		if n.commands == nil {
+			n.commands = map[string]bool{}
+		}
+		n.commands[id] = true
+	}
+	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(kind)}
 	if input != nil {
 		opts = append(opts, acpsdk.WithStartRawInput(input))
 	}
 	n.send(acpsdk.StartToolCall(acpsdk.ToolCallId(id), title, opts...))
+}
+
+func (n *notifySink) ToolRetitled(id, title string) {
+	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
 func (n *notifySink) ToolFinished(id, output string, failed bool) {
@@ -810,7 +836,10 @@ func (n *notifySink) ToolFinished(id, output string, failed bool) {
 		status = acpsdk.ToolCallStatusFailed
 	}
 	opts := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status)}
-	if output != "" {
+	if output != "" && n.commands[id] {
+		// Chat shows a command's output only from rawOutput.
+		opts = append(opts, acpsdk.WithUpdateRawOutput(output))
+	} else if output != "" {
 		opts = append(opts, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
 	}
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), opts...))
@@ -821,6 +850,8 @@ func (n *notifySink) NativeSession(id string) {
 		n.nativeID = id
 	}
 }
+
+func (n *notifySink) DeviceReached() { n.deviceReached = true }
 
 func (n *notifySink) Failed(message string) {
 	if n.failure == "" {

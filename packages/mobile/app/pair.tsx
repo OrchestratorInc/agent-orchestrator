@@ -1,3 +1,4 @@
+import { LoadingState } from "../lib/LoadingState";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -205,7 +206,7 @@ export default function PairScreen() {
 				setFailure({
 					title: "Couldn't pair",
 					icon: "alert-circle",
-					message: "Something went wrong on this phone. Try again.",
+					message: "Something went wrong on this phone.",
 					showLocalNetworkHint: false,
 				});
 			}
@@ -331,7 +332,7 @@ export default function PairScreen() {
 
 	const back = () => backOr(router);
 	if (repairHost === undefined) {
-		return <View style={styles.center}><Spinner /></View>;
+		return <View style={styles.center}><LoadingState label="Loading machine" /></View>;
 	}
 	if (repairHostId && !repairHost) {
 		return (

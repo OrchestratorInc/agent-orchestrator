@@ -2767,6 +2767,42 @@ func TestSessionArtifactsHaveNoSessionLimit(t *testing.T) {
 	}
 }
 
+func TestRegisteringAnArtifactRegistersTheSessionsSavedFiles(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, st, "p1")
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	var ids []domain.SessionID
+	for range 2 {
+		sess, err := st.CreateSession(ctx, sampleRecord("p1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+			{ID: string(sess.ID) + "-notes", Path: "notes.md", CreatedAt: now},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkSessionArtifactSaved(ctx, sess.ID, domain.SessionArtifactRegistration{Path: "shot.png"}, now); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sess.ID)
+	}
+	got, _, err := st.AddSessionArtifacts(ctx, ids[0], artifactRegistrations("report.md"), now)
+	if err != nil || !slices.Equal(got, []string{"report.md", "shot.png"}) {
+		t.Fatalf("registered = %v, %v", got, err)
+	}
+	other, err := st.ListSessionArtifacts(ctx, ids[1])
+	if err != nil || len(other) != 2 {
+		t.Fatalf("other session = %+v, %v", other, err)
+	}
+	for _, row := range other {
+		if row.RegisteredAt != nil || (row.SavedAt != nil) != (row.Path == "shot.png") {
+			t.Fatalf("other session = %+v", other)
+		}
+	}
+}
+
 // A rename moves an artifact's row and its versions to the new path, keeping
 // its ID; artifacts that take each other's paths do not collide on one.
 func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
