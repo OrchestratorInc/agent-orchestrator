@@ -381,6 +381,10 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && strings.Contains(urlErr.Err.Error(), "untrusted host") {
+			return fmt.Errorf("redirect to untrusted host from %s", redactURL(req.BuildURL))
+		}
 		return fmt.Errorf("fetching build artifact from %s failed", redactURL(req.BuildURL))
 	}
 	defer resp.Body.Close()

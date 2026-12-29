@@ -15,6 +15,7 @@ export type DeviceTestRequest = {
   deviceId?: string;
   durationSeconds?: number;
   status: "pending" | "approved" | "running" | "denied" | "revoked" | "expired" | "completed";
+  cancelState?: "confirmed" | "stopping" | "unknown";
   expiresAt: string;
   result?: { passed: boolean; summary: string; logs?: string };
   createdAt: string;

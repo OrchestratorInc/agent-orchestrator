@@ -28,11 +28,13 @@ export default function DeviceTestRequestsScreen() {
 	const [requests, setRequests] = useState<DeviceTestRequest[] | null>(null);
 	const [devices, setDevices] = useState<DeviceSummary[]>([]);
 	const [loading, setLoading] = useState(true);
+	const [loadError, setLoadError] = useState<string | null>(null);
 	const [acting, setActing] = useState<string | null>(null);
 	const [selectedDevice, setSelectedDevice] = useState<string>("");
 	const [selectedDuration, setSelectedDuration] = useState<string>("300");
 	const [manualDeviceId, setManualDeviceId] = useState("");
 	const deviceSetRef = useRef(false);
+	const lastPlatformRef = useRef<string | undefined>(undefined);
 
 	const refresh = useCallback(async () => {
 		if (!hostId) {
@@ -41,11 +43,13 @@ export default function DeviceTestRequestsScreen() {
 			return;
 		}
 		setLoading(true);
+		setLoadError(null);
 		try {
 			const items = await listHostDeviceTestRequests(hostId);
 			setRequests(items);
 		} catch {
 			setRequests([]);
+			setLoadError("Could not load device test requests.");
 		}
 		const cfg = configForHost(hostId);
 		if (cfg) {
@@ -66,10 +70,28 @@ export default function DeviceTestRequestsScreen() {
 
 	useEffect(() => { void refresh(); }, [refresh]);
 
-	const deviceOptions = devices.map((d) => ({
-		label: `${d.name} (${d.platform})`,
-		value: d.id,
-	}));
+	const pendingPlatform = requests?.find((r) => r.status === "pending")?.platform;
+
+	useEffect(() => {
+		if (pendingPlatform && pendingPlatform !== lastPlatformRef.current) {
+			lastPlatformRef.current = pendingPlatform;
+			setSelectedDevice("");
+			setManualDeviceId("");
+			deviceSetRef.current = false;
+			const match = devices.find((d) => d.platform === pendingPlatform);
+			if (match) {
+				setSelectedDevice(match.id);
+				deviceSetRef.current = true;
+			}
+		}
+	}, [pendingPlatform, devices]);
+
+	const deviceOptions = devices
+		.filter((d) => !pendingPlatform || d.platform === pendingPlatform)
+		.map((d) => ({
+			label: `${d.name} (${d.platform})`,
+			value: d.id,
+		}));
 
 	async function doAction(
 		req: DeviceTestRequest,
@@ -125,6 +147,12 @@ export default function DeviceTestRequestsScreen() {
 			<Stack.Screen options={{ title: "Device Test Requests" }} />
 			{loading ? (
 				<View style={styles.center}><Spinner /></View>
+			) : loadError ? (
+				<EmptyState
+					title="Load failed"
+					message={loadError}
+					action={<SettingsButtonRow icon="refresh" label="Retry" onPress={() => void refresh()} />}
+				/>
 			) : !requests?.length ? (
 				<EmptyState
 					title="No pending requests"
@@ -199,6 +227,23 @@ export default function DeviceTestRequestsScreen() {
 										loading={acting === req.id}
 										onPress={() => doAction(req, "revoke")}
 									/>
+								</>
+							)}
+							{req.status === "revoked" && req.cancelState && (
+								<>
+									<SettingsValueRow
+										icon={req.cancelState === "confirmed" ? "checkmark" : "status"}
+										label="Cancel state"
+										value={req.cancelState === "confirmed" ? "Host confirmed stop" : req.cancelState === "stopping" ? "Stopping\u2026" : "Unknown (host may be offline)"}
+									/>
+									{(req.cancelState === "unknown" || req.cancelState === "stopping") && (
+										<SettingsButtonRow
+											icon="refresh"
+											label="Retry stop"
+											loading={acting === req.id}
+											onPress={() => doAction(req, "revoke")}
+										/>
+									)}
 								</>
 							)}
 						</SettingsSection>
