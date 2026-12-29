@@ -577,6 +577,17 @@ func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
 		wantBinary(t, shim)
 	})
 
+	t.Run("an unreadable shim is not an install", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs Unix permissions and a non-root user")
+		}
+		_, shim := setup(t)
+		if err := os.Chmod(shim, 0o111); err != nil {
+			t.Fatal(err)
+		}
+		wantNotFound(t)
+	})
+
 	t.Run("a relative PATH entry after the shim is never used", func(t *testing.T) {
 		_, shim := setup(t)
 		workspace := t.TempDir()

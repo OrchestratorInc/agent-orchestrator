@@ -322,6 +322,8 @@ func isVSCodeCopilotLauncher(path string) bool {
 	return err == nil
 }
 
+// hasVSCodeCopilotShimMarker also reports true for a file it cannot read: VS
+// Code skips such candidates, and nothing shows that one is the CLI.
 func hasVSCodeCopilotShimMarker(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > vsCodeCopilotShimMaxSize {
@@ -329,7 +331,7 @@ func hasVSCodeCopilotShimMarker(path string) bool {
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return true
 	}
 	for _, marker := range vsCodeCopilotShimMarkers {
 		if bytes.Contains(content, marker) {
