@@ -450,6 +450,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCloudAccessRequestsResponse":              "CloudAccessRequestsResponse",
 	"ControllersAnswerCloudAccessRequest":                 "AnswerCloudAccessRequest",
 	"DomainCloudAccessRequest":                            "CloudAccessRequest",
+	"ControllersCloudHostResponse":                        "CloudHostResponse",
+	"ControllersCloudMessageApproval":                     "CloudMessageApproval",
+	"DomainCloudTaskApproval":                             "CloudTaskApproval",
+	"DomainCloudSignInLink":                               "CloudSignInLink",
 	"ControllersCloudSpawnRequest":                        "CloudSpawnRequest",
 	"ControllersCloudSpawnOrigin":                         "CloudSpawnOrigin",
 	"ControllersSpawnSessionResponse":                     "SpawnSessionResponse",
@@ -5144,6 +5148,25 @@ func sessionOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/cloud-access/host", id: "getCloudAccessHost", tag: "sessions",
+			summary: "Name this machine and say whether it is signed in to the account it is linked to",
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudHostResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-access/sign-in", id: "startCloudAccessSignIn", tag: "sessions",
+			summary: "Get a new device sign-in link for this machine, for the account it is linked to",
+			resps: []respUnit{
+				{http.StatusOK, domain.CloudSignInLink{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusBadGateway, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 		{

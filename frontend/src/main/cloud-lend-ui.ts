@@ -47,6 +47,19 @@ export function cardDialog(card: LendCard, locale: AppLocale): { options: Messag
 			return yesNo(t("cloudLend.addAppTitle", { session, app: card.app }), t("cloudLend.addAppDetail", { why: clip(card.why), step }) + warning);
 		case "budget":
 			return yesNo(t("cloudLend.budgetTitle", { session, used: card.used }), t("cloudLend.budgetDetail", { budget: STEP_BUDGET }));
+		case "sign-in":
+			return {
+				options: {
+					type: "question",
+					message: t("cloudLend.signInTitle", { session, app: card.app }),
+					detail: t("cloudLend.signInDetail", { why: clip(card.why) }),
+					buttons: [t("cloudLend.signInDone"), t("cloudLend.signInCancel")],
+					defaultId: 1,
+					cancelId: 1,
+					noLink: true,
+				},
+				answer: (response) => response === 0,
+			};
 		case "confirm":
 			return yesNo(
 				t("cloudLend.confirmTitle", { session }),

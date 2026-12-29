@@ -72,6 +72,22 @@ func (q *Queries) GetCloudSessionAccessState(ctx context.Context, cloudSessionID
 	return state, err
 }
 
+const getCloudTaskApproval = `-- name: GetCloudTaskApproval :one
+SELECT digest, request_id FROM cloud_task_approvals WHERE id = ?
+`
+
+type GetCloudTaskApprovalRow struct {
+	Digest    string
+	RequestID string
+}
+
+func (q *Queries) GetCloudTaskApproval(ctx context.Context, id string) (GetCloudTaskApprovalRow, error) {
+	row := q.db.QueryRowContext(ctx, getCloudTaskApproval, id)
+	var i GetCloudTaskApprovalRow
+	err := row.Scan(&i.Digest, &i.RequestID)
+	return i, err
+}
+
 const listWaitingCloudSessionAccess = `-- name: ListWaitingCloudSessionAccess :many
 SELECT cloud_session_id, org_id, name, project_name, request, outside_feedback, state, asked_at FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at
 `
@@ -106,4 +122,38 @@ func (q *Queries) ListWaitingCloudSessionAccess(ctx context.Context) ([]CloudSes
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneCloudTaskApprovals = `-- name: PruneCloudTaskApprovals :exec
+DELETE FROM cloud_task_approvals WHERE expires_at < ?
+`
+
+func (q *Queries) PruneCloudTaskApprovals(ctx context.Context, expiresAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, pruneCloudTaskApprovals, expiresAt)
+	return err
+}
+
+const useCloudTaskApproval = `-- name: UseCloudTaskApproval :execrows
+INSERT INTO cloud_task_approvals (id, digest, request_id, expires_at) VALUES (?, ?, ?, ?)
+ON CONFLICT (id) DO NOTHING
+`
+
+type UseCloudTaskApprovalParams struct {
+	ID        string
+	Digest    string
+	RequestID string
+	ExpiresAt time.Time
+}
+
+func (q *Queries) UseCloudTaskApproval(ctx context.Context, arg UseCloudTaskApprovalParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, useCloudTaskApproval,
+		arg.ID,
+		arg.Digest,
+		arg.RequestID,
+		arg.ExpiresAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

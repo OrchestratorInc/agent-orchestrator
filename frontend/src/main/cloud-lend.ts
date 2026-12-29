@@ -18,7 +18,8 @@ export type LendCard =
 	| { kind: "grant"; session: SessionRef; task: string; why: string; step: string; app: string; sensitive: boolean }
 	| { kind: "add-app"; session: SessionRef; why: string; step: string; app: string; sensitive: boolean }
 	| { kind: "budget"; session: SessionRef; used: number }
-	| { kind: "confirm"; session: SessionRef; why: string; step: string; app: string; reason: ConfirmReason; label?: string };
+	| { kind: "confirm"; session: SessionRef; why: string; step: string; app: string; reason: ConfirmReason; label?: string }
+	| { kind: "sign-in"; session: SessionRef; why: string; app: string };
 
 export type ConfirmReason = "submit" | "button" | "blob";
 
@@ -73,6 +74,13 @@ export type CloudLendDeps = {
 
 export const STEP_BUDGET = 30;
 export const GRANT_MINUTES = 15;
+/** How long the person has to sign in themselves. Under the 10 minutes ao-worker waits for a step. */
+export const SIGN_IN_MINUTES = 9;
+export const SIGN_IN_TOOL = {
+	name: "request_sign_in",
+	description: "Pause everything Cloud sessions see and do on this computer while the person signs in to an app, site or tool themselves. Never ask for, type or read a password or code.",
+	inputSchema: { type: "object", properties: { app: { type: "string", description: "What to sign in to, as the person knows it." } }, required: ["app"] },
+};
 const PROTOCOL_VERSION = 1;
 const CLOSE_REPLACED = 4001;
 const CLOSE_REVOKED = 4003;
@@ -237,6 +245,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const sessions = new Map<string, SessionRef>();
 	// One card at a time per session: a second step waits for the first answer.
 	const asking = new Map<string, Promise<unknown>>();
+	/** The step whose sign-in the person is doing now. While set, no other step runs. */
+	let signingIn: string | undefined;
 	let socket: LendSocket | undefined;
 	let connected = false;
 	let stopped = false;
@@ -279,15 +289,13 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const sessionGrant = (sessionId: string) =>
 		[...grants.values()].find((grant) => grant.sessionId === sessionId && live(grant));
 
-	const abortSession = (sessionId: string | undefined, refusal: LendRefusal) => {
-		for (const run of running.values()) {
-			if (!sessionId || run.sessionId === sessionId) run.controller.abort(refusal);
-		}
+	const abortSteps = (refusal: LendRefusal, except?: string) => {
+		for (const [callId, run] of running) if (callId !== except) run.controller.abort(refusal);
 	};
 
 	const stopAll = (message: string) => {
 		const refusal = new LendRefusal("failed", "LOCAL_STOPPED", message);
-		abortSession(undefined, refusal);
+		abortSteps(refusal);
 		for (const grant of [...grants.values()]) endGrant(grant);
 	};
 
@@ -400,7 +408,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			const element = elementOf(known, action.token, action.index, action.window);
 			if (!element) continue;
 			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
-				throw new ScopeRefusal("LOCAL_SECRET_FIELD", "That field takes a password, PIN or one-time code. Cloud sessions never type into one; ask the person to type it themselves.");
+				throw new ScopeRefusal("LOCAL_SECRET_FIELD", "That field takes a password, PIN or one-time code. Cloud sessions never type into one. Use request_sign_in so the person signs in themselves.");
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);
 		}
@@ -470,6 +478,39 @@ export function startCloudLend(deps: CloudLendDeps) {
 		return grant;
 	};
 
+	/**
+	 * The person signs in themselves while nothing here is seen or touched by a
+	 * Cloud session. Only their Continue or Cancel shows they are done: ended
+	 * any other way, they may still be typing, so every grant ends.
+	 */
+	const signIn = async (call: Call, args: Record<string, unknown>, signal: AbortSignal) => {
+		const app = typeof args.app === "string" ? args.app.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 80) : "";
+		if (!app) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Name what the person signs in to with app.");
+		const grant = sessionGrant(call.session.id);
+		if (!grant) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Look at the app's window first, so the person can allow this session to use it.");
+		signingIn = call.callId;
+		abortSteps(new LendRefusal("paused", "LOCAL_SIGN_IN", "The person is signing in on this computer. Try again when they're done."), call.callId);
+		snapshots.clear();
+		let answered = false;
+		try {
+			const waited = AbortSignal.any([signal, AbortSignal.timeout(SIGN_IN_MINUTES * 60_000)]);
+			const done = await waitForPerson(call, signal, async () => {
+				const answer = await deps.confirm({ kind: "sign-in", session: call.session, why: call.why, app }, waited);
+				answered = !waited.aborted;
+				return answer;
+			});
+			if (!done || !answered) {
+				if (answered) endGrant(grant);
+				throw new LendRefusal("denied", "LOCAL_SIGN_IN_CANCELLED", `The person didn't sign in to ${app}. Ask them in chat whether it is still needed.`);
+			}
+		} finally {
+			if (!answered) for (const other of [...grants.values()]) endGrant(other);
+			snapshots.clear();
+			signingIn = undefined;
+		}
+		return { message: `The person finished with ${app}. Read its window again before you go on.` };
+	};
+
 	const toResult = (call: Call, app: string | undefined, raw: unknown) => {
 		const answer = (raw ?? {}) as { result?: unknown; images?: { mimeType?: string; data?: string }[]; stepError?: string };
 		const images = (answer.images ?? [])
@@ -515,7 +556,12 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (call.tool === "tools") {
 				const offered = await Promise.race([deps.computerUse("tools", "cloud", undefined, signal), aborted]);
 				const tools = Array.isArray(offered) ? offered.filter((tool) => LEND_TOOLS.has(String((tool as { name?: unknown })?.name))) : [];
-				return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name() }, result: { tools } };
+				return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name() }, result: { tools: [...tools, SIGN_IN_TOOL] } };
+			}
+			if (signingIn) throw new LendRefusal("paused", "LOCAL_SIGN_IN", "The person is signing in on this computer. Try again when they're done.");
+			if (call.tool === SIGN_IN_TOOL.name) {
+				const result = await signIn(call, args, signal);
+				return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name() }, result };
 			}
 			const resolved = await Promise.race([resolveCall(call, args, signal), aborted]);
 			app = resolved.app;
@@ -626,7 +672,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			connected = false;
 			// Steps in flight can't report back; the grants stay, so a
 			// reconnect continues them.
-			abortSession(undefined, new LendRefusal("failed", "LOCAL_OFFLINE", "The connection to AO Cloud closed."));
+			abortSteps(new LendRefusal("failed", "LOCAL_OFFLINE", "The connection to AO Cloud closed."));
 			deps.state?.(code === CLOSE_REVOKED || code === CLOSE_REPLACED ? "off" : "unreachable");
 			if (code === CLOSE_REVOKED) {
 				stopAll("This computer was removed from Cloud lending.");

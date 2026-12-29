@@ -311,6 +311,13 @@ type CloudSessionAccess struct {
 	AskedAt         time.Time
 }
 
+type CloudTaskApproval struct {
+	ID        string
+	Digest    string
+	RequestID string
+	ExpiresAt time.Time
+}
+
 type CodexAccountSwitch struct {
 	ID                     string
 	SourceAccountID        string

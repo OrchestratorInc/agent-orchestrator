@@ -5823,6 +5823,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/computer-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the exact tasks Cloud sessions ask to run on the person's machines.
+         * @description Tasks (`ao spawn --host`, `ao send --host`) waiting for the caller's
+         *     answer, and those they allowed that have not run yet, oldest first.
+         *     Only the owner of the session and the machine sees them. A deployment
+         *     without local hands has no such route and answers 404.
+         *
+         */
+        get: operations["listComputerRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/computer-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read one request, and whether its machine is signed in now. */
+        get: operations["getComputerRequest"];
+        put?: never;
+        /**
+         * Allow or refuse exactly the task shown.
+         * @description An allowed task must start within 15 minutes, once. Refusing also
+         *     withdraws an Allow that was not used yet. AO Cloud then tells the
+         *     session, as a message from the caller. Service keys are refused.
+         *
+         */
+        post: operations["answerComputerRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/computer-requests/{requestId}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Have the request's signed-out machine start a sign-in, and get its link.
+         * @description The machine asks the sign-in provider for a new link and code, which
+         *     go to this answer only. They are not stored, and no session can read
+         *     them. A new link replaces the last one. The machine keeps the sign-in
+         *     only if it is the account the machine is already linked to.
+         *
+         */
+        post: operations["signInComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/hosts": {
         parameters: {
             query?: never;
@@ -6220,6 +6296,76 @@ export interface components {
             /** @description This session's live grant on the computer, if any. */
             grant?: components["schemas"]["LendGrantSummary"];
         };
+        /** @description One exact task a Cloud session asked to run on its owner's machine. */
+        ComputerRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orgId: string;
+            /**
+             * Format: uuid
+             * @description The Cloud session that asks.
+             */
+            sessionId: string;
+            /** @description The machine, by the ID it proved when it was linked. */
+            hostId: string;
+            /** @enum {string} */
+            action: "start" | "message";
+            /** @description Names every field that will run. Send it back with the answer. */
+            digest: string;
+            /** @enum {string} */
+            state: "waiting" | "allowed" | "denied";
+            /** @description The machine's own Orchestrator is signed out, so nothing runs before a sign-in. */
+            signedOut: boolean;
+            /**
+             * @description How the newest sign-in link went. Only on one request.
+             * @enum {string}
+             */
+            signIn?: "pending" | "done" | "wrong_account" | "expired" | "failed";
+            /** @description Someone else commented on the session's pull requests. */
+            outsideFeedback: boolean;
+            /** Format: date-time */
+            askedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description The machine's name. */
+            computer: string;
+            sessionName: string;
+            projectName: string;
+            /** @description The repository of a start, or the session a message goes to. */
+            target: string;
+            harness?: string;
+            model?: string;
+            effort?: string;
+            branch?: string;
+            displayName?: string;
+            /** @description The whole prompt or message. */
+            text: string;
+        };
+        ComputerRequestList: {
+            requests: components["schemas"]["ComputerRequest"][];
+        };
+        ComputerRequestAnswer: {
+            allow: boolean;
+            /** @description The digest of the request the person was shown. */
+            digest: string;
+        };
+        ComputerRequestAnswered: {
+            /** @enum {string} */
+            state: "allowed" | "denied";
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description The session got a message with the answer. */
+            told: boolean;
+        };
+        ComputerSignInLink: {
+            /** Format: uri */
+            url: string;
+            /** @description The page at url must show this code. */
+            code: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
         LendHostList: {
             available: boolean;
             /**
@@ -6228,6 +6374,16 @@ export interface components {
              */
             unavailableReason?: "feature_off" | "unattended" | "shared" | "no_devices";
             hosts: components["schemas"]["LendHost"][];
+            /** @description Machines on the owner's account that take AO tasks (`ao spawn --host`), with or without a screen. Absent on an older AO Cloud. */
+            machines?: {
+                hostId: string;
+                name: string;
+                online: boolean;
+                /** @description The owner answers each task first. */
+                asksOwner: boolean;
+            }[];
+            /** @description Why this session can use none of them, or empty. */
+            machinesRefused?: string;
         };
         LendCallRequest: {
             /**
@@ -13030,6 +13186,7 @@ export interface components {
         SideChatId: string;
         SubagentId: string;
         ReviewRunId: string;
+        ComputerRequestId: string;
         /** @description The lending computer's stable ID. */
         LendDeviceId: string;
         LendCallId: string;
@@ -23812,6 +23969,115 @@ export interface operations {
             };
             /** @description `unauthorized`: no lend device token, or a revoked one. */
             401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputerRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's open requests. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerRequestList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputerRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerRequest"];
+                };
+            };
+            /** @description `not_found`: it isn't the caller's, ran out, or was used. */
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    answerComputerRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerRequestAnswer"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerRequestAnswered"];
+                };
+            };
+            /** @description `not_found`: it isn't the caller's, or ran out. */
+            404: components["responses"]["Error"];
+            /** @description `COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    signInComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's page and the code it must show. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerSignInLink"];
+                };
+            };
+            /** @description `CLOUD_SIGNED_IN`: already signed in. `CLOUD_SIGNED_IN_OTHER`: signed in to another account. */
+            409: components["responses"]["Error"];
+            /** @description `rate_limited`: too many links in the last hour. */
+            429: components["responses"]["Error"];
+            /** @description `HOST_OFFLINE`: the machine is offline. */
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

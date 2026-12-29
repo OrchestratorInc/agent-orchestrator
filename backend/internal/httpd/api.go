@@ -79,6 +79,7 @@ type APIDeps struct {
 	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	Notify             func(context.Context, ports.NotificationIntent) error
 	CloudAccess        controllers.CloudAccessStore
+	CloudSignIn        controllers.CloudSignIn
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -328,7 +329,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Notify:                   deps.Notify,
 			CloudAccess:              deps.CloudAccess,
 		},
-		cloudAccess:   &controllers.CloudAccessController{Store: deps.CloudAccess},
+		cloudAccess:   &controllers.CloudAccessController{Store: deps.CloudAccess, HostID: deps.HostID, SignIn: deps.CloudSignIn},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},

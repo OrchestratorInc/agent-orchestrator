@@ -352,7 +352,7 @@ describe("window scope", () => {
 		const harness = setup();
 		harness.deps.computerUse = vi.fn(async (route) => (route === "tools" ? [{ name: "click" }, { name: "get_desktop_state" }, { name: "screenshot" }] : { result: {} }));
 		const socket = await harness.open();
-		expect((await harness.step(socket, "c0", "tools")).result).toEqual({ tools: [{ name: "click" }] });
+		expect((await harness.step(socket, "c0", "tools")).result).toEqual({ tools: [{ name: "click" }, expect.objectContaining({ name: "request_sign_in" })] });
 		await harness.step(socket, "c1", "click", { pid: 7 });
 		for (const tool of ["screenshot", "get_desktop_state"]) {
 			const refused = await harness.step(socket, tool, tool);
@@ -388,6 +388,63 @@ describe("window scope", () => {
 		const search = await harness.step(socket, "c5", "type_text", { element_token: "s5:4", text: "weather" });
 		expect(search).toMatchObject({ status: "ok" });
 		expect(ran(harness.calls, "type_text")).toHaveLength(1);
+	});
+
+	it("sees and does nothing while the person signs in, for every session", async () => {
+		const harness = withReads(setup());
+		const socket = await harness.open();
+		const none = await harness.step(socket, "c0", "request_sign_in", { app: "Xero" }, "s2");
+		expect(none).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		await harness.step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
+		await harness.step(socket, "c2", "click", { pid: 7, window_id: 1, x: 1, y: 1 }, "s2");
+		let answer: (done: boolean) => void = () => undefined;
+		harness.deps.confirm = vi.fn((card) => {
+			harness.cards.push(card);
+			return new Promise<boolean>((resolve) => { answer = resolve; });
+		});
+		const slow = Promise.withResolvers<unknown>();
+		const daemon = harness.deps.computerUse;
+		harness.deps.computerUse = vi.fn((route, host, body, signal) =>
+			(body as { tool?: string })?.tool === "scroll" ? slow.promise : daemon(route, host, body, signal));
+		const inFlight = harness.step(socket, "c3", "scroll", { pid: 7, window_id: 1 }, "s2");
+		await vi.waitFor(() => expect(harness.deps.computerUse).toHaveBeenCalledWith("call", "cloud", expect.objectContaining({ tool: "scroll" }), expect.anything()));
+		const signIn = harness.step(socket, "c4", "request_sign_in", { app: "Xero\u202e\nBank" });
+		expect(await inFlight).toMatchObject({ status: "paused", error: { code: "LOCAL_SIGN_IN" } });
+		expect(harness.cards.at(-1)).toMatchObject({ kind: "sign-in", app: "Xero Bank" });
+		const before = harness.calls.length;
+		for (const [index, session] of ["s1", "s2"].entries()) {
+			for (const tool of ["list_windows", "get_window_state", "type_text", "request_sign_in"]) {
+				const refused = await harness.step(socket, `p${index}-${tool}`, tool, { pid: 7, window_id: 1, app: "Xero" }, session);
+				expect(refused).toMatchObject({ status: "paused", error: { code: "LOCAL_SIGN_IN" } });
+			}
+		}
+		expect(harness.calls).toHaveLength(before);
+		answer(true);
+		expect(await signIn).toMatchObject({ status: "ok" });
+		// What was read before the sign-in no longer places a click.
+		expect(await harness.step(socket, "c5", "click", { element_token: "s5:4" })).toMatchObject({ error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		expect(await harness.step(socket, "c6", "get_window_state", { pid: 7, window_id: 1 }, "s2")).toMatchObject({ status: "ok" });
+	});
+
+	it("ends the grant when the sign-in is cancelled, and every grant when nobody says it is over", async () => {
+		const harness = setup();
+		const socket = await harness.open();
+		const start = async (id: string) => {
+			await harness.step(socket, `${id}-1`, "click", { pid: 7, window_id: 1, x: 1, y: 1 });
+			await harness.step(socket, `${id}-2`, "click", { pid: 7, window_id: 1, x: 1, y: 1 }, "s2");
+			expect(harness.lend.grants()).toHaveLength(2);
+		};
+		await start("a");
+		harness.deps.confirm = vi.fn(async () => false);
+		expect(await harness.step(socket, "a-3", "request_sign_in", { app: "Xero" })).toMatchObject({ status: "denied", error: { code: "LOCAL_SIGN_IN_CANCELLED" } });
+		expect(harness.lend.grants().map((grant) => grant.sessionId)).toEqual(["s2"]);
+		await start("b");
+		harness.deps.confirm = vi.fn((_card, signal) => new Promise<boolean>((resolve) => signal.addEventListener("abort", () => resolve(false))));
+		const left = harness.step(socket, "b-3", "request_sign_in", { app: "Xero" });
+		await vi.waitFor(() => expect(harness.deps.confirm).toHaveBeenCalled());
+		socket.receive({ type: "cancel", callId: "b-3" });
+		expect(await left).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+		expect(harness.lend.grants()).toHaveLength(0);
 	});
 
 	it("reads both tree forms and spots secret fields", () => {

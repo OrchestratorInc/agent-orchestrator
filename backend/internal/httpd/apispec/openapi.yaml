@@ -4719,6 +4719,64 @@ paths:
       summary: Let a Cloud session use this computer, or not
       tags:
       - sessions
+  /api/v1/cloud-access/host:
+    get:
+      operationId: getCloudAccessHost
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudHostResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Name this machine and say whether it is signed in to the account it
+        is linked to
+      tags:
+      - sessions
+  /api/v1/cloud-access/sign-in:
+    post:
+      operationId: startCloudAccessSignIn
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudSignInLink'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+      summary: Get a new device sign-in link for this machine, for the account it
+        is linked to
+      tags:
+      - sessions
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -28750,6 +28808,70 @@ components:
       - reasons
       - wouldShow
       type: object
+    CloudHostResponse:
+      properties:
+        account:
+          enum:
+          - signed_in
+          - signed_out
+          - other_account
+          - unknown
+          type: string
+        hostId:
+          type: string
+        signIn:
+          type: string
+      required:
+      - hostId
+      - account
+      - signIn
+      type: object
+    CloudMessageApproval:
+      properties:
+        cloudSessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+        digest:
+          maxLength: 64
+          minLength: 64
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        hostId:
+          maxLength: 128
+          type: string
+        id:
+          maxLength: 128
+          minLength: 1
+          type: string
+        requestId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - id
+      - hostId
+      - digest
+      - requestId
+      - expiresAt
+      - cloudSessionId
+      type: object
+    CloudSignInLink:
+      properties:
+        code:
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        url:
+          type: string
+      required:
+      - url
+      - code
+      - expiresAt
+      type: object
     CloudSpawnOrigin:
       properties:
         name:
@@ -28775,6 +28897,8 @@ components:
       type: object
     CloudSpawnRequest:
       properties:
+        approval:
+          $ref: '#/components/schemas/CloudTaskApproval'
         branch:
           type: string
         clientRequestId:
@@ -29058,6 +29182,33 @@ components:
       required:
       - request
       - wouldShow
+      type: object
+    CloudTaskApproval:
+      properties:
+        digest:
+          maxLength: 64
+          minLength: 64
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        hostId:
+          maxLength: 128
+          type: string
+        id:
+          maxLength: 128
+          minLength: 1
+          type: string
+        requestId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - id
+      - hostId
+      - digest
+      - requestId
+      - expiresAt
       type: object
     CodewhaleLifecycleEvent:
       properties:
@@ -39106,6 +39257,8 @@ components:
         clientMessageId:
           maxLength: 128
           type: string
+        cloudApproval:
+          $ref: '#/components/schemas/CloudMessageApproval'
         message:
           maxLength: 4096
           minLength: 1

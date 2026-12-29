@@ -197,7 +197,7 @@ func (c *commandContext) runRemoteOn(cmd *cobra.Command, opts remoteOnOptions) e
 		if errors.Is(err, errNotSignedIn) || errors.Is(err, errSignInExpired) {
 			err = nil
 			if !status.Enabled || !status.AccountLinked || status.AccountLinkRefused || opts.label != "" {
-				account, err = c.signIn(ctx, out, !opts.noQR)
+				account, err = c.signInHere(ctx, out, !opts.noQR)
 				link = err == nil
 			}
 		}

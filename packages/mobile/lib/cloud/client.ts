@@ -1,3 +1,4 @@
+import type { ComputerRequest, ComputerSignInLink } from "../../../shared/cloud/computer-requests";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
@@ -308,6 +309,15 @@ export function createCloudClient(options: CloudClientOptions) {
 		getMe: (signal?: AbortSignal) => json<CloudMe>("GET", "/me", { signal }),
 		createOrganization: (displayName: string) =>
 			json<{ organization: CloudOrganization }>("POST", "/orgs", { body: { displayName } }),
+		/** Exact tasks Cloud sessions ask to run on the person's own machines. */
+		listComputerRequests: (signal?: AbortSignal) =>
+			json<{ requests: ComputerRequest[] }>("GET", "/me/computer-requests", { signal }),
+		getComputerRequest: (id: string, signal?: AbortSignal) =>
+			json<ComputerRequest>("GET", `/me/computer-requests/${seg(id)}`, { signal, timeoutMs: WORKER_TIMEOUT_MS }),
+		answerComputerRequest: (id: string, digest: string, allow: boolean) =>
+			json<{ told: boolean }>("POST", `/me/computer-requests/${seg(id)}`, { body: { allow, digest }, timeoutMs: WORKER_TIMEOUT_MS, resourceForbidden: true }),
+		computerSignInLink: (id: string) =>
+			json<ComputerSignInLink>("POST", `/me/computer-requests/${seg(id)}/sign-in`, { body: {}, timeoutMs: WORKER_TIMEOUT_MS, resourceForbidden: true }),
 
 		// ---- Projects
 		/**

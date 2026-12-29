@@ -11489,6 +11489,126 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/computer-requests:
+    get:
+      operationId: listComputerRequests
+      tags: [Local Hands]
+      summary: List the exact tasks Cloud sessions ask to run on the person's machines.
+      description: |
+        Tasks (`ao spawn --host`, `ao send --host`) waiting for the caller's
+        answer, and those they allowed that have not run yet, oldest first.
+        Only the owner of the session and the machine sees them. A deployment
+        without local hands has no such route and answers 404.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The caller's open requests.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputerRequestList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/computer-requests/{requestId}:
+    parameters:
+      - $ref: "#/components/parameters/ComputerRequestId"
+    get:
+      operationId: getComputerRequest
+      tags: [Local Hands]
+      summary: Read one request, and whether its machine is signed in now.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The request.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputerRequest"
+        "404":
+          description: "`not_found`: it isn't the caller's, ran out, or was used."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: answerComputerRequest
+      tags: [Local Hands]
+      summary: Allow or refuse exactly the task shown.
+      description: |
+        An allowed task must start within 15 minutes, once. Refusing also
+        withdraws an Allow that was not used yet. AO Cloud then tells the
+        session, as a message from the caller. Service keys are refused.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComputerRequestAnswer"
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputerRequestAnswered"
+        "404":
+          description: "`not_found`: it isn't the caller's, or ran out."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/computer-requests/{requestId}/sign-in:
+    parameters:
+      - $ref: "#/components/parameters/ComputerRequestId"
+    post:
+      operationId: signInComputer
+      tags: [Local Hands]
+      summary: Have the request's signed-out machine start a sign-in, and get its link.
+      description: |
+        The machine asks the sign-in provider for a new link and code, which
+        go to this answer only. They are not stored, and no session can read
+        them. A new link replaces the last one. The machine keeps the sign-in
+        only if it is the account the machine is already linked to.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The provider's page and the code it must show.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputerSignInLink"
+        "409":
+          description: "`CLOUD_SIGNED_IN`: already signed in. `CLOUD_SIGNED_IN_OTHER`: signed in to another account."
+          $ref: "#/components/responses/Error"
+        "429":
+          description: "`rate_limited`: too many links in the last hour."
+          $ref: "#/components/responses/Error"
+        "503":
+          description: "`HOST_OFFLINE`: the machine is offline."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/hosts:
     get:
       operationId: listRemoteHosts
@@ -11916,6 +12036,13 @@ components:
         format: uuid
     ReviewRunId:
       name: reviewRunId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ComputerRequestId:
+      name: requestId
       in: path
       required: true
       schema:
@@ -12632,6 +12759,120 @@ components:
         grant:
           $ref: "#/components/schemas/LendGrantSummary"
           description: This session's live grant on the computer, if any.
+    ComputerRequest:
+      type: object
+      additionalProperties: false
+      required: [id, orgId, sessionId, hostId, action, digest, state, signedOut, outsideFeedback, askedAt, expiresAt, computer, sessionName, projectName, target, text]
+      description: One exact task a Cloud session asked to run on its owner's machine.
+      properties:
+        id:
+          type: string
+          format: uuid
+        orgId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+          description: The Cloud session that asks.
+        hostId:
+          type: string
+          description: The machine, by the ID it proved when it was linked.
+        action:
+          type: string
+          enum: [start, message]
+        digest:
+          type: string
+          description: Names every field that will run. Send it back with the answer.
+        state:
+          type: string
+          enum: [waiting, allowed, denied]
+        signedOut:
+          type: boolean
+          description: The machine's own Orchestrator is signed out, so nothing runs before a sign-in.
+        signIn:
+          type: string
+          enum: [pending, done, wrong_account, expired, failed]
+          description: How the newest sign-in link went. Only on one request.
+        outsideFeedback:
+          type: boolean
+          description: Someone else commented on the session's pull requests.
+        askedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        computer:
+          type: string
+          description: The machine's name.
+        sessionName:
+          type: string
+        projectName:
+          type: string
+        target:
+          type: string
+          description: The repository of a start, or the session a message goes to.
+        harness:
+          type: string
+        model:
+          type: string
+        effort:
+          type: string
+        branch:
+          type: string
+        displayName:
+          type: string
+        text:
+          type: string
+          description: The whole prompt or message.
+    ComputerRequestList:
+      type: object
+      additionalProperties: false
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputerRequest"
+    ComputerRequestAnswer:
+      type: object
+      additionalProperties: false
+      required: [allow, digest]
+      properties:
+        allow:
+          type: boolean
+        digest:
+          type: string
+          description: The digest of the request the person was shown.
+    ComputerRequestAnswered:
+      type: object
+      additionalProperties: false
+      required: [state, expiresAt, told]
+      properties:
+        state:
+          type: string
+          enum: [allowed, denied]
+        expiresAt:
+          type: string
+          format: date-time
+        told:
+          type: boolean
+          description: The session got a message with the answer.
+    ComputerSignInLink:
+      type: object
+      additionalProperties: false
+      required: [url, code, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri
+        code:
+          type: string
+          description: The page at url must show this code.
+        expiresAt:
+          type: string
+          format: date-time
     LendHostList:
       type: object
       additionalProperties: false
@@ -12647,6 +12888,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LendHost"
+        machines:
+          type: array
+          description: Machines on the owner's account that take AO tasks (`ao spawn --host`), with or without a screen. Absent on an older AO Cloud.
+          items:
+            type: object
+            additionalProperties: false
+            required: [hostId, name, online, asksOwner]
+            properties:
+              hostId:
+                type: string
+              name:
+                type: string
+              online:
+                type: boolean
+              asksOwner:
+                type: boolean
+                description: The owner answers each task first.
+        machinesRefused:
+          type: string
+          description: Why this session can use none of them, or empty.
     LendCallRequest:
       type: object
       additionalProperties: false

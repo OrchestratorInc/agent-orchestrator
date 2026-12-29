@@ -144,6 +144,12 @@ asks.
 - **No secrets through the agent.** Typing into secure text fields and
   one-time-code fields is refused (`LOCAL_SECRET_FIELD`), and their values are
   never read. Screenshots blank them out. Clipboard reads are refused.
+- **The person signs in, never the agent.** At a sign-in page the agent calls
+  `request_sign_in` with the app and a reason. The computer asks the person to
+  sign in there, and until they choose Continue it refuses every Cloud
+  session's steps (`LOCAL_SIGN_IN`) and forgets what it last read. Cancel ends
+  the grant. If nobody answers within 9 minutes, or the link to AO Cloud
+  drops, every grant ends, so nothing resumes on a half-finished sign-in.
 - **Window-only capture.** Screen steps capture the window being driven, not
   the whole screen.
 - **Tripwires pause the grant** and ask the person to continue or stop:
@@ -165,6 +171,33 @@ asks.
 If the computer is offline, its row is off or no grant is live, the step fails
 with a clear message (`LOCAL_OFFLINE`, `LOCAL_ROW_OFF`, `LOCAL_GRANT_DENIED`).
 It never runs anywhere else.
+
+### Agent tasks on a machine
+
+`ao spawn`, `ao send` and `ao session` with `--host <machine>` in a Cloud
+session start and follow AO sessions on any of the owner's linked machines,
+headless ones included. They use the machine's existing tunnel and typed AO
+routes, never a shell, and are separate from screen grants. On a machine whose
+Cloud sessions setting is **Ask first**:
+
+- **One consent for one exact task.** The owner allows a task as it will run:
+  the machine's host ID, the Cloud session, the project or target session, the
+  agent and its settings, and the text. AO Cloud and the machine each compute a
+  digest over those fields, and the machine refuses a task whose digest, host
+  ID, session or expiry is different.
+- **Once.** An allowed task must start within 15 minutes. The machine records
+  the approval's ID with the session or message it made, so a repeat never runs
+  twice. A follow-up message is a task of its own. Reading the status and
+  results of sessions this Cloud session started needs no answer.
+- **The owner answers from any device they are signed in on**: the desktop app
+  and the phone show the same request (`/me/computer-requests`), so a machine
+  with no screen needs nobody in front of it. The routes take only the owner's
+  own sign-in; a worker token or a service key can't read or answer a request.
+- **A signed-out machine is signed in by the owner.** The machine starts a real
+  device sign-in, and AO Cloud passes its link and code to the owner's app
+  only. The machine keeps the sign-in only when it is the account the machine
+  is linked to. The agent sees only that the owner has been asked.
+- An older machine can't check a task, so one that asks first must be updated.
 
 ### Data
 

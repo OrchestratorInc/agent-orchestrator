@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,6 +70,9 @@ type cliLogin struct {
 var (
 	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
 	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
+
+	errSignInLinkExpired = errors.New("the sign-in link expired; run `ao login` again")
+	errWrongAccount      = errors.New("that is not the account this machine is linked to")
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
@@ -95,7 +99,8 @@ type workOSDeviceSession struct {
 }
 
 func newLoginCommand(ctx *commandContext) *cobra.Command {
-	var noQR bool
+	var noQR, events bool
+	var forAccount string
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Sign this CLI in to your Orchestrator account",
@@ -106,10 +111,20 @@ func newLoginCommand(ctx *commandContext) *cobra.Command {
 			"Signing in does not add this machine to your account; `ao remote on` does.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if events != (forAccount != "") {
+				return usageError{errors.New("--events and --for-account go together")}
+			}
+			if events {
+				return ctx.runLoginForAccount(cmd, forAccount)
+			}
 			return ctx.runLogin(cmd, !noQR)
 		},
 	}
 	cmd.Flags().BoolVar(&noQR, "no-qr", false, "Do not print a QR code for the sign-in link")
+	cmd.Flags().BoolVar(&events, "events", false, "Print the sign-in as JSON lines, for the daemon")
+	cmd.Flags().StringVar(&forAccount, "for-account", "", "Keep the sign-in only if it is for this account")
+	_ = cmd.Flags().MarkHidden("events")
+	_ = cmd.Flags().MarkHidden("for-account")
 	return markJSON(cmd)
 }
 
@@ -143,9 +158,39 @@ type accountLink struct {
 	directory accountHostDirectory
 }
 
+// loginEvent is one line of `ao login --events`.
+type loginEvent struct {
+	Event            string `json:"event"`
+	Link             string `json:"link,omitempty"`
+	Code             string `json:"code,omitempty"`
+	ExpiresInSeconds int    `json:"expiresInSeconds,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+func (c *commandContext) runLoginForAccount(cmd *cobra.Command, account string) error {
+	out := json.NewEncoder(cmd.OutOrStdout())
+	_, err := c.signIn(cmd.Context(), account, func(device workOSDeviceAuthorization) error {
+		return out.Encode(loginEvent{Event: "link", Link: device.link(), Code: device.UserCode, ExpiresInSeconds: max(device.ExpiresIn, 60)})
+	})
+	if err == nil {
+		return out.Encode(loginEvent{Event: "done"})
+	}
+	reason := "failed"
+	switch {
+	case errors.Is(err, errWrongAccount):
+		reason = "wrong_account"
+	case errors.Is(err, errSignInLinkExpired):
+		reason = "expired"
+	}
+	if encodeErr := out.Encode(loginEvent{Event: "failed", Reason: reason}); encodeErr != nil {
+		return encodeErr
+	}
+	return err
+}
+
 func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
 	ctx := cmd.Context()
-	account, err := c.signIn(ctx, c.humanOut(cmd), showQR)
+	account, err := c.signInHere(ctx, c.humanOut(cmd), showQR)
 	if err != nil {
 		return err
 	}
@@ -161,7 +206,17 @@ func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
 	return c.printResult(cmd.OutOrStdout(), map[string]any{"signedIn": true, "email": account.session.User.Email, "hosts": len(account.directory.Hosts)}, hint)
 }
 
-func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
+func (c *commandContext) signInHere(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
+	account, err := c.signIn(ctx, "", printSignInLink(out, showQR))
+	if err != nil {
+		return account, err
+	}
+	_, err = fmt.Fprintf(out, "Signed in as %s.\n", account.session.User.Email)
+	return account, err
+}
+
+// signIn keeps the sign-in it gets, unless forAccount names an account and it is for another one.
+func (c *commandContext) signIn(ctx context.Context, forAccount string, show func(workOSDeviceAuthorization) error) (accountLink, error) {
 	// The daemon's AO Cloud, not this shell's: its connector asks that one for
 	// the machine's address.
 	var settings struct {
@@ -185,9 +240,12 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	if clientID == "" {
 		clientID = defaultWorkOSClientID
 	}
-	session, err := c.signInWithDeviceCode(ctx, out, clientID, showQR)
+	session, err := c.signInWithDeviceCode(ctx, clientID, show)
 	if err != nil {
 		return accountLink{}, err
+	}
+	if forAccount != "" && session.User.ID != forAccount {
+		return accountLink{}, errWrongAccount
 	}
 	directory, err := readAccountHosts(ctx, cloudBase, session.AccessToken)
 	if err != nil {
@@ -494,31 +552,38 @@ func (c *commandContext) waitForTunnelAddress(ctx context.Context, fixed bool) (
 	}
 }
 
+func (d workOSDeviceAuthorization) link() string {
+	return cmp.Or(d.VerificationURIComplete, d.VerificationURI)
+}
+
+func printSignInLink(out io.Writer, showQR bool) func(workOSDeviceAuthorization) error {
+	return func(device workOSDeviceAuthorization) error {
+		if _, err := fmt.Fprintf(out, "\nTo sign in to your Orchestrator account, open this link on any device:\n\n  %s\n\n", device.link()); err != nil {
+			return err
+		}
+		if showQR {
+			if err := writeQR(out, device.link()); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(out, "Or scan this code with your phone's camera."); err != nil {
+				return err
+			}
+		}
+		_, err := fmt.Fprintf(out, "Check that the page shows the code %s.\n\nWaiting for you to sign in...\n", device.UserCode)
+		return err
+	}
+}
+
 // signInWithDeviceCode runs WorkOS's device authorization flow: the user
 // approves the printed code on any signed-in browser or phone.
-func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer, clientID string, showQR bool) (workOSDeviceSession, error) {
+func (c *commandContext) signInWithDeviceCode(ctx context.Context, clientID string, show func(workOSDeviceAuthorization) error) (workOSDeviceSession, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	var device workOSDeviceAuthorization
 	body, _ := json.Marshal(map[string]string{"client_id": clientID})
 	if err := workOSPost(ctx, client, "/user_management/authorize/device", "application/json", bytes.NewReader(body), &device); err != nil {
 		return workOSDeviceSession{}, fmt.Errorf("start sign-in: %w", err)
 	}
-	link := device.VerificationURIComplete
-	if link == "" {
-		link = device.VerificationURI
-	}
-	if _, err := fmt.Fprintf(out, "\nTo sign in to your Orchestrator account, open this link on any device:\n\n  %s\n\n", link); err != nil {
-		return workOSDeviceSession{}, err
-	}
-	if showQR {
-		if err := writeQR(out, link); err != nil {
-			return workOSDeviceSession{}, err
-		}
-		if _, err := fmt.Fprintln(out, "Or scan this code with your phone's camera."); err != nil {
-			return workOSDeviceSession{}, err
-		}
-	}
-	if _, err := fmt.Fprintf(out, "Check that the page shows the code %s.\n\nWaiting for you to sign in...\n", device.UserCode); err != nil {
+	if err := show(device); err != nil {
 		return workOSDeviceSession{}, err
 	}
 
@@ -541,9 +606,6 @@ func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer
 		err := workOSPost(ctx, client, "/user_management/authenticate", "application/x-www-form-urlencoded", strings.NewReader(form), &session)
 		switch {
 		case err == nil && session.AccessToken != "":
-			if _, err := fmt.Fprintf(out, "Signed in as %s.\n", session.User.Email); err != nil {
-				return workOSDeviceSession{}, err
-			}
 			return session, nil
 		case session.Error == "authorization_pending":
 		case session.Error == "slow_down":
@@ -551,14 +613,14 @@ func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer
 		case session.Error == "access_denied":
 			return workOSDeviceSession{}, errors.New("sign-in was declined")
 		case session.Error == "expired_token":
-			return workOSDeviceSession{}, errors.New("the sign-in link expired; run `ao login` again")
+			return workOSDeviceSession{}, errSignInLinkExpired
 		case err != nil && session.Error == "":
 			// A dropped connection is retried until the code expires.
 		default:
 			return workOSDeviceSession{}, fmt.Errorf("sign-in failed: %s", session.Error)
 		}
 		if !c.deps.Now().Before(expires) {
-			return workOSDeviceSession{}, errors.New("the sign-in link expired; run `ao login` again")
+			return workOSDeviceSession{}, errSignInLinkExpired
 		}
 	}
 }

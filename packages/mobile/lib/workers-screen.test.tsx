@@ -66,6 +66,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 // The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
 vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: "AccountExpiredBanner" }));
+vi.mock("./cloud/ComputerRequestBanner", () => ({ ComputerRequestBanner: () => null }));
 vi.mock("./experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("./orchestrator/useLatestMessages", () => ({ useReadLatestMessages: () => {} }));
 vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorNames: () => nameOf }; });

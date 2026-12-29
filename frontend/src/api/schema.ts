@@ -1634,6 +1634,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-access/host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Name this machine and say whether it is signed in to the account it is linked to */
+        get: operations["getCloudAccessHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-access/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get a new device sign-in link for this machine, for the account it is linked to */
+        post: operations["startCloudAccessSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud-spawns": {
         parameters: {
             query?: never;
@@ -9580,6 +9614,27 @@ export interface components {
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
         };
+        CloudHostResponse: {
+            /** @enum {string} */
+            account: "signed_in" | "signed_out" | "other_account" | "unknown";
+            hostId: string;
+            signIn: string;
+        };
+        CloudMessageApproval: {
+            cloudSessionId: string;
+            digest: string;
+            /** Format: date-time */
+            expiresAt: string;
+            hostId: string;
+            id: string;
+            requestId: string;
+        };
+        CloudSignInLink: {
+            code: string;
+            /** Format: date-time */
+            expiresAt: string;
+            url: string;
+        };
         CloudSpawnOrigin: {
             name: string;
             orgId?: string;
@@ -9588,6 +9643,7 @@ export interface components {
             sessionId: string;
         };
         CloudSpawnRequest: {
+            approval?: components["schemas"]["CloudTaskApproval"];
             branch?: string;
             clientRequestId?: string;
             displayName?: string;
@@ -9707,6 +9763,14 @@ export interface components {
             request: components["schemas"]["CloudSuggestionRequestView"];
             /** @description The app's last verdict for this session. It checks every gate again when it picks the request up. */
             wouldShow: boolean;
+        };
+        CloudTaskApproval: {
+            digest: string;
+            /** Format: date-time */
+            expiresAt: string;
+            hostId: string;
+            id: string;
+            requestId: string;
         };
         CodewhaleLifecycleEvent: {
             /** Format: date-time */
@@ -13675,6 +13739,7 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             clientMessageId?: string;
+            cloudApproval?: components["schemas"]["CloudMessageApproval"];
             message: string;
             senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
@@ -21981,6 +22046,91 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getCloudAccessHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudHostResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startCloudAccessSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSignInLink"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

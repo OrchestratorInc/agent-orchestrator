@@ -15,3 +15,13 @@ SELECT * FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at;
 
 -- name: AnswerCloudSessionAccess :execrows
 UPDATE cloud_session_access SET state = ? WHERE cloud_session_id = ? AND outside_feedback = ? AND state = 'waiting';
+
+-- name: PruneCloudTaskApprovals :exec
+DELETE FROM cloud_task_approvals WHERE expires_at < ?;
+
+-- name: UseCloudTaskApproval :execrows
+INSERT INTO cloud_task_approvals (id, digest, request_id, expires_at) VALUES (?, ?, ?, ?)
+ON CONFLICT (id) DO NOTHING;
+
+-- name: GetCloudTaskApproval :one
+SELECT digest, request_id FROM cloud_task_approvals WHERE id = ?;

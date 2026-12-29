@@ -1,0 +1,174 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
+	type ComputerRequest, type ComputerSignInLink,
+} from "../../../../packages/shared/cloud/computer-requests";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { aoBridge } from "../lib/bridge";
+import { answerComputerRequest, computerSignInLink, getComputerRequest, listComputerRequests } from "../lib/computer-requests";
+import { openLinkInSystemBrowser } from "../lib/external-link-policy";
+import { useUiStore } from "../stores/ui-store";
+import { CloudMark } from "./CloudMark";
+import { Folded } from "./chat/WorkerUpdates";
+import { Button } from "./ui/button";
+
+const NOTIFICATION_CHARS = 500;
+const SIGN_IN_POLL_MS = 3_000;
+
+/**
+ * Asks the owner to allow one exact task a Cloud session wants to run on one of
+ * their machines, this one or another. Never takes focus, so typing can't
+ * answer it.
+ */
+export function ComputerRequestPrompt() {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const { ready, baseUrl, userId } = useCloudCp();
+	const listKey = ["computer-requests", baseUrl, userId];
+	const requests = useQuery({
+		queryKey: listKey,
+		queryFn: () => listComputerRequests(baseUrl, userId),
+		enabled: ready && userId !== "",
+		refetchInterval: (query) => (query.state.data === null ? COMPUTER_REQUESTS_ABSENT_POLL_MS : COMPUTER_REQUESTS_POLL_MS),
+		refetchIntervalInBackground: true,
+	});
+	const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+	const open = ready ? requests.data ?? [] : [];
+
+	const notified = useRef(new Set<string>());
+	useEffect(() => {
+		for (const request of requests.data ?? []) {
+			if (request.state !== "waiting" || notified.current.has(request.id)) continue;
+			notified.current.add(request.id);
+			void aoBridge.notifications.show({
+				id: `computer-request:${request.id}`,
+				title: t("computerRequest.title", { name: request.sessionName, computer: request.computer }),
+				body: `“${request.text.slice(0, NOTIFICATION_CHARS)}”`,
+				type: "needs_input",
+			});
+		}
+	}, [requests.data, t]);
+
+	const current = nextComputerRequest(open, hidden);
+	if (!current) return null;
+	return (
+		<ComputerRequestCard
+			key={current.id}
+			request={current}
+			baseUrl={baseUrl}
+			account={userId}
+			onChanged={() => queryClient.invalidateQueries({ queryKey: listKey })}
+			onHide={() => setHidden((ids) => new Set([...ids, current.id]))}
+		/>
+	);
+}
+
+function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onHide }: {
+	request: ComputerRequest;
+	baseUrl: string;
+	account: string;
+	onChanged: () => Promise<unknown>;
+	onHide: () => void;
+}) {
+	const { t } = useTranslation();
+	const fadeText = useEdgeFadeRef<HTMLDivElement>();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [link, setLink] = useState<ComputerSignInLink>();
+	const [refusedSignedOut, setRefusedSignedOut] = useState(false);
+	const checksSignIn = listed.signedOut || refusedSignedOut;
+	const live = useQuery({
+		queryKey: ["computer-request", baseUrl, account, listed.id],
+		queryFn: () => getComputerRequest(baseUrl, account, listed.id),
+		enabled: checksSignIn,
+		refetchInterval: link ? SIGN_IN_POLL_MS : COMPUTER_REQUESTS_POLL_MS,
+	});
+	const signedOut = checksSignIn && (live.data?.signedOut ?? true);
+	const outcome = live.data?.signIn;
+	const site = link && signInLinkSite(link);
+
+	const answer = useMutation({
+		mutationFn: (allow: boolean) => answerComputerRequest(baseUrl, account, listed, allow),
+		onSuccess: ({ told }) => {
+			if (!told) showGlobalToast(t("cloudAccess.notTold"), t("cloudAccess.notToldBody"), "error");
+		},
+		onError: (error) => { if (error instanceof AoError && error.code === "HOST_SIGNED_OUT") setRefusedSignedOut(true); },
+		onSettled: onChanged,
+	});
+	const signIn = useMutation({
+		mutationFn: () => computerSignInLink(baseUrl, account, listed.id),
+		onSuccess: setLink,
+		onSettled: () => live.refetch(),
+	});
+
+	const allowed = listed.state === "allowed";
+	const title = t("computerRequest.title", { name: listed.sessionName, computer: listed.computer });
+	const details = computerRequestDetails(listed);
+	const failed = outcome === "wrong_account" ? t("computerRequest.wrongAccount")
+		: outcome === "expired" ? t("computerRequest.linkExpired")
+			: outcome === "failed" ? t("computerRequest.signInFailed") : undefined;
+	const waitingForSignIn = link && site && signedOut && !failed;
+	const error = answer.error ?? signIn.error;
+	return (
+		<section
+			data-browser-native-overlay="true"
+			data-state="open"
+			aria-label={title}
+			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
+			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-96 flex-col gap-3 rounded-panel border border-border-strong bg-settings-menu p-3 text-sm shadow-lg"
+		>
+			<div role="status" className="flex items-start gap-2.5">
+				<CloudMark />
+				<div className="flex min-w-0 flex-col gap-0.5">
+					<p className="font-medium text-foreground">{title}</p>
+					<p className="truncate text-xs text-muted-foreground" title={listed.hostId}>{t("computerRequest.where", { project: listed.projectName, host: listed.hostId })}</p>
+				</div>
+			</div>
+			<div className="flex flex-col gap-1">
+				<p className="text-xs text-muted-foreground">
+					{t(listed.action === "start" ? "computerRequest.start" : "computerRequest.message", { target: listed.target })}
+				</p>
+				{details ? <p className="break-words text-xs text-muted-foreground">{details}</p> : null}
+				<blockquote className="border-l-2 border-border-strong pl-2.5">
+					<div ref={fadeText} className="edge-fade harness-list-scrollbar max-h-80 overflow-y-auto overscroll-contain pr-2">
+						<Folded watch={listed.text}><p className="whitespace-pre-wrap break-words text-foreground">{listed.text}</p></Folded>
+					</div>
+				</blockquote>
+			</div>
+			{listed.outsideFeedback ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.outsideFeedback")}</p> : null}
+			{waitingForSignIn ? (
+				<div className="flex flex-col gap-1 text-xs leading-snug text-muted-foreground">
+					<p>{t("computerRequest.checkCode", { site })}</p>
+					<p className="select-text font-mono text-base text-foreground">{link.code}</p>
+					<p>{t("computerRequest.anyDevice")}</p>
+				</div>
+			) : (
+				<p className="text-xs leading-snug text-muted-foreground">
+					{t(allowed ? "computerRequest.allowed" : signedOut ? "computerRequest.signedOut" : "computerRequest.scope", { computer: listed.computer })}
+				</p>
+			)}
+			{failed ? <p role="alert" className="text-xs leading-snug text-error">{failed}</p> : null}
+			{link && !site ? <p role="alert" className="text-xs leading-snug text-error">{t("computerRequest.signInFailed")}</p> : null}
+			{error ? <p role="alert" className="text-xs leading-snug text-error">{error.message}</p> : null}
+			<div className="flex flex-wrap justify-end gap-2">
+				{allowed ? <Button type="button" size="sm" variant="ghost" onClick={onHide}>{t("computerRequest.hide")}</Button> : null}
+				<Button type="button" size="sm" variant={allowed ? "secondary" : "ghost"} disabled={answer.isPending} onClick={() => answer.mutate(false)}>
+					{t(allowed ? "computerRequest.withdraw" : "cloudAccess.deny")}
+				</Button>
+				{waitingForSignIn ? (
+					<>
+						<Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.clipboard.writeText(link.url)}>{t("computerRequest.copyLink")}</Button>
+						<Button type="button" size="sm" variant="accent" onClick={() => openLinkInSystemBrowser(link.url)}>{t("computerRequest.openLink")}</Button>
+					</>
+				) : signedOut ? (
+					<Button type="button" size="sm" variant="accent" disabled={signIn.isPending} onClick={() => signIn.mutate()}>{t("computerRequest.getLink")}</Button>
+				) : allowed ? null : (
+					<Button type="button" size="sm" variant="accent" disabled={answer.isPending} onClick={() => answer.mutate(true)}>{t("computerRequest.allowOnce")}</Button>
+				)}
+			</div>
+		</section>
+	);
+}
