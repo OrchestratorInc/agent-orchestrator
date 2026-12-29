@@ -11,6 +11,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
 import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
 import { labelForHost } from "../../lib/host-clients";
+import { cloudAgentOffered } from "../../lib/cloud-agents";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { useShellMaybe } from "../../lib/shell-context";
@@ -127,7 +128,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const connections = useProviderConnections(Boolean(target.cloudOrgId) && !guest && startFailed);
 	// Only a start the control plane refused can be for want of an agent; a server fault or a request that never arrived keeps its own error and Retry.
 	const startRefused = ensure.data?.state === "failed" || (ensure.error instanceof CloudCpError && ensure.error.status >= 400 && ensure.error.status < 500);
-	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(connections.data));
+	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(
+		connections.data.filter((connection) => !offering.loaded || cloudAgentOffered(connection.provider, offering.chatHarnesses))));
 	const agentMissing = Boolean(target.cloudOrgId) && !guest && startRefused && connections.isSuccess && !agentConnected;
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const agentWasMissing = useRef(false);
