@@ -418,6 +418,8 @@ type liveTurn struct {
 	approvals int
 	// commands holds the detail of each completed command, output included.
 	commands []string
+	// succeeded is the subset of commands that neither failed nor were denied.
+	succeeded []string
 }
 
 func runTurn(
@@ -442,6 +444,9 @@ func runTurn(
 		case ports.ChatEventActivityCompleted:
 			if event.ActivityKind == domain.ActivityKindCommand {
 				turn.commands = append(turn.commands, string(event.Detail))
+				if event.ActivityStatus == domain.ActivityStatusCompleted {
+					turn.succeeded = append(turn.succeeded, string(event.Detail))
+				}
 			}
 		case ports.ChatEventApprovalRequested:
 			turn.approvals++
@@ -638,6 +643,11 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 			ports.ChatTurnSettings{}, nil)
 		if turn.approvals != 0 {
 			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
+		}
+		if !slices.ContainsFunc(turn.succeeded, func(detail string) bool {
+			return strings.Contains(detail, "git status --short")
+		}) {
+			t.Fatalf("git status did not run: commands=%q answer=%q", turn.commands, turn.answer)
 		}
 		got, err := os.ReadFile(recordPath)
 		if err == nil {

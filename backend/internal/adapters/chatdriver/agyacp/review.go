@@ -18,13 +18,14 @@ import (
 // readOnlyReviewCommandPrefix matches single, unchained read-only git/gh
 // inspection commands a headless PR reviewer runs to inspect the diff and PR
 // metadata. Commands with shell chaining, redirection, expansions, or diff
-// output flags (--output/-o) are rejected by reviewerReadOnlyCommandAllowed.
+// flags that write files (--output/-o) or run configured programs
+// (--ext-diff/--textconv) are rejected by reviewerReadOnlyCommandAllowed.
 var readOnlyReviewCommandPrefix = regexp.MustCompile(
 	`^(?:gh\s+pr\s+(?:view|diff|checks)|git\s+(?:status|diff|log|show|rev-parse|merge-base))(?:\s|$)`,
 )
 
 var shellMetaPattern = regexp.MustCompile(`[;&|` + "`" + `<>\r\n]|\$\(`)
-var diffOutputFlagPattern = regexp.MustCompile(`^(?:--output(?:=|$)|-o)`)
+var unsafeDiffFlagPattern = regexp.MustCompile(`^(?:--output(?:=|$)|-o|--ext-diff$|--textconv$)`)
 
 // shellQuoteStripper covers shells that quote differently from the POSIX parser.
 var shellQuoteStripper = strings.NewReplacer(`'`, "", `"`, "", `\`, "", "^", "", "‘", "", "’", "", "“", "", "”", "")
@@ -153,7 +154,7 @@ func literalCommandWords(command string) ([]string, bool) {
 	}
 	var words []string
 	for _, word := range call.Args {
-		if !literalWord(word, slices.Contains(words, "--")) {
+		if !literalWord(word, slices.Contains(words, "--")) || hasBraceExpansion(word) {
 			return nil, false
 		}
 		fields, err := expand.Fields(&expand.Config{}, word)
@@ -163,6 +164,29 @@ func literalCommandWords(command string) ([]string, bool) {
 		words = append(words, fields...)
 	}
 	return words, true
+}
+
+// hasBraceExpansion looks for {a,b}, {1..9} and nested braces without expanding
+// them, since a short word can expand to millions. Git's ^{commit} is neither.
+func hasBraceExpansion(word *syntax.Word) bool {
+	open := false
+	for _, part := range word.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		for i, char := range lit.Value {
+			switch {
+			case char == '}':
+				open = false
+			case open && (char == '{' || char == ',' || strings.HasPrefix(lit.Value[i:], "..")):
+				return true
+			case char == '{':
+				open = true
+			}
+		}
+	}
+	return false
 }
 
 func literalWord(word *syntax.Word, globAllowed bool) bool {
@@ -195,7 +219,7 @@ func reviewerReadOnlyCommandAllowed(command string) bool {
 		return false
 	}
 	words, ok := literalCommandWords(command)
-	return ok && !slices.ContainsFunc(append(words, strings.Fields(shellQuoteStripper.Replace(command))...), diffOutputFlagPattern.MatchString)
+	return ok && !slices.ContainsFunc(append(words, strings.Fields(shellQuoteStripper.Replace(command))...), unsafeDiffFlagPattern.MatchString)
 }
 
 func permissionOption(options []acpsdk.PermissionOption, kind acpsdk.PermissionOptionKind) (acpsdk.PermissionOptionId, bool) {

@@ -1,6 +1,8 @@
 package agyacp
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -28,6 +30,10 @@ func TestReviewerPermissionPolicy(t *testing.T) {
 		{OptionId: "reject-once", Kind: acpsdk.PermissionOptionKindRejectOnce},
 	}
 	policy := reviewerPermissionPolicy("emberswarm-207")
+	submit := `printf '%s' 'LGTM' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --body -`
+	if runtime.GOOS == "windows" {
+		submit = `'"LGTM"' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --body-json -`
+	}
 
 	tests := []struct {
 		name string
@@ -63,13 +69,13 @@ func TestReviewerPermissionPolicy(t *testing.T) {
 		{
 			name: "review submit pipe allowed for matching worker",
 			kind: acpsdk.ToolKindExecute,
-			raw:  map[string]any{"CommandLine": `printf '%s' 'LGTM' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --body -`},
+			raw:  map[string]any{"CommandLine": submit},
 			want: "allow-once",
 		},
 		{
 			name: "review submit pipe rejected for other worker",
 			kind: acpsdk.ToolKindExecute,
-			raw:  map[string]any{"CommandLine": `printf '%s' 'LGTM' | ao review submit --session other-worker --run run-1 --verdict approved --body -`},
+			raw:  map[string]any{"CommandLine": strings.Replace(submit, "emberswarm-207", "other-worker", 1)},
 			want: "reject-once",
 		},
 		{
@@ -137,6 +143,42 @@ func TestReviewerPermissionPolicy(t *testing.T) {
 			kind: acpsdk.ToolKindExecute,
 			raw:  map[string]any{"CommandLine": `git diff --out{put=out.patch,put=other.patch}`},
 			want: "reject-once",
+		},
+		{
+			name: "brace list rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff {a,b}`},
+			want: "reject-once",
+		},
+		{
+			name: "brace range rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git log -{1..3}`},
+			want: "reject-once",
+		},
+		{
+			name: "brace list in a wrapped command rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `sh -c 'git diff {a,b}'`},
+			want: "reject-once",
+		},
+		{
+			name: "external diff helper rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git log -p --ext-diff`},
+			want: "reject-once",
+		},
+		{
+			name: "text conversion helper rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git show --textconv HEAD:a.txt`},
+			want: "reject-once",
+		},
+		{
+			name: "unquoted commit peel allowed",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff --no-ext-diff --no-textconv HEAD^{commit}`},
+			want: "allow-once",
 		},
 		{
 			name: "parameter-expanded output flag rejected",
