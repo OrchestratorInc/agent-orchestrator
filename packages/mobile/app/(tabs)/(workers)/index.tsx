@@ -1,7 +1,8 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
+import { FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -52,10 +53,10 @@ import {
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
-import { useExperiment } from "../../../lib/experiments/store";
 import { orchestratorRows as v2OrchestratorRows } from "../../../lib/orchestrator/orchestratorList";
 import { useReadLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorV2 } from "../../../lib/orchestrator/v2Setting";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
 import { useStripOrderLoaded } from "../../../lib/stripOrder";
@@ -108,13 +109,13 @@ export default function FleetScreen() {
 	);
 	const environments = useMachineOrder(machinesByName);
 	const editMachines = useCallback(() => router.push("/sheets/machines"), [router]);
-	// Experiment: every project's orchestrator as a row of squares, scoped like
+	// Orchestrator V2: every project's orchestrator as a row of squares, scoped like
 	// the board: to the machine chip, and to the project the filter picked.
 	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
 	const projectRows = useMemo(() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data), [cloud, hostStates]);
-	const v2On = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const v2On = useOrchestratorV2();
 	const modeOf = useOrchestratorModes();
 	useReadLatestMessages(useMemo(() => (v2On ? v2OrchestratorRows(projectRows, modeOf) : []), [modeOf, projectRows, v2On]));
 	const orchestratorRows = useMemo(() => {
@@ -283,6 +284,7 @@ export default function FleetScreen() {
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
 	}, { scope: boardIdentityKey });
+	const cloudRetry = useRefreshActions(refreshCloudSessions, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
@@ -343,8 +345,8 @@ export default function FleetScreen() {
 	// machine's own empty state already says that too, so it takes no line at all.
 	const freshnessLine = boardEmpty && emptyView === "machine"
 		? null
-		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
-	// Experiment: with the orchestrator strip up, the strip is the page's
+		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} retrying={retrying} onRetry={retry} />;
+	// Orchestrator V2: with the orchestrator strip up, the strip is the page's
 	// header and the board has no title at rest ("Workers" over the squares read
 	// as if orchestrators were workers; the tab bar already names the page). The
 	// title comes into the bar once the strip has scrolled under it, when only
@@ -468,14 +470,14 @@ export default function FleetScreen() {
 						<UnpairedState />
 					) : emptyView === "loading" ? (
 						<View style={styles.center}>
-							<ActivityIndicator color={t.accent} />
+							<LoadingState label="Loading workers" />
 						</View>
 					) : emptyView === "cloud" ? (
 						<EmptyState
 							icon="cloud"
 							title="Couldn't load cloud workers"
 							message={cloudSessionsError ?? undefined}
-							action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudSessions()} />}
+							action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 						/>
 					) : machineHost ? (
 						<WorkerMachineState

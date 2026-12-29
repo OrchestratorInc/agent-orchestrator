@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { leaveThroughHold } from "../lib/navigationHold";
-import * as DocumentPicker from "expo-document-picker";
+import { pickDocuments } from "../lib/chat/pickedDocuments";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
@@ -21,7 +21,9 @@ import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRe
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel, wholeMenuModels } from "../lib/spawnModel";
-import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
+import { usePendingFiles } from "../lib/chat/usePendingFiles";
+import { pickWithPreviews } from "../lib/chat/pickedPhotos";
+import { trayFileKey, appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { offerPushAfterTask } from "../lib/pushAfterTask";
@@ -269,7 +271,6 @@ function SpawnPage() {
 	const draftAccountRef = useRef(draftAccountId);
 	draftAccountRef.current = draftAccountId;
 	const draftOwner = useMemo(() => ({ hostId: selectedHostId, accountId: draftAccountId }), [draftAccountId, selectedHostId]);
-	const pickingAttachments = useRef(false);
 	// A paste that came in while a pick was loading, said again when it ends.
 	const missedPaste = useRef(false);
 	const [attachmentError, setAttachmentError] = useState<string>();
@@ -277,7 +278,8 @@ function SpawnPage() {
 	const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number }>();
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
-	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item) })), [attachments]);
+	const pendingFiles = usePendingFiles(draftAccountId);
+	const trayItems = useMemo(() => [...attachments.map((item) => ({ key: trayFileKey(item), name: item.name, previewUri: spawnAttachmentPreview(item) })), ...pendingFiles.items], [attachments, pendingFiles.items]);
 	const [savedModel, setModel] = useState("");
 	// An effort picked here; until then the model runs at its own default.
 	const [effort, setEffort] = useState<string>();
@@ -671,6 +673,8 @@ function SpawnPage() {
 	const cloudFileLimit = cloudSelected ? cloudAttachmentLimit(cloudState.org) : undefined;
 	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && mode === "chat");
 	const fileLimit = cloudFileLimit !== undefined ? Math.min(cloudFileLimit, MAX_FILE_BYTES) : MAX_FILE_BYTES;
+	const destination = useRef({ takesFiles, fileLimit });
+	destination.current = { takesFiles, fileLimit };
 	// Files picked for a machine, then Cloud chosen: one line says what holds Start.
 	const oversizeFile = cloudSelected ? attachments.find((item) => item.bytes > fileLimit) : undefined;
 	// Unsaid until the organization is read, so a restored draft's files don't flash a refusal.
@@ -1025,14 +1029,15 @@ function SpawnPage() {
 		}));
 	};
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
-	const addAttachments = async (pick: () => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string, { anywhere = false }: { anywhere?: boolean } = {}): Promise<number> => {
-		if (pickingAttachments.current) return 0;
+	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false, queued = false }: { anywhere?: boolean; queued?: boolean } = {}): Promise<number> => {
+		if (pendingFiles.active.current) return 0;
 		// The attach button is off where these files can't go; a paste lands nowhere.
 		// Shared files are attached anyway: the tray shows them, and the notice
 		// holds Start until they are removed or the task can take them.
 		if (!takesFiles && !anywhere) return 0;
-		pickingAttachments.current = true;
-		setAttachmentError(undefined);
+		if (!queued) setAttachmentError(undefined);
+		// React can batch the prior result and this drain into the same render.
+		const report = (message?: string) => setAttachmentError((prior) => queued ? joinAttachmentErrors(prior, message) : message);
 		// The pick's own result would replace the paste-again notice, so it is
 		// added back to whatever the pick ends with.
 		const missed = () => {
@@ -1043,33 +1048,43 @@ function SpawnPage() {
 		// The account the pick was made under: another signed in while it loaded
 		// emptied the composer, and the files are not the next account's.
 		const pickedFor = draftAccountRef.current;
+		const batch = pendingFiles.begin();
 		try {
-			const picked = await pick();
-			if (draftAccountRef.current !== pickedFor) return 0;
-			if (!picked) { setAttachmentError(missed()); return 0; }
+			const picked = await pick(batch.preview, batch.keep);
+			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
+			if (!picked) { report(missed()); return 0; }
+			if (!anywhere && !destination.current.takesFiles) {
+				report("This destination cannot take the selected files.");
+				return 0;
+			}
 			const before = attachmentsRef.current;
-			const next = await readSpawnAttachments(before, picked, fileLimit);
-			if (draftAccountRef.current !== pickedFor) return 0;
-			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length), fileLimit);
+			const admissionLimit = destination.current.fileLimit;
+			const files = batch.files(picked, admissionLimit, before);
+			// Publish eligible local sources before the first potentially expensive read.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			const next = await readSpawnAttachments(before, files, destination.current.fileLimit, batch.keep);
+			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
+			if (!anywhere && !destination.current.takesFiles) {
+				report("This destination cannot take the selected files.");
+				return 0;
+			}
+			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length).filter(batch.keep), destination.current.fileLimit);
 			const added = merged.attachments.length - attachmentsRef.current.length;
 			attachmentsRef.current = merged.attachments;
 			setAttachments(merged.attachments);
-			setAttachmentError(joinAttachmentErrors(next.error ?? merged.error, notice, missed()));
+			report(joinAttachmentErrors(next.error ?? merged.error, typeof notice === "function" ? notice() : notice, missed()));
 			return added;
 		} catch (cause) {
-			setAttachmentError(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
+			if (!batch.current()) return 0;
+			report(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
 			return 0;
 		} finally {
-			pickingAttachments.current = false;
+			batch.end();
 			setAttachmentsSettled((count) => count + 1);
 		}
 	};
-	const pickFiles = () => addAttachments(async () => {
-		const result = await DocumentPicker.getDocumentAsync({
-			multiple: true,
-			copyToCacheDirectory: true,
-			type: "*/*",
-		});
+	const pickFiles = () => addAttachments(async (preview) => {
+		const result = await pickDocuments(preview);
 		if (result.canceled) return null;
 		return result.assets.map((asset) => {
 			const file = new File(asset.uri);
@@ -1082,37 +1097,49 @@ function SpawnPage() {
 			};
 		});
 	}, "Couldn't read that file.");
-	const pickPhotos = () => addAttachments(async () => {
+	const pickPhotos = () => addAttachments(async (preview) => {
 		const remaining = MAX_SPAWN_ATTACHMENTS - attachmentsRef.current.length;
 		if (remaining <= 0) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
 		// "compatible" asks iOS for a JPEG rather than the library's HEIC
 		// original, which most agents can't open.
-		const result = await ImagePicker.launchImageLibraryAsync({
+		const { picked: result } = await pickWithPreviews({
 			mediaTypes: ["images"],
 			quality: 0.82,
 			allowsMultipleSelection: true,
 			selectionLimit: remaining,
 			preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-		});
+		}, preview);
 		if (result.canceled) return null;
-		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, new File(asset.uri)));
+		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, asset.uri ? new File(asset.uri) : null));
 	}, "Couldn't open your photo library.");
 
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
-	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow) => {
-		// A paste can't wait for a pick still loading, and dropping it silently
-		// would look like paste doing nothing.
-		if (pickingAttachments.current) {
+	const pasteRef = useRef<typeof pasteImages | null>(null);
+	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow, queued = false): void => {
+		if (queued && !takesFiles) {
+			setAttachmentError((prior) => joinAttachmentErrors(prior, "This destination cannot take the pasted images."));
+			return;
+		}
+		if (pendingFiles.active.current) {
+			if (assets.some((asset) => asset.prepare) && pendingFiles.active.current?.queuePaste(() => pasteRef.current?.(assets, overflow, true))) return;
 			missedPaste.current = true;
 			setAttachmentError("Wait for attachments to finish loading, then paste again.");
 			return;
 		}
-		const { picks, error } = pastedSpawnAttachments(assets, attachmentsRef.current.length);
-		const skipped = overflow === "count" ? `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.` : overflow === "size" ? "Pasted images must total under 25 MB." : undefined;
-		void addAttachments(async () => picks, "Couldn't read the pasted image.", joinAttachmentErrors(error, skipped))
-			.then((added) => { if (added > 0) haptics.tap(); });
+		let notice: string | undefined;
+		void addAttachments(async (preview, keep) => {
+			if (assets.some((asset) => asset.prepare)) preview(assets);
+			const ready = await Promise.all(assets.map((asset) => asset.prepare?.() ?? asset));
+			const limit = ready[0]?.overflow ?? overflow;
+			const skipped = limit === "count" ? `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.` : limit === "size" ? "Pasted images must total under 25 MB." : undefined;
+			const result = pastedSpawnAttachments(ready, attachmentsRef.current.length, assets, keep);
+			notice = joinAttachmentErrors(result.error, skipped);
+			return result.picks;
+		}, "Couldn't read the pasted image.", () => notice, { queued }).then((added) => { if (added) haptics.tap(); });
 	};
+	// Recheck the current destination when a queued paste gets the tray.
+	pasteRef.current = pasteImages;
 
 	useEffect(() => {
 		// Shares arrive through the Share to sheet, which hands them here when New task is picked.
@@ -1136,14 +1163,14 @@ function SpawnPage() {
 		// Applied once the saved draft is in, and not while a Start runs (its
 		// request is already built) or another pick is reading (it would turn the
 		// files away): the share waits for either to end.
-		if (!incomingShare || !draftRestored || busy || pickingAttachments.current) return;
+		if (!incomingShare || !draftRestored || busy || pendingFiles.active.current) return;
 		const { text, files } = incomingShare;
 		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
 		setIncomingShare(undefined);
 		if (!files.length) return;
 		readingShare.current = files;
 		void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true }).finally(() => {
-			if (readingShare.current === files) readingShare.current = [];
+			readingShare.current = [];
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
@@ -1153,7 +1180,7 @@ function SpawnPage() {
 			setError("Choose a connected machine before starting this task.");
 			return;
 		}
-		if (pickingAttachments.current) {
+		if (pendingFiles.active.current) {
 			setAttachmentError("Wait for attachments to finish loading.");
 			return;
 		}
@@ -1380,7 +1407,7 @@ function SpawnPage() {
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
 					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}
-					attachDisabled={!takesFiles}
+					attachDisabled={!takesFiles || pendingFiles.loading}
 					voice={{ state: voice.state, partial: voice.partial, subscribeLevel: voice.subscribeLevel, onToggleLatched: voice.toggleLatched }}
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
@@ -1389,7 +1416,11 @@ function SpawnPage() {
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
 						onRemove={edited((key: string) => {
-							const item = attachments[trayItems.findIndex((candidate) => candidate.key === key)];
+							if (pendingFiles.active.current?.remove(key)) {
+								readingShare.current = readingShare.current.filter((file) => trayFileKey(file) !== key);
+								return;
+							}
+							const item = attachments.find((candidate) => trayFileKey(candidate) === key);
 							if (!item) return;
 							attachmentsRef.current = attachmentsRef.current.filter((candidate) => candidate !== item);
 							setAttachments(attachmentsRef.current);
@@ -1397,7 +1428,7 @@ function SpawnPage() {
 					/>}
 					onSpawn={(text) => { void onSpawn(text); }}
 					busy={busy}
-					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
+					disabled={pendingFiles.loading || !selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>
 			</Animated.View>
 			</SpawnSuggestionHost.Provider>}

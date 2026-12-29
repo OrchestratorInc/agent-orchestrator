@@ -23,6 +23,7 @@
 		"build:browser-extension": "node ./scripts/build-browser-extension.mjs",
 		"predev": "node ./scripts/dev-prepare.mjs",
 		"dev": "electron-forge start",
+		"dev:stop": "node ./scripts/dev-app.mjs stop",
 		"dev:web": "node ./scripts/dev-web.mjs",
 		"dev:warm": "node ./scripts/dev-warm.mjs",
 		"web:preview": "node ./scripts/web-capture.mjs --serve",
