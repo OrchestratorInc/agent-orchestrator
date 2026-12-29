@@ -4,13 +4,14 @@ import { STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession
 import { getProjectLastOpenedAt } from "../lib/project-history";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { appShortcutBus } from "../test/app-shortcut-bus";
+import { ShownWorkspacesProvider } from "../hooks/useSidebarLists";
 import { HomeRecents, useOpenOrchestratorShortcut } from "./HomeRecents";
 
 const h = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as WorkspaceSummary[], mode: "v1" as "v1" | "v2" }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => h.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: h.workspaces }), useRemoteWorkspaces: () => ({ data: [] }) }));
-vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => h.mode }));
+vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => h.mode, useShownOrchestratorMode: () => h.mode }));
 vi.mock("../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map(), projectAvatarKey: (p: { id: string }) => p.id }));
 vi.mock("./bots/BotMascot", () => ({ BotMascot: ({ color }: { color: string }) => <span data-testid="row-icon" data-kind="mascot" data-color={color} /> }));
 vi.mock("./ProjectIcon", () => ({ ProjectIcon: () => <span data-testid="row-icon" data-kind="project" /> }));
@@ -47,6 +48,13 @@ describe("HomeRecents", () => {
 		expect(screen.getByText("proj-orch")).toBeInTheDocument();
 		expect(screen.queryByText("proj-workers")).not.toBeInTheDocument();
 		expect(screen.queryByText("agent-1")).not.toBeInTheDocument();
+	});
+
+	it("lists the projects the sidebar shows, not the live list, so both change in one step", () => {
+		h.workspaces = orchestratorProjects(2);
+		render(<ShownWorkspacesProvider value={orchestratorProjects(1)}><HomeRecents /></ShownWorkspacesProvider>);
+		expect(screen.getByText("proj-0")).toBeInTheDocument();
+		expect(screen.queryByText("proj-1")).not.toBeInTheDocument();
 	});
 
 	it("V2: a bot shows its name and coloured mascot", () => {

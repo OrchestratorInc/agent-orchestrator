@@ -106,6 +106,7 @@ import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce, remoteConversationKeptCurrent } from "../hooks/useConversation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
+import { useReadOrchestratorChatAhead } from "../hooks/useReadOrchestratorChatAhead";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -1963,6 +1964,7 @@ const ProjectItem = memo(function ProjectItem({
 	// button: navigate to it when present, otherwise spawn one first.
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	const canResumeOrchestrator = useCanResumeAgent(orchestrator, workspace.hostId);
+	const orchestratorChat = useReadOrchestratorChatAhead(orchestrator, workspace.hostId, orchestratorActive);
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: workspace.id,
 		hostId: workspace.hostId,
@@ -2341,6 +2343,11 @@ const ProjectItem = memo(function ProjectItem({
 									isActive={projectActive}
 									tooltip={nameWithHost}
 									onClick={onProjectClick}
+									onPointerDown={clickOpensOrchestrator ? orchestratorChat.read : undefined}
+									onMouseEnter={clickOpensOrchestrator ? orchestratorChat.readWhenResting : undefined}
+									onMouseMove={clickOpensOrchestrator ? orchestratorChat.readWhenResting : undefined}
+									onMouseLeave={orchestratorChat.cancel}
+									onFocus={clickOpensOrchestrator ? orchestratorChat.read : undefined}
 									className={cn(
 										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
