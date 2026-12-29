@@ -237,7 +237,7 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	f.pending = []domain.PendingInteraction{
 		{ID: "q1", Kind: domain.ActivityKindUserInput, Summary: "Which API?"},
 		{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run rm"},
-		{ID: "s1", Kind: domain.ActivityKindUserInput, Summary: "Shop token", Secret: true},
+		{ID: "s1", Kind: domain.ActivityKindUserInput, Summary: "Shop token", Detail: json.RawMessage(`{"schema":{"secretRequest":{}}}`)},
 	}
 	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Mode: domain.SessionModeChat}
 	f.add("dead", "parent", domain.KindSubagent, domain.ActivityIdle)
@@ -277,7 +277,7 @@ func TestWatcherTellsTheParentOfAnApprovalTheUserCannotSee(t *testing.T) {
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityWaitingInput)
 	f.pending = []domain.PendingInteraction{
 		{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run gh issue create"},
-		{ID: "s1", Kind: domain.ActivityKindUserInput, Summary: "Shop token", Secret: true},
+		{ID: "s1", Kind: domain.ActivityKindUserInput, Summary: "Shop token", Detail: json.RawMessage(`{"schema":{"secretRequest":{}}}`)},
 	}
 	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
 	w := New(Deps{Store: f, Chat: f, Sessions: f, Reports: f, Now: func() time.Time { return f.now },

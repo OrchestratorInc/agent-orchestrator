@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -16,11 +15,10 @@ func TestPendingInteractionsFindsAnOrchestratorsQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	detail := map[string]json.RawMessage{"Session question?": json.RawMessage(`{}`), "Orchestrator question?": json.RawMessage(`{"schema":{"secretRequest":{"reason":"To deploy."}}}`)}
 	for summary, in := range map[string]domain.ConversationRecord{"Session question?": conversation, "Orchestrator question?": project} {
 		if err := s.UpsertActivity(ctx, in.ID, "", domain.ConversationActivity{
 			ID: "ask-" + in.ID, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending,
-			Summary: summary, Detail: detail[summary], RequestID: "request-" + in.ID, ProviderItemID: "item-" + in.ID,
+			Summary: summary, Detail: []byte(`{}`), RequestID: "request-" + in.ID, ProviderItemID: "item-" + in.ID,
 		}, testNow); err != nil {
 			t.Fatal(err)
 		}
@@ -32,9 +30,6 @@ func TestPendingInteractionsFindsAnOrchestratorsQuestion(t *testing.T) {
 	got := map[string]bool{}
 	for _, item := range pending {
 		got[item.Summary] = true
-		if item.Secret != (item.Summary == "Orchestrator question?") {
-			t.Errorf("%s: secret = %t", item.Summary, item.Secret)
-		}
 	}
 	awaiting, err := s.ListSessionsAwaitingUser(ctx, []domain.SessionID{session.ID, "other"})
 	if err != nil || len(awaiting) != 1 || !awaiting[session.ID] {

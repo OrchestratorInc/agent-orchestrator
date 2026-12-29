@@ -121,11 +121,11 @@ import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchest
 import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
-import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
+import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { DeliveryNotice } from "./DeliveryNotice";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
@@ -200,11 +200,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
-	// With the Orchestrator V2 experiment on, a V2 orchestrator's chat reads as its messages, not its working turns.
-	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	// With Orchestrator V2 on, a V2 orchestrator's chat reads as its messages, not its working turns.
+	const orchestratorOn = useOrchestratorV2();
 	const orchestratorV2 = useShownOrchestratorModes()(currentHostId) === "v2";
 	const orchestratorLink = "projectName" in session ? session : undefined;
-	// Its own name and face, with the Orchestrator V2 experiment on.
+	// Its own name and face, with Orchestrator V2 on.
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
 	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
 	// An orchestrator made on V2 owns its folder, named after it: its machine says more under its name.
