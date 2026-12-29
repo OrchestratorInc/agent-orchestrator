@@ -182,7 +182,10 @@ function AccountSignIns({ userId, orgId, sessionId, version, inBrowser = false }
 						step.reset();
 						show({ id: one.id, windowId: one.windowId });
 					}}
-					onDecline={() => step.mutate({ id: one.id, step: { action: "decline" } })}
+					onDecline={() => {
+						setGaveUp(one.id);
+						step.mutate({ id: one.id, step: { action: "decline" } });
+					}}
 					onOpen={() => start(one.id)}
 				/>
 			))}

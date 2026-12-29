@@ -86,6 +86,17 @@ describe("SessionSignIns", () => {
 		expect(await screen.findByRole("dialog", { name: "The agent already has this sign-in" }, { timeout: 4_500 })).toBeVisible();
 	});
 
+	it("says so when Not now came too late", async () => {
+		renderSignIns({ state: "saving" });
+		cloud.stepSessionSignIn.mockImplementation(async () => {
+			server = { ...server, state: "loading" };
+			throw new Error("conflict");
+		});
+		await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+		expect(await screen.findByRole("dialog", { name: "The agent already has this sign-in" })).toBeVisible();
+		expect(steps()).toEqual([{ action: "decline" }]);
+	});
+
 	it("keeps the window and the Save tick when Done fails", async () => {
 		renderSignIns({ state: "open" });
 		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
