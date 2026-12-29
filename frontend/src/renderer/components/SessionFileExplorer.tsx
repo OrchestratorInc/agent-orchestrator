@@ -313,7 +313,8 @@ function SessionFileExplorerContent({
 	const showTreeToggle = showHeader && splitView && !hasViewTabs;
 	// Without the header nothing can reopen a hidden tree, so it always shows.
 	const treeShown = treeOpen || !showHeader;
-	const emptyOverlay = treeShown && treeEmpty && selectedPath === null;
+	// A typed filter keeps the split, so the tree's own failure sits under a filter that still clears.
+	const emptyOverlay = treeShown && treeEmpty && selectedPath === null && filter.trim() === "";
 	// Maximized, the Changes review gets a rail of just its changed files, like
 	// the All files tree beside the preview; picking one scrolls to its diff.
 	const reviewFiles = review.target.files;
