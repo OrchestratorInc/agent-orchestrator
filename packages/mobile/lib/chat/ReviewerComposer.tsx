@@ -122,7 +122,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 
 	const submit = async (from: "button" | "keyboard" = "button") => {
 		const text = latestText.current;
-		if (submitting || resolvingSend || completedRetry || stopped || (!text.trim() && !attachments.length)) return;
+		if (listening || submitting || resolvingSend || completedRetry || stopped || (!text.trim() && !attachments.length)) return;
 		if (from === "keyboard") keyboardSend.begin();
 		// Only what this send submitted; see ChatComposer.
 		const sentKey = attachmentKey;
@@ -130,7 +130,8 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		setSubmitting(true); setError(""); dismissAttachmentNotice();
 		try {
 			const id = await onSend(text.trim(), attachments.flatMap((item) => item.kind === "image" ? [item.image] : []), attachments.flatMap((item) => item.kind === "resource" ? [item.resource] : []));
-			setText(""); forgetComposerAttachments(sentKey, sent);
+			setText((current) => current === text ? "" : current);
+			forgetComposerAttachments(sentKey, sent);
 			await onAcknowledgeSend(id);
 			haptics.success();
 		} catch (cause) {
@@ -144,8 +145,10 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	// inset and rides the keyboard to close the difference on the chat
 	// composer's own ride (see composerDock), so the two sit in the same place.
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
-	const sendDisabled = stopped || submitting || resolvingSend || Boolean(completedRetry) || (!text.trim() && !attachments.length);
-	const send = (from?: "keyboard") => { if (!sendDisabled) settle(() => { void submit(from); }); };
+	const latestSubmit = useRef(submit);
+	latestSubmit.current = submit;
+	const sendDisabled = listening || stopped || submitting || resolvingSend || Boolean(completedRetry) || (!text.trim() && !attachments.length);
+	const send = (from?: "keyboard") => { if (!sendDisabled) settle(() => { void latestSubmit.current(from); }); };
 	const composerError = error || attachmentNotice || voice.error;
 	return <Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
 		{completedRetry ? (

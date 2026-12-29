@@ -2,10 +2,10 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
+Object.assign(globalThis, { __DEV__: false, IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 const { paste, platform } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, platform: { OS: "android" } }));
 vi.mock("react-native", () => ({
-	Platform: platform,
+	Platform: platform, AppState: { addEventListener: () => ({ remove: vi.fn() }) },
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 }));
@@ -14,10 +14,14 @@ vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimat
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
-vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn() } }));
+vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (factory: (theme: object) => unknown) => factory({}) }));
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
-vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
+vi.mock("../voice/DictationField", () => ({ DictationField: "DictationField" }));
+const start = vi.hoisted(() => vi.fn(async (callbacks: VoiceCallbacks) => callbacks.onReady()));
+vi.mock("../voice/deviceProvider", () => ({ getDeviceVoiceProvider: () => ({
+	available: () => true, requestPermission: async () => true, start, abort: vi.fn(),
+}) }));
 vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
@@ -27,6 +31,8 @@ vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 
 import { launchImageLibraryAsync } from "expo-image-picker";
 import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { MicKey } from "../voice/MicKey";
+import type { VoiceCallbacks } from "../voice/types";
 import { HardwareReturn } from "./HardwareReturn";
 import { ReviewerComposer } from "./ReviewerComposer";
 
@@ -151,4 +157,27 @@ it("retries clearing a delivered reply without resending or clearing newer text"
 	expect(field().value).toBe("Compare");
 	expect(p.onSend).not.toHaveBeenCalled();
 	expect(renderer.root.findAllByProps({ accessibilityLabel: "Retry clearing the saved reply" })).toHaveLength(0);
+});
+
+it.each(["button", "keyboard"] as const)("waits for the final transcript before sending the reply (%s)", async (from) => {
+	const p = props();
+	await act(async () => { renderer = create(<ReviewerComposer {...p} />); });
+	const field = () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props;
+	const button = () => renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props;
+	const send = () => {
+		if (from === "button") button().onPress();
+		else renderer.root.findByType(HardwareReturn).props.onReturn(noModifiers);
+	};
+	act(() => field().onChangeText("before"));
+	await act(async () => renderer.root.findByType(MicKey).props.onToggleLatched());
+	expect(renderer.root.findByType(MicKey).props.state).toBe("recording");
+	await act(async () => send());
+	expect(p.onSend).not.toHaveBeenCalled();
+	expect(button().disabled).toBe(true);
+	act(() => start.mock.calls[0][0].onFinal("after"));
+	expect(field().value).toBe("before after");
+	expect(button().disabled).toBe(false);
+	await act(async () => send());
+	expect(p.onSend).toHaveBeenCalledExactlyOnceWith("before after", [], []);
+	expect(field().value).toBe("");
 });
