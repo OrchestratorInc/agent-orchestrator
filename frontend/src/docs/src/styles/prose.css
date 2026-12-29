@@ -396,3 +396,51 @@ figure.shiki[data-wrap] :is(pre, code, .line) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.docs-guide-directory .docs-card-grid {
+  margin: 0;
+}
+
+.docs-guide-directory h2 {
+  margin-block: 24px 8px;
+  scroll-margin-top: calc(var(--header-height) + 24px);
+  color: var(--foreground);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.docs-guide-directory .docs-card {
+  scroll-margin-block: 96px;
+}
+
+.docs-guide-directory > .docs-card {
+  position: relative;
+  display: grid;
+  padding: 10px 32px 10px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.docs-guide-directory > .docs-card + .docs-card {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.docs-guide-directory > .docs-card svg {
+  position: absolute;
+  inset-inline-end: 8px;
+  top: 14px;
+  margin: 0;
+}
+
+.docs-guide-directory > .docs-card > span {
+  margin: 0;
+}
+
+@media (min-width: 40rem) {
+  .docs-guide-directory > .docs-card {
+    grid-template-columns: 32% 1fr;
+    column-gap: 16px;
+    align-items: baseline;
+  }
+}

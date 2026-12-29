@@ -26,6 +26,49 @@ describe("useFileAnnotation", () => {
 		expect(result.current.targets).toEqual([]);
 	});
 
+	it("keeps an artifact's written draft when its file goes or its box closes, until it is added", () => {
+		const open = (draftsKey: string) => renderHook(() => useFileAnnotation("sess-1", { draftsKey }));
+		const target = { path: "notes.md", side: "file" as const, surface: "focused" as const, quote: "Next steps", writtenOn: "v1" };
+		const first = open("notes.md");
+		act(() => first.result.current.begin(target));
+		act(() => first.result.current.setDraft(target, "Add owners"));
+		first.unmount();
+		expect(open("other.md").result.current.targets).toEqual([]);
+
+		const second = open("notes.md");
+		expect(second.result.current.targets).toMatchObject([{ quote: "Next steps", restored: true, writtenOn: "v1" }]);
+		expect(second.result.current.draftFor(target)).toBe("Add owners");
+		act(() => second.result.current.cancel(target));
+		expect(second.result.current.targets).toEqual([]);
+		second.unmount();
+
+		const third = open("notes.md");
+		expect(third.result.current.targets).toEqual([]);
+		act(() => third.result.current.begin(target));
+		expect(third.result.current.draftFor(target)).toBe("Add owners");
+		act(() => third.result.current.setDraft(target, ""));
+		act(() => third.result.current.cancel(target));
+		act(() => third.result.current.begin(target));
+		expect(third.result.current.draftFor(target)).toBe("");
+	});
+
+	it("puts a returned box picked again last, where the view shows it", () => {
+		const open = () => renderHook(() => useFileAnnotation("sess-1", { draftsKey: "order.md" }));
+		const first = { path: "order.md", side: "file" as const, surface: "focused" as const, quote: "First" };
+		const second = { ...first, quote: "Second" };
+		const before = open();
+		for (const target of [first, second]) {
+			act(() => before.result.current.begin(target));
+			act(() => before.result.current.setDraft(target, `On ${target.quote}`));
+		}
+		before.unmount();
+
+		const { result } = open();
+		act(() => result.current.begin({ ...first, writtenOn: "v2" }));
+		expect(result.current.targets.map((target) => [target.quote, target.restored, target.writtenOn])).toEqual([["Second", true, undefined], ["First", undefined, "v2"]]);
+		expect(result.current.draftFor(first)).toBe("On First");
+	});
+
 	it("submits feedback through the provided Cloud message sender", async () => {
 		const sendMessage = vi.fn().mockResolvedValue(undefined);
 		const { result } = renderHook(() => useFileAnnotation("cloud-session", { sendMessage }));

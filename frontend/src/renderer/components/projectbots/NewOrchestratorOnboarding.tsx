@@ -170,7 +170,7 @@ export function NewOrchestratorOnboarding() {
 	const localProjects = useWorkspaceQuery().data ?? [];
 	const remoteProjects = useRemoteWorkspaces().data ?? [];
 	const projects = [...localProjects, ...remoteProjects];
-	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
+	const [repos, setRepos] = useState<RepoDraft>(() => ({ cloud: false, cloudPicked: [], hostId: useUiStore.getState().newOrchestratorHostId }));
 	// The self-hosted machine it is made on; unset for this computer and Cloud.
 	const hostId = repos.cloud ? undefined : repos.hostId;
 	const offering = useCloudOffering();
@@ -363,12 +363,13 @@ export function NewOrchestratorDialog() {
 export function useNewOrchestratorEntry(enabled: boolean): { open: () => void } {
 	const nonce = useUiStore((state) => state.createProjectNonce);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
+	const openNewOrchestratorOn = useUiStore((state) => state.openNewOrchestratorOn);
 	const seen = useRef(nonce);
 	const open = useCallback(() => openNewOrchestrator(), [openNewOrchestrator]);
 	useEffect(() => {
 		if (nonce === seen.current) return;
 		seen.current = nonce;
-		if (enabled) open();
-	}, [enabled, nonce, open]);
+		if (enabled) openNewOrchestratorOn(useUiStore.getState().createProjectHostId);
+	}, [enabled, nonce, openNewOrchestratorOn]);
 	return { open };
 }

@@ -76,12 +76,24 @@ describe("Button", () => {
 		expect(pressable.props.accessibilityState).toEqual({ disabled: true, busy: false });
 	});
 
-	it("keeps its name and reports busy while loading", () => {
-		const pressable = render(<Button title="Connect" loading onPress={() => {}} />);
+	it.each([
+		["Try again", "Trying again…"],
+		["Retry", "Retrying…"],
+		["Connect", "Connecting…"],
+		["Save", "Saving…"],
+		["Create", "Creating…"],
+		["Waiting for GitHub…", "Waiting for GitHub…"],
+	])("shows and announces progress for %s", (title, progress) => {
+		const pressable = render(<Button title={title} loading onPress={() => {}} />);
 		expect(pressable.props.accessibilityRole).toBe("button");
-		expect(pressable.props.accessibilityLabel).toBe("Connect");
+		expect(pressable.props.accessibilityLabel).toBe(progress);
+		expect(pressable.findByType("Text" as never).props.children).toBe(progress);
 		expect(pressable.props.accessibilityState).toEqual({ disabled: true, busy: true });
 		expect(renderer!.root.findAllByType("ActivityIndicator" as never)).toHaveLength(1);
+		act(() => renderer!.update(<Button title={title} loading={false} onPress={() => {}} />));
+		expect(pressable.props.accessibilityLabel).toBe(title);
+		expect(pressable.props.disabled).toBe(false);
+		expect(renderer!.root.findAllByType("ActivityIndicator" as never)).toHaveLength(0);
 	});
 
 	it("warns before a destructive action and taps for the rest", () => {

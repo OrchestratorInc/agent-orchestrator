@@ -301,13 +301,19 @@ func TestKillDoesNotWaitForProviderSend(t *testing.T) {
 		sent <- err
 	}()
 	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	err := h.svc.Stop(ctx, testSession)
-	close(release)
-	<-sent
-	if err != nil {
-		t.Fatalf("Kill waited for the provider call: %v", err)
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.svc.Stop(context.Background(), testSession) }()
+	select {
+	case err := <-stopped:
+		close(release)
+		<-sent
+		if err != nil {
+			t.Fatalf("Kill during a provider call: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		<-sent
+		t.Fatal("Kill waited for the provider call")
 	}
 }
 

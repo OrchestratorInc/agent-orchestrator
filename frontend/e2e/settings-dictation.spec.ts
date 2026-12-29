@@ -39,3 +39,27 @@ test("long microphone names are readable in Dictation settings @T0", async ({ pa
 	await page.keyboard.press("Enter");
 	await expectFullLabel(microphone.locator('[data-slot="select-value"]'), labels[1]);
 });
+
+test("advanced models have their own page in Dictation settings @T0", async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 860 });
+	await installFakeBridge(page, { daemonPort: Number(process.env.AO_E2E_PORT ?? 5173) });
+	const model = (id: string, name: string, installed: boolean) => ({ id, name, installed, available: true, downloadBytes: 270_000_000, languages: ["en"] });
+	await page.route("**/api/v1/dictation", (route) =>
+		route.fulfill({
+			json: {
+				selected: "phonon-2.5-en",
+				language: "",
+				models: [model("handy-computer/whisper-small-gguf", "Whisper Small", false), model("phonon-2.5-en", "Phonon 2.5 English", true)],
+			},
+		}),
+	);
+
+	await page.goto("/#/settings");
+	await page.getByRole("button", { name: "Dictation", exact: true }).click();
+	await page.getByRole("button", { name: "Advanced models: Phonon 2.5 English" }).click();
+	await expect(page.getByRole("heading", { name: "Advanced models" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+	await expect(page.getByRole("combobox", { name: "Microphone" })).toHaveCount(0);
+	await page.locator('[data-section="dictation"]').locator("xpath=..").getByRole("button", { name: "Dictation", exact: true }).click();
+	await expect(page.getByRole("combobox", { name: "Microphone" })).toBeVisible();
+});

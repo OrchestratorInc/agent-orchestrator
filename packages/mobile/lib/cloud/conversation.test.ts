@@ -1,3 +1,4 @@
+import { cloudConversationReplayCases } from "../../../shared/cloud/conversation.fixtures";
 import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
@@ -22,6 +23,18 @@ const event = (type: string, payload: Record<string, unknown>): CloudClientEvent
 });
 
 describe("cloud conversation projection", () => {
+	it("keeps the original text when file-reference blocks have no phone renderer", () => {
+		for (const displayText of ["", "Read this"]) {
+			sequence = 0;
+			const text = `${displayText}\nCaptured src/main.ts\nFILE_CONTENT`;
+			const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", {
+				turnId: "t1", text, displayText, content: [{ type: "file_reference", fileReference: { path: "src/main.ts" } }],
+			})]);
+			expect(snapshot.items[0]).toMatchObject({ kind: "message", text });
+			expect(snapshot.items[0].kind === "message" ? snapshot.items[0].content : undefined).toBeUndefined();
+		}
+	});
+
 	it("joins assistant deltas per turn and item and settles them when the turn ends", () => {
 		sequence = 0;
 		const events = [
@@ -177,6 +190,7 @@ describe("cloud conversation projection", () => {
 		expect(decided.items[1]).toMatchObject({ status: "resolved" });
 		const ended = cloudConversationSnapshot(session(), [...requested, event("chat.turn_interrupted", { turnId: "t1" })]);
 		expect(ended.items[1]).toMatchObject({ status: "cancelled" });
+		expect(cloudConversationSnapshot(session(), [...requested, event("chat.turn_completed", { turnId: "t1", synthetic: true })]).items[1]).toMatchObject({ status: "cancelled" });
 	});
 
 	// The approval card picks its primary action by kind, so cloud keeps it too.
@@ -196,9 +210,9 @@ describe("cloud conversation projection", () => {
 		const diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
 		const snapshot = cloudConversationSnapshot(session(), [
 			event("chat.turn_started", { turnId: "t1" }),
-			event("chat.activity", { turnId: "t1", activity: { id: "c1", kind: "command", status: "running", summary: "npm test", detail: { command: "npm test", outputDelta: "ok 1\n" } } }),
+			event("chat.activity", { turnId: "t1", activity: { id: "c1", kind: "command", status: "running", summary: "npm test", detail: { event: 7, command: "npm test", outputDelta: "ok 1\n" } } }),
 			event("chat.activity", { turnId: "t1", activity: { id: "c1", kind: "command", status: "completed", detail: { outputDelta: "ok 2\n" } } }),
-			event("chat.activity", { turnId: "t1", activity: { id: "f1", kind: "file_change", status: "completed", summary: "Edited a.ts", detail: { files: [{ path: "a.ts", status: "modified", additions: 2, deletions: 1 }] } } }),
+			event("chat.activity", { turnId: "t1", activity: { id: "f1", kind: "file_change", status: "completed", summary: "Edited a.ts", detail: { event: "workspace.script.run", scriptRun: { status: "running" }, files: [{ path: "a.ts", status: "modified", additions: 2, deletions: 1 }] } } }),
 			event("chat.activity", { turnId: "t1", activity: { id: "d", kind: "turn_diff", detail: { diff } } }),
 			event("chat.activity", { turnId: "t1", activity: { id: "x", kind: "unknown_kind" } }),
 		]);
@@ -206,6 +220,12 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items[0]).toMatchObject({ activityKind: "command", status: "completed", summary: "npm test", detail: { output: "ok 1\nok 2\n", command: "npm test" } });
 		expect(snapshot.items[1]).toMatchObject({ activityKind: "file_change", detail: { files: [{ path: "a.ts", patch: expect.stringContaining("+new") }] } });
 		expect(snapshot.turns[0].diff?.files).toEqual([expect.objectContaining({ path: "a.ts", additions: 2, deletions: 1 })]);
+		for (const reserved of [7, "render", "steer", "workspace.script.run", "session.model_unavailable"]) {
+			const opaque = cloudConversationSnapshot(session(), [event("chat.activity", { turnId: "opaque", activity: {
+				id: "opaque", kind: "command", status: "completed", summary: "echo hi", detail: { command: "echo hi", event: reserved, pending: true, scriptRun: { status: "running" }, payload: { model: "missing" } },
+			} })]);
+			expect(opaque.items).toContainEqual(expect.objectContaining({ activityKind: "command", summary: "echo hi", detail: expect.objectContaining({ command: "echo hi" }) }));
+		}
 	});
 
 	it("reads the worker's plan, context use, subagent parents, exit codes and approval subject", () => {
@@ -367,6 +387,17 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items[1]).toMatchObject({ origin: "human" });
 		expect(snapshot.items[1]).not.toHaveProperty("pullRequestEvent");
 	});
+
+ it("keeps the active setup command when later steps have not arrived", () => {
+  sequence = 0;
+  const snapshot = cloudConversationSnapshot(session(), [event("workspace.script.step", { runId: "r", phase: "setup", step: 1, total: 2, status: "running", command: "npm ci", output: "Installing" })]);
+  expect(snapshot.items).toMatchObject([{ activityKind: "command", summary: "Setup running (1/2)", detail: { command: "npm ci", output: "Installing" } }]);
+ });
+ it("keeps an automation message when its display text is empty", () => {
+  sequence = 0;
+  const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t", origin: "automation", text: "Automation context", displayText: "" })]);
+  expect(snapshot.items).toMatchObject([{ text: "Automation context" }]);
+ });
 
 	it("folds setup step events into one row", () => {
 		sequence = 0;
@@ -576,11 +607,12 @@ describe("prompt authors in a shared session", () => {
 		const events = [
 			event("chat.user_message", { turnId: "t1", text: "Theirs", authorUserId: "ann", authorName: "Ann" }),
 			event("chat.turn_completed", { turnId: "t1" }),
-			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me" }),
+			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me", senderSessionId: "parent", senderProjectId: "project", senderDisplayName: "Orchestrator" }),
 		];
 		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
 		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
 		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
+		expect(snapshot.items.find((item) => item.kind === "message" && item.text === "Mine")).toMatchObject({ senderSessionId: undefined, senderProjectId: undefined, senderDisplayName: undefined });
 	});
 });
 
@@ -654,3 +686,18 @@ it("shows the Cloud model fallback as a system notice, with plan and general wor
 	expect(notice({ model: " ", usedModel: "Gemini 4 Hydrogen", reason: "plan" }).items).toEqual([]);
 	expect(cloudConversationSnapshot(session(), []).items).toEqual([]);
 });
+
+for (const harness of ["claude-code", "codex", "opencode"]) {
+	for (const replay of cloudConversationReplayCases) {
+		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
+			const snapshot = cloudConversationSnapshot(session({ id: "shared-chat", harness }), replay.events);
+			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
+			if ("itemCount" in replay && replay.itemCount !== undefined) expect(snapshot.items).toHaveLength(replay.itemCount);
+			if (replay.activity) {
+				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
+				expect(activity).toMatchObject({ status: replay.activity.status });
+				if ("text" in replay.activity) expect(activity?.kind === "activity" && activity.detail?.text).toBe(replay.activity.text);
+			}
+		});
+	}
+}
