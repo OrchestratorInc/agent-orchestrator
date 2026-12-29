@@ -129,6 +129,7 @@ describe("language", () => {
 		expect(formatDictation("Wir treffen uns um 3 Uhr.")).toBe("Wir treffen uns um 3 Uhr.");
 		expect(formatDictation("Setze first und second um.")).toBe("Setze first und second um.");
 		expect(formatDictation("Setze first, second um.")).toBe("Setze first, second um.");
+		expect(formatDictation("Setze the first und second um.")).toBe("Setze the first und second um.");
 		expect(formatDictation("Use um arquivo.")).toBe("Use um arquivo.");
 		expect(formatDictation("Was will er um 3 Uhr?")).toBe("Was will er um 3 Uhr?");
 		expect(formatDictation("Eu quero um teste para o projeto.")).toBe("Eu quero um teste para o projeto.");
@@ -136,6 +137,8 @@ describe("language", () => {
 
 	it("recognizes English when no language is set", () => {
 		expect(formatDictation("Um, fix the parser.")).toBe("Fix the parser.");
+		expect(formatDictation("Um, add the Las Vegas office to the list.")).toBe("Add the Las Vegas office to the list.");
+		expect(formatDictation("First, run all of our tests for me. Second, fix any errors.")).toBe("1. Run all of our tests for me\n2. Fix any errors");
 		expect(formatDictation("Um, add the MIT license to example.com.")).toBe("Add the MIT license to example.com.");
 		expect(formatDictation("Um, let me think. Yeah, just revert the last commit.")).toBe("Let me think. Yeah, just revert the last commit.");
 	});

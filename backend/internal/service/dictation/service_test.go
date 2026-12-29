@@ -300,6 +300,30 @@ func TestOpenRefusesAForcedLanguagePhononCannotHonor(t *testing.T) {
 	}
 }
 
+func TestSessionReportsTheLanguageOfTheOpenedModel(t *testing.T) {
+	for id, want := range map[string]string{"phonon-2.5-en": "en", "phonon-2.5": ""} {
+		s := New(t.TempDir())
+		installedModel(t, s, id)
+		if err := s.Select(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		close(done)
+		s.worker = &worker{input: &bufferCloser{}, cancel: func() {}, done: done}
+		session, err := s.OpenStream(context.Background(), "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := session.Language(); got != want {
+			t.Errorf("%s session language = %q, want %q", id, got, want)
+		}
+		s.Close()
+	}
+	if got := knownLanguage(modelSpec{languages: []string{"en", "de"}}, "de"); got != "de" {
+		t.Errorf("forced language = %q, want de", got)
+	}
+}
+
 func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()

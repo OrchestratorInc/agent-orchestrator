@@ -8,9 +8,10 @@ const ENGLISH_WORDS = new Set(
 		" ",
 	),
 );
-// Common in other languages' developer speech, so they need an English function word beside them.
+// Common in other languages' developer speech, so they need English function words beside them.
 const LOANWORDS = new Set("first second third add fix run make change update remove check".split(" "));
 const FOREIGN_WORDS = new Set("und der das ist nicht ein eine einen für auf wir ich las una por para que não isso les une dans avec che het een niet och att det".split(" "));
+const FUNCTION_WORDS = new Set([...[...ENGLISH_WORDS].filter((word) => !LOANWORDS.has(word)), ..."our for to my but not have of".split(" ")]);
 const SHARED_WORDS = new Set("a i is are was will we our of for to at my but not have can let me use just".split(" "));
 
 function isEnglish(text: string, language?: string): boolean {
@@ -18,7 +19,9 @@ function isEnglish(text: string, language?: string): boolean {
 	const words = text.toLowerCase().replaceAll("’", "'").match(/[\p{L}']+/gu) ?? [];
 	const english = words.filter((word) => ENGLISH_WORDS.has(word));
 	const shared = words.filter((word) => SHARED_WORDS.has(word));
-	if (words.some((word) => FOREIGN_WORDS.has(word)) || english.every((word) => LOANWORDS.has(word))) return false;
+	// Capitalized matches such as "Las Vegas" are usually names.
+	const foreign = (text.match(/[\p{L}']+/gu) ?? []).filter((word) => FOREIGN_WORDS.has(word)).length;
+	if (words.filter((word) => FUNCTION_WORDS.has(word)).length <= foreign) return false;
 	return new Set(english).size > 1 && (english.length + shared.length) / words.length >= 0.15;
 }
 

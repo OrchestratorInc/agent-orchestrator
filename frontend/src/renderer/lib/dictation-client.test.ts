@@ -103,8 +103,8 @@ it("carries a forced language to the local stream and to native dictation", asyn
 	const off = dictationClient.onEvent((event) => events.push(event));
 	await dictationClient.start();
 	expect(Socket.instances[0].url).toContain("language=de-DE");
-	await Socket.instances[0].emit({ type: "end", text: "Hallo." });
-	expect(events.at(-1)).toEqual({ type: "end", text: "Hallo.", language: "de-DE" });
+	await Socket.instances[0].emit({ type: "end", text: "Hallo.", language: "de" });
+	expect(events.at(-1)).toEqual({ type: "end", text: "Hallo.", language: "de" });
 	await dictationClient.cancel();
 	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
 	await dictationClient.start();
@@ -116,16 +116,18 @@ it("carries a forced language to the local stream and to native dictation", asyn
 	await dictationClient.cancel();
 });
 
-it("reports the language of a single-language model without forcing it on the decoder", async () => {
+it("trusts the language of the opened stream over the earlier model status", async () => {
 	mocks.get.mockResolvedValue({
 		data: { selected: "phonon-2.5-en", models: [{ id: "phonon-2.5-en", installed: true, languageControl: false, languages: ["en"] }] },
 	});
 	const events: DictationEvent[] = [];
 	const off = dictationClient.onEvent((event) => events.push(event));
 	await dictationClient.start();
-	expect(new URL(Socket.instances[0].url).searchParams.get("language")).toBe("");
-	await Socket.instances[0].emit({ type: "end", text: "Um, run tests." });
+	await Socket.instances[0].emit({ type: "end", text: "Um, run tests.", language: "en" });
 	expect(events.at(-1)).toMatchObject({ language: "en" });
+	await dictationClient.start();
+	await Socket.instances[1].emit({ type: "end", text: "Wir treffen uns um 10 Uhr." });
+	expect(events.at(-1)).toEqual({ type: "end", text: "Wir treffen uns um 10 Uhr." });
 	off();
 });
 
