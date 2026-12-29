@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { setDiffViewOption, useDiffViewOptions } from "../../lib/diff-view-options";
 import { threadLineShown, threadRowOrder, threadSide, type DiffThread } from "../../lib/diff-threads";
 import { prThreadDiffUrl } from "../../lib/pr-display";
@@ -7,7 +8,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -222,6 +223,8 @@ export function WorkspaceReviewPane({
 	threadRequest,
 	onThreadRequestHandled,
 	onThreadRequestMissed,
+	summaryHost,
+	summaryTrailing,
 }: {
 	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
@@ -260,6 +263,10 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled?: () => void;
 	/** The requested thread can't be shown here: resolved and hidden, on another commit, or off the diff. */
 	onThreadRequestMissed?: (key: number) => void;
+	/** Beside the changed-files tree, the summary line draws here, above the tree. */
+	summaryHost?: HTMLElement | null;
+	/** The file filter, at the end of the summary line. */
+	summaryTrailing?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -874,6 +881,34 @@ export function WorkspaceReviewPane({
 		if (refMoved) invalidateWorkspaceViews(queryClient, sessionId, hostId);
 	}, [hostId, queryClient, refMoved, sessionId]);
 
+	const summary = allFiles.length > 0 ? (
+		<ReviewSummaryBar
+			files={filteredFiles}
+			listOpen={fileListOpen}
+			onListOpenChange={setFileListOpen}
+			onPickFile={revealPath}
+			onPickThread={pickThread}
+			onToggleViewed={(file, checked) => markViewed(file, checked)}
+			elsewhere={threadElsewhere}
+			pager={pageCount > 1 ? (
+				<nav aria-label={t("files.reviewPages")} className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
+					<HeaderActionTooltip label={t("files.previousPage")}>
+						<Button aria-label={t("files.previousPage")} disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="icon-xs" type="button" variant="quiet"><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
+					</HeaderActionTooltip>
+					<span className="whitespace-nowrap tabular-nums" role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
+					<HeaderActionTooltip label={t("files.nextPage")}>
+						<Button aria-label={t("files.nextPage")} disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="icon-xs" type="button" variant="quiet"><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
+					</HeaderActionTooltip>
+				</nav>
+			) : undefined}
+			placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
+			rail={Boolean(summaryHost)}
+			threads={threads.open}
+			trailing={summaryHost ? undefined : summaryTrailing}
+			viewed={viewed}
+		/>
+	) : null;
+
 	const fallbackFiles = files.filter((file) => file.binary || !metadataByPath.has(file.path));
 	// Keep non-text rows in Pierre's measured scroll content, including reviews
 	// with no text items. Its ResizeObserver tracks late image loads and collapse.
@@ -978,27 +1013,7 @@ export function WorkspaceReviewPane({
 				</PanelMessage>
 			) : (
 				<>
-			{pageCount > 1 ? (
-				<nav aria-label={t("files.reviewPages")} className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
-					<Button disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="sm" type="button" variant="secondary">{t("files.previousPage")}</Button>
-					<span role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
-					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>
-				</nav>
-			) : null}
-			{allFiles.length > 0 ? (
-				<ReviewSummaryBar
-					files={filteredFiles}
-					listOpen={fileListOpen}
-					onListOpenChange={setFileListOpen}
-					onPickFile={revealPath}
-					onPickThread={pickThread}
-					onToggleViewed={(file, checked) => markViewed(file, checked)}
-					elsewhere={threadElsewhere}
-					placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
-					threads={threads.open}
-					viewed={viewed}
-				/>
-			) : null}
+			{summaryHost ? createPortal(summary, summaryHost) : summary}
 			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
 			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}

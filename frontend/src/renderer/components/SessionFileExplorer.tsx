@@ -328,6 +328,7 @@ function SessionFileExplorerContent({
 	}, [review.target.state, reviewFiles]);
 	// A filter that matches none of the files empties the rail too; the review's
 	// own no-match message then takes the whole width. Matched as the review does.
+	// A rail that holds the filter stays, or nothing could clear it.
 	const reviewFilter = filter.trim().toLowerCase();
 	const reviewFilterMatches = !reviewFilter || (reviewFiles ?? []).some((file) => `${file.path} ${file.previousPath ?? ""}`.toLowerCase().includes(reviewFilter));
 	const [reviewTreePath, setReviewTreePath] = useState<string | null>(null);
@@ -345,8 +346,10 @@ function SessionFileExplorerContent({
 	// already holds text.
 	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
 	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
+	const filterInSummary = mode === "changes" && toolbarRow;
 	const filterShown = !toolbarRow || filterOpen || filter !== "";
-	const filterInRail = mode === "files" && isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
+	const filterInRail = Boolean(mode) && isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
+	const [railSummaryHost, setRailSummaryHost] = useState<HTMLDivElement | null>(null);
 	// Escape unmounts the focused field; focus moves to the search button that replaces it.
 	const filterButtonRef = useRef<HTMLButtonElement>(null);
 	const refocusFilterButton = useRef(false);
@@ -356,7 +359,7 @@ function SessionFileExplorerContent({
 		filterButtonRef.current?.focus();
 	}, [filterShown]);
 	const filterField = (
-		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filterInRail ? "block w-full" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", filterInSummary ? "w-40 shrink" : toolbarRow ? "w-52 shrink" : filterInRail ? "block w-full" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
@@ -512,6 +515,8 @@ function SessionFileExplorerContent({
 				threadRequest={threadRequest}
 				onThreadRequestHandled={onThreadRequestHandled}
 				onThreadRequestMissed={onThreadRequestMissed}
+				summaryHost={filterInRail ? railSummaryHost : undefined}
+				summaryTrailing={filterInSummary ? (filterShown ? filterField : filterButton) : undefined}
 			/>
 		</div>
 	);
@@ -598,7 +603,7 @@ function SessionFileExplorerContent({
 					{showHeader ? viewTabs : null}
 					{showHeader ? pickers : null}
 					<span aria-hidden="true" className="min-w-0 flex-1" />
-					{filterShown ? filterField : filterButton}
+					{filterInSummary ? null : filterShown ? filterField : filterButton}
 					{showHeader ? viewControls : null}
 				</div>,
 				filesTopbarHost,
@@ -666,10 +671,14 @@ function SessionFileExplorerContent({
 							<ResizablePanel defaultSize="74%" id="files-review" minSize="40%">
 								{reviewPane}
 							</ResizablePanel>
-							{reviewRailShown && reviewFilterMatches ? (
+							{reviewRailShown && (reviewFilterMatches || filterInRail) ? (
 								<>
 									<ResizableHandle />
 									<ResizablePanel defaultSize="26%" id="files-review-rail" maxSize="50%" minSize="18%">
+										<div className="flex h-full min-h-0 flex-col">
+										{filterInRail ? <div className="shrink-0 px-3 pt-2">{filterField}</div> : null}
+										{filterInRail ? <div className="shrink-0 pb-1" ref={setRailSummaryHost} /> : null}
+										<div className="min-h-0 flex-1">
 										{reviewFiles ? (
 											<FileTree
 												changedOnly
@@ -683,6 +692,8 @@ function SessionFileExplorerContent({
 										) : review.target.state === "pending" ? (
 											<FileTreeSkeleton />
 										) : null}
+										</div>
+										</div>
 									</ResizablePanel>
 								</>
 							) : null}
