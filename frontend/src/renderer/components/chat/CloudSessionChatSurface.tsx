@@ -3244,7 +3244,8 @@ export function CloudSessionChatSurface({
 		enabled: mentionsOn && settledMentionQuery !== undefined,
 		staleTime: 30_000,
 		retry: false,
-		placeholderData: (previous) => previous,
+		// Another chat's list never stands in for this one's: it can offer this chat's own orchestrator.
+		placeholderData: (previous, query) => query?.queryKey[2] === (cloud?.orgId ?? "") && query.queryKey[3] === session.id ? previous : undefined,
 		queryFn: ({ signal }) => probeCloudInbox(baseUrl, () =>
 			client.listMentionCandidates(cloud?.orgId ?? "", session.id, { q: (settledMentionQuery ?? "").trim(), limit: 20 }, { signal })),
 	});

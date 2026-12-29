@@ -8,7 +8,7 @@
 // (a message, whose opening is also its notification) or a digest (a few lines
 // it held back). The chat shows the user's own turns whole, and of each wake turn only
 // that message. A reply marked for the digest never shows.
-import { automationOf } from "./automationMessages";
+import { automationOf, isRelayedMention } from "./automationMessages";
 import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
@@ -88,11 +88,6 @@ export function isUserWritten(item: ConversationItem): boolean {
 /** The note that asks a new orchestrator to say hello. Its turn is the hello, which shows. */
 export function isGreetingNote(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && Boolean(item.clientMessageId?.startsWith("orchestrator-greeting:"));
-}
-
-/** AO Cloud's copy of a message that mentioned this orchestrator in another chat. Someone waits for its answer, so it and the reply show. */
-export function isRelayedMention(item: ConversationItem): boolean {
-	return item.kind === "message" && item.role === "user" && item.origin === "automation" && Boolean(item.clientMessageId?.startsWith("orchestrator-mention:"));
 }
 
 /** Nothing has been said or asked in the chat yet beyond the note that asks for its hello. */

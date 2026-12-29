@@ -225,6 +225,25 @@ describe("sending mentions", () => {
 		await waitFor(() => expect(lastProps().composerBots).toEqual([{ id: "p-nova", name: "Nova", look: "violet" }]));
 	});
 
+	it("never offers one chat's orchestrators in the next while its own load", async () => {
+		recordCloudInboxSupport(BASE, "supported");
+		offering.features = ["mentions", "mentions.orchestrators"];
+		const nova = { projectId: "p-nova", name: "Nova", look: "violet" };
+		cloudMocks.listMentionCandidates.mockImplementation((_org: string, id: string, query: { q: string }) =>
+			id === session.id && !query.q ? Promise.resolve({ people: [], teams: [], orchestrators: [nova] }) : new Promise(() => {}));
+		const { queryClient, view } = renderSurface();
+		await waitFor(() => expect(lastProps().composerMentions).toBeDefined());
+		act(() => lastProps().composerMentions?.onQuery(""));
+		await waitFor(() => expect(lastProps().composerBots).toHaveLength(1));
+		// Typing on in the same chat keeps the list it has until the narrower one arrives.
+		act(() => lastProps().composerMentions?.onQuery("no"));
+		await waitFor(() => expect(cloudMocks.listMentionCandidates).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ q: "no" }), expect.anything()));
+		expect(lastProps().composerBots).toHaveLength(1);
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, id: "session-2" }} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.listMentionCandidates).toHaveBeenCalledWith("org-1", "session-2", expect.anything(), expect.anything()));
+		expect(lastProps().composerBots).toBeUndefined();
+	});
+
 	it("sends a mentioned orchestrator by its project, as a message even while a turn runs", async () => {
 		offering.features = ["mentions", "mentions.orchestrators"];
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [...events, { sessionId: session.id, sequence: 43, type: "chat.turn_started", payload: { turnId: "turn-2" }, createdAt: at }, { sessionId: session.id, sequence: 44, type: "chat.turn_capabilities", payload: { turnId: "turn-2", steering: true }, createdAt: at }], hasMore: false, nextAfter: 44, hasOlder: false });

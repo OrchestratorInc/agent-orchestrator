@@ -8,7 +8,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { useRefreshActions } from "../useRefreshActions";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
-import { BOT_MENTION_SWITCH_COPY, mentionedBots } from "../chat/botMentions";
+import { ambiguousMention, BOT_MENTION_SWITCH_COPY, mentionedBots, type ComposerBot } from "../chat/botMentions";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
@@ -557,6 +557,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
+		refuseAmbiguousMention(text, bots);
 		const mentions = mentionedBots(text, bots);
 		if (mentions.length && (pendingSwitch || agentSwitchRunning || switchedTo)) throw new AoError("BOT_MENTION_DURING_SWITCH", BOT_MENTION_SWITCH_COPY);
 		const attachmentIds: string[] = [];
@@ -679,6 +680,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// A picked agent takes the next message, so it starts the switch as a send does
 		// (and is counted there).
 		if (pendingSwitch) return send(text);
+		refuseAmbiguousMention(text, bots);
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		return trackMessageSent("chat", async () => {
@@ -686,7 +688,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			leaseRef.current.sent();
 			return `${Date.now()}`;
 		});
-	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
+	}, [agentSwitchRunning, bots, pendingSwitch, send, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
 	const planOn = Boolean(conversation.settings.plan);
@@ -1303,6 +1305,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 
 const NO_SKILLS: never[] = [];
 const NO_MODELS: never[] = [];
+
+/** A name two orchestrators share would reach either one, or neither: nothing is sent until one is picked. */
+function refuseAmbiguousMention(text: string, bots: readonly ComposerBot[] | undefined) {
+	const name = ambiguousMention(text, bots);
+	if (name) throw new AoError("BOT_MENTION_AMBIGUOUS", `More than one orchestrator is called ${name}. Pick the one you mean from the @ list.`);
+}
 
 /** What a send or steer presents in a session someone else has open: the lease's grant while holding it. */
 function leaseGrant(lease: { shared: boolean; holding: boolean; epoch?: number }): { composerEpoch?: number } {

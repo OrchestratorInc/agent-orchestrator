@@ -1,8 +1,8 @@
 import { SESSION_LINK } from "./automationMessages";
 import type { ConversationItem } from "./types";
 
-/** Another orchestrator on the same machine that a V2 orchestrator's chat can mention. */
-export type ComposerBot = { projectId: string; name: string; look: string };
+/** Another orchestrator that this chat can mention, by a `name` no other in the list has. `sharedName` is the one it goes by when others go by it too. */
+export type ComposerBot = { projectId: string; name: string; look: string; sharedName?: string };
 export type BotMention = { projectId: string; name: string };
 
 export const BOT_MENTION_FILES_COPY = "Files and quotes cannot be shared with another orchestrator yet. Remove them, or remove the mention.";
@@ -50,6 +50,12 @@ export function mentionedBots(text: string, bots: readonly ComposerBot[] = []): 
 		if (first !== undefined) found.push({ at: first, mention: { projectId: bot.projectId, name: bot.name } });
 	}
 	return found.sort((a, b) => a.at - b.at).map(({ mention }) => mention);
+}
+
+/** The name `text` mentions that several orchestrators go by, so it can't tell which one is meant. */
+export function ambiguousMention(text: string, bots: readonly ComposerBot[] = []): string | undefined {
+	const shared = bots.flatMap(({ sharedName }) => sharedName ? [{ projectId: "", name: sharedName, look: "" }] : []);
+	return shared.length ? mentionedBots(text, [...bots, ...shared]).find((mention) => !mention.projectId)?.name : undefined;
 }
 
 export function rankComposerBots(bots: readonly ComposerBot[], query: string): ComposerBot[] {

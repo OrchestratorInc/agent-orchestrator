@@ -35,6 +35,23 @@ describe("the orchestrators a Cloud chat can mention", () => {
 		await act(async () => renderer!.unmount());
 	});
 
+	it("have names that tell apart a private and a shared one called the same", async () => {
+		const client = { listMentionCandidates: async () => ({ orchestrators: [
+			{ projectId: "3f2a91bc-1", name: "Nova", look: "violet" }, { projectId: "77d0e4aa-2", name: "nova", look: "blue" }, { projectId: "p-3", name: "Atlas", look: "red" },
+		] }) } as unknown as Parameters<typeof useCloudComposerBots>[0];
+		let bots: readonly ComposerBot[] | undefined;
+		function Chat() {
+			bots = useCloudComposerBots(client, "org", "chat", true);
+			return null;
+		}
+		let renderer: ReactTestRenderer | undefined;
+		await act(async () => { renderer = create(<Chat />); });
+		expect(bots?.map(({ projectId, name, sharedName }) => [projectId, name, sharedName])).toEqual([
+			["3f2a91bc-1", "Nova (3f2a91bc)", "Nova"], ["77d0e4aa-2", "nova (77d0e4aa)", "nova"], ["p-3", "Atlas", undefined],
+		]);
+		await act(async () => renderer!.unmount());
+	});
+
 	it("are all of them, not only the first", async () => {
 		const orchestrators = ["Atlas", "Nova"].map((name) => ({ projectId: `p-${name}`, name, look: "violet" }));
 		// Cloud lists as many as the request's limit, which is 10 when it names none.

@@ -6823,7 +6823,7 @@
 	"mention.refused.tooMany": "一度にメンションできる人とチームは 20 件までです。何も送信されていません。",
 	"mention.refused.unknown": "メンションした人またはチームが見つかりません。何も送信されていません。",
 	"mention.refused.teamTooLarge": "メンションが 100 人を超える人に届きます。人数を減らすか、より小さいチームをメンションしてください。何も送信されていません。",
-	"mention.refused.orchestratorUnavailable": "メンションしたオーケストレーターに書き込む権限がありません。何も送信されていません。",
+	"mention.refused.orchestratorUnavailable": "メンションしたオーケストレーターには書き込めません。何も送信されていません。",
 	"mention.refused.orchestratorPaused": "メンションしたオーケストレーターは一時停止中です。何も送信されていません。",
 	"mention.refused.orchestratorSelf": "これはそのオーケストレーター自身のチャットです。メンションなしで送信してください。何も送信されていません。",
 	"mention.refused.tooManyOrchestrators": "一度にメンションできるオーケストレーターは 5 つまでです。何も送信されていません。",
