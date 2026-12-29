@@ -4,7 +4,7 @@ Build a private x86_64 Release APK with the real Workers and Projects tabs and a
 
 Use a disposable Linux environment with a fresh home, no credentials, Node 24, JDK 17, Android SDK command-line tools under `cmdline-tools/latest`, and the SDK licenses for these packages. Set `ANDROID_HOME` and `JAVA_HOME`. Build **only trusted commits**. The build downloads and runs their dependencies.
 
-From the repository root, try the example below. Alternatively pass a JSON array of synthetic `HostedSession` rows, using host IDs `lab-local` and `orchestrator-cloud`. Give each host one consistent, non-empty name. Every host and project combination gets a V2 identity. The ID `owner-<projectId>` is reserved for its orchestrator on that host. Local-only input omits Cloud. Row order uses the app's normal grouping and timestamps.
+From the repository root, try the example below. Alternatively pass a JSON array of synthetic `HostedSession` rows, using host IDs `lab-local` and `orchestrator-cloud`. Give each host one consistent, non-empty name. Every host and project combination gets a V2 identity. The ID `owner-<projectId>` is reserved for its orchestrator on that host. This fixture always has one paired machine, so include at least one `lab-local` worker. Local-only input omits Cloud. Cloud-only input is rejected. Run `node --test test/mobile-board/rows.test.mjs` to check the input contract without an SDK. Row order uses the app's normal grouping and timestamps.
 
 ```bash
 sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
