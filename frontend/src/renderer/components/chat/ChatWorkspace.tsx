@@ -2775,7 +2775,7 @@ function ChatWorkspaceContent({
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
 					canSteerMessage={maySteerQueuedMessage}
-					canSendNow={canSendQueuedMessageNow}
+					canSendNow={canSendQueuedMessageNow && editedInComposerTurnId !== queueHeadTurnId}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
 						newWorkDisabled || !draftPersistenceAvailable || !onEditQueuedTurn ? undefined : beginQueuedEdit
@@ -2813,6 +2813,7 @@ function ChatWorkspaceContent({
 			queueEdit?.clientMessageId,
 			queueEdit?.turnId,
 			editedInComposerTurnId,
+			queueHeadTurnId,
 			queuedAttachmentSource,
 			queuedSteerFailures,
 			steeringQueuedTurnIds,
