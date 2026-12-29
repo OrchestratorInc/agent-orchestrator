@@ -120,7 +120,8 @@ func windowsPathExtensions(pathExt string) []string {
 }
 
 func executableInDir(dir, name string, exts []string) string {
-	if !filepath.IsAbs(dir) {
+	dir = filepath.Clean(dir)
+	if strings.Contains(dir, "..") || !filepath.IsAbs(dir) {
 		return ""
 	}
 	names := make([]string, 0, len(exts)+1)
@@ -131,8 +132,15 @@ func executableInDir(dir, name string, exts []string) string {
 		names = append(names, name+ext)
 	}
 	for _, base := range names {
+		if strings.Contains(base, "..") || strings.ContainsAny(base, `/\`) {
+			continue
+		}
 		candidate := filepath.Join(dir, base)
-		if !filepath.IsAbs(candidate) {
+		if strings.Contains(candidate, "..") || !filepath.IsAbs(candidate) {
+			continue
+		}
+		rel, err := filepath.Rel(dir, candidate)
+		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
 		info, err := os.Stat(candidate)

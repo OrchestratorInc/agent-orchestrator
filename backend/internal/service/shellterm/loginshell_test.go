@@ -89,6 +89,12 @@ func TestCustomShellPathPrefersTheEarlierAbsoluteDirectory(t *testing.T) {
 	if got, err := lookBareShellOnPath("nu", ".", ".COM;.EXE"); err == nil {
 		t.Fatalf("cwd-only PATH = %q, want no implicit current-directory executable", got)
 	}
+	if got, err := lookBareShellOnPath("..", pathEnv, ".COM;.EXE"); err == nil {
+		t.Fatalf("parent reference = %q, want an error", got)
+	}
+	if got, err := lookBareShellOnPath("nu", pathEnv, `..\..\.EXE`); err == nil {
+		t.Fatalf("PATHEXT parent reference = %q, want an error", got)
+	}
 	if runtime.GOOS != "windows" {
 		return
 	}
