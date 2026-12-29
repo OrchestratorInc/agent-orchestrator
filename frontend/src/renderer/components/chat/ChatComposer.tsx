@@ -76,6 +76,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
 import { useCloudDictation, type CloudDictationSession } from "./useCloudDictation";
+import { setDictationSource } from "../../lib/dictation-preferences";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
@@ -1025,13 +1026,18 @@ export const ChatComposer = memo(function ChatComposer({
 		},
 	});
 	const dictating = dictation.phase !== "idle";
+	const dictatesInCloud = useRef(cloudDictation.on);
+	dictatesInCloud.current = cloudDictation.on;
 	const requestDictation = () =>
 		cloudDictation.on
 			? cloudDictation.requestStart((afterConsent) => {
 					if (afterConsent) hold.reset();
 					dictation.toggle();
 				})
-			: dictationUpgrade.requestStart(dictation.toggle);
+			: dictationUpgrade.requestStart(() => {
+					// Cloud may have been chosen while this waited; it takes a press of its own.
+					if (!dictatesInCloud.current) dictation.toggle();
+				});
 	// Hold mode records only while the mic button is pressed.
 	const hold = useDictationHold(dictation);
 	const holdStartedHere = useRef(false);
@@ -4728,6 +4734,11 @@ export const ChatComposer = memo(function ChatComposer({
 				{dictation.error ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{dictation.error}
+						{cloudDictation.on ? (
+							<Button type="button" variant="link" size="xs" onClick={() => setDictationSource("device")}>
+								{t("dictation.useOnDevice")}
+							</Button>
+						) : null}
 					</p>
 				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (

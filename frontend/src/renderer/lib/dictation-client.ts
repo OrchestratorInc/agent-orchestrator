@@ -41,6 +41,36 @@ function captureFailure(error: unknown): string {
 	return (error instanceof Error && error.message) || appI18n.t("dictation.microphoneFailed");
 }
 
+/** Follows whether the user is in the app, until released. */
+function followPresence() {
+	let away = false;
+	let returned: (() => void) | undefined;
+	const onBlur = () => {
+		away = true;
+	};
+	const onFocus = () => {
+		away = false;
+		returned?.();
+	};
+	window.addEventListener("blur", onBlur);
+	window.addEventListener("focus", onFocus);
+	return {
+		/** Allows a moment to come back: the system's first-use microphone prompt takes focus too. */
+		async present() {
+			if (away)
+				await new Promise<void>((resolve) => {
+					returned = resolve;
+					window.setTimeout(resolve, 1000);
+				});
+			return !away;
+		},
+		release() {
+			window.removeEventListener("blur", onBlur);
+			window.removeEventListener("focus", onFocus);
+		},
+	};
+}
+
 /** Native macOS dictation runs in the desktop app's helper; a plain browser has no bridge to it. */
 export function nativeDictationAvailable(): boolean {
 	return typeof window !== "undefined" && Boolean(window.ao);
@@ -70,12 +100,23 @@ export const dictationClient = {
 		const started = ++generation;
 		finishRequested = false;
 		if (openCloud) {
-			const preflight = await checkDictationInput();
-			if (started !== generation) return;
-			if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
-			const { url, maxDurationSeconds } = await openCloud();
-			if (started !== generation) return;
-			this.record(url, started, maxDurationSeconds);
+			// Leaving the app before Cloud answers withdraws the start, so it never records in the background.
+			const leave = () => {
+				if (started !== generation) return;
+				generation += 1;
+				emit({ type: "superseded" });
+			};
+			window.addEventListener("blur", leave);
+			try {
+				const preflight = await checkDictationInput();
+				if (started !== generation) return;
+				if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
+				const { url, maxDurationSeconds } = await openCloud();
+				if (started !== generation) return;
+				this.record(url, started, maxDurationSeconds);
+			} finally {
+				window.removeEventListener("blur", leave);
+			}
 			return;
 		}
 		const base = new URL(getApiBaseUrl() || window.location.origin);
@@ -150,6 +191,7 @@ export const dictationClient = {
 		let recordTimer: number | undefined;
 		let endTimer: number | undefined;
 		let onBlur: (() => void) | undefined;
+		const presence = cloud ? followPresence() : undefined;
 		const releaseMicrophone = () => {
 			stream?.getTracks().forEach((track) => track.stop());
 			stream = undefined;
@@ -163,6 +205,7 @@ export const dictationClient = {
 			finished = true;
 			if (onBlur) window.removeEventListener("blur", onBlur);
 			onBlur = undefined;
+			presence?.release();
 			const pendingFlush = flush;
 			flush = undefined;
 			pendingFlush?.();
@@ -281,6 +324,21 @@ export const dictationClient = {
 			if (finished || stopping || started !== generation) {
 				releaseMicrophone();
 				return;
+			}
+			if (presence) {
+				const present = await presence.present();
+				if (finished || stopping || started !== generation) {
+					releaseMicrophone();
+					return;
+				}
+				if (!present) {
+					session.cancel();
+					emit({ type: "superseded" });
+					return;
+				}
+				presence.release();
+				onBlur = stopAutomatically;
+				window.addEventListener("blur", onBlur);
 			}
 			context = new AudioContext({ sampleRate: 16000 });
 			if (context.sampleRate !== 16000) throw new AoError("DICTATION_UNSUPPORTED_SAMPLE_RATE", "This microphone does not support 16 kHz recording.");

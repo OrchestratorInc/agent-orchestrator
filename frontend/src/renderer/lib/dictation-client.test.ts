@@ -421,3 +421,71 @@ it("gives up on a Cloud recording that is stopped before the server is ready", a
 		vi.useRealTimers();
 	}
 });
+
+it.each(["the app loses focus", "the recorder is switched"])("records nothing when %s before the Cloud ticket arrives", async (how) => {
+	const events: DictationEvent[] = [];
+	const unsubscribe = dictationClient.onEvent((event) => events.push(event));
+	let answer!: () => void;
+	const starting = dictationClient.start(async () => {
+		await new Promise<void>((resolve) => { answer = resolve; });
+		return openCloud();
+	});
+	await vi.waitFor(() => expect(answer).toBeDefined());
+	if (how === "the app loses focus") {
+		window.dispatchEvent(new Event("blur"));
+		expect(events).toEqual([{ type: "superseded" }]);
+	} else await dictationClient.cancel();
+	window.dispatchEvent(new Event("focus"));
+	answer();
+	await starting;
+	expect(Socket.instances).toHaveLength(0);
+	expect(microphone).not.toHaveBeenCalled();
+	unsubscribe();
+});
+
+it("releases a Cloud microphone that opens after the user left, and allows for the system's own prompt", async () => {
+	vi.useFakeTimers();
+	try {
+		const events: DictationEvent[] = [];
+		const unsubscribe = dictationClient.onEvent((event) => events.push(event));
+		const open = async (comesBack: boolean) => {
+			let allow!: (stream: unknown) => void;
+			microphone.mockReturnValueOnce(new Promise((resolve) => { allow = resolve; }));
+			await dictationClient.start(openCloud);
+			const socket = Socket.instances.at(-1)!;
+			await socket.onmessage?.({ data: JSON.stringify({ type: "ready" }) });
+			window.dispatchEvent(new Event("blur"));
+			allow({ getTracks: () => [{ stop: stopTrack }] });
+			await vi.advanceTimersByTimeAsync(500);
+			if (comesBack) window.dispatchEvent(new Event("focus"));
+			await vi.advanceTimersByTimeAsync(600);
+			return socket;
+		};
+		const left = await open(false);
+		expect(stopTrack).toHaveBeenCalledTimes(1);
+		expect(left.send.mock.calls.every(([data]) => typeof data === "string")).toBe(true);
+		expect(Worklet.instances).toHaveLength(0);
+		expect(events).toEqual([{ type: "superseded" }]);
+
+		await open(true);
+		expect(events.at(-1)).toEqual({ type: "listening" });
+		unsubscribe();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("sends no more audio and releases the microphone when a running Cloud recording is cancelled", async () => {
+	await dictationClient.start(openCloud);
+	const socket = Socket.instances[0];
+	await socket.onmessage?.({ data: JSON.stringify({ type: "ready" }) });
+	await vi.waitFor(() => expect(Worklet.instances).toHaveLength(1));
+	const speak = () => Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800).fill(0.5) });
+	speak();
+	const audio = () => socket.send.mock.calls.filter(([data]) => typeof data !== "string").length;
+	expect(audio()).toBe(1);
+	await dictationClient.cancel();
+	speak();
+	expect(audio()).toBe(1);
+	expect(stopTrack).toHaveBeenCalled();
+});

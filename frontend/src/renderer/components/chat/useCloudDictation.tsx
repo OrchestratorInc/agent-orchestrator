@@ -36,15 +36,15 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 	const [prompt, setPrompt] = useState<Prompt | null>(null);
 	const checking = useRef(false);
 	const sessionKey = session ? `${session.userId}:${session.orgId}:${session.sessionId}` : "";
-	const keyRef = useRef(sessionKey);
+	/** The microphone press being checked. Another session or recorder, or leaving the app, withdraws it. */
+	const attempt = useRef(0);
 	useLayoutEffect(() => {
-		keyRef.current = sessionKey;
 		setPrompt(null);
 		checking.current = false;
 		return () => {
-			keyRef.current = "";
+			attempt.current += 1;
 		};
-	}, [sessionKey]);
+	}, [sessionKey, chosen]);
 
 	const refuse = (description: string) =>
 		setPrompt({
@@ -60,9 +60,17 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 	const requestStart = async (onStart: (afterConsent: boolean) => void) => {
 		if (!session || checking.current || prompt) return;
 		checking.current = true;
+		const mine = ++attempt.current;
+		const current = () => attempt.current === mine;
+		const leave = () => {
+			if (!current()) return;
+			attempt.current += 1;
+			checking.current = false;
+		};
+		window.addEventListener("blur", leave);
 		try {
 			const status = await session.client.getDictationStatus(session.orgId);
-			if (keyRef.current !== sessionKey) return;
+			if (!current()) return;
 			if (!status.available || status.consentVersion !== NOTICE_VERSION) {
 				refuse(
 					status.unavailableReason === "limit_reached"
@@ -88,9 +96,10 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 				},
 			});
 		} catch {
-			if (keyRef.current === sessionKey) refuse(t("dictation.cloudUnavailable"));
+			if (current()) refuse(t("dictation.cloudUnavailable"));
 		} finally {
-			if (keyRef.current === sessionKey) checking.current = false;
+			window.removeEventListener("blur", leave);
+			if (current()) checking.current = false;
 		}
 	};
 

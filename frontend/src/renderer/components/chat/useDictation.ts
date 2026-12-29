@@ -40,6 +40,8 @@ export function useDictation(target: DictationTarget) {
 	const [phase, setPhase] = useState<DictationPhase>("idle");
 	const [engineLoading, setEngineLoading] = useState(false);
 	const [error, setError] = useState<string>();
+	/** A run belongs to the recorder it started with, so switching recorders ends it. */
+	const cloud = Boolean(target.start);
 	const targetRef = useRef(target);
 	targetRef.current = target;
 	const self = useRef<Owner>(null!);
@@ -125,10 +127,11 @@ export function useDictation(target: DictationTarget) {
 	);
 
 	useEffect(() => {
-		if (!error) return;
+		// A Cloud error stays until the next start: it comes with the choice of On-device.
+		if (!error || cloud) return;
 		const timer = window.setTimeout(() => setError(undefined), 6000);
 		return () => window.clearTimeout(timer);
-	}, [error]);
+	}, [error, cloud]);
 
 	/** Cancels a start that is still waiting for another composer's recording to finish. */
 	const cancelPendingStart = useCallback(() => {
@@ -153,6 +156,7 @@ export function useDictation(target: DictationTarget) {
 	useLayoutEffect(() => {
 		setPhase("idle");
 		setEngineLoading(false);
+		setError(undefined);
 		const onText = targetRef.current.onText;
 		const onEnd = targetRef.current.onEnd;
 		return () => {
@@ -170,7 +174,7 @@ export function useDictation(target: DictationTarget) {
 			onEnd(true);
 			void dictationClient.cancel();
 		};
-	}, [target.ownerKey]);
+	}, [target.ownerKey, cloud]);
 
 	const begin = useCallback(() => {
 		owner = self.current;
