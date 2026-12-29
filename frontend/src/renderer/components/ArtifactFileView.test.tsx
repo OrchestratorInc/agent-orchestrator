@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FileAnnotationSendBar } from "./WorkspaceDiffView";
 import { useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
+import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import type { ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
 import { imageCommentAnchor } from "../../shared/artifact-comments";
@@ -391,7 +392,7 @@ describe("ArtifactFileView", () => {
 		const view = (noFeedback: boolean) => (
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} noFeedback={noFeedback} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-1" />
+					<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} noFeedback={noFeedback} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-closing" />
 				</TooltipProvider>
 			</QueryClientProvider>
 		);
@@ -837,7 +838,7 @@ describe("ArtifactFileView", () => {
 		const base = { targets, status: "idle" as const, statusFor: () => "idle" as const, error: "", begin: vi.fn(), draftFor: (target: unknown) => drafts.get(target) ?? "", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(async () => {}) };
 		render(<FileAnnotationSendBar annotation={{ ...base, add }} surface="focused" />);
 		expect(screen.queryByTestId("file-feedback-bar")).not.toBeInTheDocument();
-		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, send: vi.fn(), setResolved: vi.fn(), version: "v1" };
+		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, publishedWithoutComments: false, send: vi.fn(), setResolved: vi.fn(), version: "v1" };
 		const { result } = renderHook(() => useQueuedArtifactAnnotation(base, queue));
 		await act(() => result.current.submit());
 		expect(add.mock.calls.map(([, text]) => text)).toEqual(["One", "Two"]);
@@ -846,9 +847,8 @@ describe("ArtifactFileView", () => {
 	it("says which version of the file a comment box was opened on, though the file changed since", () => {
 		const target = { path: "notes.txt", side: "file" as const, quote: "Old line", surface: "focused" as const };
 		const add = vi.fn();
-		const base = { targets: [], status: "idle" as const, statusFor: () => "idle" as const, error: "", begin: vi.fn(), draftFor: () => "", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(async () => {}) };
-		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, send: vi.fn(), setResolved: vi.fn() };
-		const { result, rerender } = renderHook(({ version }) => useQueuedArtifactAnnotation(base, { ...queue, version }), { initialProps: { version: "v1" } });
+		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, publishedWithoutComments: false, send: vi.fn(), setResolved: vi.fn() };
+		const { result, rerender } = renderHook(({ version }) => useQueuedArtifactAnnotation(useFileAnnotation("s"), { ...queue, version }), { initialProps: { version: "v1" } });
 		act(() => result.current.begin(target));
 		rerender({ version: "v2" });
 		act(() => result.current.add!(target, "Why?"));

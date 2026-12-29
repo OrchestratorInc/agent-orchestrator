@@ -174,8 +174,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// in (a shared one runs on its owner's plan).
 	const ownOrgId = !isShared && orgId && orgId === org?.id ? orgId : undefined;
 	const ownPlan = useCloudPlan(client, ownOrgId);
+	const orgRole = isShared ? undefined : (orgId === org?.id ? org : cloud.me?.organizations.find((item) => item.id === orgId))?.role;
 	const conversation = useCloudConversation({
 		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
+		managesOrg: orgRole === "owner" || orgRole === "admin",
 		entitled: ownPlan?.summary?.entitled === true,
 	});
 	// The session's live state: who else has it open, who holds its composer,

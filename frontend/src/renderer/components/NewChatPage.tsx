@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
+import { Cloud, Folder, FolderPlus, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -17,6 +17,7 @@ import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { labelForHost } from "../lib/host-clients";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { offlineReason } from "../lib/remote-host-offline";
@@ -67,6 +68,9 @@ import { isWindowsPlatform } from "../lib/platform";
 import { isWindowsWorkspacePath } from "../lib/workspace-file-path";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { Input } from "./ui/input";
+import { folderScope, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 
 /**
  * New task as a chat that has no session yet. The first send creates the
@@ -85,6 +89,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const pagePath = home ? "/" : "/new";
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
 	const task = useTaskLaunch({ projectId, hostId });
+	const folder = useNewChatFolder(projectId, hostId, !report);
+	const folderRef = useRef(folder.request);
+	folderRef.current = folder.request;
 	// ao:// links in the echoed brief open in place, as in every other chat.
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
@@ -484,6 +491,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
+		const folderAtSend = folderRef.current;
+		folder.hold();
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
 		const opening = openingAttachments(text, attachments);
@@ -514,10 +523,10 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			}
 			const launch = taskRef.current;
 			const settings = saved?.settings ?? barRef.current;
-			const replay = saved?.replay ?? launch.launchSnapshot();
+			const replay = saved?.replay ?? { ...launch.launchSnapshot(), ...(folderAtSend ? { folder: folderAtSend } : {}) };
 			setLaunched(settings);
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments, folder: replay.folder });
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
@@ -584,7 +593,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		setEcho(brief);
 		setLaunched(settings);
 		try {
-			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(text) : text, clientMessageId, heldAttachments);
+			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(text) : text, clientMessageId, heldAttachments, folderRef.current);
 			opening.showInSession(sessionId);
 			fallbackRequest.current = undefined;
 			writeChatComposerText(draftScope, "");
@@ -751,6 +760,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				composerTray={
 					<>
 						<NewChatProjectPicker orchestrators={orchestrators} projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} />
+						{folder.folders ? (
+							<NewChatFolderPicker
+								folders={folder.folders}
+								choice={pendingLaunch ? folderChoiceOf(pendingLaunch.replay.folder, folder.folders) : folder.choice}
+								disabled={frozen}
+								onChange={folder.choose}
+							/>
+						) : null}
 						{developerMode && !orchestrators ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
@@ -1124,6 +1141,164 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 				);
 			}}
 		/>
+	);
+}
+
+/** A new session's folder: an existing one by id, a new one by name, or none. */
+type FolderChoice = { id: string } | { name: string } | null;
+
+const NEW_FOLDER_OPTION = "new-folder";
+// The daemon reads a name shaped like a folder id as that id.
+const FOLDER_ID_SHAPE = /^fld_[0-9a-f]{12}$/u;
+
+function folderChoiceOf(request: string | undefined, folders: readonly ListedFolder[]): FolderChoice {
+	if (!request) return null;
+	return folders.some((folder) => folder.id === request) ? { id: request } : { name: request };
+}
+
+/**
+ * The folder a new session is filed in, in the list that will show it. Until the
+ * user picks, it is the folder of the session they last had open, when that is
+ * one of this list's folders, so the picker always shows what a send files.
+ */
+function useNewChatFolder(projectId: string, hostId: string | undefined, enabled: boolean) {
+	const local = useWorkspaceQuery().data;
+	const remote = useRemoteWorkspaces().data;
+	const project = (hostId ? remote : local)?.find((workspace) => workspace.id === projectId && workspace.hostId === hostId);
+	const projectFound = Boolean(project);
+	const projectKind = project?.kind;
+	const sidebarShowsFolders = useLeftSidebarV2Enabled() && enabled;
+	const scope = useMemo((): FolderScope | null => {
+		if (!sidebarShowsFolders) return null;
+		if (projectId === STANDALONE_WORKSPACE_ID) return { key: sessionUiKey(STANDALONE_WORKSPACE_ID, hostId), projectId: STANDALONE_WORKSPACE_ID, hostId };
+		if (!projectFound) return null;
+		return folderScope({ id: projectId, hostId, kind: projectKind });
+	}, [hostId, projectFound, projectId, projectKind, sidebarShowsFolders]);
+	const folders = useProjectFolders(scope);
+	const lastOpenSessionKey = useUiStore((state) => state.lastOpenSessionKey);
+	const [pick, setPick] = useState<{ scopeKey: string; choice: FolderChoice }>();
+	const [held, setHeld] = useState(false);
+	const suggested = lastOpenSessionKey ? folders?.find((each) => each.sessionKeys.includes(lastOpenSessionKey)) : undefined;
+	const picked: FolderChoice = scope && pick?.scopeKey === scope.key ? pick.choice : suggested && !held ? { id: suggested.id } : null;
+	const pickedId = picked && "id" in picked ? picked.id : undefined;
+	const choice = pickedId && !folders?.some((each) => each.id === pickedId) ? null : picked;
+	return {
+		folders,
+		choice,
+		request: choice ? ("id" in choice ? choice.id : choice.name) : undefined,
+		choose: (next: FolderChoice) => {
+			if (scope) setPick({ scopeKey: scope.key, choice: next });
+		},
+		hold: () => {
+			setHeld(true);
+			if (scope) setPick({ scopeKey: scope.key, choice });
+		},
+	};
+}
+
+/** Picks the sidebar folder a new session starts in. A new folder is named here and made with the session. */
+function NewChatFolderPicker({ folders, choice, disabled, onChange }: { folders: readonly ListedFolder[]; choice: FolderChoice; disabled?: boolean; onChange: (choice: FolderChoice) => void }) {
+	const { t } = useTranslation();
+	const [naming, setNaming] = useState(false);
+	const options = [
+		{ value: "", label: t("newTask.noFolder") },
+		...folders.map((each) => ({ value: each.id, label: each.name })),
+		...(choice && "name" in choice ? [{ value: NEW_FOLDER_OPTION, label: choice.name }] : []),
+	];
+	const value = !choice ? "" : "id" in choice ? choice.id : NEW_FOLDER_OPTION;
+	const label = options.find((option) => option.value === value)?.label ?? t("newTask.noFolder");
+	return (
+		<>
+			<SettingsOptionMenu
+				aria-label={`${t("newTask.folder")}: ${label}`}
+				value={value}
+				options={options}
+				onChange={(next) => {
+					if (next === NEW_FOLDER_OPTION) return;
+					onChange(next ? { id: next } : null);
+				}}
+				disabled={disabled}
+				menuAlign="start"
+				menuClassName="max-h-72 w-48"
+				triggerVariant="ghost"
+				// oxlint-disable-next-line shadcn/require-static-classes -- the tray's shared pill (TRIGGER_CLASS), as on the project picker beside it
+				triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
+				showCaret={false}
+				action={{
+					label: t("shell.newFolder"),
+					icon: <FolderPlus aria-hidden="true" className="size-icon-sm shrink-0" />,
+					onSelect: () => setNaming(true),
+				}}
+				renderTrigger={() => (
+					<span className="inline-flex min-w-0 items-center gap-1.5">
+						<Folder aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+						<span className="min-w-0 truncate">{label}</span>
+					</span>
+				)}
+			/>
+			<NewFolderDialog
+				folders={folders}
+				open={naming}
+				onOpenChange={setNaming}
+				onConfirm={(name) => {
+					const existing = folders.find((each) => each.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+					onChange(existing ? { id: existing.id } : { name });
+				}}
+			/>
+		</>
+	);
+}
+
+const MAX_FOLDER_NAME_LEN = 80;
+
+function NewFolderDialog({ folders, open, onOpenChange, onConfirm }: { folders: readonly ListedFolder[]; open: boolean; onOpenChange: (open: boolean) => void; onConfirm: (name: string) => void }) {
+	const { t } = useTranslation();
+	const inputRef = useRef<HTMLInputElement>(null);
+	const [draft, setDraft] = useState("");
+	const [wasOpen, setWasOpen] = useState(open);
+	if (open !== wasOpen) {
+		setWasOpen(open);
+		if (open) {
+			const taken = new Set(folders.map((each) => each.name.toLocaleLowerCase()));
+			let initial = t("shell.newFolder");
+			for (let n = 2; taken.has(initial.toLocaleLowerCase()); n += 1) initial = `${t("shell.newFolder")} ${n}`;
+			setDraft(initial);
+		}
+	}
+	useEffect(() => {
+		if (!open) return;
+		const frame = requestAnimationFrame(() => inputRef.current?.select());
+		return () => cancelAnimationFrame(frame);
+	}, [open]);
+	const name = draft.trim().replace(/\s+/gu, " ");
+	const usable = Boolean(name) && !FOLDER_ID_SHAPE.test(name);
+	const save = () => {
+		onOpenChange(false);
+		onConfirm(name);
+	};
+	return (
+		<ConfirmDialog
+			confirmDisabled={!usable}
+			confirmLabel={t("createProject.create")}
+			description={t("newTask.newFolderNote")}
+			onConfirm={save}
+			onOpenChange={onOpenChange}
+			open={open}
+			title={t("shell.newFolder")}
+		>
+			<Input
+				aria-label={t("shell.folderName")}
+				maxLength={MAX_FOLDER_NAME_LEN}
+				onChange={(event) => setDraft(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key !== "Enter" || event.nativeEvent.isComposing || !usable) return;
+					event.preventDefault();
+					save();
+				}}
+				ref={inputRef}
+				value={draft}
+			/>
+		</ConfirmDialog>
 	);
 }
 

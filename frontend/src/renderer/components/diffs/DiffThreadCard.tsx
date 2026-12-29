@@ -9,7 +9,8 @@ import { threadExcerpt, threadLocation, type DiffThread } from "../../lib/diff-t
 import { formatTimeCompact } from "../../lib/format-time";
 import { cn } from "../../lib/utils";
 import type { WorkspaceSession } from "../../types/workspace";
-import { PRAvatar, PRCommentBody, quoteForChat } from "../PRComments";
+import { PRAvatar, PRCommentBody } from "../PRComments";
+import { quoteForChat } from "../../lib/worker-message";
 import { PRCommentComposer } from "../PRCommentComposer";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";

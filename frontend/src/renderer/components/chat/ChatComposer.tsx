@@ -315,6 +315,19 @@ function scheduleAfterTwoFrames(callback: () => void): () => void {
 	};
 }
 
+function focusOnceRevealed(focus: () => boolean): () => void {
+	let cancelled = false;
+	let cancelFrames: (() => void) | undefined;
+	queueMicrotask(() => {
+		if (cancelled || focus()) return;
+		cancelFrames = scheduleAfterTwoFrames(focus);
+	});
+	return () => {
+		cancelled = true;
+		cancelFrames?.();
+	};
+}
+
 function isEmptyStoredDraft(draft: ChatSessionDraft): boolean {
 	return (
 		draft.composer.text === "" &&
@@ -882,7 +895,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// Comments pinned on the design canvas wait here as tiles until a message
 	// takes them to the agent. Only a local session's own composer offers them.
 	const canvasSessionId = assetSessionId ?? draftSessionId;
-	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !cloud && !queuedDraftScope && !editingQueuedTurnId);
+	const canvasEnabled = !remoteHost && !cloud;
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, canvasEnabled && !queuedDraftScope && !editingQueuedTurnId);
 	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
 	const pendingCanvasComments = useMemo(() => {
 		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
@@ -1136,8 +1150,10 @@ export const ChatComposer = memo(function ChatComposer({
 			if (!result.ok) return false;
 			// The Chat surface may only now be coming forward from behind a file tab.
 			cancelFocus?.();
-			cancelFocus = scheduleAfterTwoFrames(() => {
-				if (mountedRef.current) editor.current?.focus();
+			cancelFocus = focusOnceRevealed(() => {
+				if (!mountedRef.current) return true;
+				editor.current?.focus();
+				return Boolean(formRef.current?.contains(document.activeElement));
 			});
 			return true;
 		});
@@ -1568,19 +1584,12 @@ export const ChatComposer = memo(function ChatComposer({
 	const changedPaths = references?.changedPaths;
 	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
 	// Orchestrator's features in the `/` menu, each offered only where it works.
-	// Read from the settings cache like the canvas above: an observer here would
-	// hand the shared settings query its own fetch function.
-	const featureSettings = useSyncExternalStore(
+	// Read from the settings cache: an observer here would hand the shared
+	// settings query its own fetch function.
+	const computerUseOn = useSyncExternalStore(
 		useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
-		() => {
-			const cached = queryClient.getQueryData<{ canvas?: boolean; computerUse?: boolean }>(["settings"]);
-			return `${cached?.canvas === true}:${cached?.computerUse === true}`;
-		},
+		() => queryClient.getQueryData<{ computerUse?: boolean }>(["settings"])?.computerUse === true,
 	);
-	const developerModeOn = useUiStore((state) => state.developerMode);
-	// Canvas is this computer's Dev Mode setting: a session on another host never offers it.
-	const canvasEnabled = developerModeOn && !remoteHost && !cloud && featureSettings.startsWith("true:");
-	const computerUseOn = featureSettings.endsWith(":true");
 	const features = useMemo(
 		() => composerFeatures(t, { canvas: canvasEnabled, computerUse: computerUseOn }),
 		[canvasEnabled, computerUseOn, t],
@@ -1779,6 +1788,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [dismissTrigger, shownTriggerKey]);
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
 	const markMentionPick = useTelemetrySurface("mention_menu", Boolean(menuShown && trigger?.kind === "file"), { choice: true });
+	const [blockedSendShown, setBlockedSendShown] = useState(false);
+	useEffect(() => { if (!sendBlockedReason) setBlockedSendShown(false); }, [sendBlockedReason]);
 	useTelemetrySurface("composer");
 	useEffect(() => {
 		if (sendError) uiUsage.errorShown("composer_send_failed", "inline", "composer", sendError.code);
@@ -2078,24 +2089,36 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (!autoFocus) return;
 
+		let pendingFocus: number | undefined;
+		const cancelPendingFocus = () => window.clearTimeout(pendingFocus);
+		const shouldPreserveFocus = () =>
+			isDialogOrMenuOpen() ||
+			artifactFindEngaged() ||
+			window.getSelection()?.isCollapsed === false ||
+			hasCodeSelection(document.body) ||
+			isTextEntryFocused() ||
+			document.activeElement?.closest("details");
 		const onWindowFocus = () => {
-			if (isDialogOrMenuOpen() || artifactFindEngaged() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
-			// A click that activates the window can land in another field (the Browser
-			// address bar, a terminal) before this fires; taking focus would send the
-			// user's typing into the composer instead.
-			if (isTextEntryFocused()) return;
-			// A keyboard user returning to an open error disclosure keeps their place in it.
-			if (document.activeElement?.closest("details")) return;
-			autoFocusEditor();
+			cancelPendingFocus();
+			if (shouldPreserveFocus()) return;
+			// Returning from an iframe can fire window focus before the new field becomes active.
+			const previousTarget = document.activeElement;
+			pendingFocus = window.setTimeout(() => {
+				if (document.activeElement === previousTarget && !shouldPreserveFocus()) autoFocusEditor();
+			}, 0);
 		};
 		const onVisibilityChange = () => {
 			if (document.visibilityState === "visible") onWindowFocus();
+			else cancelPendingFocus();
 		};
 
 		window.addEventListener("focus", onWindowFocus);
+		window.addEventListener("blur", cancelPendingFocus);
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
+			cancelPendingFocus();
 			window.removeEventListener("focus", onWindowFocus);
+			window.removeEventListener("blur", cancelPendingFocus);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 		};
 	}, [autoFocus, autoFocusEditor]);
@@ -3076,7 +3099,10 @@ export const ChatComposer = memo(function ChatComposer({
 	function submit(event?: FormEvent, forceSteer?: boolean, input?: SendInput): Promise<void> {
 		event?.preventDefault();
 		flushPendingDraftPersist();
-		if (sendBlockedReason) return Promise.resolve();
+		if (sendBlockedReason) {
+			setBlockedSendShown(Boolean(textRef.current.trim()) || hasDraft || contextOnly);
+			return Promise.resolve();
+		}
 		// Only a person's Enter or click on a new message is counted: never a held
 		// draft sent later, a repeat Enter on the message already sending, /model, /compact
 		// or saving an edit to a queued message, which sends nothing new.
@@ -4205,6 +4231,7 @@ export const ChatComposer = memo(function ChatComposer({
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
+		(blockedSendShown ? sendBlockedReason : null) ??
 		sendError?.message ??
 		(fileAttachments.attachments.some((file) => !file.data && !file.stagedPath && !file.file)
 			? "chat.draft.filesUnavailable" : null) ??

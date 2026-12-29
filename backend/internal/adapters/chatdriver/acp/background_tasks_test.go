@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -416,6 +417,78 @@ func TestBackgroundTasksACPReplayDoesNotReportFinishedJobs(t *testing.T) {
 	tasks := conv.backgroundObserved.Snapshot(time.Now())
 	if len(tasks) != 1 || tasks[0].ID != "job" || tasks[0].State != "running" {
 		t.Fatalf("tasks after replay = %+v, want only the running job", tasks)
+	}
+}
+
+func TestBackgroundTasksAsyncReplayDoesNotReportOldOutcomes(t *testing.T) {
+	ctx := context.Background()
+	store := backgroundtasks.NewMemoryStore()
+	started := time.Now().Add(-22 * time.Hour)
+	if err := store.SetStartedAt("ses", "job", "launch", started); err != nil {
+		t.Fatal(err)
+	}
+	spawn := []byte(`{"sessionId":"session-1","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"job","toolCallId":"launch","taskType":"shell","description":"serve"}}`)
+	failed := []byte(`{"sessionId":"session-1","update":{"sessionUpdate":"async_task_state_update","asyncTaskId":"job","state":"failed"}}`)
+
+	conv := replayConversation()
+	conv.backgroundObserved.SessionID, conv.backgroundObserved.Store = "ses", store
+	conv.beginHistoryReplay("session-1")
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	if err := conv.drainAndFinishReplay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 0 {
+		t.Fatalf("a failure from 22 hours ago came back after the chat reopened: %+v", tasks)
+	}
+	conv.observeAsyncTaskNotification(spawn)
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 0 {
+		t.Fatalf("a repeated spawn listed the settled run as running: %+v", tasks)
+	}
+	conv.observeAsyncTaskNotification([]byte(strings.Replace(string(spawn), `"launch"`, `"relaunch"`, 1)))
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 1 || tasks[0].RunID != "relaunch" || tasks[0].State != "running" {
+		t.Fatalf("tasks after a new run = %+v, want it running", tasks)
+	}
+
+	conv = replayConversation()
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	live := conv.backgroundObserved.Snapshot(time.Now())
+	conv.beginHistoryReplay("session-1")
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	if err := conv.drainAndFinishReplay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := conv.backgroundObserved.Snapshot(time.Now())
+	if len(live) != 1 || len(after) != 1 || after[0].State != "failed" || !after[0].EndedAt.Equal(*live[0].EndedAt) {
+		t.Fatalf("a history refresh changed a failure just seen live: %+v, then %+v", live, after)
+	}
+
+	conv = replayConversation()
+	conv.observeAsyncTaskNotification(spawn)
+	conv.beginHistoryReplay("session-1")
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	if err := conv.drainAndFinishReplay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 1 || tasks[0].State != "failed" {
+		t.Fatalf("a running task that failed during a history refresh = %+v, want its failure listed", tasks)
+	}
+
+	conv = replayConversation()
+	for _, updates := range [][][]byte{{spawn}, {failed}} {
+		conv.beginHistoryReplay("session-1")
+		for _, update := range updates {
+			conv.observeAsyncTaskNotification(update)
+		}
+		if err := conv.drainAndFinishReplay(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 1 || tasks[0].State != "failed" {
+		t.Fatalf("a task restored by one replay that failed during a later one = %+v, want its failure listed", tasks)
 	}
 }
 
