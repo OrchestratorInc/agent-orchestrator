@@ -34,6 +34,7 @@ import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
 import { MicKey } from "../voice/MicKey";
 import type { VoiceCallbacks } from "../voice/types";
 import { HardwareReturn } from "./HardwareReturn";
+import { imageReceiptCases } from "./imageReceiptCases";
 import { ReviewerComposer } from "./ReviewerComposer";
 
 const props = () => ({
@@ -180,4 +181,53 @@ it.each(["button", "keyboard"] as const)("waits for the final transcript before 
 	await act(async () => send());
 	expect(p.onSend).toHaveBeenCalledExactlyOnceWith("before after", [], []);
 	expect(field().value).toBe("");
+});
+
+it("shows a provider image before encoding, gates Send and retains the same tile through failed delivery and retry", async () => {
+	let selection!: (event: object) => void;
+	const remove = vi.fn();
+	vi.stubGlobal("expo", { modules: { ExponentImagePicker: {
+		addListener: (_: string, handler: typeof selection) => { selection = handler; return { remove }; },
+	} } });
+	try {
+		let finish!: (value: unknown) => void;
+		vi.mocked(launchImageLibraryAsync).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }) as never);
+		let fail!: (cause: Error) => void;
+		const onSend = vi.fn(async () => "sent").mockImplementationOnce(() => new Promise<string>((_, reject) => { fail = reject; }));
+		await act(async () => { renderer = create(<ReviewerComposer {...props()} attachmentKey="reviewer.test.hold" onSend={onSend} />); });
+		act(() => renderer.root.findByType(ChatAttachmentMenu).props.onChoosePhoto());
+		const { localSelectionToken: token } = vi.mocked(launchImageLibraryAsync).mock.calls[0][0] as { localSelectionToken: string };
+		await act(async () => selection({ token, count: 1, index: 0, thumbnail: "data:image/jpeg;base64,YQ==", mimeType: "image/png" }));
+		const send = () => renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress();
+		const tile = () => renderer.root.findAll((node) => !!node.props.recyclingKey)[0];
+		const key = tile().props.recyclingKey;
+		expect(tile().props.source.uri).toBe("data:image/jpeg;base64,YQ==");
+		act(() => { send(); });
+		expect(onSend).not.toHaveBeenCalled();
+		await act(async () => finish({ canceled: false, assets: [{ uri: "file:///x.png", mimeType: "image/png", base64: "/9j/4AAQSkZJRgAB" }] }));
+		expect(remove).toHaveBeenCalledOnce();
+		act(() => { send(); });
+		expect(onSend).toHaveBeenCalledExactlyOnceWith("", [{ mimeType: "image/jpeg", data: "/9j/4AAQSkZJRgAB" }], []);
+		expect(tile().props.recyclingKey).toBe(key);
+		await act(async () => fail(Error("offline")));
+		expect(tile().props.recyclingKey).toBe(key);
+		await act(async () => send());
+		expect(onSend).toHaveBeenCalledTimes(2);
+		expect(tile()).toBeUndefined();
+	} finally { vi.unstubAllGlobals(); }
+});
+
+imageReceiptCases(true, (_host, key) => {
+	const p = { ...props(), attachmentKey: key };
+	let mounted = false;
+	return {
+		...p, renderer: () => renderer,
+		field: () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props,
+		render(completedRetry) {
+			const composer = <ReviewerComposer {...p} completedRetry={completedRetry} />;
+			if (mounted) renderer.update(composer);
+			else renderer = create(composer);
+			mounted = true;
+		},
+	};
 });
