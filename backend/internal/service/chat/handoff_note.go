@@ -47,6 +47,7 @@ func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, current
 		}
 		var lastSequence int64
 		if forkTurn != nil {
+			lastSequence = forkTurn.ReleasedAfterSequence
 			index := slices.IndexFunc(rows.Turns, func(turn domain.ConversationTurn) bool { return turn.ID == forkTurn.ID })
 			if index < 0 {
 				return nil, false, domain.ErrNoConversationTurn
@@ -61,7 +62,7 @@ func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, current
 		if currentContext {
 			for _, activity := range rows.Activities {
 				var detail providerSwitchActivityDetail
-				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence && (forkTurn == nil || activity.Sequence <= lastSequence) && (upTo.IsZero() || !activity.CreatedAt.After(upTo)) {
+				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence && ((forkTurn != nil && activity.Sequence <= lastSequence) || (forkTurn == nil && (upTo.IsZero() || !activity.CreatedAt.After(upTo)))) {
 					resetSequence, resetAt = activity.Sequence, activity.CreatedAt
 				}
 			}
