@@ -4304,16 +4304,17 @@ func (c *Controller) reconcileDurableTurnsLocked(
 		}
 	}
 	for _, providerTurnID := range providerTurnIDs {
-		if err := c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID,
-			domain.TurnStateInterrupted, "", now); err != nil {
-			c.mu.Lock()
-			pending := slices.Contains(c.queueStops, stop)
-			c.mu.Unlock()
-			if !pending {
-				c.withdrawQueueStopLocked(ctx, stop)
-			}
-			return errors.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
+		err := c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID, domain.TurnStateInterrupted, "", now)
+		if err == nil {
+			continue
 		}
+		c.mu.Lock()
+		pending := slices.Contains(c.queueStops, stop)
+		c.mu.Unlock()
+		if !pending {
+			c.withdrawQueueStopLocked(ctx, stop)
+		}
+		return errors.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
 	}
 
 	c.mu.Lock()

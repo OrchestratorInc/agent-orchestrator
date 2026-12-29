@@ -392,6 +392,10 @@ func testStopAcrossRestart(t *testing.T, restart string) {
 		})
 		assertTurnStaysQueued(t, h, "held")
 	}
+	// A turn reads as running just before the provider receives it.
+	for deadline := time.Now().Add(5 * time.Second); len(after.sentTexts()) == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if got := after.sentTexts(); len(got) != 1 || got[0] != want {
 		t.Fatalf("provider received %q, want only %q", got, want)
 	}
