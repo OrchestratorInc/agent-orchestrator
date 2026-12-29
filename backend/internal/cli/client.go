@@ -53,6 +53,8 @@ type apiError struct {
 type apiResponseError struct {
 	StatusCode int
 	ErrorBody  apiError
+	// ProviderSwitched is a provider switch that went through before the request failed.
+	ProviderSwitched bool
 }
 
 var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
@@ -385,7 +387,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e apiError
 		_ = json.NewDecoder(resp.Body).Decode(&e)
-		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
+		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e, ProviderSwitched: resp.Header.Get("X-AO-Provider-Switched") == "1"}
 	}
 	if raw, ok := out.(*rawResponse); ok {
 		raw.succeeded = true
