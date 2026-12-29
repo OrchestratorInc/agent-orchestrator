@@ -93,8 +93,6 @@ type ChatProviderSwitch struct {
 	// hold, not on the source agent's work, so the start carries them over to the
 	// target instead of settling them as work a stopped controller left behind.
 	KeepQueue bool
-	// PersonPickedMode says a person picked the target's mode; the switch's commit records it as the session's limit.
-	PersonPickedMode bool
 }
 
 // ErrProviderAlreadyActive is the cause of a switch to the agent already running.

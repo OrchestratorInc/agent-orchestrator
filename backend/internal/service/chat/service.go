@@ -800,9 +800,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		if limitMode, limited, err = s.permissionLimit(ctx, cfg.SessionID, cfg.Harness); err != nil {
 			return nil, err
 		}
-		if cfg.ProviderSwitch == nil || !cfg.ProviderSwitch.PersonPickedMode {
-			cfg.Permissions, chosenPermissions = limitMode(cfg.Permissions), limitMode(chosenPermissions)
-		}
+		cfg.Permissions, chosenPermissions = limitMode(cfg.Permissions), limitMode(chosenPermissions)
 	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
 		return nil, errors.New("invalid Chat history mode")
@@ -3576,6 +3574,16 @@ func (s *Service) setConfigOptionLocked(
 				previousMode = option.Current.Select
 			}
 		}
+		for _, option := range permissionConfigOptions(record.Harness, options) {
+			for _, choice := range option.Choices {
+				if approvalFixed || option.ID != configID || choice.Value != value.Select || choice.PermissionMode == "" {
+					continue
+				}
+				if err := s.savePickedMode(ctx, controller, choice.PermissionMode, false); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	undoModePick := func(cause error) error {
 		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
@@ -3640,7 +3648,7 @@ func (s *Service) setConfigOptionLocked(
 		}
 	}
 	if modePicked {
-		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
+		if err := s.savePickedMode(ctx, controller, settings.ApprovalMode, true); err != nil {
 			return nil, undoModePick(err)
 		}
 	}
@@ -4134,8 +4142,24 @@ func (s *Service) refuseAgentRaise(ctx context.Context, controller *Controller, 
 	return nil
 }
 
-// recordPickedMode saves a mode a person picked as the limit of a session that started in ask mode.
-func (s *Service) recordPickedMode(ctx context.Context, controller *Controller, mode ports.PermissionMode) error {
+type heldRaiseKey struct{}
+
+// heldRaise is a looser mode a person picked, kept unsaved until the request it came with has gone through.
+type heldRaise struct{ mode ports.PermissionMode }
+
+func holdRaise(ctx context.Context) (context.Context, *heldRaise) {
+	held := &heldRaise{}
+	return context.WithValue(ctx, heldRaiseKey{}, held), held
+}
+
+func raiseHeldBy(ctx context.Context) *heldRaise {
+	held, _ := ctx.Value(heldRaiseKey{}).(*heldRaise)
+	return held
+}
+
+// savePickedMode saves a mode a person picked as the limit of a session that started in ask mode.
+// Callers save a lower limit before anything else changes, and a looser one (raise) last.
+func (s *Service) savePickedMode(ctx context.Context, controller *Controller, mode ports.PermissionMode, raise bool) error {
 	if !pickedByPerson(ctx) || s.sessions == nil {
 		return nil
 	}
@@ -4143,24 +4167,95 @@ func (s *Service) recordPickedMode(ctx context.Context, controller *Controller, 
 	if err != nil {
 		return errors.Errorf("read session %s to save its permission mode: %w", controller.sessionID, err)
 	}
-	raised := domain.RaisedPermissionMode(controller.harness, mode)
-	if !found || record.Metadata.Permissions != domain.PermissionModeAsk || record.Metadata.RaisedPermissions == raised {
+	if !found {
 		return nil
 	}
-	return s.saveRaisedMode(ctx, controller.sessionID, raised)
+	return s.saveLimit(ctx, record, controller.harness, mode, raise)
 }
 
-func (s *Service) saveRaisedMode(ctx context.Context, id domain.SessionID, raised domain.PermissionMode) error {
+func (s *Service) saveLimit(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness, mode ports.PermissionMode, raise bool) error {
+	raised := domain.RaisedPermissionMode(harness, mode)
+	if record.Metadata.Permissions != domain.PermissionModeAsk || record.Metadata.RaisedPermissions == raised || record.Metadata.RaisesLimit(raised) != raise {
+		return nil
+	}
+	if held := raiseHeldBy(ctx); raise && held != nil {
+		held.mode = mode
+		return nil
+	}
 	recorder, ok := s.sessions.(interface {
 		SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error
 	})
 	if !ok {
 		return errors.New("save the picked permission mode: session store is read only")
 	}
-	if err := recorder.SetSessionRaisedPermissions(ctx, id, raised); err != nil {
+	if err := recorder.SetSessionRaisedPermissions(ctx, record.ID, raised); err != nil {
 		return errors.Errorf("save the picked permission mode: %w", err)
 	}
 	return nil
+}
+
+// finishRaise saves a held raise as the last step of its request.
+func (s *Service) finishRaise(ctx context.Context, id domain.SessionID, held *heldRaise) error {
+	if held.mode == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	controller, err := s.Controller(id)
+	if err != nil {
+		return errors.Errorf("save the picked permission mode: %w", err)
+	}
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return errors.Errorf("save the picked permission mode: %w", err)
+	}
+	defer controller.settingsGate.unlock()
+	return s.finishRaiseLocked(ctx, controller, held)
+}
+
+func (s *Service) finishRaiseLocked(ctx context.Context, controller *Controller, held *heldRaise) error {
+	if held.mode == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	ctx = context.WithValue(ctx, heldRaiseKey{}, (*heldRaise)(nil))
+	ctx = context.WithValue(ctx, personPickKey{}, true)
+	if controller.harness == domain.HarnessCodex {
+		settings := controller.Settings()
+		settings.ApprovalMode = held.mode
+		if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(controller.sessionID), settings); err != nil {
+			return err
+		}
+	}
+	if err := s.savePickedMode(ctx, controller, held.mode, true); err != nil {
+		return errors.Join(err, s.returnToLimit(ctx, controller))
+	}
+	return nil
+}
+
+// returnToLimit puts an agent that already runs in a looser mode back to the one the session's saved limit gives it.
+func (s *Service) returnToLimit(ctx context.Context, controller *Controller) error {
+	record, err := s.requireChatSession(ctx, controller.sessionID)
+	if err != nil {
+		return err
+	}
+	mode := domain.AgentPermissionMode(controller.harness, record.Metadata.EffectivePermissions())
+	if configurer, ok := controller.conv.(ports.ChatConfigOptionController); ok {
+		options, listErr := configurer.ListConfigOptions(ctx)
+		err = listErr
+		for _, option := range permissionConfigOptions(record.Harness, options) {
+			i := slices.IndexFunc(option.Choices, func(choice ports.ChatConfigOptionChoice) bool {
+				return option.ID == "mode" && choice.PermissionMode == mode && choice.UnavailableReason == ""
+			})
+			if i >= 0 && option.Choices[i].Value != option.Current.Select {
+				_, setErr := s.setConfigOptionLocked(ctx, record, controller, option.ID, ports.ChatConfigOptionValue{Select: option.Choices[i].Value})
+				err = errors.Join(err, setErr)
+			}
+		}
+	}
+	settings := controller.Settings()
+	settings.ApprovalMode = mode
+	return errors.Join(err, controller.SetSettings(ctx, settings))
 }
 
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
@@ -4223,12 +4318,28 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 		if err := s.refuseAgentRaise(ctx, controller, settings.ApprovalMode); err != nil {
 			return domain.ConversationSettings{}, err
 		}
+		if held := raiseHeldBy(ctx); held != nil {
+			limitMode, _, err := s.permissionLimit(ctx, controller.sessionID, controller.harness)
+			if err != nil {
+				return domain.ConversationSettings{}, err
+			}
+			if limitMode(settings.ApprovalMode) != settings.ApprovalMode {
+				held.mode = settings.ApprovalMode
+				settings.ApprovalMode = previous.ApprovalMode
+				modePicked = false
+			}
+		}
+	}
+	if modePicked {
+		if err := s.savePickedMode(ctx, controller, settings.ApprovalMode, false); err != nil {
+			return domain.ConversationSettings{}, err
+		}
 	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
 	if modePicked {
-		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
+		if err := s.savePickedMode(ctx, controller, settings.ApprovalMode, true); err != nil {
 			undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 			defer cancel()
 			return domain.ConversationSettings{}, errors.Join(err, controller.SetSettings(undoCtx, previous))

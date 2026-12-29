@@ -120,7 +120,7 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 	}
 	resume := &switchResume{}
 	defer resume.done.Store(true)
-	ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
+	ctx, raise := holdRaise(context.WithValue(ctx, resumeSwitchKey{}, resume))
 	if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}, true); err != nil {
 		return ProviderSwitchSendResult{}, err
 	}
@@ -130,17 +130,28 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 		return result, err
 	}
 	defer release()
-	controller.sendMu.Lock()
-	defer controller.sendMu.Unlock()
-	retry, err := controller.recordResumeLocked(ctx, turn.ID, msg)
+	retry, err := controller.resumeOnTarget(ctx, turn.ID, msg)
 	if err == nil {
-		retry, err = controller.sendQueuedRetryLocked(ctx, turn.ID, retry)
+		err = s.finishRaise(ctx, id, raise)
 	}
 	if err != nil {
-		return result, controller.resumeErrorLocked(ctx, turn.ID, err)
+		return result, err
 	}
 	result.Turn, result.State = retry, s.acceptedSwitchState(ctx, id)
 	return result, nil
+}
+
+func (c *Controller) resumeOnTarget(ctx context.Context, sourceID string, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	retry, err := c.recordResumeLocked(ctx, sourceID, msg)
+	if err == nil {
+		retry, err = c.sendQueuedRetryLocked(ctx, sourceID, retry)
+	}
+	if err != nil {
+		return retry, c.resumeErrorLocked(ctx, sourceID, err)
+	}
+	return retry, nil
 }
 
 // recordResumeLocked saves msg as sourceID's one retry, unless it has one, and
@@ -377,18 +388,20 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	if err != nil {
 		return result, true, err
 	}
-	if record, err = s.requireChatSession(ctx, id); err != nil {
-		return result, true, err
-	}
 	previous := controller.Settings()
 	picked, err := pickedSettings(ctx, controller, request)
 	if err != nil {
 		return result, true, err
 	}
 	owner := domain.SessionConversationOwner(id)
+	ctx, raise := holdRaise(context.WithValue(ctx, personPickKey{}, request.PickedByPerson))
+	if request.PermissionMode != "" {
+		if err := s.savePickedMode(ctx, controller, request.PermissionMode, true); err != nil {
+			return result, true, err
+		}
+	}
 	if picked != previous {
-		settingsCtx := context.WithValue(ctx, personPickKey{}, request.PickedByPerson)
-		if _, err := s.setTurnSettingsLocked(settingsCtx, controller, owner, picked); err != nil {
+		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, picked); err != nil {
 			return result, true, picksRefused(request, err)
 		}
 		result.SettingsUpdated = true
@@ -396,9 +409,12 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	_, err = resumeLocked(ctx, controller, admitted)
 	// A retry left in the queue keeps the picks it was asked to run on.
 	if err != nil && result.SettingsUpdated && !errors.Is(err, ErrResumeQueued) {
-		err = s.undoFailedModePick(ctx, record, controller, previous.ApprovalMode, err)
+		previous.ApprovalMode = controller.currentLimit(ctx)(previous.ApprovalMode)
 		_, undo := s.setTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, previous)
 		err = errors.Join(err, undo)
+	}
+	if err == nil {
+		err = s.finishRaiseLocked(ctx, controller, raise)
 	}
 	return result, true, err
 }

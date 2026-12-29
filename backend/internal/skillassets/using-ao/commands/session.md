@@ -409,6 +409,7 @@ from its next turn, and a Terminal UI agent restarts on its own conversation.
 In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 A session whose Codex worker started read-only stays read-only in Codex until a
 person picks a looser mode. An agent's `--permission` for it is refused: ask the user.
+In Chat, a message or resumed request sent with that pick still runs read-only in Codex; the next turn uses the new mode.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its

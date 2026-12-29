@@ -168,6 +168,14 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: what + ": " + cause.Error(), Cause: cause}
 	}
 
+	limited := request.PermissionMode != "" && source.Metadata.Permissions == ports.PermissionModeAsk
+	raising := limited && source.Metadata.RaisesLimit(raised)
+	if limited && !raising && raised != source.Metadata.RaisedPermissions {
+		source.Metadata.RaisedPermissions = raised
+		if err := m.saveRaisedPermissions(ctx, id, raised); err != nil {
+			return restoreSource(err, "could not lower the session's permission limit")
+		}
+	}
 	targetRecord := source
 	md := &targetRecord.Metadata
 	if sameAgent {
@@ -222,6 +230,12 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		m.destroySpawnRuntimeAfterFailure(ctx, runtimeHandle(started.Session.Metadata))
 		return restoreSource(err, "target provider did not stay running")
 	}
+	if raising {
+		if err := m.saveRaisedPermissions(ctx, id, raised); err != nil {
+			m.destroySpawnRuntimeAfterFailure(ctx, runtimeHandle(started.Session.Metadata))
+			return restoreSource(err, "could not save the picked permission mode")
+		}
+	}
 	adopt := request
 	adopt.Model, adopt.Effort = md.Model, md.Effort
 	if sameAgent {
@@ -230,6 +244,16 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	m.adoptTUISwitchSettings(ctx, id, adopt)
 	m.clearHandoffNote(ctx, id)
 	return nil
+}
+
+func (m *Manager) saveRaisedPermissions(ctx context.Context, id domain.SessionID, raised domain.PermissionMode) error {
+	store, ok := m.store.(interface {
+		SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error
+	})
+	if !ok {
+		return errors.New("the session store cannot save a permission limit")
+	}
+	return store.SetSessionRaisedPermissions(ctx, id, raised)
 }
 
 func tuiSettingsChange(md domain.SessionMetadata, request domain.ProviderSwitchRequest) bool {

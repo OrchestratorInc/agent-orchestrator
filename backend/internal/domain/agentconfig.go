@@ -206,6 +206,17 @@ func (m SessionMetadata) EffectivePermissions() PermissionMode {
 	return m.Permissions
 }
 
+// RaisesLimit reports whether saving raised would let Codex do more in this session than it may now.
+func (m SessionMetadata) RaisesLimit(raised PermissionMode) bool {
+	if m.Permissions != PermissionModeAsk {
+		return false
+	}
+	if raised == "" {
+		raised = PermissionModeAsk
+	}
+	return codexPermissionRank(raised) > codexPermissionRank(m.EffectivePermissions())
+}
+
 // LimitPermission keeps Codex within ask, or within what a person chose since, in a session that started in ask mode.
 func (m SessionMetadata) LimitPermission(harness AgentHarness, mode PermissionMode) PermissionMode {
 	if harness != HarnessCodex || m.Permissions != PermissionModeAsk {

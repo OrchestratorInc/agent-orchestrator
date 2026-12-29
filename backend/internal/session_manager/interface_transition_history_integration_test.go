@@ -643,9 +643,18 @@ func TestOnlyAPersonRaisesReadOnlyCodexAndTheRaiseLasts(t *testing.T) {
 	f.assertChatMode(domain.PermissionModeAcceptEdits)
 	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
 	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAuto, PickedByPerson: true})
-	f.assertChatMode(domain.PermissionModeAuto)
+	if got := f.launched[len(f.launched)-1]; got != domain.PermissionModeAcceptEdits {
+		t.Fatalf("Codex launched in %q before the raise was saved, want accept-edits", got)
+	}
 	if got := f.session().Metadata.RaisedPermissions; got != domain.PermissionModeAuto {
 		t.Fatalf("saved raise = %q, want auto", got)
+	}
+	controller, err := f.svc.Controller(f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Settings().ApprovalMode; got != domain.PermissionModeAuto {
+		t.Fatalf("chat mode = %q, want auto", got)
 	}
 }
 
@@ -708,6 +717,14 @@ func TestOnlyAPersonRaisesReadOnlyCodexInTerminal(t *testing.T) {
 		}
 	}
 	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAcceptEdits, PickedByPerson: true, Force: true}
+	f.st.failRaise.Store(true)
+	if err := f.m.SwitchTUIProvider(ctx, f.id, request); err == nil {
+		t.Fatal("a raise that was not saved must fail")
+	}
+	if got := f.runtime.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAsk) {
+		t.Fatalf("Terminal runs in %q after the raise was not saved, want ask", got)
+	}
+	f.st.failRaise.Store(false)
 	if err := f.m.SwitchTUIProvider(ctx, f.id, request); err != nil {
 		t.Fatal(err)
 	}
