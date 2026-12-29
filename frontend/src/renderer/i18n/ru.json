@@ -5079,6 +5079,7 @@
 	"chat.input.turnEnded": "Агент больше не ждёт этот ответ: его ход завершён.",
 	"chat.input.queued": "В очереди",
 	"chat.reviewQuestion.decline": "Без ревью",
+	"chat.reviewQuestion.start": "Проверить",
 	"chat.reviewQuestion.started": "Ревью запущено: {{agent}}",
 	"chat.draft.sendUncertain": "Доставка сообщения не подтверждена. Безопасно повторите попытку с тем же ID доставки; черновик останется заблокированным до согласования состояния.",
 	"chat.unsent.label": "Не отправлено",

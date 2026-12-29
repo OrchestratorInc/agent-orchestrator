@@ -297,7 +297,9 @@ import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
-import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { asksInTimeline, BotQuestion, BotQuestionCard } from "./BotQuestionCard";
+import { ReviewQuestionCard } from "./ReviewQuestion";
+import { reviewOffer } from "../../lib/review-offer";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
 import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
@@ -2545,8 +2547,8 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
-	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
-	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
+	// A review offer, and a bot's choice question, is a card in the timeline, not in the dock.
+	const questionInChat = stablePendingUserInput && asksInTimeline(stablePendingUserInput, snapshot.harness, bubbleChat) ? stablePendingUserInput : undefined;
 	// A message sent after the question is not an answer to it: the card stops taking answers.
 	const questionSuperseded = useMemo(() => {
 		if (!questionInChat) return false;
@@ -2554,8 +2556,8 @@ function ChatWorkspaceContent({
 		return at >= 0 && snapshot.items.slice(at + 1).some((item) => (item.kind === "message" && item.role === "user" && item.origin === "human") || (item.kind === "activity" && isSteer(item) && (item.detail?.origin ?? "human") === "human" && !item.detail?.senderSessionId));
 	}, [questionInChat, snapshot.items]);
 	const botQuestion = useMemo(
-		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput, superseded: questionSuperseded } : undefined),
-		[questionInChat, snapshot.harness, onResolveInput, questionSuperseded],
+		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, hostId: activeRemoteHostId, onResolve: onResolveInput, superseded: questionSuperseded } : undefined),
+		[questionInChat, snapshot.harness, activeRemoteHostId, onResolveInput, questionSuperseded],
 	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const hasTurn = Boolean(turn);
@@ -2702,9 +2704,9 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} onResolve={onResolveInput} />
+				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
 			) : undefined,
-		[activeRemoteHostId, onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const workingPastQuestion =
 		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
@@ -9288,10 +9290,12 @@ const isSilentProviderSwitch = (item: ConversationItem): boolean =>
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
  * can arrive before its message does; it then takes the id of the echo still showing.
  */
-/** The pending question a bot's chat asks in the timeline (BotQuestion); any other stays in the dock. */
+/** The pending question a chat asks in the timeline (BotQuestion); any other stays in the dock. */
 function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
 	const question = useContext(BotQuestion);
 	if (question?.id !== activity.id) return null;
+	const offer = reviewOffer(activity);
+	if (offer) return <ReviewQuestionCard key={activity.id} activity={activity} offer={offer} hostId={question.hostId} onResolve={question.onResolve} />;
 	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} superseded={question.superseded} />;
 }
 

@@ -2,6 +2,7 @@ import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, ty
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { reviewOffer } from "../../lib/review-offer";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -9,16 +10,17 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
-import { reviewOffer } from "./ReviewQuestion";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
-/** The open question a bot's chat draws as a timeline card instead of the dock. */
+/** The open question a chat draws as a timeline card instead of the dock. */
 export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
+	/** The computer the chat runs on, where a review the question offers starts too. */
+	hostId?: string;
 	onResolve?: Resolve;
 	/** A message was sent after the question: it can no longer be answered from the card. */
 	superseded?: boolean;
@@ -36,7 +38,7 @@ type CardQuestion = {
 
 /** A form's questions when a card can draw every one; undefined leaves it to the dock. */
 export function cardQuestions(activity: ConversationActivity, harness?: string, use: "ask" | "show" = "ask"): CardQuestion[] | undefined {
-	if (activity.detail?.inputMode === "url" || (use === "ask" && reviewOffer(activity))) return undefined;
+	if (activity.detail?.inputMode === "url") return undefined;
 	const schema = activity.detail?.schema;
 	const properties = Object.entries(schema?.properties ?? {}) as PropertyEntry[];
 	const form = questionForm(properties, harness);
@@ -61,6 +63,11 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 		});
 	}
 	return questions;
+}
+
+/** Whether the chat draws an open question in its timeline: a review offer always, a form a card can draw only in a Bubbles chat. */
+export function asksInTimeline(activity: ConversationActivity, harness: string | undefined, bubbleChat: boolean): boolean {
+	return Boolean(reviewOffer(activity)) || (bubbleChat && Boolean(cardQuestions(activity, harness)));
 }
 
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
@@ -362,7 +369,7 @@ function OptionText({ label, description, tone }: { label: string; description?:
 }
 
 /** A question card with a reply bubble's hover actions: Copy and the time. */
-function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
+export function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
 	return (
 		<div className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
 			{/* Right-click gives the message's own menu (Copy), not the text selection or the annotation box, as on a bubble. */}

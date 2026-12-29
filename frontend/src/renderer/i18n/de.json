@@ -4922,6 +4922,7 @@
 	"chat.input.turnEnded": "Der Agent wartet nicht mehr auf diese Antwort, weil sein Durchgang beendet ist.",
 	"chat.input.queued": "In Warteschlange",
 	"chat.reviewQuestion.decline": "Kein Review",
+	"chat.reviewQuestion.start": "Prüfen",
 	"chat.reviewQuestion.started": "Review mit {{agent}} gestartet",
 	"chat.draft.sendUncertain": "Die Nachrichtenzustellung wurde nicht bestätigt. Versuchen Sie es mit derselben Zustellungs-ID erneut; der Entwurf bleibt bis zur Klärung gesperrt.",
 	"chat.unsent.label": "Nicht gesendet",

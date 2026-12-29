@@ -37,6 +37,7 @@ export function ReviewerPicker({
 	hostId,
 	disabled = false,
 	ariaLabel,
+	menuAlign = "end",
 	cloudOrgId,
 	isSelectable,
 	agentOnly = false,
@@ -57,6 +58,7 @@ export function ReviewerPicker({
 	hostId?: string;
 	disabled?: boolean;
 	ariaLabel: string;
+	menuAlign?: AgentSwitchProps["menuAlign"];
 	/** A Cloud session's organization, whose models and agent settings the picker uses. */
 	cloudOrgId?: string;
 	/** Which agents can be picked, in place of the ones a new session can start. */
@@ -123,7 +125,7 @@ export function ReviewerPicker({
 		harnessView: cloudOrgId ? "cloud" : undefined,
 		agents: choices,
 		disabled,
-		menuAlign: "end",
+		menuAlign,
 		label: `${ariaLabel}: ${agentLabel(harness)}`,
 		onPendingChange: pickAgent,
 		...(agentOnly ? { endpointCatalogs: Object.fromEntries(choices.map((agent) => [agent.id, { models: [] }])) } : {}),

@@ -8021,7 +8021,7 @@ func TestAReviewQuestionIsAskedOnlyWhenTheUserReviewedMostRecentPRs(t *testing.T
 			addPR := func(number int, at time.Time, source domain.ReviewTriggerSource) string {
 				url := fmt.Sprintf("https://github.com/acme/app/pull/%d", number)
 				if err := h.st.WriteSCMObservation(ctx, domain.PullRequest{
-					URL: url, SessionID: worker.ID, Number: number, HeadSHA: "head", CreatedAtProvider: at, UpdatedAt: h.now(), ObservedAt: h.now(),
+					URL: url, SessionID: worker.ID, Number: number, Title: "Add a date filter", Additions: 48, Deletions: 6, HeadSHA: "head", CreatedAtProvider: at, UpdatedAt: h.now(), ObservedAt: h.now(),
 				}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 					t.Fatal(err)
 				}
@@ -8059,13 +8059,17 @@ func TestAReviewQuestionIsAskedOnlyWhenTheUserReviewedMostRecentPRs(t *testing.T
 			shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 }).Activities[0]
 			var detail struct {
 				Schema struct {
-					Meta map[string]struct{ SessionID, PRURL string } `json:"_meta"`
+					Meta map[string]struct {
+						SessionID, PRURL, PRTitle      string
+						PRNumber, Additions, Deletions int
+					} `json:"_meta"`
 				} `json:"schema"`
 			}
 			if err := json.Unmarshal(shown.Detail, &detail); err != nil {
 				t.Fatal(err)
 			}
-			if offer := detail.Schema.Meta["ao/review"]; offer.SessionID != string(worker.ID) || offer.PRURL != pr {
+			if offer := detail.Schema.Meta["ao/review"]; offer.SessionID != string(worker.ID) || offer.PRURL != pr ||
+				offer.PRTitle != "Add a date filter" || offer.PRNumber != 99 || offer.Additions != 48 || offer.Deletions != 6 {
 				t.Fatalf("the card offers %+v, want %s of %s", offer, pr, worker.ID)
 			}
 			cancel()

@@ -5069,6 +5069,7 @@
 	"chat.input.turnEnded": "O agente parou de esperar esta resposta porque o turno dele terminou.",
 	"chat.input.queued": "Na fila",
 	"chat.reviewQuestion.decline": "Sem revisão",
+	"chat.reviewQuestion.start": "Revisar",
 	"chat.reviewQuestion.started": "Revisão iniciada com {{agent}}",
 	"chat.draft.sendUncertain": "A entrega da mensagem não foi confirmada. Tente novamente com o mesmo ID de entrega; o rascunho ficará bloqueado até a confirmação.",
 	"chat.unsent.label": "Não enviada",

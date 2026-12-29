@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
-import { ElicitationDock } from "./ElicitationDock";
+import { reviewOffer } from "../../lib/review-offer";
+import { asksInTimeline } from "./BotQuestionCard";
+import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { ReviewQuestionCard } from "./ReviewQuestion";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
 
 const { host } = vi.hoisted(() => ({ host: { GET: vi.fn(), POST: vi.fn(), id: undefined as string | undefined } }));
@@ -762,7 +765,7 @@ describe("ElicitationDock", () => {
 	});
 });
 
-describe("ElicitationDock review question", () => {
+describe("Review question card", () => {
 	const prUrl = "https://github.com/acme/app/pull/7";
 	const question = (offer: Record<string, unknown> = {}) => activity({
 		inputMode: "form",
@@ -770,7 +773,7 @@ describe("ElicitationDock review question", () => {
 		schema: {
 			type: "object",
 			properties: { question_0: { type: "string", oneOf: [{ const: "No review", title: "No review" }] } },
-			_meta: { "ao/review": { sessionId: "ao-2", projectId: "app", prUrl, harness: "claude-code", ...offer } },
+			_meta: { "ao/review": { sessionId: "ao-2", projectId: "app", prUrl, prNumber: 7, prTitle: "Add a date filter", prDraft: false, additions: 48, deletions: 6, harness: "claude-code", ...offer } },
 		},
 	});
 	const show = (ui: ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
@@ -788,8 +791,8 @@ describe("ElicitationDock review question", () => {
 		["the session's own reviewer", { reviewerHarness: "claude-code", reviewerConfig: { model: "claude-opus-5-6" } }, { harness: "claude-code", agentConfig: { model: "claude-opus-5-6" } }],
 	])("starts one review of the PR by %s, as shown, on the chat's computer", async (_name, offer, reviewer) => {
 		const onResolve = vi.fn();
-		show(<ElicitationDock activity={question(offer)} hostId="remote-1" onResolve={onResolve} />);
-		const button = screen.getByRole("button", { name: "Review now" });
+		show(<ReviewQuestionCard activity={question(offer)} offer={reviewOffer(question(offer))!} hostId="remote-1" onResolve={onResolve} />);
+		const button = screen.getByRole("button", { name: "Review" });
 		await vi.waitFor(() => expect(button).toBeEnabled());
 		expect(triggers()).toHaveLength(0);
 		await userEvent.click(button);
@@ -801,8 +804,8 @@ describe("ElicitationDock review question", () => {
 	it("starts nothing on No review, and keeps the question open when the review is refused", async () => {
 		const onResolve = vi.fn();
 		host.POST.mockImplementation(async (path: string) => (path.endsWith("/reviews/trigger") ? { error: { message: "Codex is not signed in" } } : { data: {} }));
-		show(<ElicitationDock activity={question()} onResolve={onResolve} />);
-		const button = screen.getByRole("button", { name: "Review now" });
+		show(<ReviewQuestionCard activity={question()} offer={reviewOffer(question())!} onResolve={onResolve} />);
+		const button = screen.getByRole("button", { name: "Review" });
 		await vi.waitFor(() => expect(button).toBeEnabled());
 		await userEvent.click(button);
 		expect(await screen.findByRole("alert")).toHaveTextContent("Codex is not signed in");
@@ -810,5 +813,13 @@ describe("ElicitationDock review question", () => {
 		await userEvent.click(screen.getByRole("button", { name: "No review" }));
 		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: "No review" });
 		expect(triggers()).toHaveLength(1);
+	});
+
+	it("is a card in every chat, and says afterwards which PR was reviewed and how", () => {
+		expect(asksInTimeline(question(), "codex", false)).toBe(true);
+		show(<ElicitationHistory activity={{ ...question(), status: "resolved", inputResponse: { action: "accept", content: { question_0: "Review started with Codex" } } }} />);
+		expect(screen.getByRole("link", { name: /^Add a date filter/ })).toHaveAttribute("href", prUrl);
+		expect(screen.getByRole("group", { name: "Review started with Codex" })).toBeInTheDocument();
+		expect(screen.queryByText("No review")).toBeNull();
 	});
 });

@@ -27,12 +27,17 @@ type ReviewUse interface {
 	CountRecentPRReviewUse(ctx context.Context, since time.Time, except string) (prs, reviewed int, err error)
 }
 
-// reviewOffer tells the question card which pull request to review, in which worker's session, and that session's own
-// reviewer, which the card starts from.
+// reviewOffer tells the question card which pull request to review and what to show of it, in which worker's session, and
+// that session's own reviewer, which the card starts from.
 type reviewOffer struct {
 	SessionID       domain.SessionID       `json:"sessionId"`
 	ProjectID       domain.ProjectID       `json:"projectId"`
 	PRURL           string                 `json:"prUrl"`
+	PRNumber        int                    `json:"prNumber"`
+	PRTitle         string                 `json:"prTitle"`
+	PRDraft         bool                   `json:"prDraft"`
+	Additions       int                    `json:"additions"`
+	Deletions       int                    `json:"deletions"`
 	Harness         domain.AgentHarness    `json:"harness"`
 	ReviewerHarness domain.ReviewerHarness `json:"reviewerHarness,omitempty"`
 	ReviewerConfig  domain.AgentConfig     `json:"reviewerConfig"`
@@ -82,7 +87,7 @@ func (s *Service) offerReview(ctx context.Context, caller domain.SessionRecord, 
 		}
 	}
 	return &reviewOffer{
-		SessionID: owner.ID, ProjectID: owner.ProjectID, PRURL: pr.URL,
+		SessionID: owner.ID, ProjectID: owner.ProjectID, PRURL: pr.URL, PRNumber: pr.Number, PRTitle: pr.Title, PRDraft: pr.Draft, Additions: pr.Additions, Deletions: pr.Deletions,
 		Harness: owner.Harness, ReviewerHarness: owner.ReviewerHarness, ReviewerConfig: owner.ReviewerConfig,
 	}, nil
 }
