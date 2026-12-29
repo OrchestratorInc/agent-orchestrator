@@ -4633,7 +4633,7 @@
 	"artifacts.type.image": "すべての画像",
 	"artifacts.type.video": "すべての動画",
 	"artifacts.type.document": "すべてのドキュメント",
-	"artifacts.fileType.slides": "スライド",
+	"artifacts.fileType.slide": "スライド",
 	"artifacts.fileType.page": "ページ",
 	"artifacts.fileType.document": "ドキュメント",
 	"artifacts.fileType.image": "画像",

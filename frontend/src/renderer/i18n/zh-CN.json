@@ -4615,7 +4615,7 @@
 	"artifacts.type.image": "所有图片",
 	"artifacts.type.video": "所有视频",
 	"artifacts.type.document": "所有文档",
-	"artifacts.fileType.slides": "幻灯片",
+	"artifacts.fileType.slide": "幻灯片",
 	"artifacts.fileType.page": "页面",
 	"artifacts.fileType.document": "文档",
 	"artifacts.fileType.image": "图片",

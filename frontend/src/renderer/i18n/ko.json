@@ -4633,7 +4633,7 @@
 	"artifacts.type.image": "모든 이미지",
 	"artifacts.type.video": "모든 동영상",
 	"artifacts.type.document": "모든 문서",
-	"artifacts.fileType.slides": "슬라이드",
+	"artifacts.fileType.slide": "슬라이드",
 	"artifacts.fileType.page": "페이지",
 	"artifacts.fileType.document": "문서",
 	"artifacts.fileType.image": "이미지",

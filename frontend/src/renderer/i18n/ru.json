@@ -4685,7 +4685,7 @@
 	"artifacts.type.image": "Все изображения",
 	"artifacts.type.video": "Все видео",
 	"artifacts.type.document": "Все документы",
-	"artifacts.fileType.slides": "Слайды",
+	"artifacts.fileType.slide": "Слайд",
 	"artifacts.fileType.page": "Страница",
 	"artifacts.fileType.document": "Документ",
 	"artifacts.fileType.image": "Изображение",

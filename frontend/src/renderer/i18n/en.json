@@ -4590,7 +4590,7 @@
 	"artifacts.type.image": "All images",
 	"artifacts.type.video": "All videos",
 	"artifacts.type.document": "All documents",
-	"artifacts.fileType.slides": "Slides",
+	"artifacts.fileType.slide": "Slide",
 	"artifacts.fileType.page": "Page",
 	"artifacts.fileType.document": "Document",
 	"artifacts.fileType.image": "Image",

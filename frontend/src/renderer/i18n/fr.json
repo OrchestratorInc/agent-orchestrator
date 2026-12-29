@@ -4767,7 +4767,7 @@
 	"artifacts.type.image": "Toutes les images",
 	"artifacts.type.video": "Toutes les vidéos",
 	"artifacts.type.document": "Tous les documents",
-	"artifacts.fileType.slides": "Diapositives",
+	"artifacts.fileType.slide": "Diapositive",
 	"artifacts.fileType.page": "Page",
 	"artifacts.fileType.document": "Document",
 	"artifacts.fileType.image": "Image",

@@ -7,6 +7,7 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
+export { artifactTitle } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
@@ -21,14 +22,6 @@ import { isArchivedSession } from "./standalone-archive";
 export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
 /** The largest page whose text can be edited in place. */
 export const MAX_ARTIFACT_SOURCE_BYTES = 8 * 1024 * 1024;
-
-/** An artifact's file name as a person would say it: `year-review.slides.html` is "Year review". */
-export function artifactTitle(name: string): string {
-	const file = name.split("/").pop() || name;
-	const title = file.replace(/\.[a-z0-9]+$/i, "").replace(/\.slides$/i, "").replace(/[-_\s]+/g, " ").trim();
-	if (!title) return name;
-	return title === title.toLowerCase() ? title.charAt(0).toUpperCase() + title.slice(1) : title;
-}
 
 /** One artifact file in the Artifacts list, with the session that wrote it. */
 export type ArtifactRow = {

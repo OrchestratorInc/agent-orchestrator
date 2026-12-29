@@ -4498,7 +4498,7 @@
 	"artifacts.type.image": "Tüm görseller",
 	"artifacts.type.video": "Tüm videolar",
 	"artifacts.type.document": "Tüm belgeler",
-	"artifacts.fileType.slides": "Slaytlar",
+	"artifacts.fileType.slide": "Slayt",
 	"artifacts.fileType.page": "Sayfa",
 	"artifacts.fileType.document": "Belge",
 	"artifacts.fileType.image": "Görsel",
