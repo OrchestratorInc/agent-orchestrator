@@ -37,6 +37,7 @@ import { canArchiveWorkerSession, isOrchestratorSession, type WorkspaceSession }
 import { AgentAvatar } from "./AgentAvatar";
 import { ShellTerminalTab } from "./ShellTerminalTab";
 import { TerminalTabFrame, terminalTabRenameInputClassName } from "./TerminalTabFrame";
+import { CloudTerminalNotice } from "./CloudTerminalNotice";
 import { TerminalPane } from "./TerminalPane";
 import { SessionTopbarPortal } from "./SessionTopbarPortal";
 import { SessionTabsTopbar } from "./PageTopbar";
@@ -649,6 +650,7 @@ export function CenterPane({
 					</div>
 				)}
 			</div>
+			{session?.cloud ? <CloudTerminalNotice key={session.id} session={session} shown={target.kind === "worker" && !(reviewerChatSelected && reviewerChatContent)} /> : null}
 		</div>
 	);
 }
