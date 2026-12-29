@@ -86,6 +86,7 @@ import type {
   PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
+  SavedTerminal,
   Session,
   SessionArtifactAccess,
   SessionRenderAccess,
@@ -899,6 +900,21 @@ export class CloudClient {
         `/sessions/${encodeURIComponent(sessionId)}/interface-transition`,
       ),
       options,
+    );
+  }
+
+  /** The terminal chat a session had before it moved to Chat, with its output when asked for. */
+  getSavedTerminal(
+    orgId: string,
+    sessionId: string,
+    options: RequestOptions & { output?: boolean } = {},
+  ): Promise<SavedTerminal> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/saved-terminal${options.output ? "?output=true" : ""}`,
+      ),
+      { signal: options.signal },
     );
   }
 

@@ -34,7 +34,7 @@ import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../li
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { folderScope as folderScopeOf, foldersOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
-import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, sortedWorkerSessions, workerSessions, sessionIsActive, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
@@ -156,7 +156,8 @@ import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
+import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, projectBotTarget, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
+import { NeedsYouSection } from "./SessionQuickDetails";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -164,8 +165,12 @@ import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { runAppShortcut } from "../hooks/useAppShortcut";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
+import { requestSessionSearchReveal } from "../lib/session-search-reveal";
+import { opensInMainView, opensInPanel, sessionTabView, type SessionOpenOptions } from "../lib/session-panel";
+import { type NeedsYouItem, useNeedsYou } from "../hooks/useNeedsYou";
+import { aoBridge } from "../lib/bridge";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
 import { focusShownSessionPane } from "../lib/session-pane-target";
@@ -2614,6 +2619,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sticky = expanded && hasList;
 	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
+	const rowOpener = () => groupRef.current?.querySelector<HTMLElement>("[data-orchestrator-open]");
 	const leaveSupported = useLeaveShareSupported();
 	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
 		workspace: project,
@@ -2673,6 +2679,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							data-orchestrator-row={project.id}
 							data-preview-open={preview.open ? "" : undefined}
 							data-unread={unreadCount > 0 ? "true" : undefined}
+							onKeyDown={(event) => {
+								if (event.key !== "ArrowRight" || !preview.open) return;
+								const first = document.querySelector<HTMLElement>("[data-session-preview-card] button");
+								if (!first) return;
+								event.preventDefault();
+								first.focus();
+							}}
 							ref={preview.rowRef}
 							{...preview.triggerProps}
 						>
@@ -2806,13 +2819,26 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 					<HoverCardContent
 						align="start"
 						animation="none"
-						className="w-72 p-0"
+						className="max-h-(--radix-hover-card-content-available-height) w-72 overflow-y-auto p-0"
 						collisionPadding={8}
+						onBlur={(event) => {
+							const to = event.relatedTarget;
+							if (to && !event.currentTarget.contains(to) && !rowOpener()?.closest("[data-orchestrator-row]")?.contains(to)) preview.hide();
+						}}
+						// With focus inside, the key handler below closes it, so one Escape is enough while a row's tooltip shows.
+						onEscapeKeyDown={(event) => {
+							if (document.activeElement?.closest("[data-session-preview-card]")) event.preventDefault();
+						}}
+						onKeyDown={(event) => {
+							moveInPreviewCard(event, rowOpener());
+							if (event.key === "Escape") preview.hide();
+						}}
 						side="right"
 						sideOffset={12}
 						{...preview.contentProps}
 					>
 						<OrchestratorPreviewCard
+							onLeave={preview.hide}
 							activity={activity}
 							bot={bot}
 							hostLabel={hostLabel}
@@ -3031,14 +3057,22 @@ function HostPill({ label, capped = true }: { label: string; capped?: boolean })
 	);
 }
 
-/** Workers listed in an orchestrator's hover card before "N more". */
-const ORCHESTRATOR_PREVIEW_WORKERS = 3;
+/** Arrow keys and Tab step through a hover card's buttons; past its ends, or with the left arrow or Escape, focus goes back to the row. */
+function moveInPreviewCard(event: ReactKeyboardEvent<HTMLElement>, row: HTMLElement | null | undefined) {
+	const tab = event.key === "Tab";
+	const back = event.key === "ArrowUp" || (tab && event.shiftKey);
+	if (!tab && !["ArrowUp", "ArrowDown", "ArrowLeft", "Escape"].includes(event.key)) return;
+	const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button"));
+	const next = event.key === "ArrowLeft" || event.key === "Escape" ? undefined : buttons[buttons.indexOf(event.target as HTMLElement) + (back ? -1 : 1)];
+	(next ?? row)?.focus();
+	// Tab past the last one goes on from the row.
+	if (next || !tab || back) event.preventDefault();
+}
 
 /**
  * An orchestrator row's hover card: the bot's face and name, what it is doing,
- * where it runs and which agent runs it, then the project's running workers,
- * newest first. Read from the sidebar's own workspace data, so it opens on its
- * final contents.
+ * where it runs and which agent runs it, its own open question, then what its
+ * workers need from the user. That list is read only while the card is open.
  */
 function OrchestratorPreviewCard({
 	project,
@@ -3048,6 +3082,7 @@ function OrchestratorPreviewCard({
 	activity,
 	hostLabel,
 	question,
+	onLeave,
 }: {
 	project: WorkspaceSummary;
 	bot: { name: string; color: string };
@@ -3058,11 +3093,40 @@ function OrchestratorPreviewCard({
 	hostLabel?: string;
 	/** The question its chat waits on, read before the card opens. */
 	question?: QuestionPreview;
+	/** Closes the card, once a row opened something. */
+	onLeave: () => void;
 }) {
 	const { t } = useTranslation();
-	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
-	const shown = workers.slice(0, ORCHESTRATOR_PREVIEW_WORKERS);
+	const navigate = useNavigate();
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
+	const { hostId } = project;
+	const target = useMemo(() => ({ hostId, cloudOrgId: cloud ? project.cloudOrgId ?? orchestrator?.cloud?.orgId : undefined }), [cloud, hostId, orchestrator?.cloud?.orgId, project.cloudOrgId]);
+	const needsYou = useNeedsYou(project.id, target, project.sessions, !project.shared);
+	const homeKey = orchestrator ? sessionUiKey(orchestrator.id, hostId) : undefined;
+	const openPanel = () => {
+		const page = projectBotTarget(project);
+		void navigate({ ...page, search: { ...page.search, panel: true } });
+	};
+	// As in the overview card: a chat opens beside its orchestrator's, a terminal on its own page.
+	const openItem = (item: NeedsYouItem, options?: SessionOpenOptions) => {
+		const worker = project.sessions.find((session) => session.id === item.sessionId);
+		if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, hostId), { messageId: item.activityId, text: "", docked: true });
+		if (homeKey && worker && opensInPanel(worker) && !options?.mainView) {
+			useUiStore.getState().setInspectorView(homeKey, sessionTabView(worker.id));
+			openPanel();
+		} else {
+			void navigate(sessionNavigateTarget(worker?.cloud ? worker.workspaceId : undefined, item.sessionId, hostId ?? LOCAL_HOST));
+		}
+		onLeave();
+	};
+	const openItemPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }) => {
+		if (!homeKey || opensInMainView(event)) void aoBridge.app.openExternal(url).catch(() => undefined);
+		else {
+			openPR(homeKey, url);
+			openPanel();
+		}
+		onLeave();
+	};
 	return (
 		<div className="flex flex-col gap-3 p-3" data-orchestrator-preview="">
 			<div className="flex min-w-0 items-center gap-2.5">
@@ -3085,28 +3149,11 @@ function OrchestratorPreviewCard({
 				</div>
 			</div>
 			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
-			<div className="flex min-w-0 flex-col">
-				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
-				{shown.length === 0 ? (
-					<span className="text-caption text-muted-foreground">{t("inspector.workersEmpty")}</span>
-				) : (
-					shown.map((worker) => {
-						const indicator = getSessionRowIndicator(worker);
-						// The dot is decorative (aria-hidden), so screen readers get its status as words.
-						const statusKey = indicator ? (indicator === "attention" ? attentionLabelKey(worker.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : null;
-						return (
-							<span className="flex h-7 min-w-0 items-center text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
-								<SessionStatusDot indicator={indicator} session={worker} />
-								<span className="truncate">{worker.title}</span>
-								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${t(statusKey)}`}</span> : null}
-							</span>
-						);
-					})
-				)}
-				{workers.length > shown.length ? (
-					<span className="pt-1 text-caption text-passive">{t("shell.orchestratorPreview.more", { count: workers.length - shown.length })}</span>
-				) : null}
-			</div>
+			{needsYou.length > 0 ? (
+				<div className="-mx-2">
+					<NeedsYouSection items={needsYou} onOpen={openItem} onOpenPR={openItemPR} tooltipSide="right" />
+				</div>
+			) : null}
 		</div>
 	);
 }

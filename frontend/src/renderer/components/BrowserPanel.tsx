@@ -705,6 +705,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (!findOpen || findState.tabId !== activeTabId) return;
 		setFindQuery(findState.query);
 	}, [activeTabId, findOpen, findState.query, findState.tabId]);
+	useEffect(() => {
+		if (!onAgentTab || !findOpen) return;
+		setFindOpen(false);
+		setFindQuery("");
+	}, [findOpen, onAgentTab]);
 	const closeFind = useCallback(() => {
 		setFindOpen(false);
 		setFindQuery("");
@@ -1283,6 +1288,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									agentWorking={agentBrowserActivity?.active === true && agentBrowserActivity.tabId === tab.id}
+									agentWaiting={agentBrowserActivity?.active === false && agentBrowserActivity.turnTabId === tab.id}
 									isLoading={Boolean(tab.isLoading) || (tab.id === activeTabId && isLoading)}
 									key={tab.id}
 									onClose={handleCloseTab}
@@ -1938,7 +1945,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</motion.div>
 				) : null}
 			</AnimatePresence>
-			{findOpen ? (
+			{findOpen && !onAgentTab ? (
 				<div className="browser-panel__find-row" role="search" data-testid="browser-find-row">
 					<Search aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<input
@@ -2186,6 +2193,8 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	agentWorking,
+	agentWaiting,
 	isLoading,
 	pendingUrl,
 	onSelect,
@@ -2194,6 +2203,8 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	agentWorking: boolean;
+	agentWaiting: boolean;
 	isLoading: boolean;
 	pendingUrl?: string;
 	onSelect: (tabId: string) => void;
@@ -2261,7 +2272,11 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={isLoading} />}
 				label={label.title}
 				onClose={close}
-			/>
+			>
+				{agentWorking || agentWaiting ? (
+					<span aria-hidden="true" className={agentWorking ? "browser-panel__tab-agent-ring" : "browser-panel__tab-agent-ring browser-panel__tab-agent-ring--steady"} />
+				) : null}
+			</TerminalTabFrame>
 		</div>
 	);
 });

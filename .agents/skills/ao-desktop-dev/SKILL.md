@@ -29,7 +29,7 @@ Ask only when the request does not make the desired data source clear.
 - Never set `AO_ALLOW_NEWER_SCHEMA` against real data. It is the escape hatch for switching branches on the shared isolated `~/.ao/dev/data`; in real-data mode it would let an older checkout open a database the installed app has already migrated past it, instead of refusing.
 - Never try to attach an unpackaged Electron app directly to a packaged daemon from another checkout. The supervisor intentionally rejects daemon identity mismatches.
 - Warn before actions in real-data mode that create, terminate, rename, or otherwise mutate sessions. Merely opening and inspecting the UI is expected.
-- Real-data mode reads the same database as the installed app, and only one daemon can own a data directory. Quit the packaged app first: while its daemon runs, the dev daemon waits for the data-dir lock (9 x `AO_SHUTDOWN_TIMEOUT` + 18s, 108s by default) and then exits with code 75. The dev window is marked with an `Agent Orchestrator (dev)` title, an orange-badged `DEV` dock icon, and an in-app `dev` badge — verify those markers before acting.
+- Real-data mode reads the same database as the installed app, and only one daemon can own a data directory. Quit the packaged app first: while its daemon runs, the dev daemon waits for the data-dir lock (9 x `AO_SHUTDOWN_TIMEOUT` + 18s, 108s by default) and then exits with code 75. The dev app is named `Orchestrator Dev · <worktree number>` in its window title, Dock tooltip and menu bar, shows an orange Ruto with a `DEV` badge in the Dock, and has an in-app `dev` badge — verify those markers before acting.
 
 ## Preflight
 
@@ -151,11 +151,14 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
 
 ## Stop without collateral damage
 
-1. Send Ctrl+C to the dev process (`tmux -L ao-dev send-keys -t "$NAME" C-c` for the default launch) and wait briefly for Electron and its managed daemon to exit. Then kill the tmux session with `tmux -L ao-dev kill-session -t "$NAME"`.
-2. Re-run the checkout-scoped process query. If the exact process group remains, identify the group created by this launch before sending `TERM` to that group.
-3. On Windows, terminate the verified parent tree only. Never use a broad Electron, Node, Go, or port-based kill.
-4. Confirm the captured Electron PID and dev daemon listener are gone. Leave installed AO and other worktrees untouched.
-5. Stop a web preview or capture with `npm run web:preview -- --stop` in `frontend/`. Never `pkill` or `kill` it by script name or port. On Windows, use Ctrl+C in its terminal.
+Quit the dev app gracefully. Never `kill -9`, `pkill` or `killall` Electron, and never kill its tmux session while Electron still runs: a force-killed app can leave a dead Dock tile until the user logs out.
+
+1. From `frontend/`, run `npm run dev:stop`. It finds only this checkout's Electron main process and Forge, sends SIGTERM (a dev build then quits fully instead of hiding to the menu bar tray), waits up to 30 s (`npm run dev:stop -- --timeout <seconds>`), and sends SIGKILL only to what is still running, which it reports.
+2. Only after it returns, end the tmux session with `tmux -L ao-dev kill-session -t "$NAME"`. The `ao-dev` server exits on its own with its last session.
+3. On a branch without `dev:stop`, send `kill -TERM` to the verified Electron main PID from the checkout-scoped process query and wait for it to exit. Older builds hide to the tray on SIGTERM instead of quitting; only then, after 30 s, send `kill -KILL` to that PID.
+4. On Windows, press Ctrl+C in the Forge terminal, or terminate the verified parent tree only. Never use a broad Electron, Node, Go, or port-based kill.
+5. Re-run the checkout-scoped process query and confirm the Electron PID and dev daemon listener are gone. Leave installed AO and other worktrees untouched.
+6. Stop a web preview or capture with `npm run web:preview -- --stop` in `frontend/`. Never `pkill` or `kill` it by script name or port. On Windows, use Ctrl+C in its terminal.
 
 ## Common mistakes
 

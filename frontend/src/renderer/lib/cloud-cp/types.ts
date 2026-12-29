@@ -1622,6 +1622,14 @@ export interface CloudCpInterfaceTransition {
 	completedAt?: string;
 }
 
+export interface CloudCpSavedTerminal {
+	movedAt?: string;
+	kept: boolean;
+	cols?: number;
+	rows?: number;
+	data?: string;
+}
+
 export interface CloudCpInterfaceTransitionStatusResponse {
 	supported: boolean;
 	targetMode: CloudCpInterfaceMode;
