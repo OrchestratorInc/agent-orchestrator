@@ -309,8 +309,10 @@ describe("Cloud dictation consent", () => {
 	it("does not record until the user agrees, and asks each account separately", async () => {
 		const client = { getDictationStatus: async () => ({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 }) };
 		const onStart = vi.fn();
+		let start = async () => {};
 		function Harness({ userId }: { userId: string }) {
 			const cloud = useCloudDictation({ client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId } as unknown as CloudDictationSession);
+			start = cloud.start;
 			return (
 				<>
 					<button onClick={() => void cloud.requestStart(onStart)}>Dictate</button>
@@ -322,6 +324,8 @@ describe("Cloud dictation consent", () => {
 		setDictationSource("cloud");
 		try {
 			const view = render(<Harness userId="user-a" />);
+			await expect(start()).rejects.toThrow();
+			expect(bridge.start).not.toHaveBeenCalled();
 			dictate();
 			fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 			expect(onStart).not.toHaveBeenCalled();

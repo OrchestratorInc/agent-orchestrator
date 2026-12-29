@@ -1025,7 +1025,13 @@ export const ChatComposer = memo(function ChatComposer({
 		},
 	});
 	const dictating = dictation.phase !== "idle";
-	const requestDictation = () => (cloudDictation.on ? cloudDictation : dictationUpgrade).requestStart(dictation.toggle);
+	const requestDictation = () =>
+		cloudDictation.on
+			? cloudDictation.requestStart((afterConsent) => {
+					if (afterConsent) hold.reset();
+					dictation.toggle();
+				})
+			: dictationUpgrade.requestStart(dictation.toggle);
 	// Hold mode records only while the mic button is pressed.
 	const hold = useDictationHold(dictation);
 	const holdStartedHere = useRef(false);

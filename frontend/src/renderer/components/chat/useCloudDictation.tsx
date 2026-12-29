@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { CloudCpClient } from "../../lib/cloud-cp";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { dictationClient } from "../../lib/dictation-client";
 import {
 	acceptCloudDictation,
@@ -26,7 +27,7 @@ type Prompt = { title: string; description: string; confirmLabel: string; onConf
 export function useCloudDictation(session: CloudDictationSession | undefined): {
 	offered: boolean;
 	on: boolean;
-	requestStart: (onStart: () => void) => Promise<void>;
+	requestStart: (onStart: (afterConsent: boolean) => void) => Promise<void>;
 	start: () => Promise<void>;
 	dialog: ReactNode;
 } {
@@ -36,10 +37,13 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 	const checking = useRef(false);
 	const sessionKey = session ? `${session.userId}:${session.orgId}:${session.sessionId}` : "";
 	const keyRef = useRef(sessionKey);
-	keyRef.current = sessionKey;
-	useEffect(() => {
+	useLayoutEffect(() => {
+		keyRef.current = sessionKey;
 		setPrompt(null);
 		checking.current = false;
+		return () => {
+			keyRef.current = "";
+		};
 	}, [sessionKey]);
 
 	const refuse = (description: string) =>
@@ -53,7 +57,7 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 			},
 		});
 
-	const requestStart = async (onStart: () => void) => {
+	const requestStart = async (onStart: (afterConsent: boolean) => void) => {
 		if (!session || checking.current || prompt) return;
 		checking.current = true;
 		try {
@@ -70,7 +74,7 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 				return;
 			}
 			if (cloudDictationAccepted(session.userId, NOTICE_VERSION)) {
-				onStart();
+				onStart(false);
 				return;
 			}
 			setPrompt({
@@ -80,7 +84,7 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 				onConfirm: () => {
 					acceptCloudDictation(session.userId, NOTICE_VERSION);
 					setPrompt(null);
-					onStart();
+					onStart(true);
 				},
 			});
 		} catch {
@@ -92,6 +96,7 @@ export function useCloudDictation(session: CloudDictationSession | undefined): {
 
 	const start = async () => {
 		if (!session) return;
+		if (!cloudDictationAccepted(session.userId, NOTICE_VERSION)) throw new AoError("DICTATION_CONSENT_REQUIRED", t("dictation.cloudConsentNeeded"));
 		await dictationClient.start(async () => {
 			const language = dictationForcedLanguage();
 			const { ticket, maxDurationSeconds } = await session.client.createDictationTicket(session.orgId, session.sessionId, {

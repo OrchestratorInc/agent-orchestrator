@@ -66,6 +66,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const install = useDictationInstall();
 	const source = useDictationSource();
 	const cloudOffered = useCloudOffering().features.includes(CLOUD_DICTATION_FEATURE);
+	const usesCloud = cloudOffered && source === "cloud";
 	const enabled = useUiStore((state) => state.dictation);
 	const setEnabled = useUiStore((state) => state.setDictation);
 	const status = useQuery({
@@ -149,6 +150,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	}, []);
 	const busy = pending || Boolean(status.data?.installing) || Boolean(status.data?.recording);
 	const selected = status.data?.selected;
+	const nativeOnly = selected === "native-macos" && !usesCloud;
 	const savedLanguage =
 		typeof status.data?.language === "string" ? status.data.language || "system" : (dictationLanguagePreference() ?? "system");
 	const selectedModel = (status.data?.models ?? []).find((model) => model.id === selected);
@@ -345,11 +347,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 			<SettingsSection title={t("dictation.recording")} grouped>
 				<SettingsRow
 					label={t("dictation.microphone")}
-					description={selected === "native-macos" ? t("dictation.microphoneNative") : t("dictation.microphoneDescription")}
+					description={nativeOnly ? t("dictation.microphoneNative") : t("dictation.microphoneDescription")}
 				>
 					<Select
 						value={microphone}
-						disabled={busy || selected === "native-macos"}
+						disabled={busy || nativeOnly}
 						onValueChange={(id) => {
 							setMicrophone(id);
 							setDictationMicrophone(id === "default" ? null : id);
@@ -387,7 +389,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
 							<SelectItem value="toggle">{t("dictation.modeToggle")}</SelectItem>
 							<SelectItem value="hold">{t("dictation.modeHold")}</SelectItem>
-							<SelectItem value="auto" disabled={selected === "native-macos"}>
+							<SelectItem value="auto" disabled={nativeOnly}>
 								{t("dictation.modeAuto")}
 							</SelectItem>
 						</SelectContent>
@@ -395,11 +397,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				</SettingsRow>
 				<SettingsRow
 					label={t("dictation.stopAfterSilence")}
-					description={selected === "native-macos" ? t("dictation.stopAfterSilenceNative") : t("dictation.stopAfterSilenceDescription")}
+					description={nativeOnly ? t("dictation.stopAfterSilenceNative") : t("dictation.stopAfterSilenceDescription")}
 				>
 					<Select
 						value={String(silence)}
-						disabled={busy || selected === "native-macos"}
+						disabled={busy || nativeOnly}
 						onValueChange={(value) => {
 							const next = Number(value);
 							setSilence(next);

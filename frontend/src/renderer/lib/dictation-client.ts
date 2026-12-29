@@ -1,4 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationServerMessage } from "../../../../packages/cloud-client/src/types";
@@ -183,7 +184,7 @@ export const dictationClient = {
 				else if (stopAfterFlush && !stopSent) {
 					stopSent = true;
 					socket.send(JSON.stringify({ type: "stop" }));
-					if (cloud) endTimer = window.setTimeout(() => fail("Cloud dictation did not finish. Your words so far are kept."), 10_000);
+					if (cloud) endTimer = window.setTimeout(() => fail(appI18n.t("dictation.cloudNotFinished")), 10_000);
 				}
 			} catch {
 				fail("Could not send microphone audio.");
@@ -232,9 +233,9 @@ export const dictationClient = {
 			},
 		};
 		active = session;
-		socket.onerror = () => fail(cloud ? "Could not connect to Cloud dictation." : "Could not connect to the local speech engine.");
+		socket.onerror = () => fail(cloud ? appI18n.t("dictation.cloudConnectFailed") : "Could not connect to the local speech engine.");
 		socket.onclose = () => {
-			if (!finished) fail(cloud ? "Cloud dictation disconnected. Your words so far are kept." : "Local dictation disconnected. Try again.");
+			if (!finished) fail(cloud ? appI18n.t("dictation.cloudDisconnected") : "Local dictation disconnected. Try again.");
 		};
 		socket.onmessage = ({ data: message }: MessageEvent<string>) => {
 			if (finished || started !== generation) return;
@@ -249,7 +250,7 @@ export const dictationClient = {
 				if (event.type === "error" && "text" in event && event.text) emit({ type: "text", text: event.text });
 				emit(event);
 			} catch {
-				fail(cloud ? "Invalid response from Cloud dictation." : "Invalid response from the local speech engine.");
+				fail(cloud ? appI18n.t("dictation.cloudDisconnected") : "Invalid response from the local speech engine.");
 			}
 		};
 		const capture = async () => {
