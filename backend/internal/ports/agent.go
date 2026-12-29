@@ -689,6 +689,12 @@ type AgentInterruptInputProvider interface {
 	InterruptInput() string
 }
 
+// AgentQuestionCancelInputProvider selects the key that cancels a waiting question or approval in TUIs where the
+// interrupt key does not. The input is sent without Enter.
+type AgentQuestionCancelInputProvider interface {
+	QuestionCancelInput() string
+}
+
 // AgentExitDetector is an optional adapter capability. Adapters that omit it
 // keep their existing launch behavior.
 type AgentExitDetector interface {

@@ -1202,6 +1202,21 @@ func (m *Manager) preflightTerminalLaunch(
 	return m.validateAgentBinary(cmd)
 }
 
+// cancelTerminalTurn cancels a waiting question with the agent's own key for it, and anything else as an interrupt.
+func (m *Manager) cancelTerminalTurn(ctx context.Context, rec domain.SessionRecord) error {
+	if awaits, err := m.TerminalAwaitsAnswer(ctx, rec.ID); err == nil && awaits {
+		agent, _ := m.agents.Agent(rec.Harness)
+		canceller, cancels := agent.(ports.AgentQuestionCancelInputProvider)
+		sender, sends := m.runtime.(interface {
+			SendInput(context.Context, ports.RuntimeHandle, string) error
+		})
+		if cancels && sends {
+			return sender.SendInput(ctx, runtimeHandle(rec.Metadata), canceller.QuestionCancelInput())
+		}
+	}
+	return m.interruptTerminal(ctx, rec)
+}
+
 func (m *Manager) prepareSourceHandoff(
 	ctx context.Context,
 	rec domain.SessionRecord,
@@ -1229,7 +1244,7 @@ func (m *Manager) prepareSourceHandoff(
 		// Explicit Stop now is authoritative even when the durable activity row
 		// says idle: approval screens can be user-blocked while that row is idle.
 		// Sending the interrupt is what makes “Cancel request and switch” true.
-		if err := m.interruptTerminal(ctx, rec); err != nil {
+		if err := m.cancelTerminalTurn(ctx, rec); err != nil {
 			return err
 		}
 		// Let the provider observe cancellation and begin flushing its native history

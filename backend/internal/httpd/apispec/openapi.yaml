@@ -8832,6 +8832,11 @@ paths:
         schema:
           description: Project identifier (registry key).
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnsureChatOrchestratorInput'
       responses:
         "200":
           content:
@@ -34242,8 +34247,17 @@ components:
       required:
       - purpose
       type: object
+    EnsureChatOrchestratorInput:
+      properties:
+        keptDraft:
+          description: The terminal's unsent text, as this route returned it in draft,
+            once the caller has saved it for the chat.
+          type: string
+      type: object
     EnsureChatOrchestratorResult:
       properties:
+        draft:
+          type: string
         reason:
           type: string
         reasonCode:

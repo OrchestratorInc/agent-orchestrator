@@ -178,6 +178,9 @@ func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.P
 	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
 		return
 	}
+	if s.greets(ctx, project, home) {
+		s.writeOrchestratorV2Marker(ctx, project, home)
+	}
 	s.greetMovedOrchestrator(ctx, project, home, conversation.LatestSequence == 0)
 }
 
@@ -198,6 +201,9 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 		text = orchestratorGreetingPrompt(project)
 	} else {
 		clientMessageID += ":" + uuid.NewString()
+		if _, asks := s.asksAgain.LoadAndDelete(sess.ID); asks {
+			text = orchestratorv2.AskAgain
+		}
 	}
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)

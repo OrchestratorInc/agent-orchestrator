@@ -26,11 +26,12 @@ vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: (
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => state.cloudUserId }));
 vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ selfServeBilling: true, canManageBilling: true }) }));
 vi.mock("../../hooks/useHostConnection", () => ({
+	useHostConnection: () => ({}),
 	useConnectedHosts: () => (state.hosts as Array<{ hostId: string; status: string }>).filter((host) => host.status === "connected").map((host) => host.hostId),
 }));
 vi.mock("../../lib/shell-context", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/shell-context")>()),
-	useShellMaybe: () => ({ remoteHosts: state.hosts, remoteHostsSettled: state.hostsSettled }),
+	useShellMaybe: () => ({ daemonStatus: { state: "ready" }, remoteHosts: state.hosts, remoteHostsSettled: state.hostsSettled }),
 }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
@@ -61,6 +62,7 @@ vi.mock("../bots/BotChatSurface", async (importOriginal) => ({
 		</div>
 	),
 }));
+vi.mock("../SplitView", () => ({ SplitPaneTerminal: ({ session }: { session: { id: string } }) => <p>terminal {session.id}</p> }));
 vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
@@ -154,6 +156,14 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
+	it("shows the terminal it waits for, with all it said and does", () => {
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "tui" }], identity: bot };
+		state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining" } };
+		show();
+		expect(screen.getByRole("status")).toHaveTextContent("Ops is still working in its terminal.");
+		expect(screen.getByText("terminal ao-1")).toBeInTheDocument();
+	});
+
 	it("asks for the terminal's unsent text to be sent or cleared before Chat opens", () => {
 		state.ensure.data = { state: "waiting", reasonCode: "TERMINAL_DRAFT", session: { id: "ao-1" } };
 		show();
@@ -181,7 +191,7 @@ describe("ProjectBotView", () => {
 		expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
 	});
 
-	it("shows why the switch failed with a retry, never a terminal", async () => {
+	it("shows why the switch failed with a retry", async () => {
 		state.ensure.data = { state: "failed", reasonCode: "CHAT_AUTH_REQUIRED", reason: "Sign in to Claude Code on this computer." };
 		show();
 		expect(screen.getByRole("alert")).toHaveTextContent("Sign in to Claude Code on this computer.");

@@ -1,12 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
-import { useConnectedHosts } from "../../hooks/useHostConnection";
+import { useConnectedHosts, useHostConnection } from "../../hooks/useHostConnection";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
@@ -15,14 +15,16 @@ import { labelForHost } from "../../lib/host-clients";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { useShellMaybe } from "../../lib/shell-context";
-import { useUiStore } from "../../stores/ui-store";
+import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { HostReconnectingEmpty } from "../HostOfflineStatus";
+import { SplitPaneTerminal } from "../SplitView";
 import { Button } from "../ui/button";
 import { FirstOpenSetup } from "./FirstOpenSetup";
 import { type BotWorkspace, isOwnOrchestrator } from "./ProjectBotsSidebar";
@@ -232,12 +234,13 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const openTerminal = terminalId ? (
 		<Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button>
 	) : null;
+	const terminalSession = workspace.sessions.find((session) => session.id === terminalId && session.mode !== "chat" && !session.isTerminated);
 	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : terminalBusy ? (
-		<BotNotice alert action={<div className="flex gap-2">{openTerminal}{retry}</div>}>
+		<TerminalNotice alert session={terminalSession} action={<div className="flex gap-2">{openTerminal}{retry}</div>}>
 			{t("projectBots.chat.terminalBusy")}
-		</BotNotice>
+		</TerminalNotice>
 	) : agentMissing ? (
 		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
 			{t("projectBots.create.cloudAgentNeeded")}
@@ -247,12 +250,12 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : ensure.data?.state === "failed" || (stuck && readinessUnknown) ? (
-		<BotNotice alert action={retry}>{ensure.data?.reason || t("projectBots.chat.failed")}</BotNotice>
+		<TerminalNotice alert session={terminalSession} action={<div className="flex gap-2">{terminalSession ? openTerminal : null}{retry}</div>}>{ensure.data?.reason || t("projectBots.chat.failed")}</TerminalNotice>
 	) : working && terminalId && !readinessUnknown ? (
-		<BotNotice action={<div className="flex gap-2">{openTerminal}{stuck ? retry : null}</div>}>
+		<TerminalNotice session={terminalSession} action={<div className="flex gap-2">{openTerminal}{stuck ? retry : null}</div>}>
 			{t(terminalDraft ? "projectBots.chat.terminalDraft" : "projectBots.chat.working", { name: bot.name })}
 			{stuck && !terminalDraft ? <><br />{t("projectBots.chat.workingLong")}</> : null}
-		</BotNotice>
+		</TerminalNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
 	) : (
@@ -315,6 +318,29 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				onPanelOpenChange={onPanelOpenChange}
 			/>
 		</BotOpsProvider>
+	);
+}
+
+const WORKER_TARGET = { kind: "worker" } as const;
+
+/** Why the orchestrator is not in Chat yet, over its live terminal: what it said before and what it does now. */
+function TerminalNotice({ session, alert, action, children }: { session?: WorkspaceSession; alert?: boolean; action: React.ReactNode; children: React.ReactNode }) {
+	const theme = useResolvedTheme();
+	const shell = useShellMaybe();
+	const { baseUrl } = useHostConnection(session?.hostId);
+	const createMux = useMemo(() => (baseUrl ? () => createTerminalMux(muxUrlFromApiBase(baseUrl)) : undefined), [baseUrl]);
+	const ready = session?.hostId ? Boolean(baseUrl) : shell?.daemonStatus?.state === "ready";
+	if (!session || !ready) return <BotNotice alert={alert} action={action}>{children}</BotNotice>;
+	return (
+		<div className="flex h-full min-h-0 flex-col">
+			<div className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-2">
+				<p role={alert ? "alert" : "status"} className={alert ? "text-sm text-error" : "text-sm text-muted-foreground"}>{children}</p>
+				<div className="shrink-0">{action}</div>
+			</div>
+			<div className="min-h-0 flex-1">
+				<SplitPaneTerminal createMux={createMux} daemonReady focusRequested={false} session={session} target={WORKER_TARGET} theme={theme} />
+			</div>
+		</div>
 	);
 }
 

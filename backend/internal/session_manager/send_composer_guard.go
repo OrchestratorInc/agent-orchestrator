@@ -41,8 +41,14 @@ const (
 // accepted: the operator keeps direct terminal access, and a refused send is
 // never written.
 func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionRecord, lastInputAt time.Time) bool {
+	_, held := m.composerDraft(ctx, rec, lastInputAt)
+	return held
+}
+
+// composerDraft is composerHoldsDraft with the draft's text, "" when the screen does not hold all of it.
+func (m *Manager) composerDraft(ctx context.Context, rec domain.SessionRecord, lastInputAt time.Time) (draft string, held bool) {
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
-		return false
+		return "", false
 	}
 	// Idle, waiting-input, and active turns can all have an editable composer
 	// holding an unsent human follow-up draft: the Claude/Codex inspectors report
@@ -52,26 +58,26 @@ func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionReco
 	switch rec.Activity.State {
 	case domain.ActivityIdle, domain.ActivityWaitingInput, domain.ActivityActive:
 	default:
-		return false
+		return "", false
 	}
 	if m.agents == nil {
-		return false
+		return "", false
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
 	if !ok {
-		return false
+		return "", false
 	}
 	surfaceInspector, ok := agent.(ports.TerminalSurfaceInspector)
 	if !ok {
-		return false
+		return "", false
 	}
 	styledOutput, ok := m.runtime.(ports.StyledTerminalOutputReader)
 	if !ok {
-		return false
+		return "", false
 	}
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID == "" {
-		return false
+		return "", false
 	}
 
 	poll, settle, limit := m.composerProbeTiming()
@@ -82,38 +88,69 @@ func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionReco
 	// A composer can still show the text of a just-submitted prompt for a moment
 	// after Enter, so give the last keystroke its settle window first.
 	if !settleAfterInput(probeCtx, lastInputAt, settle) {
-		return m.composerProbeGaveUp(probeCtx, rec)
+		return "", m.composerProbeGaveUp(probeCtx, rec)
 	}
 	for i := 0; i < sendComposerDraftSamples; i++ {
 		if i > 0 {
 			select {
 			case <-probeCtx.Done():
-				return m.composerProbeGaveUp(probeCtx, rec)
+				return "", m.composerProbeGaveUp(probeCtx, rec)
 			case <-time.After(poll):
 			}
 		}
 		output, err := styledOutput.GetStyledOutput(probeCtx, handle, sendComposerProbeLines)
 		if err != nil {
 			if probeCtx.Err() != nil {
-				return m.composerProbeGaveUp(probeCtx, rec)
+				return "", m.composerProbeGaveUp(probeCtx, rec)
 			}
 			m.logger.Warn("send: composer draft check skipped, screen capture failed; delivering", "sessionID", rec.ID, "error", err)
-			return false
+			return "", false
 		}
-		if !composerFrameIsDraft(surfaceInspector.InspectTerminalSurface(output)) {
-			return false // one empty, unknown, or provider-owned frame delivers
+		observation := surfaceInspector.InspectTerminalSurface(output)
+		if !composerFrameIsDraft(observation) {
+			return "", false // one empty, unknown, or provider-owned frame delivers
 		}
+		draft = observation.Draft
 	}
-	return true
+	return draft, true
 }
 
-// TerminalHoldsDraft reports whether the session's terminal shows text the user typed and has not sent.
-func (m *Manager) TerminalHoldsDraft(ctx context.Context, id domain.SessionID) (bool, error) {
+// TerminalDraft returns the text the user typed into the session's terminal and has not sent, "" when the screen does
+// not hold all of it, and whether there is any.
+func (m *Manager) TerminalDraft(ctx context.Context, id domain.SessionID) (string, bool, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
+		return "", false, err
+	}
+	draft, held := m.composerDraft(ctx, rec, m.lastTerminalInputAt(rec))
+	return draft, held, nil
+}
+
+// TerminalAwaitsAnswer reports whether the session's terminal is on a question or approval only the user can settle.
+func (m *Manager) TerminalAwaitsAnswer(ctx context.Context, id domain.SessionID) (bool, error) {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil || !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || m.agents == nil {
 		return false, err
 	}
-	return m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)), nil
+	switch rec.Activity.State {
+	case domain.ActivityWaitingInput, domain.ActivityBlocked:
+		return true, nil
+	case domain.ActivityExited:
+		return false, nil
+	}
+	agent, _ := m.agents.Agent(rec.Harness)
+	inspector, ok := agent.(ports.TerminalSurfaceInspector)
+	styled, readable := m.runtime.(ports.StyledTerminalOutputReader)
+	handle := runtimeHandle(rec.Metadata)
+	if !ok || !readable || handle.ID == "" {
+		return false, nil
+	}
+	output, err := styled.GetStyledOutput(ctx, handle, sendComposerProbeLines)
+	if err != nil {
+		return false, err
+	}
+	work := inspector.InspectTerminalSurface(output).Work
+	return work == ports.TerminalSurfaceWorkWaitingInput || work == ports.TerminalSurfaceWorkBlocked, nil
 }
 
 // composerFrameIsDraft reports whether a single captured frame positively shows

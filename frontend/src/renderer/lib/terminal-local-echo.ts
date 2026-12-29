@@ -376,6 +376,10 @@ export class TerminalLocalEchoController {
 		return this.draft.length > 0;
 	}
 
+	draftText(): string {
+		return this.draft.map(({ char }) => char).join("");
+	}
+
 	/** Milliseconds until the oldest prediction expires, or null when none are pending. */
 	msUntilTimeout(): number | null {
 		const oldest = this.pending[0] ?? this.slashPending[0];
@@ -412,15 +416,15 @@ export class TerminalLocalEchoController {
 	}
 }
 
-const heldDrafts = new Map<string, () => boolean>();
+const heldDrafts = new Map<string, () => string>();
 
-/** Whether this window's terminal of a cloud session holds typed text it has not sent, which the server cannot know of. */
-export function holdsUnsentTerminalText(sessionId: string): boolean {
-	return heldDrafts.get(sessionId)?.() ?? false;
+/** The typed text this window's terminal of a cloud session holds and has not sent, which the server cannot know of. */
+export function unsentTerminalText(sessionId: string): string {
+	return heldDrafts.get(sessionId)?.() ?? "";
 }
 
 export interface LineBufferedLocalInputMuxOptions {
-	/** The session whose unsent text holdsUnsentTerminalText reports. */
+	/** The session whose unsent text unsentTerminalText returns. */
 	sessionId?: string;
 	/** Clock override for tests. */
 	now?: () => number;
@@ -451,8 +455,8 @@ export function withLineBufferedLocalInput(
 	let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 	let connectionOpen = false;
 	let disposed = false;
-	const holdsDraft = () => controller.hasDraft();
-	if (options.sessionId) heldDrafts.set(options.sessionId, holdsDraft);
+	const heldText = () => controller.draftText();
+	if (options.sessionId) heldDrafts.set(options.sessionId, heldText);
 
 	const emitLocal = (text: string): void => {
 		if (text.length === 0 || disposed) return;
@@ -556,7 +560,7 @@ export function withLineBufferedLocalInput(
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;
-			if (options.sessionId && heldDrafts.get(options.sessionId) === holdsDraft) heldDrafts.delete(options.sessionId);
+			if (options.sessionId && heldDrafts.get(options.sessionId) === heldText) heldDrafts.delete(options.sessionId);
 			clearExpiryTimer();
 			synchronizedOutput.clear();
 			connectionUnsubscribe();

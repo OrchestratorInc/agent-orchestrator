@@ -28,12 +28,17 @@ type ensureChatCommander struct {
 	// readinessErr makes every readiness check fail, as a probe that went wrong.
 	readinessErr error
 	busy         bool
-	draft        bool
+	draft        string
+	asking       bool
 	store        *fakeStore
 }
 
-func (c *ensureChatCommander) TerminalHoldsDraft(context.Context, domain.SessionID) (bool, error) {
-	return c.draft, nil
+func (c *ensureChatCommander) TerminalDraft(context.Context, domain.SessionID) (string, bool, error) {
+	return c.draft, c.draft != "", nil
+}
+
+func (c *ensureChatCommander) TerminalAwaitsAnswer(context.Context, domain.SessionID) (bool, error) {
+	return c.asking, nil
 }
 
 func (c *ensureChatCommander) InterfaceTransitionStatus(context.Context, domain.SessionID) (sessionmanager.InterfaceTransitionStatus, error) {
@@ -115,7 +120,9 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 		seed      func(*fakeStore)
 		status    sessionmanager.InterfaceTransitionStatus
 		startErr  error
-		draft     bool
+		draft     string
+		kept      string
+		asking    bool
 		want      EnsureChatState
 		wantStart bool
 		wantSpawn bool
@@ -143,10 +150,21 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			startErr: apierr.Conflict("SESSION_AWAITING_DECISION", "waiting on a decision", nil), want: EnsureChatWaiting, wantStart: true},
 		{name: "an agent that cannot hand over is replaced", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
 			want: EnsureChatReady, wantSpawn: true, replaced: true},
-		{name: "unsent text in the terminal is not dropped by a switch", seed: terminal, draft: true,
+		{name: "unsent text in the terminal is not dropped by a switch", seed: terminal, draft: "ship it", kept: "ship",
 			status: sessionmanager.InterfaceTransitionStatus{Supported: true}, want: EnsureChatWaiting},
-		{name: "unsent text in the terminal is not dropped by a replacement", seed: terminal, draft: true,
+		{name: "unsent text in the terminal is not dropped by a replacement", seed: terminal, draft: "ship it",
 			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"}, want: EnsureChatWaiting},
+		{name: "kept unsent text no longer holds the switch", seed: terminal, draft: "ship it", kept: "ship it",
+			status: sessionmanager.InterfaceTransitionStatus{Supported: true}, want: EnsureChatSwitching, wantStart: true},
+		{name: "a waiting question moves to chat", seed: terminal, asking: true,
+			status: sessionmanager.InterfaceTransitionStatus{Supported: true, Transition: &domain.SessionInterfaceTransition{TargetMode: domain.SessionModeChat,
+				Phase: domain.SessionInterfaceTransitionFailed, ErrorCode: "DRAIN_DECISION_PENDING", UpdatedAt: time.Now()}}, want: EnsureChatSwitching, wantStart: true},
+		{name: "a terminal on its startup question is replaced", seed: terminal, asking: true,
+			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"}, want: EnsureChatReady, wantSpawn: true, replaced: true},
+		{name: "a terminal on its startup question that reported no conversation is replaced", seed: terminal, asking: true,
+			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_UNVERIFIED"}, want: EnsureChatReady, wantSpawn: true, replaced: true},
+		{name: "a terminal still starting up waits", seed: terminal,
+			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"}, want: EnsureChatWaiting},
 		{name: "a stopped terminal that was never used is replaced", seed: exited(""), status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"},
 			want: EnsureChatReady, wantSpawn: true, replaced: true},
 		{name: "a stopped terminal with a conversation is kept", seed: exited("ship it"), status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"},
@@ -158,7 +176,7 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			tc.seed(st)
-			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, draft: tc.draft, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, draft: tc.draft, asking: tc.asking, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
 			fc.store = st
 			store := &settingsSavingStore{fakeStore: st}
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
@@ -166,9 +184,12 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			}
 			svc := &Service{manager: fc, store: store}
 
-			got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+			got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{KeptDraft: tc.kept})
 			if err != nil {
 				t.Fatalf("EnsureChatOrchestrator: %v", err)
+			}
+			if tc.want == EnsureChatWaiting && got.Draft != tc.draft {
+				t.Fatalf("draft = %q, want %q for the caller to keep", got.Draft, tc.draft)
 			}
 			if got.State != tc.want || got.Replaced != tc.replaced {
 				t.Fatalf("result = %+v, want state %q replaced %v", got, tc.want, tc.replaced)
@@ -176,8 +197,12 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			if (len(fc.started) > 0) != tc.wantStart {
 				t.Fatalf("switch started = %v, want %v", fc.started, tc.wantStart)
 			}
-			if tc.wantStart && (fc.policy != domain.SessionInterfaceTransitionDrain || fc.history != domain.SessionInterfaceTransitionHistoryStrict) {
-				t.Fatalf("switch policy %q history %q; a first switch must drain the turn and use strict history", fc.policy, fc.history)
+			wantPolicy := domain.SessionInterfaceTransitionDrain
+			if tc.asking {
+				wantPolicy = domain.SessionInterfaceTransitionInterrupt
+			}
+			if tc.wantStart && (fc.policy != wantPolicy || fc.history != domain.SessionInterfaceTransitionHistoryStrict) {
+				t.Fatalf("switch policy %q history %q; only a waiting question is interrupted, and a first switch uses strict history", fc.policy, fc.history)
 			}
 			if fc.spawned != tc.wantSpawn {
 				t.Fatalf("spawned = %v, want %v", fc.spawned, tc.wantSpawn)
@@ -221,7 +246,7 @@ func TestEnsureChatRestoresTheEndedOrchestrator(t *testing.T) {
 			}
 			svc := &Service{manager: fc, store: &settingsSavingStore{fakeStore: st}}
 
-			got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+			got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 			if err != nil {
 				t.Fatalf("EnsureChatOrchestrator: %v", err)
 			}
@@ -266,7 +291,7 @@ func TestEnsureChatReplacementNeedsManage(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerToken, Grant: &grant})
-			got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+			got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 			if err != nil {
 				t.Fatalf("EnsureChatOrchestrator: %v", err)
 			}
@@ -303,19 +328,19 @@ func TestEnsureChatPicksARunnableAgentAndWaitsForTheTurn(t *testing.T) {
 	codexOnly := map[domain.AgentHarness]bool{domain.HarnessCodex: true}
 
 	svc, fc, store := newService(tui, aider, codexOnly, true)
-	got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+	got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatWaiting || fc.spawned || store.saved.Orchestrator.Harness != "" {
 		t.Fatalf("busy orchestrator: %+v, %v, spawned %v, saved %q; want waiting and nothing changed", got, err, fc.spawned, store.saved.Orchestrator.Harness)
 	}
 
 	svc, fc, store = newService(tui, aider, codexOnly, false)
-	got, err = svc.EnsureChatOrchestrator(ctx, "mer")
+	got, err = svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatReady || !got.Replaced || store.saved.Orchestrator.Harness != domain.HarnessCodex || len(fc.retired) != 1 {
 		t.Fatalf("idle replacement: %+v, %v, saved %q, retired %v; want codex", got, err, store.saved.Orchestrator.Harness, fc.retired)
 	}
 
 	svc, fc, store = newService(func(*fakeStore) {}, aider, codexOnly, false)
-	got, err = svc.EnsureChatOrchestrator(ctx, "mer")
+	got, err = svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatReady || store.saved.Orchestrator.Harness != domain.HarnessCodex || fc.spawnedCfg.RequestedMode != domain.SessionModeChat {
 		t.Fatalf("first start: %+v, %v, saved %q; want a Chat orchestrator on codex", got, err, store.saved.Orchestrator.Harness)
 	}
@@ -334,7 +359,7 @@ func TestEnsureChatKeepsAReopenedTerminalOverRoundTrips(t *testing.T) {
 		return domain.SessionRecord{ID: "mer-2", ProjectID: c.ProjectID, Kind: c.Kind, Harness: "opencode", Mode: c.RequestedMode, CreatedAt: started.Add(time.Minute)}
 	}
 	svc := &Service{manager: fc, store: &settingsSavingStore{fakeStore: st}}
-	first, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+	first, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
 	if err != nil || !first.Replaced || len(fc.retired) != 1 {
 		t.Fatalf("first open: %+v, %v, retired %v; want the terminal replaced", first, err, fc.retired)
 	}
@@ -343,7 +368,7 @@ func TestEnsureChatKeepsAReopenedTerminalOverRoundTrips(t *testing.T) {
 		reopened := st.sessions["mer-1"]
 		reopened.IsTerminated = false
 		st.sessions["mer-1"] = reopened
-		got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+		got, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
 		if err != nil || got.State != EnsureChatReady || got.Session.ID != "mer-2" || got.Replaced {
 			t.Fatalf("open %d: %+v, %v; want the same chat", trip, got, err)
 		}
@@ -368,7 +393,7 @@ func TestEnsureChatWaitsWhenReadinessCannotBeChecked(t *testing.T) {
 		return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: c.RequestedMode}
 	}
 	svc := &Service{manager: fc, store: store}
-	got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+	got, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatWaiting || got.ReasonCode != "AGENT_READINESS_UNKNOWN" {
 		t.Fatalf("result %+v, err %v; want waiting on an unknown readiness", got, err)
 	}
@@ -378,7 +403,7 @@ func TestEnsureChatWaitsWhenReadinessCannotBeChecked(t *testing.T) {
 
 	// Once the check answers, the same ask replaces it as before.
 	fc.readinessErr = nil
-	got, err = svc.EnsureChatOrchestrator(context.Background(), "mer")
+	got, err = svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatReady || !got.Replaced || store.saved.Orchestrator.Harness != domain.HarnessCodex {
 		t.Fatalf("after the check answers: %+v, %v, saved %q; want a replacement on codex", got, err, store.saved.Orchestrator.Harness)
 	}
@@ -405,7 +430,7 @@ func TestEnsureChatKeepsARunnableSavedAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerToken, Grant: &grant})
-	got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+	got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatReady || !got.Replaced || len(fc.retired) != 1 || store.saved.Orchestrator.Harness != "" {
 		t.Fatalf("result %+v, err %v, retired %v, saved %q; want a replacement on pi with nothing saved", got, err, fc.retired, store.saved.Orchestrator.Harness)
 	}
@@ -431,7 +456,7 @@ func TestEnsureChatLeavesAnAgentWithNoChatAlone(t *testing.T) {
 			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
 				chatAgents: map[domain.AgentHarness]bool{domain.HarnessCodex: true}, noDriver: map[domain.AgentHarness]bool{"aider": true}, store: st}
 			svc := &Service{manager: fc, store: store}
-			got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+			got, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
 			if err != nil || got.State != EnsureChatFailed || got.ReasonCode != "CHAT_UNSUPPORTED" {
 				t.Fatalf("result %+v, err %v; want CHAT_UNSUPPORTED", got, err)
 			}
@@ -457,7 +482,7 @@ func TestEnsureChatStartsTheReplacementWhenTheSaveFails(t *testing.T) {
 		return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: c.Harness, Mode: c.RequestedMode}
 	}
 	svc := &Service{manager: fc, store: store}
-	got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+	got, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
 	if err != nil || got.State != EnsureChatReady || len(fc.retired) != 1 || !fc.spawned {
 		t.Fatalf("result %+v, err %v, retired %v, spawned %v; want the replacement started", got, err, fc.retired, fc.spawned)
 	}
@@ -485,7 +510,7 @@ func TestEnsureChatGivesTheOrchestratorItsID(t *testing.T) {
 	store := &orchestratorIDStore{fakeStore: st}
 	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}, store: st}
 	svc := &Service{manager: fc, store: store}
-	if got, err := svc.EnsureChatOrchestrator(context.Background(), "mer"); err != nil || got.State != EnsureChatReady {
+	if got, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{}); err != nil || got.State != EnsureChatReady {
 		t.Fatalf("EnsureChatOrchestrator = %+v, %v", got, err)
 	}
 	if len(store.ensured) != 1 || store.ensured[0] != "mer" {
@@ -608,7 +633,7 @@ func TestMarkOrchestratorsV1MarksEachStayInV2Once(t *testing.T) {
 	store.written = store.written[:1]
 
 	store.conversation.LatestSequence = 31
-	if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
+	if got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{}); err != nil || got.State != EnsureChatReady {
 		t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
 	}
 	if len(store.written) != 2 || store.written[1].ProviderItemID != domain.OrchestratorV2ProviderItemID+"@31" {
@@ -641,7 +666,7 @@ func TestEnsureChatMarksTheMoveToV2Once(t *testing.T) {
 			svc := &Service{manager: &ensureChatCommander{fakeCommander: &fakeCommander{}}, store: store}
 
 			for range 2 {
-				got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+				got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
 				if err != nil || got.State != EnsureChatReady {
 					t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
 				}
@@ -676,7 +701,7 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
 	open := func() {
 		t.Helper()
-		if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
+		if got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{}); err != nil || got.State != EnsureChatReady {
 			t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
 		}
 	}
@@ -704,6 +729,11 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 	expect("opened again", "")
 
 	svc.MarkOrchestratorsV1(ctx)
+	svc.asksAgain.Store(domain.SessionID("mer-1"), true)
+	open()
+	expect("moved while it asked something", "ask it again now")
+
+	svc.MarkOrchestratorsV1(ctx)
 	store.conversation = &domain.ConversationRecord{ID: "c2"}
 	open()
 	expect("back in V2 on an empty chat", "Hi, I'm Ops.")
@@ -722,19 +752,24 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 }
 
 // An ended orchestrator greets as it is restored, before its chat is ready, and the switch line still comes first.
-func TestReturningOrchestratorMarksTheMoveToV2BeforeItGreets(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: true}}}
-	store := &orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}
-	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 1)}
-	svc := &Service{manager: c, store: store}
-	sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
-	for mode, want := range map[domain.OrchestratorMode]int{domain.OrchestratorModeV1: 0, domain.OrchestratorModeV2: 1} {
-		store.written = nil
-		svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
-		svc.greetReturningOrchestrator(t.Context(), sess)
-		if len(store.written) != want {
-			t.Fatalf("%s: switch lines = %d, want %d", mode, len(store.written), want)
+func TestOrchestratorMarksTheMoveToV2BeforeItGreets(t *testing.T) {
+	sess := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	for path, greet := range map[string]func(*Service){
+		"a restore":     func(svc *Service) { svc.greetReturningOrchestrator(t.Context(), domain.Session{SessionRecord: sess}) },
+		"setup is over": func(svc *Service) { svc.GreetSetUpOrchestrator(t.Context(), "mer") },
+	} {
+		for mode, want := range map[domain.OrchestratorMode]int{domain.OrchestratorModeV1: 0, domain.OrchestratorModeV2: 1} {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: true}}}
+			st.sessions["mer-1"] = sess
+			store := &orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}
+			c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 1)}
+			svc := &Service{manager: c, store: store}
+			svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+			greet(svc)
+			if len(store.written) != want {
+				t.Fatalf("%s in %s: switch lines = %d, want %d", path, mode, len(store.written), want)
+			}
 		}
 	}
 }
@@ -776,7 +811,7 @@ func TestMoveToV2GreetsOnceWhenAnotherWakeWins(t *testing.T) {
 				<-started
 			}
 			ctx, cancel := context.WithCancel(t.Context())
-			if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
+			if got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{}); err != nil || got.State != EnsureChatReady {
 				t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
 			}
 			cancel()

@@ -10,7 +10,8 @@ import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sendOrchestratorMode } from "../lib/orchestrator-mode-hosts";
-import { holdsUnsentTerminalText } from "../lib/terminal-local-echo";
+import { keepTerminalDraft, moveTerminalDraft } from "../lib/kept-terminal-draft";
+import { unsentTerminalText } from "../lib/terminal-local-echo";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
@@ -220,8 +221,8 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				}
 				const drafted = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
 					.flatMap(([, sessions]) => sessions ?? [])
-					.find((session) => session.projectId === projectId && session.kind === "orchestrator" && holdsUnsentTerminalText(session.id));
-				if (drafted) return { state: "waiting", reasonCode: "TERMINAL_DRAFT", session: { id: drafted.id } as EnsureChatResult["session"] };
+					.find((session) => session.projectId === projectId && session.kind === "orchestrator" && unsentTerminalText(session.id));
+				if (drafted && !keepTerminalDraft(drafted, unsentTerminalText(drafted.id))) return { state: "waiting", reasonCode: "TERMINAL_DRAFT", session: { id: drafted.id } as EnsureChatResult["session"] };
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
@@ -252,8 +253,18 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				if (await sendOrchestratorMode(hostId, "v2", stillWanted)) void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
 				switched.current = opened;
 			}
-			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
-			if (error) throw error;
+			const ensureChat = async (body?: components["schemas"]["EnsureChatOrchestratorInput"]) => {
+				const answer = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, ...(body ? { body } : {}) });
+				if (answer.error) throw answer.error;
+				return answer.data;
+			};
+			let data = await ensureChat();
+			const drafted = data.session;
+			// The terminal closes only once its unsent text is in the message box.
+			if (data.draft && drafted && keepTerminalDraft(drafted, data.draft, target.hostId)) {
+				data = await ensureChat({ keptDraft: data.draft });
+				if (data.session && data.session.id !== drafted.id) moveTerminalDraft(drafted, data.session, target.hostId);
+			}
 			if (data.state === "failed" && data.transition?.phase === "failed") switchFailed.current = { projectId, at: Date.now() };
 			if (data.state === "ready") void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
 			return data;

@@ -41,6 +41,14 @@ type EnsureChatResult struct {
 	// Replaced is set when the old orchestrator's agent could not run in Chat
 	// and a new Chat orchestrator took its place.
 	Replaced bool `json:"replaced,omitempty"`
+	// Draft is the unsent text in the orchestrator's terminal. The move waits until an ask says it was kept.
+	Draft string `json:"draft,omitempty"`
+}
+
+// EnsureChatInput is what the caller has done for the move to Chat.
+type EnsureChatInput struct {
+	// KeptDraft is the terminal's unsent text the caller saved for the chat.
+	KeptDraft string `json:"keptDraft,omitempty" description:"The terminal's unsent text, as this route returned it in draft, once the caller has saved it for the chat."`
 }
 
 // chatHarnessChecker reports whether an agent can run in Chat on this machine.
@@ -68,18 +76,28 @@ func chatUnsupported(old *domain.Session, harness domain.AgentHarness) EnsureCha
 		Reason: string(harness) + " does not support Chat UI, so this project stays a project in Orchestrator V2."}
 }
 
-// terminalDraftChecker reports whether a terminal holds text the user typed and has not sent.
-type terminalDraftChecker interface {
-	TerminalHoldsDraft(ctx context.Context, id domain.SessionID) (bool, error)
+// terminalReader reads what only the user can settle in a terminal: text not sent, and a waiting question.
+type terminalReader interface {
+	TerminalDraft(ctx context.Context, id domain.SessionID) (draft string, held bool, err error)
+	TerminalAwaitsAnswer(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
-func (s *Service) terminalHoldsDraft(ctx context.Context, id domain.SessionID) bool {
-	checker, ok := s.manager.(terminalDraftChecker)
+func (s *Service) terminalDraft(ctx context.Context, id domain.SessionID) (string, bool) {
+	reader, ok := s.manager.(terminalReader)
+	if !ok {
+		return "", false
+	}
+	draft, held, err := reader.TerminalDraft(ctx, id)
+	return draft, err == nil && held
+}
+
+func (s *Service) terminalAwaitsAnswer(ctx context.Context, id domain.SessionID) bool {
+	reader, ok := s.manager.(terminalReader)
 	if !ok {
 		return false
 	}
-	held, err := checker.TerminalHoldsDraft(ctx, id)
-	return err == nil && held
+	awaits, err := reader.TerminalAwaitsAnswer(ctx, id)
+	return err == nil && awaits
 }
 
 // idleRetirer retires an orchestrator only while no turn runs in it.
@@ -126,8 +144,8 @@ func (s *Service) ensureOrchestratorID(ctx context.Context, projectID string) {
 // turn and never falls back to a terminal. The whole decision holds the
 // project's orchestrator lock, so a second caller sees what the first did and
 // joins it.
-func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
-	result, err := s.ensureChatOrchestrator(ctx, projectID)
+func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in EnsureChatInput) (EnsureChatResult, error) {
+	result, err := s.ensureChatOrchestrator(ctx, projectID, in)
 	if err == nil && result.State == EnsureChatReady && result.Session != nil {
 		s.markOrchestratorV2(ctx, projectID, *result.Session)
 	}
@@ -298,7 +316,7 @@ func (s *Service) movingToChat(ctx context.Context, id domain.SessionID) *domain
 	return status.Transition
 }
 
-func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
+func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in EnsureChatInput) (EnsureChatResult, error) {
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
 		return EnsureChatResult{}, err
@@ -339,24 +357,31 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		return result, nil
 	}
 	if last := status.Transition; last != nil && last.TargetMode == domain.SessionModeChat && last.Phase == domain.SessionInterfaceTransitionFailed &&
-		s.now().Sub(last.UpdatedAt) < failedSwitchShown {
+		last.ErrorCode != "DRAIN_DECISION_PENDING" && s.now().Sub(last.UpdatedAt) < failedSwitchShown {
 		result.State, result.ReasonCode, result.Reason = EnsureChatFailed, last.ErrorCode, last.ErrorDetail
 		return result, nil
 	}
-	if (status.Supported || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED") && s.terminalHoldsDraft(ctx, home.ID) {
-		result.State, result.ReasonCode = EnsureChatWaiting, "TERMINAL_DRAFT"
+	unused := (status.ReasonCode == "NATIVE_SESSION_MISSING" || status.ReasonCode == "NATIVE_SESSION_UNVERIFIED" && home.Metadata.AgentSessionID == "") &&
+		home.Metadata.LatestUserPrompt == "" && home.Metadata.LatestUserPromptAt.IsZero()
+	draft, drafted := "", false
+	if status.Supported || unused || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED" {
+		draft, drafted = s.terminalDraft(ctx, home.ID)
+	}
+	if drafted && (draft == "" || draft != in.KeptDraft) {
+		result.State, result.ReasonCode, result.Draft = EnsureChatWaiting, "TERMINAL_DRAFT", draft
 		result.Reason = "The orchestrator's terminal has text you have not sent. Send or clear it, and the orchestrator moves to Chat."
 		return result, nil
 	}
+	asking := (status.Supported || unused) && s.terminalAwaitsAnswer(ctx, home.ID)
 	if !status.Supported {
 		switch {
 		case status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
 			// Its agent runs Chat but cannot take a live session over: a new
 			// orchestrator replaces it on the same agent.
 			return s.startChatOrchestrator(ctx, project, &home)
-		case status.ReasonCode == "NATIVE_SESSION_MISSING" && home.Activity.State == domain.ActivityExited &&
-			home.Metadata.LatestUserPrompt == "" && home.Metadata.LatestUserPromptAt.IsZero():
-			// Its agent stopped before any conversation began, so waiting would never end and there is nothing to move.
+		case unused && (home.Activity.State == domain.ActivityExited || drafted || asking):
+			// Its agent stopped, or stands on a startup question or unsent text, before any conversation began, so
+			// waiting would never end and there is nothing to move.
 			return s.startChatOrchestrator(ctx, project, &home)
 		case busyReasonCodes[status.ReasonCode]:
 			result.State = EnsureChatWaiting
@@ -366,9 +391,15 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		result.ReasonCode, result.Reason = status.ReasonCode, status.Reason
 		return result, nil
 	}
-	transition, err := s.StartInterfaceTransition(ctx, home.ID, domain.SessionModeChat,
-		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
+	policy := domain.SessionInterfaceTransitionDrain
+	if asking {
+		// The question ends with the terminal, so the orchestrator asks it again in its chat.
+		policy = domain.SessionInterfaceTransitionInterrupt
+		s.asksAgain.Store(home.ID, true)
+	}
+	transition, err := s.StartInterfaceTransition(ctx, home.ID, domain.SessionModeChat, policy, domain.SessionInterfaceTransitionHistoryStrict)
 	if err != nil {
+		s.asksAgain.Delete(home.ID)
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) {
 			return EnsureChatResult{}, err

@@ -246,6 +246,8 @@ type Service struct {
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
 	greetedInV2 sync.Map
+	// asksAgain holds the sessions whose waiting question the move to Chat closed.
+	asksAgain sync.Map
 	// userResumes counts the user's resumes under way by session id: each greets once it succeeds.
 	userResumes   map[domain.SessionID]int
 	userResumesMu sync.Mutex

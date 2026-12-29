@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -17,17 +18,26 @@ const claudeTerminalSurfaceLookbackLines = 12
 // It is not human input and must not fail an interface switch.
 var claudeComposerChromeLabels = []string{"Claude Code"}
 
-// claudeGreyHint matches the example Claude Code 2.1.358 paints into an empty composer: grey, where older versions
-// used dim. Typed text has the terminal's own color, so it never matches.
-var claudeGreyHint = regexp.MustCompile(`(?m)(❯[ \x{00a0}]*)\x1b\[38;2;(\d+);(\d+);(\d+)m(Try "[^"\n]*"\x1b\[(?:0|39)?m\s*)$`)
+// claudeGrey matches the plain grey Claude Code 2.1.358 paints its suggestions in, where older versions used dim,
+// and the return to the terminal's own color, which typed text has.
+var claudeGrey = regexp.MustCompile(`\x1b\[(?:38;2;(\d+);(\d+);(\d+)|39)m`)
 
-func dimClaudeGreyHint(output string) string {
-	return claudeGreyHint.ReplaceAllStringFunc(output, func(row string) string {
-		m := claudeGreyHint.FindStringSubmatch(row)
-		if m[2] != m[3] || m[3] != m[4] {
-			return row
+// claudeCollapsedInput matches what Claude Code shows in place of a long paste or an image.
+var claudeCollapsedInput = regexp.MustCompile(`\[(?:Pasted text|Image|\.{3}Truncated text) #\d+`)
+
+// claudeTrustFrame matches the question Claude Code opens on in a folder it does not trust yet, as the screen's last rows.
+var claudeTrustFrame = regexp.MustCompile(`(?is)\btrust\b[^\n]*\?.*❯[^\n]*(?:No, exit|Yes, I trust)[^\n]*\n.*(?:enter to confirm|esc to cancel)[^\n]*\s*$`)
+
+func dimClaudeGrey(output string) string {
+	return claudeGrey.ReplaceAllStringFunc(output, func(code string) string {
+		m := claudeGrey.FindStringSubmatch(code)
+		switch {
+		case m[1] == "":
+			return "\x1b[22;39m"
+		case m[1] == m[2] && m[2] == m[3] && m[1] != "0" && m[1] != "255":
+			return "\x1b[2m"
 		}
-		return m[1] + "\x1b[2m" + m[5] + "\x1b[22m"
+		return "\x1b[22m" + code
 	})
 }
 
@@ -35,20 +45,31 @@ func dimClaudeGreyHint(output string) string {
 // Claude Code's current TUI. Claude may keep its composer visible while a turn
 // is active, so an empty composer never overrides an active footer marker.
 func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObservation {
-	output = dimClaudeGreyHint(output)
+	output = dimClaudeGrey(output)
 	composer := terminalui.LastBorderedPromptComposerState(output, "❯", claudeComposerChromeLabels...)
 	if composer == terminalui.ComposerUnknown {
 		composer = terminalui.LastPromptComposerState(output, "❯", claudeComposerChromeLabels...)
 	}
 
 	observation := ports.TerminalSurfaceObservation{Composer: claudeComposerState(composer)}
+	if observation.Composer != ports.TerminalComposerEmpty {
+		// A draft longer than the lookback leaves the composer unknown above.
+		if draft := terminalui.PromptDraft(output, "❯", true); draft != "" && !slices.Contains(claudeComposerChromeLabels, draft) {
+			observation.Composer = ports.TerminalComposerDraft
+			if !claudeCollapsedInput.MatchString(draft) {
+				observation.Draft = draft
+			}
+		}
+	}
 	recent := terminalSurfaceTail(output, claudeTerminalSurfaceLookbackLines)
 	switch {
+	case claudeTrustFrame.MatchString(terminalui.PlainTerminalText(output)):
+		return ports.TerminalSurfaceObservation{Work: ports.TerminalSurfaceWorkWaitingInput}
 	case claudeActiveFrameVisible(recent):
 		observation.Work = ports.TerminalSurfaceWorkActive
 	case claudeConfirmationFrameVisible(recent):
 		observation.Work = ports.TerminalSurfaceWorkBlocked
-		observation.Composer = ports.TerminalComposerUnknown
+		observation.Composer, observation.Draft = ports.TerminalComposerUnknown, ""
 	case observation.Composer != ports.TerminalComposerUnknown:
 		observation.Work = ports.TerminalSurfaceWorkIdle
 	}
@@ -301,3 +322,6 @@ func terminalSurfaceTail(output string, lines int) string {
 func terminalSurfaceLines(output string) []string {
 	return strings.Split(strings.ReplaceAll(output, "\r", "\n"), "\n")
 }
+
+// QuestionCancelInput is Escape: Claude Code's questions and approvals ignore Ctrl+C.
+func (p *Plugin) QuestionCancelInput() string { return "\x1b" }

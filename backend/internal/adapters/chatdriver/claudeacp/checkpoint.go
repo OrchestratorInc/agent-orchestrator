@@ -194,9 +194,9 @@ type checkpointTurn struct {
 	promptID, userID, user, assistant string
 	complete, notice                  bool
 	// interrupted is a turn that ended without an end_turn reply: Esc, whose
-	// marker Claude records in the prompt's own cycle, or no reply at all
-	// (replied is false) once the source stopped. Neither fires a Stop.
-	interrupted, replied bool
+	// marker Claude records in the prompt's own cycle, or a turn cut off with
+	// the source, such as on a question. Neither fires a Stop.
+	interrupted bool
 	// carried is the turn a compaction summary starts. The summary keeps the
 	// prompt ID of the turn that was running or had just ended. resumed means
 	// Claude answered in it after the boundary, so that turn ran on through the
@@ -437,7 +437,6 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 			}
 			// A real reply after the marker means the turn is running again.
 			turn.interrupted = false
-			turn.replied = true
 			turn.assistant = text
 			turn.complete = record.Message.StopReason == "end_turn"
 		case "system":
@@ -458,7 +457,7 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 	}
 	unansweredTail := false
 	for i := range turns {
-		if !turns[i].replied && !turns[i].complete && !stopped[turns[i].promptID] {
+		if !turns[i].complete && !stopped[turns[i].promptID] {
 			turns[i].interrupted, turns[i].complete = true, true
 			unansweredTail = i == len(turns)-1
 		}

@@ -63,6 +63,11 @@ func Greeting(in GreetingInput) string {
 	return b.String()
 }
 
+// AskAgain has an orchestrator that was moved from its terminal while it waited on the user bring that question to its chat.
+const AskAgain = "This note is hidden from the user. You were moved from a terminal to this chat while you waited for the user, and that closed your question or approval request. They neither answered nor refused it, whatever the history says. " +
+	"If it was a question, ask it again now with your ask-the-user question tool, with the same choices. If it was an approval, try that same step again now, so the approval shows here. " +
+	"If you were waiting for neither, say in one short line that you are ready. Do not mention the move, and start nothing else."
+
 // StartupSummary has a returning orchestrator tell the user what they will get from it, after reading its schedule and
 // watched PRs so it says only what is true.
 func StartupSummary(id string) string {

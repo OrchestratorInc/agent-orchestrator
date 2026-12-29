@@ -4,7 +4,7 @@ import type { MuxConnectionState, TerminalMux } from "./terminal-mux";
 import {
 	LOCAL_ECHO_PREDICTION_TIMEOUT_MS,
 	TerminalLocalEchoController,
-	holdsUnsentTerminalText,
+	unsentTerminalText,
 	withLineBufferedLocalInput,
 } from "./terminal-local-echo";
 
@@ -281,14 +281,14 @@ describe("withLineBufferedLocalInput", () => {
 	it("reports text only this window holds until it is sent or the terminal is gone", () => {
 		const { inner, wrapped } = createWrapped();
 		inner.emitConnection("open");
-		expect(holdsUnsentTerminalText("s")).toBe(false);
+		expect(unsentTerminalText("s")).toBe("");
 		wrapped.sendInput("h", "a");
-		expect(holdsUnsentTerminalText("s")).toBe(true);
+		expect(unsentTerminalText("s")).toBe("a");
 		wrapped.sendInput("h", "\r");
-		expect(holdsUnsentTerminalText("s")).toBe(false);
+		expect(unsentTerminalText("s")).toBe("");
 		wrapped.sendInput("h", "b");
 		wrapped.dispose();
-		expect(holdsUnsentTerminalText("s")).toBe(false);
+		expect(unsentTerminalText("s")).toBe("");
 	});
 
 	it("passes hover reports through without flushing the unsent draft", () => {

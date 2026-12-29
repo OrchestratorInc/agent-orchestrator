@@ -1032,6 +1032,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersProjectReposResponse":   "ProjectReposResponse",
 	"DomainWorkspaceRepoSetup":          "WorkspaceRepoSetup",
 	"ProjectSetIdentityInput":           "SetOrchestratorIdentityInput",
+	"SessionEnsureChatInput":            "EnsureChatOrchestratorInput",
 	"SessionEnsureChatResult":           "EnsureChatOrchestratorResult",
 	"ProjectIdentityView":               "OrchestratorIdentityView",
 	"DomainOrchestratorIdentity":        "OrchestratorIdentity",
@@ -6779,6 +6780,7 @@ func sessionOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/projects/{id}/orchestrator/ensure-chat", id: "ensureChatOrchestrator", tag: "sessions",
 			summary:    "Make sure a project has one orchestrator and that it runs in Chat, starting or switching it as needed",
 			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    sessionsvc.EnsureChatInput{}, optionalReqBody: true,
 			resps: []respUnit{
 				{http.StatusOK, sessionsvc.EnsureChatResult{}},
 				{http.StatusBadRequest, envelope.APIError{}},
