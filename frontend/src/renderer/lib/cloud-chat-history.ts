@@ -116,25 +116,27 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
 /** The newest read of each chat: one it replaced asks for nothing more. */
 const newestReads = new WeakMap<Query, symbol>();
 
-/** The control plane turned the request down: the same one sent again gets the same answer, except a 401 once the sign-in is renewed. */
-function refused(error: unknown): boolean {
-	return error instanceof CloudCpError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status);
+/** How long the control plane wants no such request again: for ever after a refusal, which would only repeat, except a 401 once the sign-in is renewed. */
+function askAgainAfterMs(error: unknown): number {
+	if (!(error instanceof CloudCpError)) return 0;
+	if (error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) return Infinity;
+	return error.retryAfterMs ?? 0;
 }
 
-/** Asks again when no answer comes in time, or soon after a failure (but not a refusal, unless the chat reopens) beside a request still running, so a hung request cannot stall the chat. Takes whichever answer lands first. While the chat is closed it only waits. */
+/** Asks again when no answer comes in time, or soon after a failure (no sooner than the control plane allows, and after a refusal only if the chat reopens) beside a request still running, so a hung request cannot stall the chat. Takes whichever answer lands first. While the chat is closed it only waits. */
 async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean; replaced: () => boolean; onReopen: (reopened: () => void) => () => void }): Promise<T> {
 	const late = Symbol("late");
 	const asked: Promise<T>[] = [];
 	let askedAt = 0;
 	let failures = 0;
-	let turnedDown = false;
+	let notBefore = 0;
 	let wake = () => {};
 	const unsubscribe = chat.onReopen(() => wake());
 	try {
 		for (const waitMs of CLOUD_CHAT_PAGE_WAITS_MS) {
 			const until = Date.now() + waitMs;
 			while (Date.now() < until) {
-				const asks = !asked.length || (chat.open() && !turnedDown);
+				const asks = !asked.length || (chat.open() && Date.now() >= notBefore);
 				if (asks) {
 					asked.push(ask());
 					askedAt = Date.now();
@@ -143,7 +145,7 @@ async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean
 				const timers: ReturnType<typeof setTimeout>[] = [];
 				const after = (ms: number) => new Promise<typeof late>((resolve) => { timers.push(setTimeout(() => resolve(late), ms)); });
 				const retry = (error: unknown) => {
-					turnedDown = refused(error);
+					notBefore = Math.max(notBefore, Date.now() + askAgainAfterMs(error));
 					return after(Math.min(CLOUD_CHAT_PAGE_RETRY_MS * 2 ** failures++, CLOUD_CHAT_PAGE_WAITS_MS[0]));
 				};
 				try {
@@ -152,7 +154,7 @@ async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean
 						after(until - Date.now()),
 						asks ? asked.at(-1)!.catch(retry) : after(CLOUD_CHAT_PAGE_RETRY_MS),
 						reopened.then(() => {
-							turnedDown = false;
+							if (notBefore === Infinity) notBefore = 0;
 							return after(askedAt + CLOUD_CHAT_PAGE_WAITS_MS[0] - Date.now());
 						}),
 					]);

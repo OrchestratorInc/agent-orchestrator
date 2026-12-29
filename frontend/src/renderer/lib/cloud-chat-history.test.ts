@@ -121,14 +121,15 @@ describe("loadCloudChatHistory", () => {
 	});
 
 	it.each([
-		["does not ask again after a refusal", 403, 2],
-		["asks less and less often after other failures", 503, 10],
-		["keeps asking while the sign-in is renewed", 401, 10],
-	])("%s beside a read still running, and takes that read's answer", async (_, status, asks) => {
+		["does not ask again after a refusal", { status: 403 }, 2],
+		["asks less and less often after other failures", { status: 503 }, 10],
+		["keeps asking while the sign-in is renewed", { status: 401 }, 10],
+		["waits as long as a rate limit says", { status: 429, retryAfterMs: 60_000 }, 3],
+	])("%s beside a read still running, and takes that read's answer", async (_, failure, asks) => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });
 		const cp = client();
-		cp.listChatEvents.mockImplementation(async () => { throw new CloudCpError("no", { status }); });
+		cp.listChatEvents.mockImplementation(async () => { throw new CloudCpError("no", failure); });
 		cp.listChatEvents.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve(back([event(40)], true)), 100_000); }));
 		const read = loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION);
 		await vi.advanceTimersByTimeAsync(100_000);
