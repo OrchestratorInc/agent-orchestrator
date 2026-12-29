@@ -1356,9 +1356,10 @@ func TestRunCommandHelper(t *testing.T) {
 		}
 		if role == "wait" {
 			_ = child.Wait()
+			return
 		}
+		waitForHelperChild(t, dir, nil)
 		if role == "fail" {
-			waitForHelperChild(t, dir, nil)
 			os.Exit(1)
 		}
 	case "child":
@@ -1367,6 +1368,9 @@ func TestRunCommandHelper(t *testing.T) {
 		}
 		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+				return
+			}
+			if _, err := os.Stat(filepath.Join(dir, "ready")); err != nil {
 				return
 			}
 		}
