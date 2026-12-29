@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	dueScanLimit     = 100
-	spawnLease       = 2 * time.Minute
-	maxRunErrorBytes = 512
+	dueScanLimit      = 100
+	dispatchScanLimit = 100
+	spawnLease        = 2 * time.Minute
+	maxRunErrorBytes  = 512
 	// Launches run beside the scheduler pass, so one that hangs holds one slot.
 	maxConcurrentLaunches = 4
 	// Matches the base budget of an API spawn; Setup steps extend both.
@@ -94,8 +95,10 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 
 	// Claim the batch before launching anything. Each spawning claim blocks its
 	// siblings, which guarantees at most one dispatch per definition this poll.
+	// Claims are oldest first, so claiming only what can launch now would let runs
+	// that keep being released hold back every newer one.
 	claims := make([]domain.AutomationRun, 0)
-	for free := maxConcurrentLaunches - len(s.launchingRuns()); len(claims) < free && ctx.Err() == nil; {
+	for free := dispatchScanLimit - len(s.launchingRuns()); len(claims) < free && ctx.Err() == nil; {
 		run, ok, claimErr := store.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
 		if claimErr != nil {
 			problems = append(problems, claimErr)
@@ -112,7 +115,7 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 		s.setLaunching(run.ID, true)
 		launches.Go(func() {
 			defer sentryobs.RecoverBackground()
-			err := s.dispatch(ctx, store, run, now)
+			err := s.dispatchWhenFree(ctx, store, run, now)
 			s.setLaunching(run.ID, false)
 			if err != nil {
 				launchErrs[i] = errors.Errorf("automation run %s: %w", run.ID, err)
@@ -128,6 +131,19 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 		launches.Wait()
 		return errors.Join(launchErrs...)
 	}, errors.Join(problems...)
+}
+
+func (s *Service) dispatchWhenFree(ctx context.Context, store schedulerStore, run domain.AutomationRun, now time.Time) error {
+	select {
+	case s.launchSlots <- struct{}{}:
+		defer func() { <-s.launchSlots }()
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, "Scheduler stopped before launch", now)
+		return errors.Join(err, releaseErr)
+	}
+	return s.dispatch(ctx, store, run, now)
 }
 
 func (s *Service) setLaunching(id domain.AutomationRunID, active bool) {
@@ -248,7 +264,9 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		// superseded, so a retry would repeat every pass and hold back the
 		// schedule. A launch that ran out of time would likely hang again, so it
 		// ends too. Only a scheduler that is stopping hands either back.
-		if (run.Manual || timedOut()) && ctx.Err() == nil {
+		// An extended budget ends the spawn just before timedOut reports it.
+		spawnTimedOut := timedOut() || (apiError != nil && apiError.Code == "SPAWN_TIMEOUT")
+		if (run.Manual || spawnTimedOut) && ctx.Err() == nil {
 			permanent = true
 		}
 		if permanent {

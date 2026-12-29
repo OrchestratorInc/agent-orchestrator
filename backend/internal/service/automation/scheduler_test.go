@@ -327,7 +327,7 @@ func TestPauseAfterClaimStopsScheduledLaunch(t *testing.T) {
 		{name: "run now", manual: true, want: domain.AutomationRunRunning},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := continuedRunStore(now, domain.SessionRecord{ID: "session-1", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}})
+			store := continuedRunStore(now, domain.SessionRecord{ID: "session-1", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: domain.ActivityIdle}})
 			definition := store.automations["automation-1"]
 			definition.ContinueSession = tc.resumes
 			store.automations["automation-1"] = definition

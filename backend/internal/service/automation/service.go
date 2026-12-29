@@ -58,8 +58,9 @@ type Service struct {
 	newID     func() string
 	kick      chan struct{}
 
-	launchMu  sync.Mutex
-	launching map[domain.AutomationRunID]bool
+	launchSlots chan struct{}
+	launchMu    sync.Mutex
+	launching   map[domain.AutomationRunID]bool
 }
 
 // New constructs the daemon-owned automation service.
@@ -73,7 +74,7 @@ func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1), launching: map[domain.AutomationRunID]bool{}}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1), launching: map[domain.AutomationRunID]bool{}, launchSlots: make(chan struct{}, maxConcurrentLaunches)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
