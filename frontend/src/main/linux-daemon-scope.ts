@@ -1,7 +1,7 @@
 import type { DaemonLaunchSpec } from "../shared/daemon-launch";
 
 // Linux prototype (opt-in, AO_DAEMON_SCOPE=systemd): run the daemon, and so
-// tmux and every agent it starts, in its own transient systemd user scope
+// every agent it starts, in its own transient systemd user scope
 // instead of the desktop app's scope.
 //
 // Why: on a systemd desktop the launcher puts the app in a scope such as

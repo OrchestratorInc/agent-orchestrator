@@ -57,8 +57,8 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 		if id != "pr-reviewer" && !strings.Contains(rules, "--repo <name>") {
 			t.Errorf("%s does not scope its search before the limit", id)
 		}
-		if id != "pr-reviewer" && !strings.Contains(rules, "set the watch again") {
-			t.Errorf("%s does not set its watch again", id)
+		if id != "pr-reviewer" && !strings.Contains(rules, "set the watch again") && !strings.Contains(rules, "Set no watch on a PR your workers are fixing") {
+			t.Errorf("%s says neither to set its watch again nor to leave its workers' PRs alone", id)
 		}
 		cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Do " + id}}
 		cfg.SeedObjectiveRoutines(id, time.Now())
@@ -69,7 +69,10 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s routines = %+v", id, cfg.Routines)
 		}
 	}
-	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit", "ios-engineer": "only while its checks are still running"} {
+	if rules, _ := OrchestratorObjectiveTemplateRules("ios-engineer"); !strings.Contains(rules, "Watch each other PR your morning check picked out") {
+		t.Error("ios-engineer no longer watches the PRs no worker is on")
+	}
+	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit", "ios-engineer": "Set no watch on a PR your workers are fixing"} {
 		if rules, _ := OrchestratorObjectiveTemplateRules(id); !strings.Contains(strings.ToLower(rules), strings.ToLower(promise)) {
 			t.Errorf("%s rules lost %q", id, promise)
 		}
@@ -124,5 +127,28 @@ func TestObjectiveCustomSchedule(t *testing.T) {
 	cfg.UpdateObjectiveRoutines(true, nil, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
+	}
+}
+
+func TestObjectiveTemplateReplacesManagedRoutineBesideUserRoutines(t *testing.T) {
+	now := time.Now()
+	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Keep CI green."}}
+	cfg.SeedObjectiveRoutines("", now)
+	cfg.Routines = append(cfg.Routines, OrchestratorRoutine{ID: "rt_user", Name: "Daily notes"})
+	cfg.Identity.ObjectiveTemplate = "pr-reviewer"
+	cfg.UpdateObjectiveRoutines(true, nil, now)
+	if len(cfg.Routines) != 2 || cfg.Routines[0].ID != "rt_user" || !cfg.Routines[1].ObjectiveManaged || !cfg.Routines[1].DeliversDigest {
+		t.Fatalf("routines = %+v, want the user's routine and the template's brief", cfg.Routines)
+	}
+	brief := cfg.Routines[1].ID
+	cfg.UpdateObjectiveRoutines(false, nil, now)
+	if len(cfg.Routines) != 2 || cfg.Routines[1].ID != brief {
+		t.Fatalf("routines = %+v, want an unchanged save to keep the brief", cfg.Routines)
+	}
+	cfg.UpdateObjectiveRoutines(false, new(false), now)
+	cfg.Identity.ObjectiveTemplate = "qa-engineer"
+	cfg.UpdateObjectiveRoutines(true, new(false), now)
+	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
+		t.Fatalf("routines = %+v, want only the user's routine with the brief turned off", cfg.Routines)
 	}
 }

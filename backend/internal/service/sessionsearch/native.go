@@ -176,9 +176,10 @@ func (s *Service) planNativeSession(ctx context.Context, target domain.SessionSe
 	// transcript is the most expensive thing an idle sweep can do, so a recent
 	// miss is trusted: unless the provider reported something new, a transcript
 	// path is known and exists again (a file restored in place), or the miss is
-	// old enough to look again for one created since.
+	// old enough to look again for one created since. A stopped session runs no
+	// agent to create one, so its miss is trusted far longer.
 	if hadPrevious && previous.State == domain.SessionSearchSourceNoTranscript &&
-		previous.Fingerprint == nativeIdentity(target) && s.now().Sub(previous.UpdatedAt) < nativeMissRecheck {
+		previous.Fingerprint == missIdentity(target) && s.now().Sub(previous.UpdatedAt) < missRecheck(target) {
 		_, reported := s.recordedTranscript(target)
 		if !reported && !regularFile(previous.Path) {
 			plan.outcome = nativeSkip
@@ -469,7 +470,7 @@ func (s *Service) markUnsupported(ctx context.Context, sourceKey string, target 
 // A Chat session has no native transcript, and a TUI session whose workspace was
 // cleaned up may never have one again. Without this record every sweep re-globs
 // the provider tree for each such session, which is the most expensive thing an
-// idle sweep can do. A recorded miss is trusted for nativeMissRecheck, then the
+// idle sweep can do. A recorded miss is trusted for missRecheck, then the
 // tree is searched again and the miss re-recorded, so a transcript created
 // later is still found; a known path is checked on every sweep.
 func (s *Service) recordMissingTranscript(ctx context.Context, sourceKey string, target domain.SessionSearchTarget, previous domain.SessionSearchSource) {
@@ -480,7 +481,7 @@ func (s *Service) recordMissingTranscript(ctx context.Context, sourceKey string,
 	source.ProjectID = string(target.ProjectID)
 	source.Harness = string(target.Harness)
 	source.State = domain.SessionSearchSourceNoTranscript
-	source.Fingerprint = nativeIdentity(target)
+	source.Fingerprint = missIdentity(target)
 	source.UpdatedAt = s.now()
 	if err := s.store.UpsertSessionSearchSource(ctx, source); err != nil {
 		s.log.Warn("session search source update failed", "source", sourceKey, "error", err)
@@ -583,24 +584,32 @@ func (s *Service) locateClaudeTranscript(nativeID, workspacePath string) (string
 	if root == "" || nativeID == "" {
 		return "", nil
 	}
-	candidates := make([]string, 0, 2)
 	if workspacePath != "" {
-		key := claudeProjectKey(workspacePath)
-		candidates = append(candidates, filepath.Join(root, key, nativeID+".jsonl"))
+		if path, ok := claudeTranscriptAt(root, filepath.Join(root, claudeProjectKey(workspacePath), nativeID+".jsonl")); ok {
+			return path, nil
+		}
 	}
 	matches, err := filepath.Glob(filepath.Join(root, "*", nativeID+".jsonl"))
 	if err != nil {
 		return "", err
 	}
-	candidates = append(candidates, matches...)
-	for _, candidate := range candidates {
-		if safe, ok := withinRoot(root, candidate); ok {
-			if info, statErr := os.Stat(safe); statErr == nil && info.Mode().IsRegular() {
-				return safe, nil
-			}
+	for _, candidate := range matches {
+		if path, ok := claudeTranscriptAt(root, candidate); ok {
+			return path, nil
 		}
 	}
 	return "", nil
+}
+
+func claudeTranscriptAt(root, candidate string) (string, bool) {
+	safe, ok := withinRoot(root, candidate)
+	if !ok {
+		return "", false
+	}
+	if info, err := os.Stat(safe); err == nil && info.Mode().IsRegular() {
+		return safe, true
+	}
+	return "", false
 }
 
 // claudeProjectKey mirrors Claude's directory naming: the absolute workspace
@@ -715,6 +724,16 @@ func nativeParserFor(harness domain.AgentHarness, path, known string, size int64
 // the provider's tree is searched again for one created since.
 const nativeMissRecheck = 5 * time.Minute
 
+// stoppedMissRecheck is nativeMissRecheck for a terminated or hibernated session.
+const stoppedMissRecheck = 24 * time.Hour
+
+func missRecheck(target domain.SessionSearchTarget) time.Duration {
+	if nativeStopped(target) {
+		return stoppedMissRecheck
+	}
+	return nativeMissRecheck
+}
+
 // regularFile reports whether path names an existing regular file.
 func regularFile(path string) bool {
 	if path == "" {
@@ -728,6 +747,20 @@ func regularFile(path string) bool {
 // side. A transcript can only turn up for a recorded miss when it changes.
 func nativeIdentity(target domain.SessionSearchTarget) string {
 	return "identity:" + target.NativeSessionID + "\x00" + target.NativeTranscriptPath + "\x00" + target.WorkspacePath
+}
+
+// missIdentity is the identity a miss is recorded under. It also says whether
+// the session was stopped, so a miss seen while it ran is looked up once more
+// after it stops, for a transcript written in between.
+func missIdentity(target domain.SessionSearchTarget) string {
+	if nativeStopped(target) {
+		return nativeIdentity(target) + "\x00stopped"
+	}
+	return nativeIdentity(target)
+}
+
+func nativeStopped(target domain.SessionSearchTarget) bool {
+	return target.IsTerminated || target.Hibernated
 }
 
 // nativeHarnessSupported reports whether AO reads this harness's transcript file.

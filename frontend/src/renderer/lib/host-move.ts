@@ -18,7 +18,13 @@ export type MoveInput = {
 	transferId?: string;
 	/** End a turn in progress instead of refusing to move. */
 	stopTurn?: boolean;
+	/** Let the daemon that runs the move wait for a turn in progress. */
+	afterTurn?: boolean;
+	/** A move the source's daemon already runs, to follow instead of starting one. */
+	follow?: DaemonMove;
 	onStep?: (step: MoveStep) => void;
+	/** Each reading of a move a daemon runs. */
+	onDaemonMove?: (move: DaemonMove) => void;
 };
 
 export type MoveResult = {
@@ -57,8 +63,8 @@ export function newTransferId(): string {
  */
 export async function moveSession(input: MoveInput): Promise<MoveResult> {
 	const { source, target } = input;
-	// From this computer to a saved host, this computer's daemon runs the move, so it finishes if the app quits.
-	if (source.hostId === LOCAL_HOST && target.hostId !== LOCAL_HOST) {
+	if (input.follow) return followDaemonMove(input, input.follow);
+	if (daemonRuns(input)) {
 		const moved = await moveFromDaemon(input);
 		if (moved) return moved;
 	}
@@ -134,7 +140,10 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 	return { sessionId, warnings, committed: !commitError, commitError, transferId, destination, resumed };
 }
 
-type DaemonMove = components["schemas"]["HostMoveStatus"];
+export type DaemonMove = components["schemas"]["HostMoveStatus"];
+
+/** This computer's daemon runs a move from here to a saved host, so it finishes if the app quits. */
+export const daemonRuns = ({ source, target }: MoveInput) => source.hostId === LOCAL_HOST && target.hostId !== LOCAL_HOST;
 
 /** Runs the move in this computer's daemon and follows it; undefined when the daemon cannot run moves. */
 async function moveFromDaemon(input: MoveInput): Promise<MoveResult | undefined> {
@@ -144,31 +153,64 @@ async function moveFromDaemon(input: MoveInput): Promise<MoveResult | undefined>
 		projectId: target.projectId,
 		...(input.transferId ? { transferId: input.transferId } : {}),
 		...(input.stopTurn ? { stopTurn: true } : {}),
+		...(input.afterTurn ? { afterTurn: true } : {}),
 	});
 	if (!started.ok) {
 		const code = apiErrorCode(started.body);
 		if (started.status === 501 || (started.status === 404 && !code)) return undefined;
 		throw new MoveError(apiErrorMessage(started.body, "Could not start the move"), "prepare", true, code);
 	}
-	let move = (started.body as { move: DaemonMove }).move;
-	for (let step = move.step; move.state === "moving" || move.state === "waiting"; ) {
+	return followDaemonMove(input, (started.body as { move: DaemonMove }).move);
+}
+
+/** How many reads in a row may go unanswered, about a minute, before the move counts as lost. */
+const MISSED_READS = 60;
+
+async function followDaemonMove(input: MoveInput, started: DaemonMove): Promise<MoveResult> {
+	const { source, target } = input;
+	let move = started;
+	let step = move.step;
+	input.onDaemonMove?.(move);
+	for (let missed = 0; move.state === "moving" || move.state === "waiting"; ) {
 		await new Promise((resolve) => setTimeout(resolve, 1000));
-		const { data, error } = await source.client.GET("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId } } });
-		// The daemon restarted and forgot the move: it may have finished there, so finish or keep it from the banner.
-		if (error || !data) throw new MoveError(`${target.label} did not confirm the move`, "receive", false, "RECEIVE_UNCONFIRMED", move.transferId);
-		move = data.move;
+		const res = await source.client.GET("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId } } }).catch(() => undefined);
+		if (!res?.data) {
+			const code = apiErrorCode(res?.error);
+			if ((!code || HOST_UNREACHABLE_CODES.has(code)) && ++missed < MISSED_READS) continue;
+			// The daemon restarted and forgot the move. Without a transfer on record it had changed nothing.
+			if (move.state === "waiting" && await neverPrepared(source)) throw new MoveError("Orchestrator restarted before the turn ended", "prepare", await agentRunning(source), undefined, move.transferId);
+			// It may have finished there, so finish or keep it from the banner.
+			throw new MoveError(`${target.label} did not confirm the move`, "receive", false, "RECEIVE_UNCONFIRMED", move.transferId);
+		}
+		missed = 0;
+		const next = res.data.move;
+		if (next.destination.hostId !== started.destination.hostId || next.destination.projectId !== started.destination.projectId) {
+			throw new MoveError("Another move replaced this one", "prepare", true, "MOVE_CANCELLED", move.transferId);
+		}
+		move = next;
+		input.onDaemonMove?.(move);
 		if (move.step && move.step !== step) input.onStep?.((step = move.step) as MoveStep);
 	}
-	if (move.state === "failed") throw new MoveError(move.error ?? "The move failed", (move.step ?? "prepare") as MoveStep, Boolean(move.sourceRunning), move.code, move.transferId);
+	if (move.state === "failed") throw new MoveError(move.error ?? "The move failed", (move.step || "prepare") as MoveStep, Boolean(move.sourceRunning), move.code, move.transferId);
 	return {
 		sessionId: move.destination.sessionId,
 		warnings: move.warnings ?? [],
 		committed: !move.commitError,
 		commitError: move.commitError || undefined,
 		transferId: move.transferId ?? "",
-		destination: { hostId: target.hostId, label: target.label, projectId: target.projectId },
+		destination: { hostId: move.destination.hostId, label: target.label, projectId: target.projectId },
 		resumed: move.destination.resumed ?? false,
 	};
+}
+
+async function neverPrepared(source: MoveInput["source"]): Promise<boolean> {
+	const res = await source.client.GET("/api/v1/sessions/{sessionId}/transfer", { params: { path: { sessionId: source.sessionId } } }).catch(() => undefined);
+	return Boolean(res?.data && !res.data.movedTo && !res.data.pending);
+}
+
+async function agentRunning(source: MoveInput["source"]): Promise<boolean> {
+	const res = await source.client.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: source.sessionId } } }).catch(() => undefined);
+	return Boolean(res?.data && !res.data.session.isTerminated && res.data.session.activity?.state !== "exited");
 }
 
 const notSignedIn = (agent: string, host: string) => `${agent} isn't signed in on ${host}. Sign in there, then move the session.`;
@@ -273,7 +315,10 @@ async function receive(target: Client, projectId: string, transfer: Transfer, la
 			// An answer that is not the daemon's own, such as a tunnel's timeout page, says nothing about the session.
 			if (!res.data && !apiErrorCode(res.error)) throw new Unreachable(`${label} is not reachable`);
 			if (res.error || !res.data) throw apiErrorException(res.error, "The other computer could not start the session");
-			return { sessionId: res.data.session.id, warnings: res.data.warnings ?? [], resumed: res.data.resumed ?? false };
+			const missed = (transfer.queuedMessages ?? []).slice(res.data.queuedMessages ?? 0);
+			const undelivered = missed.length > 0 ? [`${label} runs an older version that does not take queued messages. Send these again: ${missed.map((message) => message.text).join(" | ")}`] : [];
+			const forOthers = (transfer.otherAgentMessages ?? []).map(({ forAgent, text, unsure }) => unsure ? `A queued message may not have reached the agent after a move. Check the terminal, and send it again if it is missing: ${text}` : `Moving this session took a queued message for ${forAgent} off the queue without sending it. Send it to ${forAgent} again if you still need it: ${text}`);
+			return { sessionId: res.data.session.id, warnings: [...(res.data.warnings ?? []), ...undelivered, ...forOthers], resumed: res.data.resumed ?? false };
 		} catch (error) {
 			if (attempt >= 1 || !(error instanceof Unreachable)) throw error;
 		}

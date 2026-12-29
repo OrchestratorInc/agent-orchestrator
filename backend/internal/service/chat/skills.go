@@ -49,6 +49,9 @@ func (s *Service) Skills(ctx context.Context, id domain.SessionID) ([]ports.Chat
 		listCtx, cancel := context.WithTimeout(ctx, skillsListTimeout)
 		defer cancel()
 		if skills, err = lister.ListSkills(listCtx); err != nil {
+			if controller.State() == ports.ChatControllerStopped {
+				return nil, ErrNoController
+			}
 			return nil, err
 		}
 	}

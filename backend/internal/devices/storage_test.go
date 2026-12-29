@@ -173,8 +173,17 @@ func TestTheSweepWaitsWhileDeviceSupportIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	leftovers := []string{filepath.Join(lab.dataDir, "devices", "swept"), filepath.Join(lab.dataDir, "worktrees", ".swept")}
+	for _, dir := range leftovers {
+		mkfile(t, filepath.Join(dir, "folder-1", "x", "lib.js"), "x")
+	}
 	if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
 		t.Fatalf("swept with device support off: %v", swept.Removed)
+	}
+	for _, dir := range leftovers {
+		if exists(dir) {
+			t.Errorf("left what an unfinished delete moved to %s", dir)
+		}
 	}
 }
 
@@ -659,9 +668,11 @@ func TestTheSweepKeepsDerivedDataRecordedForAWorktreeRoot(t *testing.T) {
 func TestTheSweepLeavesABuildFolderThatIsARepository(t *testing.T) {
 	lab := newStorageLab(t)
 	mkdir(t, lab.app("android", "app", "build", ".git"))
+	mkdir(t, lab.app("android", "build", "deps", "fork", ".git"))
+	mkdir(t, lab.app("ios", "build", "SourcePackages", "checkouts", "swift-lib", ".git"))
 	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	swept := lab.service().sweepStorage(context.Background())
-	if !exists(lab.app("android", "app", "build", ".git")) {
+	if !exists(lab.app("android", "app", "build", ".git")) || !exists(lab.app("android", "build", "deps", "fork", ".git")) {
 		t.Fatal("deleted a nested repository")
 	}
 	if exists(lab.app("ios", "build")) {

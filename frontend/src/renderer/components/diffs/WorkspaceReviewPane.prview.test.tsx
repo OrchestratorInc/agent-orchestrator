@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewTarget, WorkspaceFileSummary } from "../../hooks/useSessionWorkspaceFiles";
 import { subscribeChatComposerText } from "../../lib/chat-context-bus";
 import { resetDiffViewOptionsForTests, setDiffViewOption } from "../../lib/diff-view-options";
-import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
@@ -82,11 +81,10 @@ function show(props: Partial<Parameters<typeof WorkspaceReviewPane>[0]> = {}) {
 }
 const posts = (path: string) => postMock.mock.calls.filter(([called]) => called === path).map(([, options]) => options);
 
-describe("WorkspaceReviewPane with the PR view on", () => {
+describe("WorkspaceReviewPane PR threads and view options", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		resetDiffViewOptionsForTests();
-		useUiStore.setState({ developerMode: true, prView: true });
 		headSha = "head";
 		patch = "diff --git a/main.go b/main.go\n";
 		scrollToMock.mockReset();
@@ -200,14 +198,6 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		}
 	});
 
-	it("hands every View in diff request back with the PR view off", async () => {
-		useUiStore.setState({ developerMode: true, prView: false });
-		const onThreadRequestMissed = vi.fn();
-		show({ onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 7 } });
-		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(7));
-		expect(scrollToMock).not.toHaveBeenCalledWith(expect.objectContaining({ type: "line", lineNumber: 13 }));
-	});
-
 	it("keeps an in-flight reply disabled across filtering, then allows a failed reply to be retried", async () => {
 		const view = show();
 		const card = within(await screen.findByTestId("line-additions-13"));
@@ -319,17 +309,5 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		show({ onOpenFile });
 		await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit file", "Open full file", "Open diff in center", "Add feedback"]);
-	});
-
-	it("is the classic review with the PR view off", async () => {
-		useUiStore.setState({ prView: false });
-		act(() => { setDiffViewOption("ignoreWhitespace", true); setDiffViewOption("words", false); });
-		show();
-		const view = await screen.findByTestId("code-view");
-		expect([view.dataset.indicators, view.dataset.overflow, view.dataset.words]).toEqual(["classic", "wrap", "word-alt"]);
-		expect(posts("/api/v1/sessions/{sessionId}/workspace/diffs")[0].body.ignoreWhitespace).toBe(false);
-		expect(screen.queryByTestId("review-summary")).toBeNull();
-		expect(screen.queryByTestId("diff-thread")).toBeNull();
-		expect(getMock.mock.calls.some(([path]) => String(path).endsWith("/pr"))).toBe(false);
 	});
 });
