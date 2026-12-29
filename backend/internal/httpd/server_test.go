@@ -576,40 +576,24 @@ func TestBindIPv6LoopbackOnlyForTheLoopbackHost(t *testing.T) {
 
 type scriptedAcceptListener struct {
 	net.Listener
-	mu        sync.Mutex
-	errors    []error
+	steps     []error // A nil step accepts a real connection.
 	permanent error
 	onError   func()
 }
 
 func (l *scriptedAcceptListener) Accept() (net.Conn, error) {
-	l.mu.Lock()
-	if len(l.errors) > 0 {
-		err := l.errors[0]
-		l.errors = l.errors[1:]
-		cb := l.onError
-		l.mu.Unlock()
-		if cb != nil {
-			cb()
+	err := l.permanent
+	if len(l.steps) > 0 {
+		err = l.steps[0]
+		l.steps = l.steps[1:]
+	}
+	if err != nil {
+		if l.onError != nil {
+			l.onError()
 		}
 		return nil, err
 	}
-	perm := l.permanent
-	cb := l.onError
-	l.mu.Unlock()
-	if perm != nil {
-		if cb != nil {
-			cb()
-		}
-		return nil, perm
-	}
 	return l.Listener.Accept()
-}
-
-func (l *scriptedAcceptListener) pushErrors(errs ...error) {
-	l.mu.Lock()
-	l.errors = append(l.errors, errs...)
-	l.mu.Unlock()
 }
 
 func TestServerRecoversFromTransientAcceptErrors(t *testing.T) {
@@ -636,37 +620,43 @@ func TestServerRecoversFromTransientAcceptErrors(t *testing.T) {
 		t.Fatalf("NewWithDeps: %v", err)
 	}
 
-	flaky4 := &scriptedAcceptListener{
-		Listener: srv.listen,
-		errors:   []error{acceptexAbort, connAbort},
-	}
-	srv.listen = flaky4
-
-	var flaky6 *scriptedAcceptListener
-	if srv.listen6 != nil {
-		flaky6 = &scriptedAcceptListener{
-			Listener: srv.listen6,
-			errors:   []error{acceptexAbort, connAbort},
+	// Each listener exceeds the total error budget in bursts of two. A real
+	// accept between bursts gives the retry counter a chance to reset.
+	const bursts = loopbackAcceptMaxConsecutiveErrors/2 + 1
+	script := func(listener net.Listener) net.Listener {
+		steps := make([]error, 0, 3*bursts)
+		for range bursts {
+			steps = append(steps, acceptexAbort, connAbort, nil)
 		}
-		srv.listen6 = flaky6
+		return &scriptedAcceptListener{Listener: listener, steps: steps}
+	}
+	srv.listen = script(srv.listen)
+	listeners := []net.Listener{srv.listen}
+	if srv.listen6 != nil {
+		srv.listen6 = script(srv.listen6)
+		listeners = append(listeners, srv.listen6)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	runErr := make(chan error, 1)
 	go func() { runErr <- srv.Run(ctx) }()
 
-	base4 := "http://" + srv.Addr().String()
-	waitForHealth(t, base4)
-
-	// Confirm the consecutive-error budget resets after a successful accept.
-	flaky4.pushErrors(acceptexAbort)
-	waitForHealth(t, base4)
-
-	if flaky6 != nil {
-		base6 := fmt.Sprintf("http://[::1]:%d", srv.boundPort())
-		waitForHealth(t, base6)
-		flaky6.pushErrors(acceptexAbort)
-		waitForHealth(t, base6)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	for _, listener := range listeners {
+		url := "http://" + listener.Addr().String() + "/healthz"
+		// Each response confirms a fresh accept after its scripted errors.
+		// The extra request checks that the listener still serves afterward.
+		for request := range bursts + 1 {
+			resp, err := client.Get(url)
+			if err != nil {
+				t.Fatalf("GET %s (request %d): %v", url, request+1, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s (request %d) = %d, want 200", url, request+1, resp.StatusCode)
+			}
+		}
 	}
 
 	cancel()
