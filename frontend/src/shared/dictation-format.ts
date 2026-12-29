@@ -8,6 +8,9 @@ const ENGLISH_WORDS = new Set(
 		" ",
 	),
 );
+// Common in other languages' developer speech, so they need an English function word beside them.
+const LOANWORDS = new Set("first second third add fix run make change update remove check".split(" "));
+const FOREIGN_WORDS = new Set("und der das ist nicht ein eine einen für auf wir ich las una por para que não isso les une dans avec che het een niet och att det".split(" "));
 const SHARED_WORDS = new Set("a i is are was will we our of for to at my but not have can let me use just".split(" "));
 
 function isEnglish(text: string, language?: string): boolean {
@@ -15,6 +18,7 @@ function isEnglish(text: string, language?: string): boolean {
 	const words = text.toLowerCase().replaceAll("’", "'").match(/[\p{L}']+/gu) ?? [];
 	const english = words.filter((word) => ENGLISH_WORDS.has(word));
 	const shared = words.filter((word) => SHARED_WORDS.has(word));
+	if (words.some((word) => FOREIGN_WORDS.has(word)) || english.every((word) => LOANWORDS.has(word))) return false;
 	return new Set(english).size > 1 && (english.length + shared.length) / words.length >= 0.15;
 }
 
@@ -67,6 +71,8 @@ const REPLACEMENTS = [
 	[NUMBER, "gi", String.raw`(?<!\bof (?:\w+ )?)`],
 	[DAY, "gi", ""],
 	[MONTH, "g", ""],
+	// Lowercase "may" and "march" are usually verbs.
+	[MONTH.replace("March|", "").replace("May|", ""), "gi", ""],
 ].map(
 	([value, flags, guard]) =>
 		new RegExp(
@@ -117,8 +123,8 @@ function backtrack(text: string): string {
 }
 
 // Without punctuation, "new line" is a command only when a new sentence clearly follows and nothing before it makes it a noun.
-const BEFORE_NOUN = String.raw`(?:an?|the|this|that|these|those|each|every|any|no|one|another|some|per|first|last|next|single|my|your|our|its|of|for|in|on|at|by|to|from|into|with|without|as|like|after|before|between|and|or|than|is|are|was|be|not|(?:add|insert|need|use|want|strip|remov|delet|replac|handl|support|print|output|emit|treat|match|escap|pars|expect|append|prepend|trim|ignor|skip|allow|render|keep|preserv|count|put|writ|send|typ|press|hit|mak|creat|start|begin|convert|detect|call|see|get|show|display|read)(?:e|s|es|ed|ing)?)`;
-const STARTER = String.raw`(?:the|this|these|those|there|here|i|i'm|i'll|i've|i'd|we|we're|we'll|we've|you|you're|he|she|it|it's|they|they're|my|our|your|please|also|can|could|should|do|don't|let's|what|how|why|add|make|remove|ship|write|create|deploy|run|thanks|hi|hello)`;
+const BEFORE_NOUN = String.raw`(?:an?|the|this|that|these|those|each|every|any|no|one|another|some|per|first|last|next|single|double|extra|literal|exact|plain|raw|actual|real|blank|empty|trailing|leading|missing|my|your|our|its|of|for|in|on|at|by|to|from|into|with|without|as|like|after|before|between|and|or|than|is|are|was|be|not|(?:add|insert|need|use|want|strip|remov|delet|replac|handl|support|print|output|emit|treat|match|escap|pars|expect|append|prepend|trim|ignor|skip|allow|render|keep|preserv|count|put|writ|send|typ|press|hit|mak|creat|start|begin|convert|detect|call|see|get|show|display|read)(?:e|s|es|ed|ing)?)`;
+const STARTER = String.raw`(?:the|this|these|those|there|here|i|i'm|i'll|i've|i'd|we|we're|we'll|we've|you|you're|he|she|it|it's|they|they're|my|our|your|please|also|(?:can|could|should) (?:you|we|i)|do (?:not|the|this|that|you|we)|don't|let's|what|how|why|add|make|remove|ship|write|create|deploy|run|thanks|hi|hello)`;
 const BARE_BREAK = new RegExp(String.raw`[,;]?(?<!\b${BEFORE_NOUN})\s+(new line|new paragraph)[,.;:]?\s+(?=${STARTER}(?![\w'’-]))`, "gi");
 
 function breakLines(text: string): string {
@@ -192,7 +198,8 @@ function layOutList(text: string): string {
 		if (family.next?.(markers.length)?.test(text.slice(markers.at(-1)!.end))) continue;
 		const bodies = markers.map((marker, index) => text.slice(marker.end, markers[index + 1]?.start));
 		const openings = bodies.map((body) => /[\p{L}\p{N}]+/u.exec(body)?.[0].toLowerCase());
-		if (openings.some((word) => !word) || new Set(openings).size === 1) continue;
+		const marked = markers.every((marker) => /[.):,]\s+$/.test(text.slice(marker.start, marker.end)));
+		if (openings.some((word) => !word) || (!marked && new Set(openings).size === 1)) continue;
 		if (family === FAMILIES[0] && markers.length === 2 && !markers.some((marker) => /[,:]\s+$/.test(text.slice(marker.start, marker.end)))) continue;
 
 		const last = bodies.pop()!;

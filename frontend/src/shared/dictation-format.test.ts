@@ -39,11 +39,13 @@ describe("corrections", () => {
 		["Set the fraction to 1/2, actually 3/4.", "Set the fraction to 3/4."],
 		["Set the threshold to 20%, actually 25.", "Set the threshold to 25%."],
 		["Set the timeout to 10, actually 20, actually 30.", "Set the timeout to 30."],
+		["Ship it in january, actually february.", "Ship it in february."],
 		["Meet on Monday, actually Tuesday, no wait, Friday.", "Meet on Friday."],
 	])("%s", (spoken, written) => expect(format(spoken).trim()).toBe(written));
 
 	it.each([
 		"I actually enjoyed the movie.",
+		"They march, actually may stop.",
 		"Of the 5, actually 3 failed.",
 		"Of 5, actually 3 failed.",
 		"Of five, actually three failed.",
@@ -74,7 +76,7 @@ describe("lines", () => {
 		expect(format("Hello, new line, npm run test.")).toBe("Hello\nnpm run test.");
 	});
 
-	it.each(["Add a new line to the file.", "Strip the new line character.", "Insert new line at the end.", "We need new line support.", "The parser treats new line the same as a space.", "Add a new line the parser can read."])("leaves %s", (text) =>
+	it.each(["Add a new line to the file.", "Strip the new line character.", "Insert new line at the end.", "We need new line support.", "The parser treats new line the same as a space.", "Add a new line the parser can read.", "A literal new line can break the parser.", "One odd new line can break the parser."])("leaves %s", (text) =>
 		expect(format(text)).toBe(text),
 	);
 });
@@ -95,6 +97,10 @@ describe("lists", () => {
 		["First, fix it Second, test it Finally, ship it", "1. Fix it\n2. Test it\n3. Ship it"],
 		["First, fix it. Second, run it Third, commit it.", "1. Fix it\n2. Run it\n3. Commit it"],
 		["First, fix it. New paragraph. Second, test it.", "1. Fix it\n\n2. Test it"],
+		[
+			"First, run unit tests. Second, run integration tests. Third, run lint.",
+			"1. Run unit tests\n2. Run integration tests\n3. Run lint",
+		],
 		["One, fix the parser. Two, run the tests.", "1. Fix the parser\n2. Run the tests"],
 		["First, fix it. Second, test it. Finally, ship it.", "1. Fix it\n2. Test it\n3. Ship it"],
 		["Bullet point apples, bullet point bananas.", "- Apples\n- Bananas"],
@@ -121,6 +127,8 @@ describe("language", () => {
 	it("leaves other languages alone", () => {
 		expect(formatDictation("Wir treffen uns um 3 Uhr.", "de")).toBe("Wir treffen uns um 3 Uhr.");
 		expect(formatDictation("Wir treffen uns um 3 Uhr.")).toBe("Wir treffen uns um 3 Uhr.");
+		expect(formatDictation("Setze first und second um.")).toBe("Setze first und second um.");
+		expect(formatDictation("Setze first, second um.")).toBe("Setze first, second um.");
 		expect(formatDictation("Use um arquivo.")).toBe("Use um arquivo.");
 		expect(formatDictation("Was will er um 3 Uhr?")).toBe("Was will er um 3 Uhr?");
 		expect(formatDictation("Eu quero um teste para o projeto.")).toBe("Eu quero um teste para o projeto.");
@@ -128,6 +136,7 @@ describe("language", () => {
 
 	it("recognizes English when no language is set", () => {
 		expect(formatDictation("Um, fix the parser.")).toBe("Fix the parser.");
+		expect(formatDictation("Um, add the MIT license to example.com.")).toBe("Add the MIT license to example.com.");
 		expect(formatDictation("Um, let me think. Yeah, just revert the last commit.")).toBe("Let me think. Yeah, just revert the last commit.");
 	});
 });

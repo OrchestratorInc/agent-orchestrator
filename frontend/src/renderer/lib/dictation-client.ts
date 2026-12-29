@@ -62,6 +62,8 @@ export const dictationClient = {
 		if (started !== generation) return;
 		const selectedModel = data.models?.find((model) => model.id === data.selected);
 		const language = dictationLanguageForModel(sharedLanguage, selectedModel);
+		// A single-language model takes no language setting, but its output language is still known.
+		const spokenLanguage = language ?? (selectedModel?.languages?.length === 1 ? selectedModel.languages[0] : undefined);
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
@@ -216,7 +218,7 @@ export const dictationClient = {
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
-				emit(event.type === "end" ? { ...event, language } : event);
+				emit(event.type === "end" ? { ...event, language: spokenLanguage } : event);
 			} catch {
 				fail("Invalid response from the local speech engine.");
 			}
