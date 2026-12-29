@@ -660,19 +660,38 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
 	});
 
-	it.each([true, false])("keeps the Plan a message was sent in when the session shows the new agent before it leaves (sent with a switch: %s)", async (afterSwitch) => {
+	it.each([
+		["on", true], ["on", false], ["off", true], ["off", false],
+	])("sends a message with Plan %s as it was sent when the session shows the new agent before it leaves (sent with a switch: %s)", async (picked, afterSwitch) => {
+		const on = picked === "on";
+		storage.getItem = async (key) => key.endsWith(".opencode") && !on ? JSON.stringify({ plan: true }) : null;
 		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
 		const client = Object.assign(withSettings(), { sendMessage });
 		await open(client);
 		await settle();
 		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
-		await act(async () => { await chat.chooseSettings({ plan: true }); });
-		const { plan } = chat.settings;
+		if (on) await act(async () => { await chat.chooseSettings({ plan: true }); });
+		const pressed = { plan: Boolean(chat.settings.plan), harness: chat.session?.harness };
 		client.getSession = vi.fn(async () => ({ session: { ...SESSION, harness: "opencode" } }));
 		await act(async () => { await chat.refresh(); });
 		await settle();
-		expect(chat.settings.plan).toBeUndefined();
-		await act(async () => { await chat.send("look", [], { afterSwitch, plan }); });
+		expect(Boolean(chat.settings.plan)).toBe(!on);
+		await act(async () => { await chat.send("look", [], { afterSwitch, pressed }); });
+		expect((sendMessage.mock.lastCall?.[2] as { mode?: string }).mode).toBe(on ? "read-only" : undefined);
+	});
+
+	it("sends a message in the saved Plan when Send was pressed before the phone had read it", async () => {
+		let answerRead: (value: string | null) => void = () => {};
+		storage.getItem = () => new Promise((resolve) => { answerRead = resolve; });
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		await open(Object.assign(withSettings(), { sendMessage }));
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		const pressed = { plan: Boolean(chat.settings.plan), harness: chat.session?.harness };
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("look", [], { pressed }); });
+		await act(async () => { answerRead(JSON.stringify({ plan: true })); });
+		await act(async () => { await sent; });
 		expect(sendMessage.mock.lastCall?.[2]).toMatchObject({ text: "look", mode: "read-only" });
 	});
 
