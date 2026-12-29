@@ -40,6 +40,22 @@ export interface ChatEntranceGate {
 	 * them lands after the chat is already back on screen.
 	 */
 	returnedAt: number;
+	/** What a bot's working row on screen says now, for the row that replaces it on a send (useBotWords). */
+	botRow?: BotRow;
+}
+
+export interface BotRowWords {
+	text: string;
+	working: string;
+	resting: boolean;
+}
+
+export interface BotRow {
+	words: BotRowWords;
+	/** Words that neither wait nor are kept: "Waiting on you", setup, a compaction. */
+	immediate: boolean;
+	/** When words kept from an earlier row give way, in epoch ms. */
+	until?: number;
 }
 
 /**
