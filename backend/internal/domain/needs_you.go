@@ -19,7 +19,7 @@ const (
 	NeedsYouStuck      NeedsYouKind = "stuck"
 )
 
-// NeedsYouItem is one thing the user has to do for an orchestrator or one of its workers. It is derived, never stored.
+// NeedsYouItem is one thing the user has to do for one of an orchestrator's workers. It is derived, never stored.
 type NeedsYouItem struct {
 	ID   string
 	Kind NeedsYouKind
@@ -30,10 +30,9 @@ type NeedsYouItem struct {
 	More        int
 	SessionID   SessionID
 	SessionName string
-	// FromOrchestrator marks the orchestrator's own question or permission request, which its chat shows as ActivityID.
-	FromOrchestrator bool
-	ActivityID       string
-	PRURL            string
+	// ActivityID is the chat item that shows a question or permission request.
+	ActivityID string
+	PRURL      string
 	// Since is when it began to wait for the user, or zero when that is not known.
 	Since time.Time
 }
@@ -50,7 +49,6 @@ type OpenInteraction struct {
 	Kind      ActivityKind
 	Summary   string
 	Detail    json.RawMessage
-	Sequence  int64
 	CreatedAt time.Time
 }
 

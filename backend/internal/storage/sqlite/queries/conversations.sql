@@ -3007,7 +3007,7 @@ VALUES (?, ?, ?);
 
 -- What the chats of a project's running sessions wait on, oldest first.
 -- name: ListProjectPendingInteractions :many
-SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at,
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.detail_json, a.created_at,
        a.request_id
 FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id

@@ -36593,10 +36593,6 @@ components:
         activityId:
           description: The chat item that shows a question or permission request.
           type: string
-        fromOrchestrator:
-          description: The orchestrator's own question or permission request. Otherwise
-            the item is one of its workers'.
-          type: boolean
         id:
           type: string
         kind:

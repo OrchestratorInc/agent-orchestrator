@@ -6,8 +6,8 @@ import { clientForSessionHost } from "../lib/host-clients";
 import type { WorkspaceSession } from "../types/workspace";
 import type { OrchestratorTarget } from "./useProjectBot";
 
-/** One thing the user has to do for an orchestrator or one of its workers, in the order the daemon lists them. */
-export type NeedsYouItem = Pick<components["schemas"]["NeedsYouItem"], "id" | "kind" | "title" | "more" | "text" | "sessionId" | "sessionName" | "fromOrchestrator" | "activityId" | "prUrl" | "since">;
+/** One thing the user has to do for one of an orchestrator's workers, in the order the daemon lists them. */
+export type NeedsYouItem = Pick<components["schemas"]["NeedsYouItem"], "id" | "kind" | "title" | "more" | "text" | "sessionId" | "sessionName" | "activityId" | "prUrl" | "since">;
 
 /** A reply in the chat clears an item without a change to the session list, so the list is also read on a timer. */
 const NEEDS_YOU_REFRESH_MS = 10_000;
@@ -19,13 +19,11 @@ const NONE: NeedsYouItem[] = [];
  * Orchestrator Cloud or on an older host. It has no question text and no wait
  * time, and cannot tell what the user already answered in the chat.
  */
-export function needsYouFromSessions(sessions: readonly WorkspaceSession[], homeSessionId: string | undefined): NeedsYouItem[] {
+export function needsYouFromSessions(sessions: readonly WorkspaceSession[]): NeedsYouItem[] {
 	return sessions.filter((session) => session.isTerminated !== true).flatMap((session): NeedsYouItem[] => {
-		const own = session.id === homeSessionId;
-		if (!own && session.kind === "orchestrator") return [];
+		if (session.kind === "orchestrator") return [];
 		const base = { sessionId: session.id, sessionName: session.title || session.id };
-		if (session.status === "needs_input") return [{ ...base, id: `question:${session.id}`, kind: "question", ...(own ? { fromOrchestrator: true } : {}) }];
-		if (own) return [];
+		if (session.status === "needs_input") return [{ ...base, id: `question:${session.id}`, kind: "question" }];
 		const failed: NeedsYouItem[] = session.provisionState === "failed"
 			? [{ ...base, id: `failed:${session.id}`, kind: "failed", ...(session.provisionError ? { title: session.provisionError, text: session.provisionError } : {}) }]
 			: [];
@@ -37,8 +35,8 @@ export function needsYouFromSessions(sessions: readonly WorkspaceSession[], home
 	});
 }
 
-/** The open items of a project's orchestrator. Its daemon derives them, so every window and device shows the same. */
-export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessions: readonly WorkspaceSession[], homeSessionId: string | undefined, enabled: boolean): NeedsYouItem[] {
+/** What a project's workers wait on the user for. Its daemon derives them, so every window and device shows the same. */
+export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessions: readonly WorkspaceSession[], enabled: boolean): NeedsYouItem[] {
 	const queryClient = useQueryClient();
 	const hostId = target.hostId;
 	const active = enabled && !target.cloudOrgId;
@@ -52,6 +50,7 @@ export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessi
 		},
 		refetchInterval: NEEDS_YOU_REFRESH_MS,
 		retry: false,
+		staleTime: 0,
 		enabled: active,
 	});
 	const read = useRef(sessions);
@@ -63,6 +62,6 @@ export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessi
 	const derived = Boolean(target.cloudOrgId) || data === null;
 	return useMemo(() => {
 		if (!enabled) return NONE;
-		return derived ? needsYouFromSessions(sessions, homeSessionId) : (data ?? NONE);
-	}, [data, derived, enabled, homeSessionId, sessions]);
+		return derived ? needsYouFromSessions(sessions) : (data ?? NONE);
+	}, [data, derived, enabled, sessions]);
 }

@@ -12656,8 +12656,6 @@ export interface components {
         NeedsYouItem: {
             /** @description The chat item that shows a question or permission request. */
             activityId?: string;
-            /** @description The orchestrator's own question or permission request. Otherwise the item is one of its workers'. */
-            fromOrchestrator?: boolean;
             id: string;
             /** @enum {string} */
             kind: "permission" | "question" | "review" | "merge" | "failed" | "stuck";

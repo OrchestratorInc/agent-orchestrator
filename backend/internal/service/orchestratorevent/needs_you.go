@@ -36,7 +36,7 @@ type NeedsYouStore interface {
 	ChatWork(ctx context.Context, id domain.SessionID) (domain.ChatWork, error)
 }
 
-// NeedsYou lists what waits for the user in an orchestrator's project.
+// NeedsYou lists what an orchestrator's workers wait on the user for. The orchestrator's own requests show in its chat and sidebar row.
 type NeedsYou struct {
 	store NeedsYouStore
 	mode  func(context.Context) domain.OrchestratorMode
@@ -69,7 +69,6 @@ type need struct {
 	workerPRs  []string
 	// others are when the worker's other items waited that only its link names. SettledAt is zero while one still waits.
 	others      []domain.SettledInteraction
-	askedAt     int64
 	undismissed bool
 	// handled is set while the orchestrator still works on the news.
 	handled bool
@@ -268,7 +267,7 @@ type subagentOf struct {
 	tab bool
 }
 
-// asks are the open permission requests and questions of the orchestrator and its workers. A subagent's show as its worker's.
+// asks are the workers' open permission requests and questions. A subagent's show as its worker's.
 func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orchestrator domain.SessionRecord, workers map[domain.SessionID]domain.SessionRecord, subagents map[domain.SessionID]subagentOf) ([]need, error) {
 	open, err := n.store.ListProjectPendingInteractions(ctx, domain.ProjectID(project.ID))
 	if err != nil {
@@ -285,14 +284,8 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		if isSub && (sub.tab || ask.Kind == domain.ActivityKindApproval) {
 			rec, ok = sub.worker, true
 		}
-		own := orchestrator.ID != "" && ask.SessionID == orchestrator.ID
-		if own {
-			rec = orchestrator
-		} else if !ok {
-			continue
-		}
 		connector := i >= inChats
-		if connector && rec.IsTerminated {
+		if !ok || (connector && rec.IsTerminated) {
 			continue
 		}
 		kind, title, text, more := domain.NeedsYouPermission, "", ask.Summary, 0
@@ -311,17 +304,10 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 				item.ActivityID = ask.ID
 			}
 		}
-		if own {
-			item.FromOrchestrator, item.askedAt, item.workerLink = true, ask.Sequence, ""
-		}
 		out = append(out, item)
 	}
-	terminals := []domain.SessionRecord{orchestrator}
 	for _, rec := range workers {
-		terminals = append(terminals, rec)
-	}
-	for _, rec := range terminals {
-		if rec.ID == "" || rec.IsTerminated || rec.Mode == domain.SessionModeChat {
+		if rec.IsTerminated || rec.Mode == domain.SessionModeChat {
 			continue
 		}
 		kind := domain.NeedsYouPermission
@@ -333,7 +319,7 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 			continue
 		}
 		item := workerNeed(rec, kind, string(rec.ID), "", rec.Activity.LastActivityAt)
-		item.FromOrchestrator, item.undismissed = rec.ID == orchestrator.ID, kind == domain.NeedsYouPermission
+		item.undismissed = kind == domain.NeedsYouPermission
 		out = append(out, item)
 	}
 	return out, nil
@@ -682,7 +668,7 @@ func (c chatReading) dealtWith(item need) bool {
 	for i, e := range c.entries {
 		if c.about(item, e) {
 			about[e.ID] = true
-			if raised < 0 && item.askedAt == 0 && !e.OffBranch && c.shown(e) {
+			if raised < 0 && !e.OffBranch && c.shown(e) {
 				raised = i
 			}
 		}
@@ -692,13 +678,11 @@ func (c chatReading) dealtWith(item need) bool {
 			return true
 		}
 	}
-	after, turn, since, unseen := item.askedAt, "", item.Since, false
-	if raised >= 0 {
-		e := c.entries[raised]
-		after, turn, since, unseen = e.Sequence, e.TurnID, e.CreatedAt, c.kept[e.TurnID] == e.ID
-	} else if after == 0 {
+	if raised < 0 {
 		return false
 	}
+	first := c.entries[raised]
+	after, turn, since, unseen := first.Sequence, first.TurnID, first.CreatedAt, c.kept[first.TurnID] == first.ID
 	adjacent := true
 	for _, e := range c.entries {
 		if e.Sequence <= after || e.OffBranch {
@@ -715,7 +699,7 @@ func (c chatReading) dealtWith(item need) bool {
 		}
 		if about[e.ID] {
 			adjacent, turn, since, unseen = true, e.TurnID, e.CreatedAt, c.kept[e.TurnID] == e.ID
-		} else if turn == "" || e.TurnID != turn {
+		} else if e.TurnID != turn {
 			adjacent = false
 		}
 	}

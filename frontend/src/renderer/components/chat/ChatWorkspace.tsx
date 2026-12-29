@@ -2309,10 +2309,7 @@ function ChatWorkspaceContent({
 		return !composer.text.trim() && composer.attachments.length === 0 && !composer.excerpts?.length;
 	});
 	const annotationNavigationRef = useRef<((annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }) => void) | null>(null);
-	// Requests the composer's dock shows are always on screen and have no place in the timeline to scroll to.
-	const dockedRequestIds = useRef<readonly (string | undefined)[]>([]);
 	const navigateToAnnotation = useCallback((annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }) => {
-		if (annotation.messageId && dockedRequestIds.current.includes(annotation.messageId)) return;
 		annotationNavigationRef.current?.(annotation);
 	}, []);
 	const composerReserveRef = useRef<(() => void) | null>(null);
@@ -2551,7 +2548,6 @@ function ChatWorkspaceContent({
 	const stablePendingUserInput = useStableValue(pendingUserInput);
 	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
 	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
-	dockedRequestIds.current = [stablePendingApproval?.id, questionInChat ? undefined : stablePendingUserInput?.id];
 	const botQuestion = useMemo(
 		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput } : undefined),
 		[questionInChat, snapshot.harness, onResolveInput],

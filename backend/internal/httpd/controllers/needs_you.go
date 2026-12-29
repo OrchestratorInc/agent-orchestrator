@@ -38,7 +38,7 @@ func (c *NeedsYouController) list(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		out.Items[i] = NeedsYouItemResponse{
 			ID: item.ID, Kind: string(item.Kind), Title: item.Title, More: item.More, Text: item.Text, SessionID: string(item.SessionID),
-			SessionName: item.SessionName, FromOrchestrator: item.FromOrchestrator, ActivityID: item.ActivityID, PRURL: item.PRURL,
+			SessionName: item.SessionName, ActivityID: item.ActivityID, PRURL: item.PRURL,
 		}
 		if !item.Since.IsZero() {
 			out.Items[i].Since = &item.Since

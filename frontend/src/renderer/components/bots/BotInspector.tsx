@@ -154,16 +154,9 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		if (options?.mainView || !openSessionInPanel(sessionId)) openSessionPage(sessionId);
 	}, [openSessionInPanel, openSessionPage]);
 	const openNeedsYou = useCallback((item: NeedsYouItem, options?: SessionOpenOptions) => {
-		if (!item.fromOrchestrator) {
-			if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, sessionHost), { messageId: item.activityId, text: "", docked: true });
-			openSession(item.sessionId, options);
-			return;
-		}
-		const chat = splitRef.current?.querySelector("[data-session-content]");
-		if (item.activityId) requestSessionSearchReveal(uiKey, { messageId: item.activityId, text: "" });
-		else chat?.querySelector("[data-bot-question]")?.scrollIntoView({ block: "center" });
-		chat?.querySelector<HTMLElement>(".elicitation-dock")?.focus();
-	}, [openSession, sessionHost, splitRef, uiKey]);
+		if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, sessionHost), { messageId: item.activityId, text: "", docked: true });
+		openSession(item.sessionId, options);
+	}, [openSession, sessionHost]);
 	const sessionTabs = useMemo(() => ({
 		sessions: panelSessions,
 		pending: sessionsPending,

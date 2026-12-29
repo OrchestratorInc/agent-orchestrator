@@ -201,7 +201,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		: values[question.name] === value;
 
 	return (
-		<div className="flex min-w-0 flex-col gap-1" data-bot-question="" data-chat-activity-id={activity.id} data-chat-focus-id={activity.id}>
+		<div className="flex min-w-0 flex-col gap-1" data-bot-question="" data-chat-focus-id={activity.id}>
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
 			<div ref={groupRef} role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
 				<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />

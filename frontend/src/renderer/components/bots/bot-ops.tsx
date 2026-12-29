@@ -89,7 +89,7 @@ export type BotOps = {
 	};
 	/** A project orchestrator's reminders and watches, shown in the panel and under the replies that set them up. */
 	followUps?: OrchestratorFollowUps;
-	/** What waits for the user in a project orchestrator or one of its workers, for the overview card. */
+	/** What a project orchestrator's workers wait on the user for, for the overview card. */
 	needsYou?: NeedsYouItem[];
 };
 
@@ -204,7 +204,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		enabled: readRoutines && (!cloudOrgId || workspace.cloudOrchestratorMode === "v2"),
 		readOnly,
 	});
-	const needsYou = useNeedsYou(projectId, target, workspace.sessions, homeSessionId, readRoutines && !readOnly);
+	const needsYou = useNeedsYou(projectId, target, workspace.sessions, readRoutines && !readOnly);
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
 	const pauseKey = ["project-routine-pause", routinesScope, projectId];

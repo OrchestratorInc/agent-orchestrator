@@ -3006,7 +3006,6 @@
 	"shell.openSession": "Abrir {{title}}",
 	"shell.openOrchestrator": "Abrir orchestrator",
 	"shell.orchestrator": "Orquestrador",
-	"shell.orchestratorPreview.more": "Mais {{count}}",
 	"shell.orchestratorPreview.thisComputer": "Este computador",
 	"shell.orchestratorNewReply": "Nova resposta",
 	"shell.orchestratorWorking": "Trabalhando",

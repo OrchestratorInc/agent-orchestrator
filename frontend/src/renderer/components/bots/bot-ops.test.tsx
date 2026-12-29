@@ -112,7 +112,7 @@ describe("useProjectBotOps: what needs the user", () => {
 		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={newClient()}>{children}</QueryClientProvider>;
 		return renderHook(() => useProjectBotOps(project, target, "home").needsYou, { wrapper }).result;
 	};
-	const derived = [["question", "home"], ["question", "asks"], ["merge", "prs"], ["review", "prs"]];
+	const derived = [["question", "asks"], ["merge", "prs"], ["review", "prs"]];
 
 	it("shows the daemon's list as it is", async () => {
 		api.needsYou = [{ id: "b" }, { id: "a" }];

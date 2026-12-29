@@ -25,7 +25,7 @@ func (s *Store) ListProjectPendingInteractions(ctx context.Context, projectID do
 	for i, r := range rows {
 		out[i] = domain.OpenInteraction{
 			SessionID: domain.SessionID(r.SessionID), ID: r.ID, RequestID: r.RequestID, Kind: r.Kind, Summary: r.Summary,
-			Detail: json.RawMessage(r.DetailJson), Sequence: r.Sequence, CreatedAt: r.CreatedAt,
+			Detail: json.RawMessage(r.DetailJson), CreatedAt: r.CreatedAt,
 		}
 	}
 	return out, nil

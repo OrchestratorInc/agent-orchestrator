@@ -6744,7 +6744,6 @@ describe("ChatWorkspace timeline", () => {
 		expect(log.querySelector('[data-index="58"]')).toBeNull();
 		expect(log.querySelector(`[data-index="${asking}"]`)).toBeInTheDocument();
 		expect(screen.getByText("Then?")).toBeInTheDocument();
-		expect(log.querySelector('[data-chat-activity-id="which-repos"]')).toContainElement(screen.getByText("Then?"));
 		// The first answer is kept: Back opens that question with its pick.
 		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("button", { name: "Back" }));
 		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ })).toHaveAttribute("aria-checked", "true");

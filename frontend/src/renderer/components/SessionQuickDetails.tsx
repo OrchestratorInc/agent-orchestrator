@@ -1612,10 +1612,11 @@ const NEEDS_YOU_LOOK: Record<NeedsYouItem["kind"], { icon: typeof Eye; tone: str
 };
 
 /** What waits for the user, in the daemon's order. Permission requests come first and are never behind Show more. */
-function NeedsYouSection({ items, onOpen, onOpenPR }: {
+export function NeedsYouSection({ items, onOpen, onOpenPR, tooltipSide = "left" }: {
 	items: readonly NeedsYouItem[];
 	onOpen?: (item: NeedsYouItem, options?: SessionOpenOptions) => void;
 	onOpenPR: (url: string, event?: { metaKey: boolean; ctrlKey: boolean }) => void;
+	tooltipSide?: "left" | "right";
 }) {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
@@ -1631,7 +1632,7 @@ function NeedsYouSection({ items, onOpen, onOpenPR }: {
 					<span className="font-mono text-xs tabular-nums text-passive">{items.length}</span>
 				</div>
 				{(expanded ? items : items.slice(0, limit)).map((item) => (
-					<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} />
+					<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
 				))}
 				{items.length > limit ? (
 					<QuickShowMore expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
@@ -1641,10 +1642,11 @@ function NeedsYouSection({ items, onOpen, onOpenPR }: {
 	);
 }
 
-function NeedsYouRow({ item, onOpen, onOpenPR }: {
+function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 	item: NeedsYouItem;
 	onOpen?: (item: NeedsYouItem, options?: SessionOpenOptions) => void;
 	onOpenPR: (url: string, event?: { metaKey: boolean; ctrlKey: boolean }) => void;
+	tooltipSide: "left" | "right";
 }) {
 	const { t } = useTranslation();
 	const look = NEEDS_YOU_LOOK[item.kind];
@@ -1653,13 +1655,13 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 	const action = t(`needsYou.action.${look.action}`);
 	const { prUrl } = item;
 	const wait = item.since ? formatTimeCompact(item.since) : "";
-	const detail = [item.fromOrchestrator ? "" : item.sessionName, wait].filter(Boolean).join(" · ");
+	const detail = [item.sessionName, wait].filter(Boolean).join(" · ");
 	return (
 		<div className="flex min-w-0 items-start" data-kind={item.kind} data-testid="quick-details-needs-you-row">
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Pressable
-						className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+						className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-sm text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-quick-details-row=""
 						onClick={(event) => (opensInMainView(event) ? onOpen?.(item, { mainView: true }) : onOpen?.(item))}
 					>
@@ -1674,7 +1676,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 						{prUrl ? null : <span className={cn("shrink-0", look.tone)}>{action}</span>}
 					</Pressable>
 				</TooltipTrigger>
-				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side="left">{item.text || title}</TooltipContent>
+				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side={tooltipSide}>{item.text || title}</TooltipContent>
 			</Tooltip>
 			{prUrl ? (
 				<Pressable

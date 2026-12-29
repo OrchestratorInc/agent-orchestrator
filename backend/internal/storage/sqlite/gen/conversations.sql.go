@@ -2450,7 +2450,7 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 }
 
 const listProjectPendingInteractions = `-- name: ListProjectPendingInteractions :many
-SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at,
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.detail_json, a.created_at,
        a.request_id
 FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
@@ -2466,7 +2466,6 @@ type ListProjectPendingInteractionsRow struct {
 	ID         string
 	Kind       domain.ActivityKind
 	Summary    string
-	Sequence   int64
 	DetailJson string
 	CreatedAt  time.Time
 	RequestID  string
@@ -2487,7 +2486,6 @@ func (q *Queries) ListProjectPendingInteractions(ctx context.Context, projectID 
 			&i.ID,
 			&i.Kind,
 			&i.Summary,
-			&i.Sequence,
 			&i.DetailJson,
 			&i.CreatedAt,
 			&i.RequestID,

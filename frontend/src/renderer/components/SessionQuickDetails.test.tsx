@@ -589,7 +589,7 @@ describe("SessionQuickDetailsPanel", () => {
 		const item = (id: string, kind: NeedsYouItem["kind"], more: Partial<NeedsYouItem> = {}): NeedsYouItem => ({ id, kind, title: id, text: `${id} in full`, sessionId: `s-${id}`, sessionName: `Worker ${id}`, ...more });
 		const needsYou = [
 			...["p1", "p2", "p3", "p4"].map((id) => item(id, "permission")),
-			item("own", "question", { fromOrchestrator: true, sessionName: "Juno", since: new Date(Date.now() - 2 * 3_600_000).toISOString() }),
+			item("ask", "question", { since: new Date(Date.now() - 2 * 3_600_000).toISOString() }),
 			item("ready", "merge", { prUrl: "https://github.com/o/r/pull/7" }),
 			item("broken", "failed", { title: undefined }),
 			item("late", "stuck"),
@@ -610,7 +610,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(section).toHaveTextContent("Needs you8");
 		const rows = () => within(section).getAllByTestId("quick-details-needs-you-row");
 		expect(rows()).toHaveLength(7);
-		expect(rows()[4]).toHaveTextContent("own2h agoAnswer");
+		expect(rows()[4]).toHaveTextContent("askWorker ask · 2h agoAnswer");
 		expect(rows()[6]).toHaveTextContent("Worker failedWorker brokenLook");
 		expect(section).not.toHaveTextContent("in full");
 		fireEvent.click(within(section).getByTestId("quick-details-needs-you-overflow-toggle"));

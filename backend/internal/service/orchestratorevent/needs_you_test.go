@@ -228,19 +228,19 @@ func TestNeedsYouListsWhatWaitsPermissionsFirst(t *testing.T) {
 	r.wants("a worker at work", domain.NeedsYouMerge)
 	r.settleTurn(failChat, "fail-turn", domain.TurnStateFailed)
 	long := "Which database should the new service use? It has to survive a region failure."
-	r.asks(askChat, domain.ActivityKindUserInput, askuser.Question{Question: long})
-	r.asks(r.home, domain.ActivityKindUserInput,
+	r.asks(r.home, domain.ActivityKindUserInput, askuser.Question{Question: "Now?"})
+	r.asks(askChat, domain.ActivityKindUserInput,
 		askuser.Question{Question: long, Header: "Database", Options: []askuser.Option{{Label: "Postgres"}, {Label: "MySQL"}}}, askuser.Question{Question: "When?"})
 	r.asks(askChat, domain.ActivityKindApproval)
 	r.waited()
-	r.wants("all of it", domain.NeedsYouPermission, domain.NeedsYouMerge, domain.NeedsYouFailed, domain.NeedsYouQuestion, domain.NeedsYouQuestion)
+	r.wants("all of it but the orchestrator's own question", domain.NeedsYouPermission, domain.NeedsYouMerge, domain.NeedsYouFailed, domain.NeedsYouQuestion)
 
 	items := r.items()
-	if items[2].Title != "the agent crashed." || items[3].Title != "Which database should the new service use?" || items[3].Text != long {
-		t.Fatalf("titles = %q, %q (%q)", items[2].Title, items[3].Title, items[3].Text)
+	if items[2].Title != "the agent crashed." {
+		t.Fatalf("title = %q", items[2].Title)
 	}
-	if own := items[4]; own.Title != "Database" || own.Text != long+"\nWhen?" || own.More != 1 || !own.FromOrchestrator || own.ActivityID == "" {
-		t.Fatalf("the orchestrator's question = %+v", own)
+	if asked := items[3]; asked.Title != "Database" || asked.Text != long+"\nWhen?" || asked.More != 1 || asked.SessionID != asking || asked.ActivityID == "" {
+		t.Fatalf("the question = %+v", asked)
 	}
 	if items[1].PRURL != workerPRLink || items[1].Since.IsZero() || items[0].SessionID != asking {
 		t.Fatalf("merge = %+v, permission = %+v", items[1], items[0])
@@ -377,13 +377,12 @@ func TestNeedsYouKeepsAPermissionUntilItIsDecided(t *testing.T) {
 	r := newNeedsRig(t)
 	chat := r.chat(r.worker, domain.ConversationScopeSession)
 	asked := r.asks(chat, domain.ActivityKindApproval)
-	own := r.asks(r.home, domain.ActivityKindApproval)
+	r.asks(r.home, domain.ActivityKindApproval)
 	said := r.says(r.user(), fmt.Sprintf("[The worker](ao://sessions/proj/%s) waits for your permission.", r.worker))
-	r.user(said, own, asked)
+	r.user(said, asked)
 	r.user()
-	r.wants("reacted, replied and wrote on", domain.NeedsYouPermission, domain.NeedsYouPermission)
+	r.wants("reacted, replied and wrote on; the orchestrator's own is not listed", domain.NeedsYouPermission)
 	r.must(r.store.ResolveApproval(r.ctx, chat, asked, `{}`, r.now))
-	r.must(r.store.ResolveApproval(r.ctx, r.home, own, `{}`, r.now))
 	r.wants("decided")
 }
 
@@ -391,10 +390,6 @@ func TestNeedsYouClearsAQuestion(t *testing.T) {
 	r := newNeedsRig(t)
 	chat := r.chat(r.worker, domain.ConversationScopeSession)
 	link := fmt.Sprintf("[The worker](ao://sessions/proj/%s)", r.worker)
-	r.asks(r.home, domain.ActivityKindUserInput, askuser.Question{Question: "Now?"})
-	r.wants("asked", domain.NeedsYouQuestion)
-	r.user()
-	r.wants("the user wrote on after the card")
 	first := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?"})
 	r.waited()
 	r.says(r.user(), link+" opened "+workerPRLink)

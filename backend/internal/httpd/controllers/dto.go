@@ -157,19 +157,18 @@ type ListFollowUpsResponse struct {
 	FollowUps []FollowUpResponse `json:"followUps"`
 }
 
-// NeedsYouItemResponse is one thing the user has to do for an orchestrator or one of its workers.
+// NeedsYouItemResponse is one thing the user has to do for one of an orchestrator's workers.
 type NeedsYouItemResponse struct {
-	ID               string     `json:"id"`
-	Kind             string     `json:"kind" enum:"permission,question,review,merge,failed,stuck"`
-	Title            string     `json:"title,omitempty" description:"One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind."`
-	More             int        `json:"more,omitempty" description:"How many further questions the question card has."`
-	Text             string     `json:"text,omitempty" description:"The whole text the title is taken from, without a question's choices."`
-	SessionID        string     `json:"sessionId"`
-	SessionName      string     `json:"sessionName"`
-	FromOrchestrator bool       `json:"fromOrchestrator,omitempty" description:"The orchestrator's own question or permission request. Otherwise the item is one of its workers'."`
-	ActivityID       string     `json:"activityId,omitempty" description:"The chat item that shows a question or permission request."`
-	PRURL            string     `json:"prUrl,omitempty"`
-	Since            *time.Time `json:"since,omitempty" description:"When it began to wait for the user. Missing when that is not known."`
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind" enum:"permission,question,review,merge,failed,stuck"`
+	Title       string     `json:"title,omitempty" description:"One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind."`
+	More        int        `json:"more,omitempty" description:"How many further questions the question card has."`
+	Text        string     `json:"text,omitempty" description:"The whole text the title is taken from, without a question's choices."`
+	SessionID   string     `json:"sessionId"`
+	SessionName string     `json:"sessionName"`
+	ActivityID  string     `json:"activityId,omitempty" description:"The chat item that shows a question or permission request."`
+	PRURL       string     `json:"prUrl,omitempty"`
+	Since       *time.Time `json:"since,omitempty" description:"When it began to wait for the user. Missing when that is not known."`
 }
 
 // ListNeedsYouResponse is what waits for the user in an orchestrator's project: permission requests first, then the longest wait first.

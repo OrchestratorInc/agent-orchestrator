@@ -3540,7 +3540,6 @@
 	"shell.openSession": "Open {{title}}",
 	"shell.openOrchestrator": "Open orchestrator",
 	"shell.orchestrator": "Orchestrator",
-	"shell.orchestratorPreview.more": "{{count}} more",
 	"shell.orchestratorPreview.thisComputer": "This computer",
 	"shell.orchestratorNewReply": "New reply",
 	"shell.orchestratorWorking": "Working",

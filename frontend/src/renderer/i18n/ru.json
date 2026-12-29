@@ -3519,7 +3519,6 @@
 	"shell.openSession": "Открыть {{title}}",
 	"shell.openOrchestrator": "Открыть оркестратор",
 	"shell.orchestrator": "Оркестратор",
-	"shell.orchestratorPreview.more": "Ещё {{count}}",
 	"shell.orchestratorPreview.thisComputer": "Этот компьютер",
 	"shell.orchestratorNewReply": "Новый ответ",
 	"shell.orchestratorWorking": "Работает",
