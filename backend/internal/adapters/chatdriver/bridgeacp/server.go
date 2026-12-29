@@ -775,6 +775,7 @@ type notifySink struct {
 	nativeID  string
 	mintedID  string
 	failure   string
+	commands  map[string]bool
 }
 
 func (n *notifySink) send(update acpsdk.SessionUpdate) {
@@ -797,11 +798,25 @@ func (n *notifySink) Thought(text string) {
 }
 
 func (n *notifySink) ToolStarted(id, title string, input any) {
-	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(toolKind(title))}
+	kind := toolKind(title)
+	if args, ok := input.(map[string]any); ok && stringField(args, "command") != "" {
+		kind = acpsdk.ToolKindExecute
+	}
+	if kind == acpsdk.ToolKindExecute {
+		if n.commands == nil {
+			n.commands = map[string]bool{}
+		}
+		n.commands[id] = true
+	}
+	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(kind)}
 	if input != nil {
 		opts = append(opts, acpsdk.WithStartRawInput(input))
 	}
 	n.send(acpsdk.StartToolCall(acpsdk.ToolCallId(id), title, opts...))
+}
+
+func (n *notifySink) ToolRetitled(id, title string) {
+	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
 func (n *notifySink) ToolFinished(id, output string, failed bool) {
@@ -810,7 +825,10 @@ func (n *notifySink) ToolFinished(id, output string, failed bool) {
 		status = acpsdk.ToolCallStatusFailed
 	}
 	opts := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status)}
-	if output != "" {
+	if output != "" && n.commands[id] {
+		// Chat shows a command's output only from rawOutput.
+		opts = append(opts, acpsdk.WithUpdateRawOutput(output))
+	} else if output != "" {
 		opts = append(opts, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
 	}
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), opts...))

@@ -1724,7 +1724,7 @@ WHERE id = sqlc.arg(id)
 -- name: SetConversationProviderInputText :execrows
 UPDATE conversation_turns
 SET provider_input_text = ?
-WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = '';
+WHERE id = ? AND (state = 'queued' OR (state IN ('running', 'completed') AND provider_input_text = ''));
 
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
