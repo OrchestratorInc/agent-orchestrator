@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const disk = vi.hoisted(() => ({ files: new Set<string>(), deleted: [] as string[], downloadSize: 10 }));
+const disk = vi.hoisted(() => ({ files: new Set<string>(), deleted: [] as string[], downloadSize: 10, move: vi.fn(async () => {}) }));
 
 vi.mock("expo-file-system", () => {
 	class Directory {
@@ -31,7 +31,8 @@ vi.mock("expo-file-system", () => {
 			disk.files.delete(this.uri);
 			disk.deleted.push(this.uri);
 		}
-		move(target: { uri: string }) {
+		async move(target: { uri: string }) {
+			await disk.move();
 			disk.files.delete(this.uri);
 			disk.files.add(target.uri);
 			this.uri = target.uri;
@@ -60,6 +61,29 @@ describe("downloadArtifact", () => {
 		const entry = artifactCacheEntry("host.a", "ao-1", "spec.pdf", "v1");
 		await expect(downloadArtifact(source, entry, { maxBytes: 100 })).resolves.toBe(`cache/artifacts/${entry.name}`);
 		expect(disk.files.has(`cache/artifacts/${entry.name}`)).toBe(true);
+	});
+
+	it("shares the download until the final file is on disk", async () => {
+		const entry = artifactCacheEntry("host.a", "ao-1", "spec.pdf", "v1");
+		const move = Promise.withResolvers<void>();
+		disk.move.mockReturnValueOnce(move.promise);
+		let visible: string | undefined;
+		const first = downloadArtifact(source, entry);
+		void first.then((uri) => { visible = uri; });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(visible).toBeUndefined();
+		const second = downloadArtifact(source, entry);
+		move.resolve();
+		expect(second).toBe(first);
+		expect(await first).toBe(cachedArtifactUri(entry));
+	});
+
+	it("rejects a failed move and retries on the next open", async () => {
+		const entry = artifactCacheEntry("host.a", "ao-1", "spec.pdf", "v1");
+		disk.move.mockRejectedValueOnce(new Error("move failed"));
+		await expect(downloadArtifact(source, entry)).rejects.toThrow("move failed");
+		expect(disk.files.size).toBe(0);
+		await expect(downloadArtifact(source, entry)).resolves.toBe(`cache/artifacts/${entry.name}`);
 	});
 
 	it("deletes a download over the limit and says it is too large", async () => {

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 	contents: new Map<string, string>(),
 	remote: new Map<string, string>(),
 	downloads: [] as string[],
+	move: vi.fn(async () => {}),
 	details: new Map<string, Record<string, string>>(),
 	getProject: [] as string[],
 }));
@@ -36,7 +37,9 @@ vi.mock("expo-file-system", () => {
 		get size() { return 10; }
 		get md5() { return state.contents.get(this.uri) ?? "same"; }
 		delete() { state.files.delete(this.uri); state.contents.delete(this.uri); }
-		move(target: { uri: string }) {
+		async move(target: { uri: string }, options?: { overwrite?: boolean }) {
+			if (options?.overwrite) state.files.delete(target.uri);
+			await state.move();
 			state.files.delete(this.uri);
 			state.files.add(target.uri);
 			const bytes = state.contents.get(this.uri);
@@ -123,6 +126,28 @@ describe("useProjectAvatars", () => {
 		} finally {
 			(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = original;
 		}
+	});
+
+	it("keeps the initials until the downloaded picture reaches its final path", async () => {
+		const move = Promise.withResolvers<void>();
+		state.move.mockReturnValueOnce(move.promise);
+		state.details.set("app", { repo: "https://github.com/acme/app.git" });
+		const seen = await render([project("app")]);
+		expect(seen.current.has(key)).toBe(false);
+		await act(async () => { move.resolve(); });
+		expect(seen.current.get(key)).toBe(`file:///cache/project-avatars/${hook.avatarFileName("https://avatars.githubusercontent.com/acme?s=156")}`);
+	});
+
+	it("forgets a replaced picture if the move fails after removing its file", async () => {
+		const url = "https://avatars.githubusercontent.com/acme?s=156";
+		const kept = `file:///cache/project-avatars/${hook.avatarFileName(url)}`;
+		state.details.set("app", { repo: "https://github.com/acme/app.git" });
+		state.files.add(kept);
+		state.contents.set(kept, "old picture");
+		state.move.mockRejectedValueOnce(new Error("move failed"));
+		const seen = await render([project("app")]);
+		expect(seen.current.has(key)).toBe(false);
+		expect(state.files.size).toBe(0);
 	});
 
 	it("reads a Cloud project's picture from its own repository, asking no machine", async () => {
