@@ -839,13 +839,6 @@ async function completeCloudSignIn(
   dataDir: string,
 ): Promise<CompletedCloudSignIn> {
   if (!workos) throw new Error("WorkOS is not configured.");
-  if (code === null && callbackState === null) {
-    // The return page drops its query, so reloading its tab opens the bare link.
-    const { session, pkce } = await withAuthMutation(dataDir, () => readAuthStore(dataDir));
-    if (session && !isLocalSession(session) && !pkce) {
-      return { account: publicAccount(session), exchanged: false, pendingKept: false };
-    }
-  }
   if (!code || !callbackState) throw new Error("WorkOS callback is incomplete.");
 
   const callbackDigest = createHash("sha256")
@@ -902,6 +895,14 @@ export interface CloudDeepLinkSignIn {
   signIn?: CloudSignInContext;
 }
 
+// Whether an account is saved and no sign-in is still waiting for its return
+// link. An abandoned attempt stays stored after it expires, so it doesn't count.
+async function isSignedInWithNothingPending(dataDir: string): Promise<boolean> {
+  const { session, pkce } = await withAuthMutation(dataDir, () => readAuthStore(dataDir));
+  return session !== null && !isLocalSession(session) && (!pkce || pkce.expiresAt < Date.now());
+}
+
+/** Null when the link has nothing to sign in with, so the caller only brings the app forward. */
 export async function handleCloudDeepLink(
   rawURL: string,
   dataDir: string,
@@ -918,11 +919,11 @@ export async function handleCloudDeepLink(
         url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
       );
     }
-    completed = await completeCloudSignIn(
-      url.searchParams.get("code"),
-      url.searchParams.get("state"),
-      dataDir,
-    );
+    const code = url.searchParams.get("code");
+    const callbackState = url.searchParams.get("state");
+    // The return page drops its query, so reloading its tab opens the bare link.
+    if (code === null && callbackState === null && (await isSignedInWithNothingPending(dataDir))) return null;
+    completed = await completeCloudSignIn(code, callbackState, dataDir);
   } catch (error) {
     noteCloudSignInState({ phase: "failed", reason: signInFailureReason(error), source });
     throw error;

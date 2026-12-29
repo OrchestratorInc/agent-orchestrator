@@ -237,12 +237,13 @@ describe("native WorkOS authentication", () => {
   it("quietly returns to a signed-in app when a reloaded return page opens the bare link", async () => {
     const states: unknown[] = [];
     await beginCloudSignIn(dataDir);
-    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
     const saved = await readAuthStore(dataDir);
     setCloudSignInStateListener((state) => states.push(state));
     try {
       for (const bare of ["ao-app://callback", "ao-app://callback?web_distinct_id=visitor_123"]) {
-        await expect(handleCloudDeepLink(bare, dataDir)).resolves.toEqual({ account, exchanged: false, pendingKept: false });
+        // Null, not the saved account: main.ts publishes whatever account this returns.
+        await expect(handleCloudDeepLink(bare, dataDir)).resolves.toBeNull();
       }
       expect(states).toEqual([]);
       await expect(readAuthStore(dataDir)).resolves.toEqual(saved);
@@ -257,7 +258,19 @@ describe("native WorkOS authentication", () => {
       await expect(handleCloudDeepLink("ao-app://callback", dataDir)).rejects.toThrow("WorkOS callback is incomplete");
       await expect(readAuthStore(dataDir)).resolves.toEqual(pending);
 
+      // Abandoned: expired but still stored. Only the bare link overlooks it.
+      if (!pending.pkce) throw new Error("expected a pending sign-in");
+      const abandoned = { ...pending, pkce: { ...pending.pkce, expiresAt: Date.now() - 1 } };
+      await writeAuthStore(dataDir, abandoned);
+      states.length = 0;
+      await expect(handleCloudDeepLink("ao-app://callback", dataDir)).resolves.toBeNull();
+      expect(states).toEqual([]);
+      await expect(readAuthStore(dataDir)).resolves.toEqual(abandoned);
+      await expect(handleCloudDeepLink("ao-app://callback?code=code_456&state=state_123", dataDir)).rejects.toThrow("expired");
+
       await signOutCloud(dataDir);
+      await expect(handleCloudDeepLink("ao-app://callback", dataDir)).rejects.toThrow("WorkOS callback is incomplete");
+      await writeAuthStore(dataDir, { ...abandoned, session: null });
       await expect(handleCloudDeepLink("ao-app://callback", dataDir)).rejects.toThrow("WorkOS callback is incomplete");
       expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
     } finally {
