@@ -239,7 +239,7 @@ func questionText(ask domain.OpenInteraction) (header, text string) {
 	if json.Unmarshal(ask.Detail, &detail) != nil {
 		return "", ask.Summary
 	}
-	var questions []string
+	questions := make([]string, 0, len(detail.Schema.Properties))
 	for i := 0; ; i++ {
 		field, ok := detail.Schema.Properties["question_"+string(rune('0'+i))]
 		if !ok || i > 9 {
@@ -304,6 +304,9 @@ func (n *NeedsYou) failures(ctx context.Context, workers map[domain.SessionID]do
 			item = workerNeed(rec, domain.NeedsYouFailed, string(id), rec.ProvisionError, startedAt(rec))
 		case turnFailed && !turn.Resumes:
 			item = workerNeed(rec, domain.NeedsYouFailed, string(id), turn.Error, turn.At)
+			if strings.Contains(turn.Error, `{"`) {
+				item.Title = ""
+			}
 		case reported && report.State.Blocking() && !turnFailed && !turns[id].StartedAt.After(report.CreatedAt):
 			item = workerNeed(rec, domain.NeedsYouStuck, string(id), cmp.Or(report.Note, report.Message), report.CreatedAt)
 			item.source = "report:" + report.ID
@@ -355,7 +358,8 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 			names, key = []string{ref.URL(), ref.String()}, ref.Key()
 		}
 		links[rec.ID] = append(links[rec.ID], names...)
-		kind, since := domain.NeedsYouKind(""), time.Time{}
+		var kind domain.NeedsYouKind
+		var since time.Time
 		stuck := state.StuckSince()
 		switch {
 		case state.Ready == rules.ReadyReview:

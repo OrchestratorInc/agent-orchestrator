@@ -1603,12 +1603,12 @@ function QuickShowMore({ expanded, onToggle, testId }: { expanded: boolean; onTo
 }
 
 const NEEDS_YOU_LOOK: Record<NeedsYouItem["kind"], { icon: typeof Eye; tone: string; action: "approve" | "answer" | "review" | "merge" | "look" }> = {
-	permission: { icon: ShieldQuestion, tone: "text-warning", action: "approve" },
-	question: { icon: CircleHelp, tone: "text-warning", action: "answer" },
-	review: { icon: Eye, tone: "text-warning", action: "review" },
+	permission: { icon: ShieldQuestion, tone: "text-status-needs-you", action: "approve" },
+	question: { icon: CircleHelp, tone: "text-caution", action: "answer" },
+	review: { icon: Eye, tone: "text-caution", action: "review" },
 	merge: { icon: GitPullRequest, tone: "text-success", action: "merge" },
 	failed: { icon: CircleX, tone: "text-destructive", action: "look" },
-	stuck: { icon: CircleAlert, tone: "text-warning", action: "look" },
+	stuck: { icon: CircleAlert, tone: "text-status-needs-you", action: "look" },
 };
 
 /** What waits for the user, in the daemon's order. Permission requests come first and are never behind Show more. */
@@ -1625,7 +1625,7 @@ function NeedsYouSection({ items, onOpen, onOpenPR }: {
 		<>
 			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
 			<div className="flex flex-col gap-0.5" data-testid="quick-details-needs-you">
-				<div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground">
+				<div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground" data-quick-details-static-row="">
 					<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
 					<span className="min-w-0 flex-1 truncate">{t("needsYou.title")}</span>
 					<span className="font-mono text-xs tabular-nums text-passive">{items.length}</span>
@@ -1654,9 +1654,8 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 	const { prUrl } = item;
 	const wait = item.since ? formatTimeTerse(item.since) : "";
 	const detail = [item.fromOrchestrator ? "" : item.sessionName, wait].filter(Boolean).join(" · ");
-	const actionClass = cn("shrink-0 text-sm", look.tone);
 	return (
-		<div className="flex min-w-0 items-start rounded-md hover:bg-interactive-hover" data-kind={item.kind} data-testid="quick-details-needs-you-row">
+		<div className="flex min-w-0 items-start" data-kind={item.kind} data-testid="quick-details-needs-you-row">
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Pressable
@@ -1669,7 +1668,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 							<span className="truncate">{title}</span>
 							{detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
 						</span>
-						{prUrl ? null : <span className={actionClass}>{action}</span>}
+						{prUrl ? null : <span className={cn("shrink-0", look.tone)}>{action}</span>}
 					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side="left">{item.text || title}</TooltipContent>
@@ -1677,7 +1676,8 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 			{prUrl ? (
 				<Pressable
 					aria-label={t("needsYou.openPR", { action, title })}
-					className={cn(actionClass, "rounded-md px-2 py-1.5 hover:underline focus-visible:ring-2 focus-visible:ring-ring/60")}
+					className={cn("shrink-0 rounded-md px-2 py-1.5 text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring/60", look.tone)}
+					data-quick-details-static-row=""
 					onClick={(event) => onOpenPR(prUrl, event)}
 				>
 					{action}
