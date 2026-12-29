@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 )
 
 type accountServer struct {
+	resumes  []usageLimitResume
 	mu       sync.Mutex
 	requests []string
 	switches []switchSessionAccountRequest
@@ -80,7 +82,18 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			if final == "immediate" {
 				phase = "recovery_required"
 			}
-			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":`+jsonQuote(phase)+`,"targetAccountId":`+jsonQuote(req.AccountID)+`}}`)
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":`+jsonQuote(phase)+`,"targetAccountId":`+jsonQuote(req.AccountID)+`},"resumeTurnId":"turn-1","resumeHarness":"claude-code"}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-2":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"AGENT_ACCOUNT_UNCHANGED","message":"already on that account"}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
+			var req usageLimitResume
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			state.mu.Lock()
+			state.resumes = append(state.resumes, req)
+			state.mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"turnId":"turn-2","state":"queued"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1/interface-transition":
 			state.mu.Lock()
 			state.polls++
@@ -224,7 +237,7 @@ func TestAccountListAcceptsOpenCodeAgent(t *testing.T) {
 	if got, err := accountProvider("opencode"); err != nil || got != "opencode" {
 		t.Fatalf("accountProvider(opencode) = %q, %v, want opencode", got, err)
 	}
-	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, or opencode") {
+	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, opencode, or grok") {
 		t.Fatalf("accountProvider(aider) err = %v, want the accepted agents listed", err)
 	}
 }
@@ -318,6 +331,29 @@ func TestAccountSwitchWaitStopsWhenSuperseded(t *testing.T) {
 	}
 }
 
+func TestAccountSwitchResume(t *testing.T) {
+	old := accountSwitchPoll
+	accountSwitchPoll = time.Millisecond
+	t.Cleanup(func() { accountSwitchPoll = old })
+	resumed := func(state *accountServer, want ...usageLimitResume) bool { return slices.Equal(state.resumes, want) }
+	out, state, err := runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume")
+	if err != nil || state.polls != 2 || !resumed(state, usageLimitResume{TurnID: "turn-1", AccountID: "work", Harness: "claude-code"}) || !reflect.DeepEqual(state.switches, []switchSessionAccountRequest{{AccountID: "work", Resume: true}}) || !strings.Contains(out, "moved demo-1 to work\nresumed") {
+		t.Fatalf("resume after the move: out = %q requests = %v err = %v", out, state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "failed", "account", "switch", "demo-1", "work", "--resume")
+	if err == nil || !resumed(state) {
+		t.Fatalf("resume after a failed move: requests = %v err = %v", state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-2", "work", "--resume")
+	if err != nil || !resumed(state, usageLimitResume{AccountID: "work"}) {
+		t.Fatalf("rerun after the move: requests = %v err = %v", state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume", "--stop-turn")
+	if ExitCode(err) != 2 || len(state.switches) != 0 {
+		t.Fatalf("--resume --stop-turn: requests = %v err = %v", state.requests, err)
+	}
+}
+
 func TestAccountDefaultNeedsConfirmation(t *testing.T) {
 	for _, final := range []string{"missing", "superseded"} {
 		out, _, err := runAccountCLI(t, final, "account", "default", "work", "--json")
@@ -342,11 +378,14 @@ func TestAccountSwitchReportsLastConfirmedTransition(t *testing.T) {
 		{"wrong", "draining", []string{"--wait"}, 1},
 		{"refused", "draining", []string{"--wait"}, 5},
 		{"completed", "completed", []string{"--wait"}, 0},
+		{"refused", "draining", []string{"--resume"}, 5},
+		{"completed", "completed", []string{"--resume"}, 0},
 	} {
 		t.Run(tc.final, func(t *testing.T) {
 			out, _, err := runAccountCLI(t, tc.final, append([]string{"account", "switch", "demo-1", "work", "--json"}, tc.flags...)...)
 			var got switchSessionAccountResponse
-			if ExitCode(err) != tc.exit || json.Unmarshal([]byte(out), &got) != nil || got.Transition.ID != "t-1" || string(got.Transition.Phase) != tc.phase || got.Transition.TargetAccountID != "work" {
+			if ExitCode(err) != tc.exit || json.Unmarshal([]byte(out), &got) != nil || got.Transition.ID != "t-1" || string(got.Transition.Phase) != tc.phase || got.Transition.TargetAccountID != "work" ||
+				got.Resumed != (tc.exit == 0 && slices.Contains(tc.flags, "--resume")) {
 				t.Fatalf("out = %q, exit = %d, err = %v", out, ExitCode(err), err)
 			}
 		})
@@ -369,9 +408,9 @@ func TestAccountSwitchTimeoutDuringPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		timeout string
-		polls   int
-	}{{"500ms", 0}, {"2s", 1}} {
+		timeout, flag string
+		polls         int
+	}{{"500ms", "--wait", 0}, {"2s", "--wait", 1}, {"2s", "--resume", 1}} {
 		synctest.Test(t, func(t *testing.T) {
 			writes, polls := 0, 0
 			recovering := false
@@ -389,12 +428,15 @@ func TestAccountSwitchTimeoutDuringPoll(t *testing.T) {
 					polls++
 					<-r.Context().Done()
 					return nil, r.Context().Err()
+				case "/api/v1/sessions/demo-1/conversation/usage-limit/resume":
+					t.Error("resumed before the move ended")
+					return jsonResponse(404, ""), nil
 				default:
 					return jsonResponse(404, ""), nil
 				}
 			})
 			deps := Deps{ProcessAlive: func(int) bool { return true }, HTTPClient: &http.Client{Transport: transport}}
-			out, _, err := executeCLIRoot(t, deps, "account", "switch", "demo-1", "work", "--wait", "--timeout", tc.timeout, "--json")
+			out, _, err := executeCLIRoot(t, deps, "account", "switch", "demo-1", "work", tc.flag, "--timeout", tc.timeout, "--json")
 			var stderr strings.Builder
 			if err != nil {
 				PrintError(&stderr, err)

@@ -56,6 +56,7 @@ vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
+import { imageReceiptCases } from "./imageReceiptCases";
 import { ChatComposer } from "./ChatComposer";
 import { ComposerGlass } from "./composer-glass";
 import { decodeResponseDraft, encodeResponseDraft } from "./responseQuotes";
@@ -657,4 +658,19 @@ it.each([
 	else if (scenario === "other file") expect(JSON.parse(pastes!)).toMatchObject([{ name: "Original.txt" }]);
 	else expect(pastes).toBeUndefined();
 	expect(request.mock.calls.filter(([, path]) => path.endsWith("/messages"))).toHaveLength(1);
+});
+
+imageReceiptCases(false, (host) => {
+	const p = { ...props(), machine: host, sessionId: "chat" };
+	let mounted = false;
+	return {
+		...p, renderer: () => renderer,
+		field: () => renderer.root.findByType(TextInput).props,
+		render(completedRetry) {
+			const composer = <ChatComposer {...p} completedRetry={completedRetry} />;
+			if (mounted) renderer.update(composer);
+			else renderer = create(composer);
+			mounted = true;
+		},
+	};
 });

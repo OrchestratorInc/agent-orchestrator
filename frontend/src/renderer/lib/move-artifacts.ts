@@ -9,10 +9,15 @@ interface Target {
 	orgId: string;
 	account: string;
 	onProgress?: (progress: Omit<MoveArtifactsProgress, "requestId">) => void;
+	/** Ends the copy. */
+	signal?: AbortSignal;
 }
 
-async function withProgress<T>(onProgress: Target["onProgress"], run: (requestId: string) => Promise<T>): Promise<T> {
+async function copy<T>({ onProgress, signal }: Pick<Target, "onProgress" | "signal">, run: (requestId: string) => Promise<T>): Promise<T> {
+	signal?.throwIfAborted();
 	const requestId = crypto.randomUUID();
+	const cancel = () => aoBridge.cloudMove.cancelArtifacts(requestId);
+	signal?.addEventListener("abort", cancel, { once: true });
 	const off = aoBridge.cloudMove.onArtifactsProgress(({ requestId: id, doneBytes, totalBytes }) => {
 		if (id === requestId) onProgress?.({ doneBytes, totalBytes });
 	});
@@ -20,19 +25,20 @@ async function withProgress<T>(onProgress: Target["onProgress"], run: (requestId
 		return await run(requestId);
 	} finally {
 		off();
+		signal?.removeEventListener("abort", cancel);
 	}
 }
 
 /** Copies a session's artifact files from this computer to Orchestrator Cloud (MoveDeps.uploadArtifacts). */
-export function artifactUploader({ daemon, sessionId, onProgress, ...target }: Target & { daemon: ReturnType<typeof clientForSessionHost>; sessionId: string }): NonNullable<MoveDeps["uploadArtifacts"]> {
+export function artifactUploader({ daemon, sessionId, onProgress, signal, ...target }: Target & { daemon: ReturnType<typeof clientForSessionHost>; sessionId: string }): NonNullable<MoveDeps["uploadArtifacts"]> {
 	return async (importId) => {
 		const { data, error } = await daemon.GET("/api/v1/sessions/{sessionId}/move/artifacts", { params: { path: { sessionId } } });
 		if (!data) throw apiErrorException(error, "Could not list the session's artifact files");
-		return withProgress(onProgress, (requestId) => aoBridge.cloudMove.uploadArtifacts({ ...target, requestId, sessionId, importId, files: data.files }));
+		return copy({ onProgress, signal }, (requestId) => aoBridge.cloudMove.uploadArtifacts({ ...target, requestId, sessionId, importId, files: data.files }));
 	};
 }
 
 /** Copies a Cloud session's artifact files to this computer, for the import under moveId (MoveHereDeps.downloadArtifacts). */
-export function artifactDownloader({ sessionId, moveId, onProgress, ...target }: Target & { sessionId: string; moveId: string }): NonNullable<MoveHereDeps["downloadArtifacts"]> {
-	return (files) => withProgress(onProgress, (requestId) => aoBridge.cloudMove.downloadArtifacts({ ...target, requestId, sessionId, moveId, files }));
+export function artifactDownloader({ sessionId, moveId, onProgress, signal, ...target }: Target & { sessionId: string; moveId: string }): NonNullable<MoveHereDeps["downloadArtifacts"]> {
+	return (files) => copy({ onProgress, signal }, (requestId) => aoBridge.cloudMove.downloadArtifacts({ ...target, requestId, sessionId, moveId, files }));
 }
