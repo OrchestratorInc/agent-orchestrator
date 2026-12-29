@@ -1678,6 +1678,12 @@ type StartSessionInterfaceTransitionResponse struct {
 	OK         bool                           `json:"ok"`
 	SessionID  domain.SessionID               `json:"sessionId"`
 	Transition SessionInterfaceTransitionView `json:"transition"`
+	// ResumeTurnID is the usage-limited turn an account move that asked for
+	// resumeUsageLimit resumes: name it when resuming.
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
+	// ResumeHarness is the agent that turn belongs to. Name it too: two agents
+	// can share an account.
+	ResumeHarness domain.AgentHarness `json:"resumeHarness,omitempty"`
 }
 
 // CancelSessionInterfaceTransitionResponse acknowledges cancellation.
@@ -4419,6 +4425,12 @@ type ProviderSwitchRequest struct {
 	// handoff note hands its request over, which a failed turn's is otherwise left
 	// out of. It must still be the chat's latest turn, or the switch is refused.
 	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
+	// ResumeUsageLimit is ResumeTurnID for a caller that does not read the chat:
+	// it resumes the chat's latest request, or refuses the switch when that one
+	// did not stop at a usage limit. Message does not go with it. For the agent already
+	// running, Model, Effort and PermissionMode change and the request runs again as
+	// one step, or nothing changes.
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 	// Message is sent to the new agent as its first turn once the switch
 	// completes, in the same request. Attachments are sent separately.
 	Message *SendConversationMessageRequest `json:"message,omitempty"`
@@ -4434,7 +4446,9 @@ type ProviderSwitchResponse struct {
 	CancelledQueuedMessages int                              `json:"cancelledQueuedMessages,omitempty"`
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
 	SettingsUpdated         bool                             `json:"settingsUpdated,omitempty"`
-	Warnings                []string                         `json:"warnings,omitempty"`
+	// Resumed says the usage-limited request runs again on the agent already running.
+	Resumed  bool     `json:"resumed,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	// SwitchPending says Message is queued behind the agent still working and the
 	// switch has not run yet. A retry of that message says so too.
 	SwitchPending bool `json:"switchPending,omitempty"`
@@ -4639,6 +4653,14 @@ type RetryTurnResponse struct {
 	TurnID         string           `json:"turnId,omitempty"`
 	ProviderTurnID string           `json:"providerTurnId,omitempty"`
 	State          domain.TurnState `json:"state,omitempty" enum:"queued,running,completed,recovered,interrupted,failed"`
+}
+
+// ResumeUsageLimitRequest names what the caller means to resume. A field left out
+// takes what the session has now; one that no longer holds refuses the resume.
+type ResumeUsageLimitRequest struct {
+	TurnID    string `json:"turnId,omitempty" maxLength:"200"`
+	AccountID string `json:"accountId,omitempty" maxLength:"200"`
+	Harness   string `json:"harness,omitempty" maxLength:"64"`
 }
 
 // SetTurnAutoResumeRequest opts one usage-limited turn into a scheduled retry.
@@ -5075,11 +5097,14 @@ type ConversationSnapshotResponse struct {
 	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
-	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
-	Turns                            []ConversationTurnResponse        `json:"turns"`
-	Messages                         []ConversationMessageResponse     `json:"messages"`
-	Activities                       []ConversationActivityResponse    `json:"activities"`
-	BranchPoints                     []ConversationBranchPointResponse `json:"branchPoints,omitempty"`
+	NativeForkAvailableAfterSequence int64                          `json:"nativeForkAvailableAfterSequence"`
+	Turns                            []ConversationTurnResponse     `json:"turns"`
+	Messages                         []ConversationMessageResponse  `json:"messages"`
+	Activities                       []ConversationActivityResponse `json:"activities"`
+	// OpenQuestions are pending questions older than the page's oldest row, so a
+	// client reading a short tail still knows what the chat waits on.
+	OpenQuestions []ConversationActivityResponse    `json:"openQuestions,omitempty"`
+	BranchPoints  []ConversationBranchPointResponse `json:"branchPoints,omitempty"`
 	// BranchMaterialization says whether the selected provider branch preserved
 	// native history or was rebuilt from AO's bounded text transcript. Omitted for
 	// conversations that have no durable branch metadata yet.
@@ -5720,9 +5745,10 @@ type TriggerReviewRequest struct {
 	Source string `json:"source,omitempty" enum:"manual,agent" description:"Who requested the pass: manual (a person, the default) or agent (an AO session through the CLI)."`
 	// RejectReviewedHead is the CLI's same-commit policy. Omitting it keeps the
 	// reuse behavior the desktop app relies on.
-	RejectReviewedHead bool `json:"rejectReviewedHead,omitempty" description:"Return 409 instead of reusing when every open PR head is already being reviewed or already has a review."`
-	Rerun              bool `json:"rerun,omitempty" description:"Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead."`
-	EnableAutoInject   bool `json:"enableAutoInject,omitempty" description:"Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker."`
+	RejectReviewedHead bool   `json:"rejectReviewedHead,omitempty" description:"Return 409 instead of reusing when every open PR head is already being reviewed or already has a review."`
+	Rerun              bool   `json:"rerun,omitempty" description:"Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead."`
+	EnableAutoInject   bool   `json:"enableAutoInject,omitempty" description:"Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker."`
+	Instructions       string `json:"instructions,omitempty" maxLength:"4000" description:"Focus for this pass only, given to the reviewer as guidance on where to look. It does not change the reviewer's rules, its verdict or later passes. A trigger that carries it is refused rather than reusing a pass that was not given it."`
 }
 
 // ResolveReviewCommentRequest is the body of POST /api/v1/sessions/{sessionId}/reviews/comments/resolve.
@@ -6054,6 +6080,10 @@ type SwitchSessionAgentAccountRequest struct {
 	// StopTurn cancels a turn in progress, for an agent stuck waiting on the old
 	// account's limit. Otherwise the move waits for the turn to finish.
 	StopTurn bool `json:"stopTurn,omitempty"`
+	// ResumeUsageLimit says the caller resumes the request a usage limit stopped
+	// once the move completes: queued messages wait for it on the new account. With
+	// no such request the move is refused.
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 }
 
 // SessionImportRequest carries opaque handles returned by the local preview.

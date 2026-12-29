@@ -1100,7 +1100,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		: undefined;
 	const remoteListedSession = remoteSessionWorkspace?.sessions.find((candidate) => candidate.id === session?.id);
 	const claimantSession = remoteListedSession && session && Date.parse(remoteListedSession.updatedAt) > Date.parse(session.updatedAt) ? remoteListedSession : session;
-	const chatPROwners = useChatPROwners(claimantSession, (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions, prSummaries);
+	const projectSessions = (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions;
+	const chatPROwners = useChatPROwners(claimantSession, projectSessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
@@ -4894,7 +4895,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 							{stripTabChats.map((chat) => (
 								<div className={cn("absolute inset-0 z-10 bg-background", chat !== activeTabChat && "invisible pointer-events-none")} data-tab-chat={chat.id} inert={chat !== activeTabChat ? true : undefined} key={chat.id}>
 									<Activity mode={chat === activeTabChat ? "visible" : "hidden"}>
-										<SessionPane daemonReady={paneDaemonReady} focusRequested={false} session={chat} takesFocus theme={theme} {...tabChatPaneProps(chat)} />
+										<SessionPane daemonReady={paneDaemonReady} focusRequested={false} projectSessions={projectSessions} session={chat} takesFocus theme={theme} {...tabChatPaneProps(chat)} />
 									</Activity>
 								</div>
 							))}

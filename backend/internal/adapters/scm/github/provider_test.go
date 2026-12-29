@@ -1478,7 +1478,7 @@ func TestCISummaryUnknownConclusionBlocksPassing(t *testing.T) {
 		roll := commit["statusCheckRollup"].(map[string]any)
 		roll["state"] = "PENDING"
 		roll["contexts"] = map[string]any{
-			"nodes":    []any{actionsCheckRun("Go", "lint", "SUCCESS", 1), actionsCheckRun("Go", "build", "", 2)},
+			"nodes":    []any{actionsCheckRunAt("Go", "lint", "SUCCESS", 1, 1, 1), actionsCheckRunAt("Go", "build", "", 2, 1, 1)},
 			"pageInfo": map[string]any{"hasNextPage": false},
 		}
 	})
@@ -1532,8 +1532,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "a stale check beside a passed check does not block passing",
 			rollup: "SUCCESS",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "STALE", 1),
-				actionsCheckRun("Go", "test", "SUCCESS", 2),
+				actionsCheckRunAt("Go", "lint", "STALE", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "SUCCESS", 2, 1, 1),
 			},
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
@@ -1541,8 +1541,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "a stale check beside a skipped check is passing",
 			rollup: "SUCCESS",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "STALE", 1),
-				actionsCheckRun("Go", "test", "SKIPPED", 2),
+				actionsCheckRunAt("Go", "lint", "STALE", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "SKIPPED", 2, 1, 1),
 			},
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
@@ -1550,8 +1550,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "skipped and passed checks are passing",
 			rollup: "SUCCESS",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "SKIPPED", 1),
-				actionsCheckRun("Go", "test", "SUCCESS", 2),
+				actionsCheckRunAt("Go", "lint", "SKIPPED", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "SUCCESS", 2, 1, 1),
 			},
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
@@ -1579,8 +1579,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "skipped beside a failed check is failing",
 			rollup: "FAILURE",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "SKIPPED", 1),
-				actionsCheckRun("Go", "test", "FAILURE", 2),
+				actionsCheckRunAt("Go", "lint", "SKIPPED", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "FAILURE", 2, 1, 1),
 			},
 			wantLegacy: domain.CIFailing, wantSCM: domain.CIFailing, wantChecks: 2,
 		},
@@ -1588,8 +1588,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "skipped beside a check without a conclusion stays unknown",
 			rollup: "PENDING",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "SKIPPED", 1),
-				actionsCheckRun("Go", "build", "", 2),
+				actionsCheckRunAt("Go", "lint", "SKIPPED", 1, 1, 1),
+				actionsCheckRunAt("Go", "build", "", 2, 1, 1),
 			},
 			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 2,
 		},
@@ -1673,12 +1673,12 @@ func TestCISummaryPreservesDifferentEventsOnSameHead(t *testing.T) {
 // newest run passed.
 func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 	superseded := []any{
-		actionsCheckRun("Go", "lint", "CANCELLED", 1),
-		actionsCheckRun("Go", "build-test", "FAILURE", 2),
-		actionsCheckRun("CLI E2E", "native (ubuntu-latest)", "CANCELLED", 3),
-		actionsCheckRun("Go", "lint", "SUCCESS", 10),
-		actionsCheckRun("Go", "build-test", "SUCCESS", 11),
-		actionsCheckRun("CLI E2E", "native (ubuntu-latest)", "SUCCESS", 12),
+		actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1),
+		actionsCheckRunAt("Go", "build-test", "FAILURE", 2, 1, 1),
+		actionsCheckRunAt("CLI E2E", "native (ubuntu-latest)", "CANCELLED", 3, 1, 1),
+		actionsCheckRunAt("Go", "lint", "SUCCESS", 10, 2, 1),
+		actionsCheckRunAt("Go", "build-test", "SUCCESS", 11, 2, 1),
+		actionsCheckRunAt("CLI E2E", "native (ubuntu-latest)", "SUCCESS", 12, 2, 1),
 	}
 	cases := []struct {
 		name          string
@@ -1747,6 +1747,21 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 			wantCI:     domain.CIFailing,
 			wantChecks: 2,
 			wantFailed: []string{"external"},
+		},
+		{
+			name: "newer run drops orphaned cancelled gate job from superseded run",
+			nodes: func() []any {
+				queued := actionsCheckRunAt("CI", "frontend / typecheck", "", 21, 2, 1)
+				queued["status"] = "QUEUED"
+				return []any{
+					actionsCheckRunAt("CI", "changes", "CANCELLED", 1, 1, 1),
+					actionsCheckRunAt("CI", "ci-ok", "CANCELLED", 2, 1, 1),
+					actionsCheckRunAt("CI", "changes", "SUCCESS", 20, 2, 1),
+					queued,
+				}
+			}(),
+			wantCI:     domain.CIPending,
+			wantChecks: 2,
 		},
 	}
 	for _, tc := range cases {
@@ -1822,13 +1837,13 @@ func TestCISummaryCancelledCheckTransitions(t *testing.T) {
 		},
 		{
 			name:       "cancelled beside passing checks fails",
-			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "SUCCESS", 2)},
+			nodes:      []any{actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1), actionsCheckRunAt("Go", "build", "SUCCESS", 2, 1, 1)},
 			wantCI:     domain.CIFailing,
 			wantFailed: []string{"lint"},
 		},
 		{
 			name:       "a real failure still wins and lists both actionable checks",
-			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "FAILURE", 2)},
+			nodes:      []any{actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1), actionsCheckRunAt("Go", "build", "FAILURE", 2, 1, 1)},
 			wantCI:     domain.CIFailing,
 			wantFailed: []string{"lint", "build"},
 		},
@@ -1878,22 +1893,32 @@ func suiteCheckRun(workflow, name, conclusion, suiteConclusion string, id float6
 	return n
 }
 
+func suiteCheckRunAt(workflow, name, conclusion, suiteConclusion string, id, number float64) map[string]any {
+	n := suiteCheckRun(workflow, name, conclusion, suiteConclusion, id)
+	if suite, ok := n["checkSuite"].(map[string]any); ok {
+		if run, ok := suite["workflowRun"].(map[string]any); ok {
+			run["runNumber"] = number
+		}
+	}
+	return n
+}
+
 // Issue #7823: a gate job such as build-test fails when the jobs it needs were
 // cancelled. Repro on PR #7822: run 42027469065 was cancelled by a PR edit,
 // its build-test ended FAILURE inside a check suite that concluded CANCELLED,
 // and AO told the worker "CI is failing ... build-test (failed)" while the
 // replacement run was still queued.
 func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
-	running := func(workflow, name string, id float64) map[string]any {
-		n := suiteCheckRun(workflow, name, "", "", id)
+	running := func(workflow, name string, id, number float64) map[string]any {
+		n := suiteCheckRunAt(workflow, name, "", "", id, number)
 		n["status"] = "IN_PROGRESS"
 		return n
 	}
 	cancelledRun := []any{
-		suiteCheckRun("Go", "lint", "CANCELLED", "CANCELLED", 1),
-		suiteCheckRun("Go", "backend-core (0)", "CANCELLED", "CANCELLED", 2),
-		suiteCheckRun("Go", "windows-workspace", "SKIPPED", "CANCELLED", 3),
-		suiteCheckRun("Go", "build-test", "FAILURE", "CANCELLED", 4),
+		suiteCheckRunAt("Go", "lint", "CANCELLED", "CANCELLED", 1, 1),
+		suiteCheckRunAt("Go", "backend-core (0)", "CANCELLED", "CANCELLED", 2, 1),
+		suiteCheckRunAt("Go", "windows-workspace", "SKIPPED", "CANCELLED", 3, 1),
+		suiteCheckRunAt("Go", "build-test", "FAILURE", "CANCELLED", 4, 1),
 	}
 	cancelledRun[3].(map[string]any)["cancelledGateFailure"] = true
 	cases := []struct {
@@ -1904,11 +1929,10 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		wantFailed []string
 	}{
 		{
-			name:       "newest cancelled gate still fails while sibling jobs rerun",
-			nodes:      append(slices.Clone(cancelledRun), running("Go", "lint", 10), running("Go", "backend-core (0)", 11)),
+			name:       "replacement run drops cancelled gate while sibling jobs rerun",
+			nodes:      append(slices.Clone(cancelledRun), running("Go", "lint", 10, 2), running("Go", "backend-core (0)", 11, 2)),
 			wantStatus: domain.PRCheckCancelled,
-			wantCI:     domain.CIFailing,
-			wantFailed: []string{"build-test"},
+			wantCI:     domain.CIPending,
 		},
 		{
 			name:       "cancelled run with no replacement fails",
@@ -1920,10 +1944,10 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "real failures before cancellation stay failed",
 			nodes: []any{
-				suiteCheckRun("CI", "go / lint", "FAILURE", "CANCELLED", 131433772348),
-				suiteCheckRun("CI", "go / storage-race", "FAILURE", "CANCELLED", 131433772189),
-				suiteCheckRun("CI", "go / backend-core (1)", "CANCELLED", "CANCELLED", 131433772537),
-				suiteCheckRun("CI", "ci-ok", "FAILURE", "CANCELLED", 131435963322),
+				suiteCheckRunAt("CI", "go / lint", "FAILURE", "CANCELLED", 131433772348, 1),
+				suiteCheckRunAt("CI", "go / storage-race", "FAILURE", "CANCELLED", 131433772189, 1),
+				suiteCheckRunAt("CI", "go / backend-core (1)", "CANCELLED", "CANCELLED", 131433772537, 1),
+				suiteCheckRunAt("CI", "ci-ok", "FAILURE", "CANCELLED", 131435963322, 1),
 			},
 			wantCI:     domain.CIFailing,
 			wantFailed: []string{"go / lint", "go / storage-race", "go / backend-core (1)", "ci-ok"},
@@ -1931,8 +1955,8 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "gate failure in a run that failed is still a failure",
 			nodes: []any{
-				suiteCheckRun("Go", "lint", "FAILURE", "FAILURE", 1),
-				suiteCheckRun("Go", "build-test", "FAILURE", "FAILURE", 2),
+				suiteCheckRunAt("Go", "lint", "FAILURE", "FAILURE", 1, 1),
+				suiteCheckRunAt("Go", "build-test", "FAILURE", "FAILURE", 2, 1),
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,
@@ -1941,8 +1965,8 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "failure while its run is still going is a failure",
 			nodes: []any{
-				suiteCheckRun("Go", "build-test", "FAILURE", "", 1),
-				running("Go", "lint", 2),
+				suiteCheckRunAt("Go", "build-test", "FAILURE", "", 1, 1),
+				running("Go", "lint", 2, 1),
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,
@@ -1958,8 +1982,8 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "timed out job in a cancelled run is still a failure",
 			nodes: []any{
-				suiteCheckRun("Go", "lint", "CANCELLED", "CANCELLED", 1),
-				suiteCheckRun("Go", "build-test", "TIMED_OUT", "CANCELLED", 2),
+				suiteCheckRunAt("Go", "lint", "CANCELLED", "CANCELLED", 1, 1),
+				suiteCheckRunAt("Go", "build-test", "TIMED_OUT", "CANCELLED", 2, 1),
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,

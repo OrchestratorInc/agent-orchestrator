@@ -72,6 +72,9 @@ import {
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
+import { cardQuestions } from "./chat/BotQuestionCard";
+import { requestChatItemFocus } from "../lib/chat-item-focus";
+import { useBotOpenQuestion, type BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import {
 	DropdownMenu,
@@ -126,13 +129,13 @@ import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHa
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
-import { useUiStore } from "../stores/ui-store";
+import { useBotChatStyle, useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
 import { isSessionUnread, sessionReadKey, sharedReadState, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
-import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
+import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type NewWorker, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
@@ -151,6 +154,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
+import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
@@ -159,6 +163,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
+import { runAppShortcut } from "../hooks/useAppShortcut";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
@@ -843,6 +848,31 @@ export const SidebarV2 = memo(function SidebarV2({
 	const [standaloneRootOver, setStandaloneRootOver] = useState(false);
 	const sessionsHeaderRef = useRef<HTMLDivElement>(null);
 	const collapsedFolders = useSidebarViewStore((state) => state.collapsedFolders);
+	const newWorkers = useSidebarViewStore((state) => state.newWorkers);
+	useEffect(() => {
+		const added: string[] = [];
+		for (const workers of workersByProject.values()) {
+			for (const { key, session } of workers) {
+				if (listedWorkerKeys.has(key)) continue;
+				listedWorkerKeys.add(key);
+				const createdAt = session.createdAt ? Date.parse(session.createdAt) : Number.NaN;
+				if (Date.now() - createdAt < NEW_WORKER_MS) added.push(key);
+			}
+		}
+		useSidebarViewStore.getState().addNewWorkers(added);
+	}, [workersByProject]);
+	useEffect(() => useSidebarViewStore.getState().noteSessionOpened(activeListKey), [activeListKey, newWorkers]);
+	useEffect(() => {
+		const { setFolderCollapsed } = useSidebarViewStore.getState();
+		for (const [key, { addedAt }] of newWorkers) {
+			if (revealedWorkerKeys.has(key) || Date.now() - addedAt > NEW_WORKER_REVEAL_MS) continue;
+			const owner = nestedOwners.get(key);
+			const folder = owner ? foldersOf(projectFolders, owner)?.find((candidate) => candidate.sessionKeys.includes(key)) : undefined;
+			if (!folder) continue;
+			revealedWorkerKeys.add(key);
+			if (folder.collapsed) setFolderCollapsed(folder.id, false);
+		}
+	}, [nestedOwners, newWorkers, projectFolders]);
 	const openFolderOf = useLatestCallback((owner: string | null, key: string) => {
 		const folders = owner === null ? standaloneFolders : foldersOf(projectFolders, owner);
 		const entry = (owner === null ? listEntries : workersByProject.get(owner))?.find((candidate) => candidate.key === key);
@@ -908,7 +938,12 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
 			const projectFolderList = (folderScopeOf(project) && foldersOf(projectFolders, key)) || [];
-			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], projectFolderList, projectFolderList.length > 0);
+			const { lifted, pinned, folders, rest } = arrangeProjectSessions(
+				workersByProject.get(key) ?? [],
+				projectFolderList,
+				projectFolderList.length > 0,
+				projectFolderList.length > 0 ? (entry, filed) => liftsAboveFolders(entry, filed, newWorkers) : undefined,
+			);
 			const sectionOpen = shown.has(key);
 			const add = (workers: readonly SidebarListEntry[], open = true) => {
 				for (const worker of workers) {
@@ -917,6 +952,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				}
 			};
 			add(pinned, !(projectFolderList.length > 0 && collapsedFolders.has(pinnedFolderId(key))));
+			add(lifted);
 			for (const { folder, entries } of folders) add(entries, !folder.collapsed);
 			add(rest);
 		}
@@ -935,7 +971,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [collapsedFolders, collapsedPlaces, collapsedSharers, expandedBots, listedBots, listEntries, orchestratorLayout, pinnedOpen, projectFolders, sessionsOpen, sharedOpen, sharedSections, standaloneFolders, workersByProject]);
+	}, [collapsedFolders, collapsedPlaces, collapsedSharers, expandedBots, listedBots, listEntries, newWorkers, orchestratorLayout, pinnedOpen, projectFolders, sessionsOpen, sharedOpen, sharedSections, standaloneFolders, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -2374,23 +2410,27 @@ function SessionsSectionHeader({
 			disclosure={{ open: sessionsOpen, toggle: () => setSessionsOpen(!sessionsOpen) }}
 			dropOver={dropOver}
 		>
-			{/* A new chat in the project last worked in (Projectless when there is
-			    none); the chat page's picker changes it before the first message. */}
+			{/* A new chat with the open orchestrator, else in the project last worked in
+			    (Projectless when there is none); the chat page's picker changes it before the first message. */}
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Button
 						aria-label={t("shell.newChat")}
 						className={SECTION_HEADER_BUTTON_CLASS}
 						data-telemetry-id="sidebar.new_session"
-						onClick={() =>
+						onClick={() => {
+							if (router?.state?.location.pathname.startsWith("/orchestrators/")) {
+								runAppShortcut({ id: "new-session" });
+								return;
+							}
 							openNewTask({
 								projectId: lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID,
 								isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
 								localWorkspaces: projects,
 								navigate,
 								requestNewTask,
-							})
-						}
+							});
+						}}
 						size="none"
 						type="button"
 						variant="quiet"
@@ -2542,6 +2582,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
+	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
+	const bubbleChat = useBotChatStyle(projectBotViewId(project)) === "bubbles";
+	const question = useMemo(() => (indicator === "input" && openQuestion ? questionPreview(openQuestion, bubbleChat) : undefined), [bubbleChat, indicator, openQuestion]);
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
@@ -2562,7 +2605,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				: t("activity.idle");
 	const detailText = busy || !orchestrator
 		? activity
-		: lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
+		: question?.prompt || lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
 			? t("chat.unsent.attachmentsOnly")
 			: indicator ? activity : t("shell.noMessagesYet"));
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -2658,6 +2701,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;
 									preview.hide();
+									if (orchestrator && question?.inTimeline) requestChatItemFocus(sessionUiKey(orchestrator.id, project.hostId), question.id);
 									openBotView();
 								}}
 								ref={reorder?.setActivatorNodeRef}
@@ -2761,7 +2805,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				{preview.open ? (
 					<HoverCardContent
 						align="start"
-						animation={preview.animation}
+						animation="none"
 						className="w-72 p-0"
 						collisionPadding={8}
 						side="right"
@@ -2774,6 +2818,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							hostLabel={hostLabel}
 							orchestrator={orchestrator}
 							project={project}
+							question={question}
 							working={faceWorking}
 						/>
 					</HoverCardContent>
@@ -2816,6 +2861,17 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 
 const NO_WORKERS: readonly SidebarListEntry[] = [];
 const NO_FOLDERS: readonly ListedFolder[] = [];
+/** A worker created this recently when the sidebar first lists it is new: it shows above its list's folders and flashes. */
+const NEW_WORKER_MS = 2 * 60_000;
+/** How long after a new worker shows up a collapsed folder it was spawned into still opens. */
+const NEW_WORKER_REVEAL_MS = 10_000;
+const listedWorkerKeys = new Set<string>();
+const revealedWorkerKeys = new Set<string>();
+
+/** A worker an orchestrator's list with folders shows above them: one waiting on the user, or a new one in no folder. */
+function liftsAboveFolders(entry: SidebarListEntry, filed: boolean, newWorkers: ReadonlyMap<string, NewWorker>): boolean {
+	return getSessionRowIndicator(entry.session) === "input" || (!filed && newWorkers.has(entry.key));
+}
 
 /** An expanded orchestrator's sessions: pinned ones (in a Pinned folder once it has folders), then its folders, then the rest. */
 function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId, hiddenHostId, onKilled, onOpenEntry, onPlace, onReorder, onRootOver, projectRef }: {
@@ -2837,7 +2893,11 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
 	const hasFolderRows = folders.length > 0 || namingFolder;
 	const pinnedFolder = usePinnedFolder(folderScope && folders.length > 0 ? folderScope.key : null);
-	const arranged = useMemo(() => arrangeProjectSessions(workers, folders, pinnedFolder !== null), [folders, pinnedFolder, workers]);
+	const newWorkers = useSidebarViewStore((state) => state.newWorkers);
+	const arranged = useMemo(
+		() => arrangeProjectSessions(workers, folders, pinnedFolder !== null, folders.length > 0 ? (entry, filed) => liftsAboveFolders(entry, filed, newWorkers) : undefined),
+		[folders, newWorkers, pinnedFolder, workers],
+	);
 	const sessionOf = useLatestCallback((key: string) => workers.find((entry) => entry.key === key)?.session);
 	if (!hasFolderRows) {
 		return (
@@ -2879,6 +2939,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{pinnedFolder.collapsed ? null : arranged.pinned.map((entry) => renderRow(entry, consumeDragClick))}
 					</ProjectFolder>
 				) : arranged.pinned.map((entry) => renderRow(entry, consumeDragClick))}
+				{arranged.lifted.map((entry) => renderRow(entry, consumeDragClick))}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (
 					<ProjectFolder
 						activeKey={activeKey}
@@ -2915,14 +2976,32 @@ function ProjectFolder({ activeKey, entries, folder, ...row }: { activeKey?: str
 	const { t } = useTranslation();
 	const signalKey = useSessionReadStore((state) => (folder.collapsed ? folderSignalEntry(entries, state)?.key : undefined));
 	const session = entries.find((entry) => entry.key === signalKey)?.session;
+	let waiting = 0;
+	let working: FolderSignal["working"] = null;
+	if (folder.collapsed) {
+		for (const entry of entries) {
+			const indicator = getSessionRowIndicator(entry.session);
+			if (indicator === "input") waiting += 1;
+			else if (indicator === "working" || (indicator === "fixing_ci" && !working)) working = indicator;
+		}
+	}
 	let signal: FolderSignal | null = null;
-	if (session) {
+	if (waiting > 0 || working) {
+		signal = {
+			waiting,
+			working,
+			marker: null,
+			urgent: waiting > 0,
+			label: [waiting > 0 ? t("shell.folderWaiting", { count: waiting }) : "", working ? t(ACTIVITY_LABEL_KEYS[working]) : ""].filter(Boolean).join(", "),
+		};
+	} else if (session) {
 		const indicator = getSessionRowIndicator(session);
 		signal = {
-			indicator,
+			waiting: 0,
+			working: null,
+			marker: { indicator, session },
 			urgent: !indicator || isUrgentMarker(isSessionRowWorkingIndicator(indicator) ? null : indicator),
 			label: indicator ? t(indicator === "attention" ? attentionLabelKey(session.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : t("threads.unread"),
-			session,
 		};
 	}
 	return <SidebarFolderRow containsActive={entries.some((entry) => entry.key === activeKey)} count={entries.length} folder={folder} signal={signal} {...row} />;
@@ -2968,6 +3047,7 @@ function OrchestratorPreviewCard({
 	orchestrator,
 	activity,
 	hostLabel,
+	question,
 }: {
 	project: WorkspaceSummary;
 	bot: { name: string; color: string };
@@ -2976,6 +3056,8 @@ function OrchestratorPreviewCard({
 	activity: string;
 	/** The connected machine it runs on, when not this computer. */
 	hostLabel?: string;
+	/** The question its chat waits on, read before the card opens. */
+	question?: QuestionPreview;
 }) {
 	const { t } = useTranslation();
 	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
@@ -2988,7 +3070,7 @@ function OrchestratorPreviewCard({
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="truncate text-sm text-foreground" data-orchestrator-preview-name="">{bot.name}</span>
 					<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
-						<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
+						<span className="shrink-0" data-orchestrator-preview-activity="">{activity}</span>
 						<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
 							{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
 							{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
@@ -3002,6 +3084,7 @@ function OrchestratorPreviewCard({
 					</span>
 				</div>
 			</div>
+			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			<div className="flex min-w-0 flex-col">
 				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
 				{shown.length === 0 ? (
@@ -3024,6 +3107,32 @@ function OrchestratorPreviewCard({
 					<span className="pt-1 text-caption text-passive">{t("shell.orchestratorPreview.more", { count: workers.length - shown.length })}</span>
 				) : null}
 			</div>
+		</div>
+	);
+}
+
+type QuestionPreview = { id: string; prompt?: string; total: number; inTimeline: boolean };
+
+/** `inTimeline` follows ChatWorkspace's `questionInChat`: only a Bubbles chat draws a form question as a card; the rest go to the dock. */
+function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boolean): QuestionPreview {
+	const questions = cardQuestions(activity, harness, "show");
+	return {
+		id: activity.id,
+		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		total: questions?.length ?? 0,
+		inTimeline: bubbleChat && Boolean(cardQuestions(activity, harness)),
+	};
+}
+
+function OrchestratorPreviewQuestion({ question }: { question: QuestionPreview }) {
+	const { t } = useTranslation();
+	return (
+		<div className="flex min-w-0 flex-col" data-orchestrator-preview-question={question.id}>
+			<span className="flex items-center justify-between gap-3 pb-1 text-caption text-passive">
+				<span className="truncate">{t("inspector.workersReason.question")}</span>
+				{question.total > 1 ? <span className="shrink-0 tabular-nums">{t("bots.question.pager", { current: 1, total: question.total })}</span> : null}
+			</span>
+			{question.prompt ? <span className="line-clamp-3 break-words text-sm text-foreground" data-orchestrator-preview-question-prompt="">{question.prompt}</span> : null}
 		</div>
 	);
 }
@@ -3698,10 +3807,12 @@ const ListSessionRow = memo(function ListSessionRow({
 		[attributes, consumeDragClick, entry.key, isDragging, listeners, setActivatorNodeRef, setNodeRef],
 	);
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
+	const flash = useSidebarViewStore((state) => state.flashingWorkers.has(entry.key));
 	return (
 		<SessionRow
 			active={active}
 			cloud={entry.cloud}
+			flash={flash}
 			hostLabel={hideHost ? undefined : entry.hostLabel}
 			indented={false}
 			onKilled={onKilled}
@@ -3723,10 +3834,12 @@ const StaticSessionRow = memo(function StaticSessionRow({ entry, active, onOpenE
 	hideHost?: boolean;
 }) {
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
+	const flash = useSidebarViewStore((state) => state.flashingWorkers.has(entry.key));
 	return (
 		<SessionRow
 			active={active}
 			cloud={entry.cloud}
+			flash={flash}
 			hostLabel={hideHost ? undefined : entry.hostLabel}
 			indented={false}
 			onKilled={onKilled}
@@ -3800,7 +3913,7 @@ const ACTIVITY_LABEL_KEYS = {
 
 // The words take their mark's colour, so a glance down the right edge sorts
 // the list: blue is working, pink is fixing CI, amber is a question, red is
-// something to fix, green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
+// something to fix, green is ready, purple is merged. A review is yours to do but nothing is wrong, so it stays quiet.
 const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
 	fixing_ci: "text-status-validating",
@@ -3808,7 +3921,7 @@ const ACTIVITY_LABEL_TONE = {
 	attention: "text-destructive",
 	ready: "text-status-ready",
 	review: "text-muted-foreground",
-	merged: "text-passive",
+	merged: "text-status-merged",
 } as const;
 
 function attentionLabelKey(displayStatus: string | undefined) {
@@ -3885,12 +3998,15 @@ const SessionRow = memo(function SessionRow({
 	indented = true,
 	tree = false,
 	listIsDragging = false,
+	flash = false,
 	onKilled,
 	onOpen,
 	reorder,
 }: {
 	session: WorkspaceSession;
 	active: boolean;
+	/** A new worker's row takes the chat's jump-to-message flash once. */
+	flash?: boolean;
 	hostLabel?: string;
 	/** Mark the row as a Cloud session, in a list (the Scratchpad) that mixes them with local ones. */
 	cloud?: boolean;
@@ -4114,6 +4230,7 @@ const SessionRow = memo(function SessionRow({
 						detailed ? detailedRowClass : cn("h-8 py-0 pr-1", tree ? "pl-0.5" : "pl-1"),
 						active && "text-foreground",
 					)}
+					data-chat-flash={flash ? "" : undefined}
 					data-session-row={sessionUiKey(session.id, session.hostId)}
 				>
 					<NavRowHighlight active={active} />
@@ -4158,6 +4275,7 @@ const SessionRow = memo(function SessionRow({
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
+					data-chat-flash={flash ? "" : undefined}
 					data-session-row={sessionUiKey(session.id, session.hostId)}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-preview-open={preview.open ? "" : undefined}
