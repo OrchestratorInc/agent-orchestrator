@@ -71,6 +71,7 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	Globe,
+	Hand,
 	Hammer,
 	History,
 	Hourglass,
@@ -154,6 +155,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
+import { isSessionLink } from "../../lib/session-links";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
@@ -190,8 +192,8 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
-import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
-import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
+import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { ActionWorkerRow, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -3196,73 +3198,61 @@ function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
 function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const descriptor = describeConversationActivity(activity);
-	const lines = actionDetailLines(activity);
-	const [override, setOverride] = useState<boolean | null>(null);
-	const reducedMotion = useReducedMotion();
+	const details = actionDetails(activity);
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
-	// Its session link stays on the row, so the ended agent can still be opened.
-	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
-	const hasBody = !bare && (lines.length > 0 || Boolean(href));
-	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
-	const open = override ?? false;
+	const workerHref = href && isSessionLink(href) ? href : undefined;
+	const pullRequestHref = href && !workerHref ? href : undefined;
+	const pullRequest = details.pullRequest;
+	// "Terminated an agent" in that agent's own chat says all there is.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed" && !workerHref;
+	const threaded = !bare && Boolean(details.worker || pullRequest || details.notes.length > 0);
+	const running = descriptor?.state === "running";
+	const action = activity.detail?.action;
+	const ActionIcon = action === "session.restored" ? RotateCw : action === "pull_request.claimed" ? Hand : CircleDot;
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
-			<div className="flex min-w-0 items-center gap-2">
-				<Pressable
-					onClick={() => setOverride(!open)}
-					disabled={!hasBody}
-					aria-expanded={hasBody ? open : undefined}
-					data-step-open={open && hasBody ? "" : undefined}
-					aria-label={descriptor?.ariaLabel ?? label}
-					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
-				>
-					<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
-					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
-					{descriptor?.state === "failed" ? (
-						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
-					) : null}
-					{descriptor?.state === "cancelled" ? (
-						<span className="activity-row-target shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
-					) : null}
-					{descriptor?.state === "running" ? (
-						<SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin text-passive" icon={Loader2} />
-					) : null}
-					{hasBody ? (
-						<ChevronRight
-							aria-hidden="true"
-							className={cn(
-								"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
-								open && "rotate-90",
-							)}
-						/>
-					) : null}
-				</Pressable>
-				{inlineLink ? (
-					<SessionLabelLink href={inlineLink.href} className="shrink-0 text-xs">{inlineLink.label}</SessionLabelLink>
+			<div data-thread-parent={threaded ? "" : undefined} className="flex min-h-7 min-w-0 items-center gap-2 py-0.5 pr-1">
+				{running ? (
+					<SpinningIcon aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-passive" icon={Loader2} />
+				) : (
+					<ActionIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+				)}
+				<span className="min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
+				{descriptor?.state === "failed" ? (
+					<span className="shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
+				) : null}
+				{descriptor?.state === "cancelled" ? (
+					<span className="shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
 				) : null}
 			</div>
-			<AnimatePresence initial={false}>
-				{open && hasBody ? (
-					<motion.div
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
-						className="overflow-hidden"
-					>
-						<ActivityStepBody>
-							<div className="activity-action-lines flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
-								{lines.map((line, index) => <span key={index}>{line}</span>)}
-								{href && descriptor?.linkLabelKey ? (
-									<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
-								) : null}
-							</div>
-						</ActivityStepBody>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			{threaded ? (
+				<ActivityRail className="chat-tree flex flex-col">
+					{details.worker ? (
+						<ActionWorkerRow
+							sessionId={activity.detail?.targetSessionId}
+							name={details.worker}
+							harness={activity.detail?.harness}
+							href={workerHref}
+						/>
+					) : null}
+					{pullRequest ? (
+						<div className="flex min-h-7 min-w-0 items-center gap-2 text-control text-muted-foreground">
+							{pullRequestHref && pullRequest.number ? (
+								<SessionLabelLink href={pullRequestHref} labelText={`#${pullRequest.number}`}>#{pullRequest.number}</SessionLabelLink>
+							) : (
+								<>
+									{pullRequest.number ? <span className="shrink-0 font-medium text-foreground tabular-nums">#{pullRequest.number}</span> : null}
+									{pullRequest.title ? <span className="min-w-0 truncate">{pullRequest.title}</span> : null}
+								</>
+							)}
+						</div>
+					) : null}
+					{details.notes.map((note, index) => (
+						<div key={index} className="flex min-h-7 min-w-0 items-center py-1 text-xs text-muted-foreground">{note}</div>
+					))}
+				</ActivityRail>
+			) : null}
 		</div>
 	);
 }

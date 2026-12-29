@@ -3110,10 +3110,6 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
 }
 
-html[data-new-desktop-ui] .activity-action-lines {
-	padding-inline: 0;
-}
-
 html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
 	position: relative;
 }
@@ -4288,11 +4284,6 @@ html:not([data-new-desktop-ui]) {
 	/* Plain text in an opened step lines up with the step's label (22px in), under a thread. */
 	.activity-step-text {
 		padding-left: 22px;
-	}
-	/* An AO action's lines sit flush with that text, and its link keeps its own width. */
-	.activity-action-lines {
-		align-items: flex-start;
-		padding: 0 0 0.375rem;
 	}
 	/* An edited file's row and diff start 10px in, where an arm reaches them. */
 	.activity-file-inset {

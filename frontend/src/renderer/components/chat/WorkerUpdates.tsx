@@ -1569,6 +1569,27 @@ function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 /** The part of a spawned worker's row that opens its session: logo, name and state. */
 const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
+/** The worker an action names, under that action's row: a link to it, or plain text in its own chat. */
+export function ActionWorkerRow({ sessionId, name, harness, href }: { sessionId?: string; name: string; harness?: string; href?: string }) {
+	const provider = useWorkerSession(sessionId)?.provider ?? harness;
+	const avatar = provider ? <AgentAvatar provider={provider} className="size-icon-sm shrink-0" /> : null;
+	return (
+		<div className="flex min-h-7 min-w-0 max-w-full items-center text-control font-medium text-foreground">
+			{href ? (
+				<SessionLabelLink href={href} preview={{ side: "top", align: "start" }} className={SPAWN_LINK_CLASS}>
+					{avatar}
+					<span className="min-w-0 truncate decoration-foreground/40 underline-offset-2 group-hover:underline group-focus-visible:underline">{name}</span>
+				</SessionLabelLink>
+			) : (
+				<span className="flex min-w-0 items-center gap-1.5">
+					{avatar}
+					<span className="min-w-0 truncate">{name}</span>
+				</span>
+			)}
+		</div>
+	);
+}
+
 /**
  * A spawned worker as a reply arrow: its harness, its name, and a glyph for where
  * it is now, named on the card and to screen readers. Hovering underlines the name;

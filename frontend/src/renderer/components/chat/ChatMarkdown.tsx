@@ -969,8 +969,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 }
 
 /** Render one safe in-app session or artifact link using the surrounding ChatLinkProvider. */
-export function SessionLabelLink({ href, children, className, preview }: { href: string; children: ReactNode; className?: string; preview?: SessionLinkPreview }) {
-	return <MarkdownLink href={href} className={className} preview={preview}>{children}</MarkdownLink>;
+export function SessionLabelLink({ href, children, className, preview, labelText }: { href: string; children: ReactNode; className?: string; preview?: SessionLinkPreview; labelText?: string }) {
+	return <MarkdownLink href={href} className={className} preview={preview} labelText={labelText}>{children}</MarkdownLink>;
 }
 
 function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
