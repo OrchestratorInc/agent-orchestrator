@@ -28,21 +28,25 @@ type NeedsYouStore interface {
 	ListOrchestratorFollowUps(ctx context.Context, project domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
 	ListWorkerPRs(ctx context.Context, project domain.ProjectID) ([]ports.WorkerPR, error)
 	GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error)
+	GetReport(ctx context.Context, id string) (domain.ReportRecord, bool, error)
+	WakeTurnEnded(ctx context.Context, turnID string) (bool, error)
+	RequestShown(ctx context.Context, id domain.SessionID, requestID string) (bool, error)
 	ListChatEntries(ctx context.Context, id domain.SessionID, since time.Time) ([]domain.ChatEntry, error)
 }
 
 // NeedsYou lists what waits for the user in an orchestrator's project.
 type NeedsYou struct {
 	store NeedsYouStore
+	mode  func(context.Context) domain.OrchestratorMode
 	now   func() time.Time
 }
 
 // NewNeedsYou constructs NeedsYou. now defaults to time.Now.
-func NewNeedsYou(store NeedsYouStore, now func() time.Time) *NeedsYou {
+func NewNeedsYou(store NeedsYouStore, mode func(context.Context) domain.OrchestratorMode, now func() time.Time) *NeedsYou {
 	if now == nil {
 		now = time.Now
 	}
-	return &NeedsYou{store: store, now: now}
+	return &NeedsYou{store: store, mode: mode, now: now}
 }
 
 // need is an open item with what ties the orchestrator's messages to it.
@@ -64,16 +68,39 @@ type need struct {
 
 // List returns a project's open items: permission requests first, then the longest wait first.
 func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]domain.NeedsYouItem, error) {
-	project, ok, err := n.store.GetProject(ctx, string(projectID))
+	needs, chat, err := n.open(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
+	out := []domain.NeedsYouItem{}
+	for _, item := range needs {
+		if !chat.dealtWith(item) {
+			out = append(out, item.NeedsYouItem)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b domain.NeedsYouItem) int {
+		return cmp.Or(
+			cmp.Compare(rank(a.Kind != domain.NeedsYouPermission), rank(b.Kind != domain.NeedsYouPermission)),
+			cmp.Compare(rank(a.Since.IsZero()), rank(b.Since.IsZero())),
+			a.Since.Compare(b.Since),
+			cmp.Compare(a.ID, b.ID),
+		)
+	})
+	return out, nil
+}
+
+// open is every need nothing else handles, with the chat that tells which ones the user dealt with.
+func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need, chatReading, error) {
+	project, ok, err := n.store.GetProject(ctx, string(projectID))
+	if err != nil {
+		return nil, chatReading{}, err
+	}
 	if !ok {
-		return nil, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		return nil, chatReading{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
 	sessions, err := n.store.ListSessions(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return nil, chatReading{}, err
 	}
 	orchestrator, hasOrchestrator := newestLiveOrchestrator(sessions)
 	workers := map[domain.SessionID]domain.SessionRecord{}
@@ -84,16 +111,16 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	}
 	reports, err := n.store.ListReportsByProject(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return nil, chatReading{}, err
 	}
 	followUps, err := n.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return nil, chatReading{}, err
 	}
 
-	needs, err := n.asks(ctx, projectID, orchestrator, workers)
+	needs, err := n.asks(ctx, project, orchestrator, workers)
 	if err != nil {
-		return nil, err
+		return nil, chatReading{}, err
 	}
 	asking := map[domain.SessionID]bool{}
 	for _, item := range needs {
@@ -101,11 +128,11 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	}
 	prs, prLinks, err := n.pullRequests(ctx, projectID, workers, followUps)
 	if err != nil {
-		return nil, err
+		return nil, chatReading{}, err
 	}
 	failures, err := n.failures(ctx, workers, asking, reports, followUps, hasOrchestrator && !project.Config.Paused)
 	if err != nil {
-		return nil, err
+		return nil, chatReading{}, err
 	}
 	for _, item := range failures {
 		asking[item.SessionID] = true
@@ -120,7 +147,7 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	var entries []domain.ChatEntry
 	if since, ok := oldestNews(needs); ok {
 		if entries, err = n.store.ListChatEntries(ctx, cmp.Or(orchestrator.ID, lastOrchestrator(sessions)), since); err != nil {
-			return nil, err
+			return nil, chatReading{}, err
 		}
 	}
 	chat := newChatReading(entries, reports, followUps)
@@ -130,7 +157,7 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 			linked[item.SessionID] = append(linked[item.SessionID], item)
 		}
 	}
-	out := []domain.NeedsYouItem{}
+	out := []need{}
 	for _, item := range needs {
 		item.workerPRs = prLinks[item.SessionID]
 		for _, other := range linked[item.SessionID] {
@@ -138,21 +165,15 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 				item.others = append(item.others, other.Since)
 			}
 		}
-		stuck := item.Kind == domain.NeedsYouStuck
-		if item.handled || (stuck && hasOrchestrator && chat.working(item.source)) || chat.dealtWith(item) {
-			continue
+		if !item.handled && (item.Kind != domain.NeedsYouStuck || !hasOrchestrator || n.overdue(item.Since) || !chat.working(item.source)) {
+			out = append(out, item)
 		}
-		out = append(out, item.NeedsYouItem)
 	}
-	slices.SortStableFunc(out, func(a, b domain.NeedsYouItem) int {
-		return cmp.Or(
-			cmp.Compare(rank(a.Kind != domain.NeedsYouPermission), rank(b.Kind != domain.NeedsYouPermission)),
-			cmp.Compare(rank(a.Since.IsZero()), rank(b.Since.IsZero())),
-			a.Since.Compare(b.Since),
-			cmp.Compare(a.ID, b.ID),
-		)
-	})
-	return out, nil
+	return out, chat, nil
+}
+
+func (n *NeedsYou) overdue(since time.Time) bool {
+	return !n.now().Before(since.Add(WorkerQuestionWait))
 }
 
 // lastOrchestrator is the last orchestrator a project had, running or not: its chat still says what the user dealt with.
@@ -198,8 +219,8 @@ func sessionLinkURL(rec domain.SessionRecord) string {
 }
 
 // asks are the open permission requests and questions of the orchestrator and its workers.
-func (n *NeedsYou) asks(ctx context.Context, projectID domain.ProjectID, orchestrator domain.SessionRecord, workers map[domain.SessionID]domain.SessionRecord) ([]need, error) {
-	open, err := n.store.ListProjectPendingInteractions(ctx, projectID)
+func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orchestrator domain.SessionRecord, workers map[domain.SessionID]domain.SessionRecord) ([]need, error) {
+	open, err := n.store.ListProjectPendingInteractions(ctx, domain.ProjectID(project.ID))
 	if err != nil {
 		return nil, err
 	}
@@ -212,13 +233,16 @@ func (n *NeedsYou) asks(ctx context.Context, projectID domain.ProjectID, orchest
 		} else if !ok {
 			continue
 		}
-		kind, title, text := domain.NeedsYouPermission, "", ask.Summary
+		kind, title, text, more := domain.NeedsYouPermission, "", ask.Summary, 0
 		if ask.Kind == domain.ActivityKindUserInput {
-			kind = domain.NeedsYouQuestion
-			title, text = questionText(ask)
+			kind, text = domain.NeedsYouQuestion, questionText(ask)
+			title, more = questionTitle(ask.Detail, ask.Summary)
 		}
 		item := workerNeed(rec, kind, ask.ID, text, ask.CreatedAt)
-		item.Title = cmp.Or(title, item.Title)
+		item.Title, item.More = cmp.Or(title, item.Title), more
+		if item.handled, err = n.withOrchestrator(ctx, project, orchestrator, rec, ask); err != nil {
+			return nil, err
+		}
 		item.ActivityID, item.undismissed = ask.ID, kind == domain.NeedsYouPermission
 		if own {
 			item.FromOrchestrator, item.askedAt, item.workerLink = true, ask.Sequence, ""
@@ -248,31 +272,14 @@ func (n *NeedsYou) asks(ctx context.Context, projectID domain.ProjectID, orchest
 	return out, nil
 }
 
-// questionText is a question card's short header, if it has one, and its questions without their choices.
-func questionText(ask domain.OpenInteraction) (header, text string) {
-	var detail struct {
-		Schema struct {
-			Properties map[string]struct {
-				Title       string `json:"title"`
-				Description string `json:"description"`
-			} `json:"properties"`
-		} `json:"schema"`
-	}
-	if json.Unmarshal(ask.Detail, &detail) != nil {
-		return "", ask.Summary
-	}
-	questions := make([]string, 0, len(detail.Schema.Properties))
-	for i := 0; ; i++ {
-		field, ok := detail.Schema.Properties["question_"+string(rune('0'+i))]
-		if !ok || i > 9 {
-			break
-		}
+// questionText is a question card's questions without their choices.
+func questionText(ask domain.OpenInteraction) string {
+	fields := questionFields(ask.Detail)
+	questions := make([]string, 0, len(fields))
+	for _, field := range fields {
 		questions = append(questions, field.Description)
-		if i == 0 && field.Description != "" && field.Title != field.Description && field.Title != "Answer" {
-			header = field.Title
-		}
 	}
-	return header, cmp.Or(strings.TrimSpace(strings.Join(questions, "\n")), ask.Summary)
+	return cmp.Or(strings.TrimSpace(strings.Join(questions, "\n")), ask.Summary)
 }
 
 var sentenceEnd = regexp.MustCompile(`[.!?]\s|[。！？]|\n`)
@@ -329,11 +336,16 @@ func (n *NeedsYou) failures(ctx context.Context, workers map[domain.SessionID]do
 			if strings.Contains(turn.Error, `{"`) {
 				item.Title = ""
 			}
-		case reported && report.State.Blocking() && !turnFailed && !turns[id].StartedAt.After(report.CreatedAt):
+		case reported && report.State.Blocking() && !isQuestionReport(report.ID) && !turnFailed && !turns[id].StartedAt.After(report.CreatedAt):
+			if asked, err := n.store.RequestShown(ctx, id, domain.ReportQuestionPrefix+report.ID); err != nil {
+				return nil, err
+			} else if asked {
+				continue
+			}
 			item = workerNeed(rec, domain.NeedsYouStuck, string(id), cmp.Or(report.Note, report.Message), report.CreatedAt)
 			item.source = "report:" + report.ID
 			waiting := report.DeliveryState == domain.ReportPending || report.DeliveryState == domain.ReportClaimed
-			item.handled = delivers && waiting && !rec.StartedByUser && report.FilterDecision != domain.ReportFilterHold
+			item.handled = delivers && waiting && !n.overdue(report.CreatedAt) && !rec.StartedByUser && report.FilterDecision != domain.ReportFilterHold
 		default:
 			continue
 		}

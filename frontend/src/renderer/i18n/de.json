@@ -7540,6 +7540,7 @@
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"needsYou.title": "Braucht dich",
+	"needsYou.more": "+{{more}} weitere",
 	"needsYou.action.approve": "Genehmigen",
 	"needsYou.action.answer": "Antworten",
 	"needsYou.action.review": "Prüfen",

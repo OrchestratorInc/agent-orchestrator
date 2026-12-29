@@ -1185,12 +1185,23 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
-	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
+	needsYou := orchestratorevent.NewNeedsYou(store, settingsSvc.OrchestratorMode, nil)
+	workerQuestions := orchestratorevent.NewWorkerQuestions(orchestratorevent.WorkerQuestionDeps{
+		Store: store, NeedsYou: needsYou, Report: reportSvc.FileForSubagent, Notify: notificationWriter.Notify, AskReport: chatSvc.AskReport, Poke: healthLoop.Poke,
+	})
+	notificationWriter.SetQuestionHeld(workerQuestions.Held)
+	healthLoop.AddTickHook(workerQuestions)
+	unsubscribeQuestions := cdcPipe.Broadcaster.Subscribe(forwardWorkerQuestions(workerQuestions))
+	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) {
+		wakeOutcomes.TurnEnded(ctx, rec)
+		healthLoop.Poke()
+	})
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
+		unsubscribeQuestions()
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
@@ -1741,7 +1752,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
-		NeedsYou:           orchestratorevent.NewNeedsYou(store, nil),
+		NeedsYou:           needsYou,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,

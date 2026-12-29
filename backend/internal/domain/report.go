@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -219,6 +220,7 @@ type PendingInteraction struct {
 	ID      string
 	Kind    ActivityKind
 	Summary string
+	Detail  json.RawMessage
 }
 
 // ReportFilterDecision is what the V2 wake filter did with a report.

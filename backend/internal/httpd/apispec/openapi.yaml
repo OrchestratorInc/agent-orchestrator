@@ -36608,6 +36608,9 @@ components:
           - failed
           - stuck
           type: string
+        more:
+          description: How many further questions the question card has.
+          type: integer
         prUrl:
           type: string
         sessionId:

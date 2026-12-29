@@ -1,14 +1,18 @@
 package orchestratorevent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
@@ -170,9 +174,16 @@ func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions
 	return id
 }
 
+func (r *needsRig) needsYou() *NeedsYou {
+	return NewNeedsYou(r.store, func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, func() time.Time { return r.now })
+}
+
+// waited lets the orchestrator's time to answer its workers' questions pass.
+func (r *needsRig) waited() { r.now = r.now.Add(WorkerQuestionWait) }
+
 func (r *needsRig) items() []domain.NeedsYouItem {
 	r.t.Helper()
-	items, err := NewNeedsYou(r.store, func() time.Time { return r.now }).List(r.ctx, "proj")
+	items, err := r.needsYou().List(r.ctx, "proj")
 	r.must(err)
 	return items
 }
@@ -213,13 +224,14 @@ func TestNeedsYouListsWhatWaitsPermissionsFirst(t *testing.T) {
 	r.asks(r.home, domain.ActivityKindUserInput,
 		askuser.Question{Question: long, Header: "Database", Options: []askuser.Option{{Label: "Postgres"}, {Label: "MySQL"}}}, askuser.Question{Question: "When?"})
 	r.asks(askChat, domain.ActivityKindApproval)
+	r.waited()
 	r.wants("all of it", domain.NeedsYouPermission, domain.NeedsYouMerge, domain.NeedsYouFailed, domain.NeedsYouQuestion, domain.NeedsYouQuestion)
 
 	items := r.items()
 	if items[2].Title != "the agent crashed." || items[3].Title != "Which database should the new service use?" || items[3].Text != long {
 		t.Fatalf("titles = %q, %q (%q)", items[2].Title, items[3].Title, items[3].Text)
 	}
-	if own := items[4]; own.Title != "Database" || own.Text != long+"\nWhen?" || !own.FromOrchestrator || own.ActivityID == "" {
+	if own := items[4]; own.Title != "Database" || own.Text != long+"\nWhen?" || own.More != 1 || !own.FromOrchestrator || own.ActivityID == "" {
 		t.Fatalf("the orchestrator's question = %+v", own)
 	}
 	if items[1].PRURL != workerPRLink || items[1].Since.IsZero() || items[0].SessionID != asking {
@@ -376,6 +388,7 @@ func TestNeedsYouClearsAQuestion(t *testing.T) {
 	r.user()
 	r.wants("the user wrote on after the card")
 	first := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?"})
+	r.waited()
 	r.says(r.user(), link+" opened "+workerPRLink)
 	r.user()
 	r.wants("a message about its PR", domain.NeedsYouQuestion)
@@ -383,8 +396,10 @@ func TestNeedsYouClearsAQuestion(t *testing.T) {
 	r.wants("reacted to")
 	r.must(r.store.ResolveApproval(r.ctx, chat, first, `{}`, r.now))
 	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
+	r.waited()
 	r.wants("a new question", domain.NeedsYouQuestion)
 	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which disk?"})
+	r.waited()
 	r.user(r.says(r.user("other"), link+" asks for a zone."))
 	r.wants("a reaction that may be about either", domain.NeedsYouQuestion, domain.NeedsYouQuestion)
 }
@@ -406,4 +421,212 @@ func TestNeedsYouShowsABlockedWorkerOnceNothingHandlesIt(t *testing.T) {
 	r.now = r.now.Add(time.Minute)
 	r.flow.turn(r.worker, r.now, time.Time{})
 	r.wants("the worker went on")
+}
+
+// questionRig runs a worker's questions through the health pass, the real store and the real notification writer.
+type questionRig struct {
+	*needsRig
+	chatID string
+	alerts *notify.Manager
+	q      *WorkerQuestions
+	cards  []string
+}
+
+func newQuestionRig(t *testing.T) *questionRig {
+	t.Helper()
+	r := &questionRig{needsRig: newNeedsRig(t)}
+	r.chatID = r.chat(r.worker, domain.ConversationScopeSession)
+	r.restart()
+	return r
+}
+
+// restart drops everything the daemon holds in memory.
+func (r *questionRig) restart() {
+	r.alerts = notify.New(notify.Deps{Store: r.store, Clock: func() time.Time { return r.now }})
+	r.h = r.healthLoop(domain.OrchestratorModeV2)
+	r.q = NewWorkerQuestions(WorkerQuestionDeps{
+		Store: r.store, NeedsYou: r.needsYou(), Report: r.reports.FileForSubagent, Notify: r.alerts.Notify, Poke: func() {},
+		AskReport: func(ctx context.Context, id domain.SessionID, reportID, text string) error {
+			r.cards = append(r.cards, text)
+			message, schema := askuser.Form([]askuser.Question{{Question: text}})
+			detail, err := json.Marshal(map[string]any{"schema": schema})
+			r.must(err)
+			request := domain.ReportQuestionPrefix + reportID
+			return r.store.UpsertActivity(ctx, r.chatID, "", domain.ConversationActivity{
+				ID: request, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: message, Detail: detail, RequestID: request, ProviderItemID: request,
+			}, r.now)
+		},
+	})
+	r.alerts.SetQuestionHeld(r.q.Held)
+	r.h.AddTickHook(r.q)
+}
+
+// question opens a card in the worker's chat, as the lifecycle and the health loop see it.
+func (r *questionRig) question(text string) string {
+	r.t.Helper()
+	id := r.asks(r.chatID, domain.ActivityKindUserInput, askuser.Question{Question: text})
+	r.must(r.alerts.Notify(r.ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: r.worker, ProjectID: "proj"}))
+	r.pass()
+	return id
+}
+
+func (r *questionRig) pass() {
+	r.t.Helper()
+	r.now = r.now.Add(time.Second)
+	r.tick(r.h)
+	if _, err := r.coordinator.RunDue(r.ctx); err != nil && r.delivery.err == nil {
+		r.t.Fatal(err)
+	}
+}
+
+// wakeTurn starts the orchestrator's turn for its last wake.
+func (r *questionRig) wakeTurn() string {
+	r.t.Helper()
+	turn := "turn-" + strconv.Itoa(len(r.delivery.sent))
+	r.turn(r.home, r.orchestratorID(), turn, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
+	return turn
+}
+
+func (r *questionRig) userSees(when string, rows, notifications int) {
+	r.t.Helper()
+	page, err := r.store.ListNotifications(r.ctx, domain.NotificationListAll, time.Time{}, "", 10)
+	r.must(err)
+	open := len(page)
+	if got := len(r.items()); got != rows || open != notifications {
+		r.t.Fatalf("%s: %d rows and %d notifications, want %d and %d", when, got, open, rows, notifications)
+	}
+}
+
+func (r *questionRig) wakes(when string, want int) {
+	r.t.Helper()
+	if len(r.delivery.sent) != want {
+		r.t.Fatalf("%s: %d wakes, want %d: %+v", when, len(r.delivery.sent), want, r.delivery.sent)
+	}
+}
+
+func TestWorkerQuestionGoesToItsOrchestratorFirst(t *testing.T) {
+	t.Run("answered", func(t *testing.T) {
+		r := newQuestionRig(t)
+		id := r.question("Which region?")
+		r.wakes("asked", 1)
+		if wake := r.delivery.sent[0].message; !strings.Contains(wake, "Which region?") || !strings.Contains(wake, "requestId "+id) {
+			t.Fatalf("wake = %s", wake)
+		}
+		turn := r.wakeTurn()
+		r.pass()
+		r.userSees("the orchestrator reads it", 0, 0)
+		r.must(r.store.ResolveApproval(r.ctx, r.chatID, id, `{}`, r.now))
+		r.settleTurn(r.home, turn, domain.TurnStateCompleted)
+		r.pass()
+		r.waited()
+		r.pass()
+		r.userSees("answered", 0, 0)
+	})
+	t.Run("left to the user", func(t *testing.T) {
+		r := newQuestionRig(t)
+		id := r.question("Which region?")
+		r.settleTurn(r.home, r.wakeTurn(), domain.TurnStateCompleted)
+		r.pass()
+		r.userSees("the turn ended without an answer", 1, 1)
+		r.pass()
+		r.restart()
+		r.pass()
+		r.userSees("later passes", 1, 1)
+		r.wakes("later passes", 1)
+		r.must(r.store.ResolveApproval(r.ctx, r.chatID, id, `{}`, r.now))
+		r.userSees("the user answered", 0, 1)
+	})
+	t.Run("no answer in time, across a restart", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.question("Which region?")
+		r.wakeTurn()
+		if wait := r.h.NextWait(r.ctx); wait > HealthInterval {
+			t.Fatalf("next pass in %v", wait)
+		}
+		r.restart()
+		r.now = r.now.Add(WorkerQuestionWait - 20*time.Second)
+		r.pass()
+		r.userSees("just before", 0, 0)
+		if wait := r.h.NextWait(r.ctx); wait <= 0 || wait > 20*time.Second {
+			t.Fatalf("next pass in %v, want it when the wait ends", wait)
+		}
+		r.now = r.now.Add(20 * time.Second)
+		r.pass()
+		r.userSees("after 3 minutes", 1, 1)
+		r.wakes("after 3 minutes", 1)
+	})
+	t.Run("the wake fails", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.delivery.err = errors.New("the orchestrator is gone")
+		r.question("Which region?")
+		r.userSees("still trying", 0, 0)
+		r.waited()
+		r.pass()
+		r.userSees("never delivered", 1, 1)
+		r.delivery.err = nil
+		r.now = r.now.Add(time.Hour)
+		r.pass()
+		r.wakes("the question is the user's now", 0)
+	})
+	t.Run("the user answers first", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.delivery.err = reportsvc.ErrOrchestratorBusy
+		id := r.question("Which region?")
+		r.must(r.store.ResolveApproval(r.ctx, r.chatID, id, `{}`, r.now))
+		r.tick(r.h)
+		r.delivery.err = nil
+		r.now = r.now.Add(time.Hour)
+		r.pass()
+		r.wakes("nothing is left to answer", 0)
+		r.userSees("answered", 0, 0)
+	})
+}
+
+func TestWorkerQuestionGoesStraightToTheUser(t *testing.T) {
+	for name, setUp := range map[string]func(*questionRig){
+		"a worker the user started": func(r *questionRig) {
+			r.worker = r.userWorker()
+			r.chatID = r.chat(r.worker, domain.ConversationScopeSession)
+		},
+		"a paused orchestrator": func(r *questionRig) { r.setPaused(true) },
+		"no orchestrator":       func(r *questionRig) { r.setActivity(r.orchestratorID(), domain.ActivityExited) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newQuestionRig(t)
+			setUp(r)
+			r.question("Which region?")
+			r.userSees("asked", 1, 1)
+			r.wakes("asked", 0)
+		})
+	}
+	t.Run("a permission request", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.question("Which region?")
+		r.asks(r.chatID, domain.ActivityKindApproval)
+		r.pass()
+		r.userSees("beside a question the orchestrator has", 1, 1)
+		r.wants("beside a question the orchestrator has", domain.NeedsYouPermission)
+	})
+}
+
+func TestBlockedReportLeftByTheOrchestratorBecomesAQuestion(t *testing.T) {
+	r := newQuestionRig(t)
+	r.v2report(reportsvc.CreateInput{SessionID: r.worker, State: domain.ReportBlocked, Note: "Need the staging API key. The e2e suite cannot run."})
+	r.afterGather()
+	r.wakes("blocked", 1)
+	turn := r.wakeTurn()
+	r.pass()
+	r.userSees("the orchestrator reads it", 0, 0)
+	r.settleTurn(r.home, turn, domain.TurnStateCompleted)
+	r.pass()
+	r.pass()
+	if len(r.cards) != 1 || !strings.HasPrefix(r.cards[0], "Need the staging API key.") {
+		t.Fatalf("cards = %q", r.cards)
+	}
+	r.userSees("left to the user", 1, 1)
+	r.wants("left to the user", domain.NeedsYouQuestion)
+	r.wakes("a question of Orchestrator's own", 1)
+	if items := r.items(); items[0].Title != "Need the staging API key." {
+		t.Fatalf("title = %q", items[0].Title)
+	}
 }

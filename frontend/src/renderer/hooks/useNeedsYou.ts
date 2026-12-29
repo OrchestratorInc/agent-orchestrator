@@ -7,7 +7,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import type { OrchestratorTarget } from "./useProjectBot";
 
 /** One thing the user has to do for an orchestrator or one of its workers, in the order the daemon lists them. */
-export type NeedsYouItem = Pick<components["schemas"]["NeedsYouItem"], "id" | "kind" | "title" | "text" | "sessionId" | "sessionName" | "fromOrchestrator" | "activityId" | "prUrl" | "since">;
+export type NeedsYouItem = Pick<components["schemas"]["NeedsYouItem"], "id" | "kind" | "title" | "more" | "text" | "sessionId" | "sessionName" | "fromOrchestrator" | "activityId" | "prUrl" | "since">;
 
 /** A reply in the chat clears an item without a change to the session list, so the list is also read on a timer. */
 const NEEDS_YOU_REFRESH_MS = 10_000;

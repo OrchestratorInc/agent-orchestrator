@@ -23,8 +23,10 @@ type NeedsYouItem struct {
 	ID   string
 	Kind NeedsYouKind
 	// Title is one short line, empty when nothing says more than the kind. Text is all of it.
-	Title       string
-	Text        string
+	Title string
+	Text  string
+	// More is how many further questions the card has.
+	More        int
 	SessionID   SessionID
 	SessionName string
 	// FromOrchestrator marks the orchestrator's own question or permission request, which its chat shows as ActivityID.
@@ -35,10 +37,15 @@ type NeedsYouItem struct {
 	Since time.Time
 }
 
+// ReportQuestionPrefix starts the request ID of a question Orchestrator asks the user about a worker's blocked report.
+const ReportQuestionPrefix = "ao-ask-report-"
+
 // OpenInteraction is an approval or question the chat of a running session waits on.
 type OpenInteraction struct {
 	SessionID SessionID
 	ID        string
+	// RequestID is what an answer names.
+	RequestID string
 	Kind      ActivityKind
 	Summary   string
 	Detail    json.RawMessage

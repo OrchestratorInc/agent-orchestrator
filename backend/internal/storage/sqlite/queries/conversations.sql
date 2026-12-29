@@ -2827,7 +2827,7 @@ ORDER BY MIN(m.sequence);
 
 -- name: ListPendingInteractions :many
 -- An orchestrator's conversation belongs to its project: only current_session_id names the session.
-SELECT a.id, a.kind, a.summary FROM conversation_activities a
+SELECT a.id, a.kind, a.summary, a.detail_json FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 WHERE (c.session_id = sqlc.arg(session_id) OR c.current_session_id = sqlc.arg(session_id))
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
@@ -3007,7 +3007,8 @@ VALUES (?, ?, ?);
 
 -- What the chats of a project's running sessions wait on, oldest first.
 -- name: ListProjectPendingInteractions :many
-SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at,
+       a.request_id
 FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 JOIN sessions s ON s.id = c.current_session_id
@@ -3015,6 +3016,10 @@ LEFT JOIN conversation_turns t ON t.id = a.turn_id
 WHERE s.project_id = sqlc.arg(project_id) AND s.is_terminated = 0
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending' AND t.rolled_back_at IS NULL
 ORDER BY a.created_at, a.id;
+
+-- name: RequestShown :one
+SELECT EXISTS (SELECT 1 FROM conversation_activities a JOIN conversations c ON c.id = a.conversation_id
+WHERE c.session_id = sqlc.arg(session_id) AND a.request_id = sqlc.arg(request_id)) AS shown;
 
 -- The messages of a chat since a time, with the whole of each turn they are in and those queued before it that joined a
 -- turn since. An assistant's text is only read for the links in it, and a user's content for what it quotes.

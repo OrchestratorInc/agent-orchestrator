@@ -158,7 +158,11 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn, cfg.BackgroundCI)))
 		if orchestratorID != "" {
-			sections = append(sections, words(orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)))
+			coordination := orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)
+			if v2Worker && !usersOwn {
+				coordination = strings.Replace(coordination, "true blockers, cross-session coordination, or decisions you cannot resolve locally", "cross-session coordination; ask questions as Worker Reports says", 1)
+			}
+			sections = append(sections, words(coordination))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "")))
@@ -616,7 +620,11 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 ` + s.parallelHelp),
 	}
 	if s.reports && s.v2Reports {
-		sections = append(sections, orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn))
+		reports := orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn)
+		if !s.usersOwn {
+			reports = orchestratorv2.WorkerReportsAndQuestions(s.reportsTo)
+		}
+		sections = append(sections, reports)
 	} else if s.reports {
 		sections = append(sections, `## Worker Reports
 

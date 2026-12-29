@@ -7540,6 +7540,7 @@
 	"quickDetails.filesChanged_one": "{{count}}件のファイル",
 	"quickDetails.filesChanged_other": "{{count}}件のファイル",
 	"needsYou.title": "対応が必要",
+	"needsYou.more": "他{{more}}件",
 	"needsYou.action.approve": "承認",
 	"needsYou.action.answer": "回答",
 	"needsYou.action.review": "レビュー",

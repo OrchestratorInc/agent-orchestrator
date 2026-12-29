@@ -7540,6 +7540,7 @@
 	"quickDetails.filesChanged_one": "파일 {{count}}개",
 	"quickDetails.filesChanged_other": "파일 {{count}}개",
 	"needsYou.title": "확인 필요",
+	"needsYou.more": "외 {{more}}개",
 	"needsYou.action.approve": "승인",
 	"needsYou.action.answer": "답변",
 	"needsYou.action.review": "리뷰",

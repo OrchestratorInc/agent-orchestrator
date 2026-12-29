@@ -162,6 +162,7 @@ type NeedsYouItemResponse struct {
 	ID               string     `json:"id"`
 	Kind             string     `json:"kind" enum:"permission,question,review,merge,failed,stuck"`
 	Title            string     `json:"title,omitempty" description:"One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind."`
+	More             int        `json:"more,omitempty" description:"How many further questions the question card has."`
 	Text             string     `json:"text,omitempty" description:"The whole text the title is taken from, without a question's choices."`
 	SessionID        string     `json:"sessionId"`
 	SessionName      string     `json:"sessionName"`

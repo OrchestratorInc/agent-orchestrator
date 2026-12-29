@@ -141,19 +141,26 @@ func (h *HealthLoop) Poke() {
 	}
 }
 
-// NextWait is how long until the next pass: HealthInterval, or sooner when the next follow-up is due or its gather window ends.
+// NextWait is how long until the next pass: HealthInterval, or sooner when the next follow-up is due, its gather window ends, or a hook is due.
 func (h *HealthLoop) NextWait(ctx context.Context) time.Duration {
-	due, ok, err := h.store.NextFollowUpDueAt(ctx)
-	if err != nil || !ok {
-		return HealthInterval
-	}
-	now := h.now()
-	for _, at := range []time.Time{due, due.Add(domain.WakeGatherWindow)} {
-		if wait := at.Sub(now); wait > 0 {
-			return min(wait, HealthInterval)
+	next, now := HealthInterval, h.now()
+	for _, hook := range h.hooks {
+		if timed, ok := hook.(interface{ NextDue() time.Time }); ok {
+			if wait := timed.NextDue().Sub(now); wait > 0 {
+				next = min(next, wait)
+			}
 		}
 	}
-	return HealthInterval
+	due, ok, err := h.store.NextFollowUpDueAt(ctx)
+	if err != nil || !ok {
+		return next
+	}
+	for _, at := range []time.Time{due, due.Add(domain.WakeGatherWindow)} {
+		if wait := at.Sub(now); wait > 0 {
+			return min(wait, next)
+		}
+	}
+	return next
 }
 
 type tickState struct {

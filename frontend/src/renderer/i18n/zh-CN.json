@@ -7522,6 +7522,7 @@
 	"quickDetails.filesChanged_one": "{{count}} 个文件",
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
 	"needsYou.title": "需要你处理",
+	"needsYou.more": "另有 {{more}} 个",
 	"needsYou.action.approve": "批准",
 	"needsYou.action.answer": "回答",
 	"needsYou.action.review": "评审",

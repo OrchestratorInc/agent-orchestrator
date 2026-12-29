@@ -1665,7 +1665,10 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 					>
 						<span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className={cn("size-icon-sm", look.tone)} /></span>
 						<span className="flex min-w-0 flex-1 flex-col">
-							<span className="truncate">{title}</span>
+							<span className="flex min-w-0 gap-1">
+								<span className="truncate">{title}</span>
+								{item.more ? <span className="shrink-0 text-muted-foreground">{t("needsYou.more", { more: item.more })}</span> : null}
+							</span>
 							{detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
 						</span>
 						{prUrl ? null : <span className={cn("shrink-0", look.tone)}>{action}</span>}

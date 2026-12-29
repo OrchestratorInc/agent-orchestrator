@@ -7660,6 +7660,7 @@
 	"quickDetails.filesChanged_one": "{{count}} file",
 	"quickDetails.filesChanged_other": "{{count}} files",
 	"needsYou.title": "Needs you",
+	"needsYou.more": "+{{more}} more",
 	"needsYou.action.approve": "Approve",
 	"needsYou.action.answer": "Answer",
 	"needsYou.action.review": "Review",

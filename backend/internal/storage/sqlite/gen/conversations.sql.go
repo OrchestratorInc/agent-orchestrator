@@ -2256,7 +2256,7 @@ func (q *Queries) ListInterruptedSessions(ctx context.Context, jsonEach interfac
 }
 
 const listPendingInteractions = `-- name: ListPendingInteractions :many
-SELECT a.id, a.kind, a.summary FROM conversation_activities a
+SELECT a.id, a.kind, a.summary, a.detail_json FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 WHERE (c.session_id = ?1 OR c.current_session_id = ?1)
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
@@ -2264,9 +2264,10 @@ ORDER BY a.sequence
 `
 
 type ListPendingInteractionsRow struct {
-	ID      string
-	Kind    domain.ActivityKind
-	Summary string
+	ID         string
+	Kind       domain.ActivityKind
+	Summary    string
+	DetailJson string
 }
 
 // An orchestrator's conversation belongs to its project: only current_session_id names the session.
@@ -2279,7 +2280,12 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 	items := []ListPendingInteractionsRow{}
 	for rows.Next() {
 		var i ListPendingInteractionsRow
-		if err := rows.Scan(&i.ID, &i.Kind, &i.Summary); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Summary,
+			&i.DetailJson,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2294,7 +2300,8 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 }
 
 const listProjectPendingInteractions = `-- name: ListProjectPendingInteractions :many
-SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.sequence, a.detail_json, a.created_at,
+       a.request_id
 FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 JOIN sessions s ON s.id = c.current_session_id
@@ -2312,6 +2319,7 @@ type ListProjectPendingInteractionsRow struct {
 	Sequence   int64
 	DetailJson string
 	CreatedAt  time.Time
+	RequestID  string
 }
 
 // What the chats of a project's running sessions wait on, oldest first.
@@ -2332,6 +2340,7 @@ func (q *Queries) ListProjectPendingInteractions(ctx context.Context, projectID 
 			&i.Sequence,
 			&i.DetailJson,
 			&i.CreatedAt,
+			&i.RequestID,
 		); err != nil {
 			return nil, err
 		}
@@ -3184,6 +3193,23 @@ func (q *Queries) ReplaceUntouchedConversationProvider(ctx context.Context, arg 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const requestShown = `-- name: RequestShown :one
+SELECT EXISTS (SELECT 1 FROM conversation_activities a JOIN conversations c ON c.id = a.conversation_id
+WHERE c.session_id = ?1 AND a.request_id = ?2) AS shown
+`
+
+type RequestShownParams struct {
+	SessionID *domain.SessionID
+	RequestID string
+}
+
+func (q *Queries) RequestShown(ctx context.Context, arg RequestShownParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, requestShown, arg.SessionID, arg.RequestID)
+	var shown bool
+	err := row.Scan(&shown)
+	return shown, err
 }
 
 const requeuePromotedConversationTurn = `-- name: RequeuePromotedConversationTurn :execrows

@@ -529,6 +529,9 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 		if err != nil {
 			return err
 		}
+		if isQuestionReport(self.ID) {
+			at = self.CreatedAt
+		}
 		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, domain.ReportReasonGather, at)
 		return err
 	case domain.OrchestratorEventDone:

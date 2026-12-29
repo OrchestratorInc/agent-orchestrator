@@ -7520,6 +7520,7 @@
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"needsYou.title": "Sizi bekliyor",
+	"needsYou.more": "+{{more}} daha",
 	"needsYou.action.approve": "Onayla",
 	"needsYou.action.answer": "Yanıtla",
 	"needsYou.action.review": "İncele",

@@ -8059,6 +8059,7 @@
 	"quickDetails.filesChanged_many": "{{count}} файлов",
 	"quickDetails.filesChanged_other": "{{count}} файлов",
 	"needsYou.title": "Нужны вы",
+	"needsYou.more": "ещё {{more}}",
 	"needsYou.action.approve": "Одобрить",
 	"needsYou.action.answer": "Ответить",
 	"needsYou.action.review": "Проверить",

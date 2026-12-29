@@ -7805,6 +7805,7 @@
 	"quickDetails.filesChanged_many": "{{count}} arquivos",
 	"quickDetails.filesChanged_other": "{{count}} arquivos",
 	"needsYou.title": "Precisa de você",
+	"needsYou.more": "+{{more}} mais",
 	"needsYou.action.approve": "Aprovar",
 	"needsYou.action.answer": "Responder",
 	"needsYou.action.review": "Revisar",

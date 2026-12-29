@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ func (s *Store) ListProjectPendingInteractions(ctx context.Context, projectID do
 	out := make([]domain.OpenInteraction, len(rows))
 	for i, r := range rows {
 		out[i] = domain.OpenInteraction{
-			SessionID: domain.SessionID(r.SessionID), ID: r.ID, Kind: r.Kind, Summary: r.Summary,
+			SessionID: domain.SessionID(r.SessionID), ID: r.ID, RequestID: r.RequestID, Kind: r.Kind, Summary: r.Summary,
 			Detail: json.RawMessage(r.DetailJson), Sequence: r.Sequence, CreatedAt: r.CreatedAt,
 		}
 	}
@@ -110,4 +111,44 @@ func quotedMessages(content []ports.ChatContent) []string {
 		}
 	}
 	return out
+}
+
+// RequestShown reports whether a session's chat ever showed a request.
+func (s *Store) RequestShown(ctx context.Context, id domain.SessionID, requestID string) (bool, error) {
+	shown, err := s.qr.RequestShown(ctx, gen.RequestShownParams{SessionID: &id, RequestID: requestID})
+	if err != nil {
+		return false, errors.Errorf("read request %s of %s: %w", requestID, id, err)
+	}
+	return shown, nil
+}
+
+// NeedsInputNotified reports whether the user has an open needs-input notification for a session, or got one since a time.
+func (s *Store) NeedsInputNotified(ctx context.Context, id domain.SessionID, since time.Time) (bool, error) {
+	notified, err := s.qr.NeedsInputNotified(ctx, gen.NeedsInputNotifiedParams{SessionID: id, Since: since.UTC()})
+	if err != nil {
+		return false, errors.Errorf("read needs-input notifications of %s: %w", id, err)
+	}
+	return notified, nil
+}
+
+// WakeTurnEnded reports whether the orchestrator is done with a wake's turn: the one its input was sent again in or joined.
+func (s *Store) WakeTurnEnded(ctx context.Context, turnID string) (bool, error) {
+	for seen := map[string]bool{}; !seen[turnID]; {
+		seen[turnID] = true
+		turn, err := s.redeliveredTurn(ctx, turnID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !turn.State.Terminal() {
+			return false, nil
+		}
+		if turn.PromotedToTurnID.String == "" {
+			return true, nil
+		}
+		turnID = turn.PromotedToTurnID.String
+	}
+	return true, nil
 }

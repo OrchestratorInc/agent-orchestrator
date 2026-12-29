@@ -12661,6 +12661,8 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "permission" | "question" | "review" | "merge" | "failed" | "stuck";
+            /** @description How many further questions the question card has. */
+            more?: number;
             prUrl?: string;
             sessionId: string;
             sessionName: string;
