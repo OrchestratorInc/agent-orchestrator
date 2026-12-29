@@ -1,3 +1,4 @@
+import { drawsNothingYet } from "../../../shared/chat/wake-tags";
 import { sameJson } from "../keepUnchanged";
 import type { BatchedDelivery, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -242,6 +243,7 @@ export function streamingTextChanges(previous: ConversationPage, next: Conversat
 		if (after === before) continue;
 		if (after.kind !== "message" || before.kind !== "message" || after.id !== before.id || !after.streaming || !before.streaming) return null;
 		if ((before.text.trim() === "") !== (after.text.trim() === "")) return null;
+		if (drawsNothingYet(before.text) !== drawsNothingYet(after.text)) return null;
 		if (!sameJson({ ...before, text: "", revision: 0 }, { ...after, text: "", revision: 0 })) return null;
 		grown.push(after);
 	}
@@ -267,7 +269,7 @@ export function olderPageFits(pages: ConversationPage[], older: ConversationPage
 }
 
 /** Pages oldest first: each names only the links its own rows need. */
-function joinedDeliveries(pages: ConversationPage[]): Pick<ConversationPage, "batchedDeliveries"> {
+export function joinedDeliveries(pages: ConversationPage[]): Pick<ConversationPage, "batchedDeliveries"> {
 	const links = new Map<string, BatchedDelivery>();
 	for (const page of pages) for (const link of page.batchedDeliveries ?? []) links.set(link.turnId, link);
 	return links.size ? { batchedDeliveries: [...links.values()] } : {};

@@ -1288,6 +1288,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									agentWorking={agentBrowserActivity?.active === true && agentBrowserActivity.tabId === tab.id}
+									agentWaiting={agentBrowserActivity?.active === false && agentBrowserActivity.turnTabId === tab.id}
 									isLoading={Boolean(tab.isLoading) || (tab.id === activeTabId && isLoading)}
 									key={tab.id}
 									onClose={handleCloseTab}
@@ -2191,6 +2193,8 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	agentWorking,
+	agentWaiting,
 	isLoading,
 	pendingUrl,
 	onSelect,
@@ -2199,6 +2203,8 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	agentWorking: boolean;
+	agentWaiting: boolean;
 	isLoading: boolean;
 	pendingUrl?: string;
 	onSelect: (tabId: string) => void;
@@ -2266,7 +2272,11 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={isLoading} />}
 				label={label.title}
 				onClose={close}
-			/>
+			>
+				{agentWorking || agentWaiting ? (
+					<span aria-hidden="true" className={agentWorking ? "browser-panel__tab-agent-ring" : "browser-panel__tab-agent-ring browser-panel__tab-agent-ring--steady"} />
+				) : null}
+			</TerminalTabFrame>
 		</div>
 	);
 });

@@ -17,6 +17,7 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ScriptRun } from "../lib/cloud-script-runs";
 import type { CloudAttachment } from "../lib/cloud-attachments";
 import type { PullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
+import { digestLines, withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
@@ -165,6 +166,8 @@ export interface ConversationTurn {
 	/** Durable human-prompt fact, independent of the loaded history page. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
+	/** The user wrote every prompt of the turn, automations they sent included. */
+	userPrompted?: boolean;
 	/**
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
@@ -414,9 +417,10 @@ export interface CommandDetail {
 	 * `stream` is accumulated output deltas: it exists while the command is still
 	 * running, and it is the only source for a command that never completes.
 	 * `aggregate` is the provider's own roll-up, which only appears on completion
-	 * and is all a fast command produces.
+	 * and is all a fast command produces. `tool` is a tool result's text, kept here
+	 * instead of in `result` because it is long.
 	 */
-	outputSource?: "stream" | "aggregate";
+	outputSource?: "stream" | "aggregate" | "tool";
 	/** Accumulation stopped at the daemon's cap; the command printed more. */
 	outputTruncated?: boolean;
 	/** The page carries only the head and tail of the output; this is its full size in bytes. */
@@ -684,7 +688,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:

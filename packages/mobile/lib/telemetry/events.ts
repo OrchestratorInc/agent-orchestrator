@@ -77,6 +77,10 @@ export const MOBILE_EVENTS = {
 	// experiment's own. Which experiments are running rides on every event as
 	// experiment_<id> flags (telemetry.ts).
 	experimentToggled: "mobile.app.experiment_toggled",
+
+	// The Try Orchestrator V2 sheet, the counterpart of the desktop's
+	// ao.orchestrators.v2_intro_action.
+	orchestratorV2IntroAction: "mobile.app.orchestrator_v2_intro_action",
 } as const;
 
 export type MobileEventName = (typeof MOBILE_EVENTS)[keyof typeof MOBILE_EVENTS];
@@ -206,6 +210,10 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		// Only an id the registry lists; never anything the person typed.
 		experiment: { oneOf: EXPERIMENT_IDS },
 		enabled: { flag: true },
+	},
+	[MOBILE_EVENTS.orchestratorV2IntroAction]: {
+		action: { oneOf: ["shown", "turn_on", "not_now", "dismissed"] },
+		opened_from: { oneOf: ["offer", "settings"] },
 	},
 	[MOBILE_EVENTS.launchTimed]: {
 		launch_kind: { oneOf: ["first", "cold", "update"] },
