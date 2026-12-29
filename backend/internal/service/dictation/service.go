@@ -774,8 +774,8 @@ func (s *Session) reset(done chan struct{}, ready bool) {
 	reset := false
 	if err == nil {
 		for event := range s.worker.events {
-			if event.Type == "ready" {
-				timeout.Reset(cancelTimeout)
+			if event.Type == "ready" && timeout.Stop() {
+				timeout = time.AfterFunc(cancelTimeout, s.worker.cancel)
 			}
 			if event.Type == "cancelled" {
 				reset = true

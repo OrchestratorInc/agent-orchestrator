@@ -10,6 +10,7 @@ import {
 	dictationStopAfterSilenceMs,
 	migrateDictationLanguage,
 } from "./dictation-preferences";
+import { dictationSoundsEnabled } from "./dictation-sound";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -106,7 +107,7 @@ export const dictationClient = {
 		let stopAfterFlush = false;
 		let stopSent = false;
 		let loadingAnnounced = false;
-		let detectSpeechAfter = Number.POSITIVE_INFINITY;
+		let detectSpeechAfter = 0;
 		let queued: ArrayBuffer[] = [];
 		let queuedBytes = 0;
 		let capturedBytes = 0;
@@ -287,7 +288,7 @@ export const dictationClient = {
 			// so the system's first-use microphone prompt, which takes focus, cannot end it.
 			onBlur = stopAutomatically;
 			window.addEventListener("blur", onBlur);
-			detectSpeechAfter = performance.now() + 250;
+			if (dictationSoundsEnabled()) detectSpeechAfter = performance.now() + 250;
 			emit({ type: "listening" });
 			if (!engineReady) {
 				loadingAnnounced = true;
