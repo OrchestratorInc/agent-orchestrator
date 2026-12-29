@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	actualLinkCap,
 	broadestLink,
@@ -18,6 +18,7 @@ import {
 	type ShareModeCap,
 	type ShareRole,
 } from "../../../shared/share/share-access";
+import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { forgetShareLinkUrls, recallShareLinkUrls, rememberShareLinkUrl } from "./shareLinkUrls";
@@ -46,6 +47,9 @@ function alreadyRevoked(error: unknown): boolean {
 	return error instanceof CloudError && error.status === 404;
 }
 
+let accountVersion = 0;
+forgetOnCloudAccountChange(() => { accountVersion += 1; });
+
 const PENDING = "pending:";
 
 /** A row shared before the control plane answered, until the grant replaces it. */
@@ -71,7 +75,7 @@ function pendingEntry(recipient: ShareRecipient, role: ShareRole, modeCap: Share
 	};
 }
 
-type Load<T> = { data?: T; error?: unknown; loading: boolean };
+type Load<T> = { data?: T; error?: unknown; loading: boolean; visit?: ReturnType<typeof createRef<AbortController>> };
 
 type GrantEdits = {
 	/** The number of the latest change asked. */
@@ -89,14 +93,16 @@ type GrantEdits = {
 
 export type SessionSharing = ReturnType<typeof useSessionSharing>;
 
-export function useSessionSharing({ client, orgId, projectId, sessionId, userId, active }: {
+export function useSessionSharing({ client, orgId, projectId, sessionId, userId, accountId = userId, active, onDenied }: {
 	client: SharingClient;
 	orgId: string;
 	projectId: string;
 	sessionId: string;
 	userId: string;
+	accountId?: string;
 	/** Whether the page is showing: reads happen only then. */
 	active: boolean;
+	onDenied?: () => void;
 }) {
 	const baseUrl = client.baseUrl;
 	// null: the control plane predates teams, so only links share.
@@ -106,6 +112,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const [linkBusy, setLinkBusy] = useState(false);
 	const [sharing, setSharing] = useState(false);
 	const reads = useRef({ access: 0, links: 0 });
+	const removedSinceRead = useRef({ grants: new Set<string>(), links: new Set<string>() });
 	const accessRef = useRef(access);
 	accessRef.current = access;
 	// Each grant's changes on their way: the latest asked, so an older one that
@@ -115,40 +122,75 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	// Changes Cloud has taken so far, counted so a read knows which happened after it started.
 	const taken = useRef(0);
 
+	const scope = JSON.stringify([accountId, orgId, projectId, sessionId]);
+	const denied = useRef(false);
+	const version = accountVersion;
+	const visit = useMemo(() => createRef<AbortController>(), [active, client, scope, userId, version]);
+	useLayoutEffect(() => {
+		if (!active) return;
+		const controller = new AbortController();
+		visit.current = controller;
+		return () => controller.abort();
+	}, [active, visit]);
+
+	const isCurrent = useCallback(() => version === accountVersion && visit.current?.signal.aborted === false, [version, visit]);
+	const lostAccess = useCallback((error: unknown, reading = false) => {
+		if (!isCurrent() || !(error instanceof CloudError)) return false;
+		if (error.status !== 401 && error.status !== 403 && !(reading && error.status === 404)) return false;
+		denied.current = true;
+		visit.current?.abort();
+		onDenied?.();
+		return true;
+	}, [isCurrent, onDenied, visit]);
+
 	const readAccess = useCallback(async () => {
+		const signal = visit.current?.signal;
+		if (!signal || !isCurrent()) return;
 		const read = ++reads.current.access;
+		const removed = removedSinceRead.current.grants;
+		removed.clear();
 		const startedAt = taken.current;
 		setAccess((current) => ({ ...current, loading: current.data === undefined }));
 		try {
-			const data = await client.getShareAccess(orgId, projectId, sessionId).catch((error: unknown) => {
+			const result = await client.getShareAccess(orgId, projectId, sessionId, signal).catch((error: unknown) => {
 				if (teamsUnavailable(error)) return null;
 				throw error;
 			});
-			if (read !== reads.current.access) return;
+			if (!isCurrent() || signal.aborted || read !== reads.current.access) return;
+			const data = result && removed.size ? { ...result, entries: result.entries.filter((entry) => !removed.has(entry.grantId)) } : result;
 			// What Cloud said is what a refused change goes back to, unless Cloud took a change after the read started.
 			for (const [id, state] of edits.current) {
 				if (state.confirmedAt <= startedAt) state.confirmed = data?.entries.find((other) => other.grantId === id);
 			}
-			setAccess({ data, loading: false });
+			setAccess({ data, loading: false, visit });
 		} catch (error) {
-			if (read === reads.current.access) setAccess((current) => ({ data: current.data, error, loading: false }));
+			if (signal.aborted || !isCurrent() || read !== reads.current.access || lostAccess(error, true)) return;
+			setAccess((current) => ({ data: current.data, error, loading: false, visit }));
 		}
-	}, [client, orgId, projectId, sessionId]);
+	}, [client, isCurrent, lostAccess, orgId, projectId, sessionId, visit]);
 
 	/** Reads the links again; resolves to them, or undefined when the read fails (it throws instead with `strict`). */
 	const readLinks = useCallback(async (strict = false): Promise<CloudShareLink[] | undefined> => {
+		const signal = visit.current?.signal;
+		if (!signal || !isCurrent()) return;
 		const read = ++reads.current.links;
+		const removed = removedSinceRead.current.links;
+		removed.clear();
 		setAllLinks((current) => ({ ...current, loading: current.data === undefined }));
 		try {
-			const { links } = await client.listShareLinks(orgId, projectId);
-			if (read === reads.current.links) setAllLinks({ data: links, loading: false });
+			const result = await client.listShareLinks(orgId, projectId, signal);
+			if (!isCurrent() || signal.aborted || read !== reads.current.links) return;
+			const links = removed.size ? result.links.filter((link) => !removed.has(link.id)) : result.links;
+			setAllLinks({ data: links, loading: false, visit });
 			return links;
 		} catch (error) {
-			if (read === reads.current.links) setAllLinks((current) => ({ data: current.data, error, loading: false }));
+			if (!signal.aborted && isCurrent() && read === reads.current.links && !lostAccess(error, true)) {
+				setAllLinks((current) => ({ data: current.data, error, loading: false, visit }));
+			}
 			if (strict) throw error;
 			return undefined;
 		}
-	}, [client, orgId, projectId]);
+	}, [client, isCurrent, lostAccess, orgId, projectId, visit]);
 
 	useEffect(() => {
 		if (!active) return;
@@ -160,16 +202,20 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const links = useMemo(() => scopeLinks(allLinks.data ?? [], "session", sessionId, now), [allLinks.data, now, sessionId]);
 	const linkIds = links.map((link) => link.id).sort().join(",");
 	useEffect(() => {
-		if (!linkIds) return;
+		if (!linkIds) {
+			setUrls((known) => Object.keys(known).length ? {} : known);
+			return;
+		}
 		let current = true;
-		void recallShareLinkUrls(baseUrl, userId, linkIds.split(",")).then((found) => {
-			if (current) setUrls((known) => ({ ...known, ...found }));
+		void recallShareLinkUrls(baseUrl, userId, linkIds.split(","), scope).then((found) => {
+			if (current) setUrls(found);
 		});
 		return () => { current = false; };
-	}, [baseUrl, linkIds, userId]);
+	}, [baseUrl, linkIds, scope, userId]);
 
+	const checked = access.visit === visit && allLinks.visit === visit;
 	const broadest = broadestLink(links);
-	const url = urlForBroadest(broadest, links, urls);
+	const url = checked ? urlForBroadest(broadest, links, urls) : undefined;
 	const copyMode: ShareCopyMode = shareCopyMode(broadest, url);
 
 	// ---- People and teams -----------------------------------------------------
@@ -192,13 +238,14 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			});
 			patchAccess((data) => withCreatedEntries(data, created, pendingIds));
 		} catch (error) {
+			lostAccess(error);
 			patchAccess((data) => ({ ...data, entries: data.entries.filter((entry) => !pendingIds.has(entry.grantId)) }));
 			throw error;
 		} finally {
 			setSharing(false);
 			void readAccess();
 		}
-	}, [client, orgId, projectId, readAccess, sessionId]);
+	}, [client, lostAccess, orgId, projectId, readAccess, sessionId]);
 
 	/**
 	 * Changes what a person or team can do. Each change sets the whole role and
@@ -237,7 +284,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 				if (state.latestRefused) show(state.confirmed);
 			}
 		} catch (error) {
-			if (state.latest === change) {
+			if (state.latest === change && !lostAccess(error)) {
 				state.latestRefused = true;
 				if (state.confirmed) show(state.confirmed);
 				void readAccess();
@@ -246,7 +293,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		} finally {
 			state.pending -= 1;
 		}
-	}, [client, orgId, projectId, readAccess]);
+	}, [client, lostAccess, orgId, projectId, readAccess]);
 
 	/** Stops a person's or team's access; the row comes back where it was if Cloud refuses. */
 	const stop = useCallback(async (entry: CloudShareEntry) => {
@@ -254,8 +301,10 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		patchAccess((data) => ({ ...data, entries: data.entries.filter((other) => other.grantId !== entry.grantId) }));
 		try {
 			await client.revokeShareGrant(orgId, projectId, entry.grantId);
+			removedSinceRead.current.grants.add(entry.grantId);
+			patchAccess((data) => ({ ...data, entries: data.entries.filter((other) => other.grantId !== entry.grantId) }));
 		} catch (error) {
-			if (index >= 0) {
+			if (index >= 0 && !lostAccess(error)) {
 				patchAccess((data) => {
 					if (data.entries.some((other) => other.grantId === entry.grantId)) return data;
 					const entries = [...data.entries];
@@ -265,15 +314,17 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			}
 			throw error;
 		}
-	}, [client, orgId, projectId]);
+	}, [client, lostAccess, orgId, projectId]);
 
 	// ---- Links ------------------------------------------------------------------
 
 	const make = async (role: ShareRole, modeCap: ShareModeCap, expiresInHours: number | undefined): Promise<string> => {
+		if (!isCurrent()) throw linkError(LINK_CHANGED);
 		const { link } = await client.createShareLink(orgId, projectId, shareLinkRequest({ scope: "session", role, modeCap, expiresInHours, sessionId }));
+		if (version !== accountVersion || denied.current) throw linkError(LINK_CHANGED);
 		const made = createdShareLinkUrl(baseUrl, orgId, link);
 		if (!made) throw linkError(MISSING_URL);
-		await rememberShareLinkUrl(baseUrl, userId, link.id, made);
+		await rememberShareLinkUrl(baseUrl, userId, link.id, made, scope);
 		setUrls((known) => ({ ...known, [link.id]: made }));
 		// Listed at once, without its secrets, so a list read that fails afterwards doesn't offer to make it again.
 		const { token: _token, url: _url, code: _code, shortUrl: _shortUrl, ...listed } = link;
@@ -287,6 +338,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	 * Cloud counted them; undefined when it didn't say.
 	 */
 	const revokeAll = async (targets: readonly CloudShareLink[], removeJoined: boolean): Promise<number | undefined> => {
+		if (version !== accountVersion || denied.current) throw linkError(LINK_CHANGED);
 		const results = await Promise.allSettled(targets.map((link) => client.revokeShareLink(orgId, projectId, link.id, removeJoined)));
 		const ended = targets.filter((_link, index) => {
 			const result = results[index]!;
@@ -296,9 +348,10 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		if (ended.length > 0) {
 			// Gone at once, so a list read that fails afterwards never offers to share a link that no longer works.
 			const gone = new Set(ended.map((link) => link.id));
+			for (const id of gone) removedSinceRead.current.links.add(id);
 			setAllLinks((current) => (current.data ? { ...current, data: current.data.filter((link) => !gone.has(link.id)) } : current));
 			setUrls((known) => Object.fromEntries(Object.entries(known).filter(([id]) => !gone.has(id))));
-			await forgetShareLinkUrls([...gone]);
+			await forgetShareLinkUrls(baseUrl, userId, [...gone], scope);
 		}
 		if (failures.length > 0) throw new LinkRevokeError(failures.length, failures[0]);
 		const counts = results.flatMap((result) => (result.status === "fulfilled" && typeof result.value.removedGrants === "number" ? [result.value.removedGrants] : []));
@@ -314,6 +367,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	/** The session's live links as Cloud has them now; the ones shown when Cloud can't be read. */
 	const liveLinks = async (): Promise<CloudShareLink[]> => {
 		const fresh = await readLinks();
+		if (!isCurrent()) throw linkError(LINK_CHANGED);
 		return fresh ? scopeLinks(fresh, "session", sessionId, Date.now()) : links;
 	};
 
@@ -335,9 +389,13 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 
 	/** Runs one link change at a time, then reads the links (and, when people may have lost access, the access list) again. */
 	const linkChange = <T,>(change: () => Promise<T>, accessToo: boolean) => async (): Promise<T> => {
+		if (!isCurrent() || !checked) throw linkError(LINK_CHANGED);
 		setLinkBusy(true);
 		try {
 			return await change();
+		} catch (error) {
+			lostAccess(error instanceof LinkRevokeError ? error.reason : error);
+			throw error;
 		} finally {
 			setLinkBusy(false);
 			void readLinks();
@@ -388,6 +446,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 
 	const entries = useMemo(() => orderEntries(access.data?.entries ?? [], "session"), [access.data]);
 	return {
+		isCurrent,
 		/** null once Cloud says it predates teams: only links share. */
 		access: access.data,
 		accessLoading: access.loading,
@@ -411,13 +470,13 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		/** The URL that shares the broadest link's access, when this phone made one. */
 		url,
 		/** Every live link's URL this phone made, by link id. */
-		urls,
+		urls: checked ? urls : {},
 		copyMode,
 		/** People who hold access because they opened one of the session's links. */
 		joined: links.reduce((sum, link) => sum + (link.joinedCount ?? 0), 0),
 		/** Whether this Cloud reports, and so can remove, the people who joined by a link. */
 		canRemoveJoined: (allLinks.data ?? []).some((link) => typeof link.joinedCount === "number"),
-		linkBusy,
+		linkBusy: linkBusy || !checked,
 		refreshLinks: () => readLinks(),
 		refresh: () => { void readAccess(); void readLinks(); },
 		turnOn,
