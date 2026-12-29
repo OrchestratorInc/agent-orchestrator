@@ -35,6 +35,7 @@ var claudePrefixes = []string{
 	"You have exhausted your quota",
 	"You have exhausted your capacity on this model",
 	"Your organization's prepaid balance is insufficient",
+	"You have hit your ChatGPT usage limit",
 }
 
 var limitMessage = regexp.MustCompile(`(?i)^(?:usage limit (?:reached|exceeded)\b|(?:session|5-hour|weekly|daily)(?:\s+third-party)? usage limit (?:reached|exceeded)\b|the Claude account has no available quota\b)`)
@@ -45,6 +46,7 @@ const compactionLead = `prompt is too long\s*·\s*automatic compaction failed:\s
 var compactionRefused = regexp.MustCompile(`(?i)^` + compactionLead)
 var resetClock = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+(?:(tomorrow)\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)`)
 var resetISO = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))`)
+var resetMinutes = regexp.MustCompile(`(?i)\btry again in ~(\d{1,5}) min\b`)
 
 // Parse recognizes only known quota refusals, never assistant prose.
 // Clock-only deadlines require the provider's explicit IANA zone and are
@@ -67,6 +69,12 @@ func resetAt(message string, failedAt *time.Time) *time.Time {
 			return nil
 		}
 		reset = reset.UTC()
+		return &reset
+	}
+	if match := resetMinutes.FindStringSubmatch(message); match != nil && failedAt != nil {
+		minutes, _ := strconv.Atoi(match[1])
+		// The provider rounds to the nearest minute; one more avoids retrying early.
+		reset := failedAt.Add(time.Duration(minutes+1) * time.Minute).UTC()
 		return &reset
 	}
 	match := resetClock.FindStringSubmatch(message)
