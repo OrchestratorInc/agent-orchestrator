@@ -74,7 +74,7 @@ export interface CloudAutoUpdate {
 export function useCloudAutoUpdate(): CloudAutoUpdate {
 	const queryClient = useQueryClient();
 	const { cloudEnabled } = useCloudGate();
-	const { client, baseUrl, userId } = useCloudCp(cloudEnabled);
+	const { client, baseUrl, userId } = useCloudCp(cloudEnabled, { bindAccount: true });
 	const { org } = useCloudOrg(cloudEnabled);
 	const orgId = org?.id ?? "";
 	const mutationKey = ["cloud-harness-auto-update", baseUrl, userId, orgId];
