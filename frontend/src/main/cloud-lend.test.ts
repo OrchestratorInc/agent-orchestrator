@@ -598,6 +598,49 @@ describe("window scope", () => {
 		expect(ran(calls, "click")).toHaveLength(0);
 	});
 
+	it("never sees or uses Orchestrator's own windows, where the person answers", async () => {
+		const { deps, open, step, cards, calls } = setup();
+		const run = deps.computerUse;
+		deps.computerUse = vi.fn(async (route, host, body, signal) =>
+			(body as { tool?: string })?.tool === "list_windows"
+				? { ...WINDOWS, result: { windows: [...WINDOWS.result.windows, { pid: process.pid, window_id: 8, app_name: "Orchestrator", title: "" }] } }
+				: run(route, host, body, signal));
+		const socket = await open();
+		for (const tool of ["get_window_state", "click", "press_key"]) {
+			expect(await step(socket, tool, tool, { pid: process.pid, window_id: 8, key: "space" })).toMatchObject({ error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		}
+		expect(cards).toHaveLength(0);
+		expect(["get_window_state", "click", "press_key"].flatMap((tool) => ran(calls, tool))).toHaveLength(0);
+	});
+
+	it("refuses an element number whose window was read again while the person was asked", async () => {
+		const { deps, open, step, calls } = withReads(setup());
+		const socket = await open();
+		await step(socket, "read", "get_window_state", { pid: 7, window_id: 1 });
+		const run = deps.computerUse;
+		let finishRead: () => void = () => undefined;
+		const held = new Promise<void>((resolve) => { finishRead = resolve; });
+		const reading = vi.fn();
+		deps.computerUse = vi.fn(async (route, host, body, signal) => {
+			if ((body as { tool?: string })?.tool === "get_window_state") {
+				reading();
+				await held;
+			}
+			return run(route, host, body, signal);
+		});
+		let allow: (value: boolean) => void = () => undefined;
+		deps.confirm = vi.fn(() => new Promise<boolean>((resolve) => { allow = resolve; }));
+		const again = step(socket, "again", "get_window_state", { pid: 7, window_id: 1 });
+		await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+		const typed = step(socket, "typed", "set_value", { pid: 7, window_id: 1, element_index: 4, value: "a\n" });
+		await vi.waitFor(() => expect(deps.confirm).toHaveBeenCalled());
+		finishRead();
+		await again;
+		allow(true);
+		expect(await typed).toMatchObject({ error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		expect(ran(calls, "set_value")).toHaveLength(0);
+	});
+
 	it("needs the window_id for an element_index or a point when the app has several windows", async () => {
 		const harness = withReads(setup());
 		const run = harness.deps.computerUse;

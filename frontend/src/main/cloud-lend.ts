@@ -185,6 +185,8 @@ type Resolved = {
 	button?: string;
 	/** It clicks somewhere in a window whose last read shows no elements. */
 	unseen?: boolean;
+	/** The reads its element numbers and points were checked against. */
+	reads?: { window?: WindowRef; read?: Snapshot }[];
 	/** How many of the grant's steps it takes: a batch counts each of its actions. */
 	steps?: number;
 };
@@ -417,6 +419,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (!window || (ref.pid && windowIdOf(window.pid) !== ref.pid)) {
 				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "No open window has that pid and window_id; list the windows again.");
 			}
+			if (windowIdOf(window.pid) === String(process.pid)) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "Cloud sessions never see or use Orchestrator's own windows on a lent screen: the person answers there.");
+			}
 			const windowNames = windowAppNames(window);
 			if (!windowNames.length) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "This computer can't tell which app that window belongs to.");
 			if (app && !appMatches(names, windowNames)) {
@@ -427,6 +432,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		}
 		let button: string | undefined;
 		let unseen = false;
+		const reads: Resolved["reads"] = [];
 		for (const action of plan.actions) {
 			const other = otherSelector(action);
 			if (other) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: point at the element once, with its element_token, not also with ${other}.`);
@@ -434,6 +440,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			const oneWindow = action.window?.windowId || listed.filter((item) => windowIdOf(item.pid) === action.window?.pid).length === 1;
 			const window = oneWindow ? action.window : undefined;
 			const element = elementOf(known, action.token, action.index, window);
+			if (!action.token && (action.index !== undefined || CLICK_TOOLS.has(action.tool))) reads.push({ window, read: lastRead(known, window) });
 			if (!element && (TEXT_TOOLS.has(action.tool) || action.token || action.index !== undefined)) {
 				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer can't tell which element that is. Read the window with get_window_state and use an element_token from it.`);
 			}
@@ -453,7 +460,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);
 		}
-		return { app, names, button, unseen, steps: Math.max(1, plan.actions.length) };
+		return { app, names, button, unseen, reads, steps: Math.max(1, plan.actions.length) };
 	};
 
 	const outOfScope = (grant: LendGrant, message: string): never => {
@@ -615,6 +622,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 			const resolved = await Promise.race([resolveCall(call, args, signal), aborted]);
 			app = resolved.app;
 			const grant = await Promise.race([oneAtATime(call.session.id, () => admit(call, args, resolved, signal)), aborted]);
+			if (resolved.reads?.some(({ window, read }) => lastRead(snapshotsOf(call.session.id), window) !== read)) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "That window was read again before this step ran. Check the latest read and send the step again.");
+			}
 			const raw = await Promise.race([
 				deps.computerUse("call", "cloud", { tool: call.tool, arguments: args, sessionId: `cloud-${call.session.id}` }, signal),
 				aborted,

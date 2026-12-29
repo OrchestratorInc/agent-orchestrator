@@ -49,10 +49,12 @@ export function installCloudLend(options: CloudLendMainOptions) {
 			ask: (card, signal) => showCard(card, signal, options.locale(), options.showMessageBox) as Promise<GrantChoice>,
 			confirm: (card, signal) => showCard(card, signal, options.locale(), options.showMessageBox) as Promise<boolean>,
 			computerUse: options.computerUse,
-			revoked: () => void device.forget().then(() => {
-				state = "off";
-				options.changed();
-			}),
+			revoked: () => void device.forget()
+				.catch((error: unknown) => options.log("[cloud-lend] could not save that this computer was removed", error))
+				.then(() => {
+					state = "off";
+					options.changed();
+				}),
 			inUse: (sessions) => options.inUse(sessions, () => lend?.stopUse()),
 			state: (next) => {
 				state = next;

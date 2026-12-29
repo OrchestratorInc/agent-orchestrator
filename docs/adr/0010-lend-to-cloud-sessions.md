@@ -155,6 +155,8 @@ until the session has read that window, and then always asks.
   session's steps (`LOCAL_SIGN_IN`) and forgets what it last read. Cancel ends
   the grant. If nobody answers within 9 minutes, or the link to AO Cloud
   drops, every grant ends, so nothing resumes on a half-finished sign-in.
+- **Orchestrator's own windows are off limits.** The person answers there, so no
+  step reads or acts in them, whatever apps are allowed.
 - **Window-only capture.** Screen steps capture the window being driven, not
   the whole screen.
 - **Tripwires.** Repeated attempts to leave the allowed apps end the grant, and
