@@ -135,7 +135,7 @@ import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
 import { isSessionUnread, sessionReadKey, sharedReadState, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
-import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
+import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type NewWorker, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
@@ -845,6 +845,31 @@ export const SidebarV2 = memo(function SidebarV2({
 	const [standaloneRootOver, setStandaloneRootOver] = useState(false);
 	const sessionsHeaderRef = useRef<HTMLDivElement>(null);
 	const collapsedFolders = useSidebarViewStore((state) => state.collapsedFolders);
+	const newWorkers = useSidebarViewStore((state) => state.newWorkers);
+	useEffect(() => {
+		const added: string[] = [];
+		for (const workers of workersByProject.values()) {
+			for (const { key, session } of workers) {
+				if (listedWorkerKeys.has(key)) continue;
+				listedWorkerKeys.add(key);
+				const createdAt = session.createdAt ? Date.parse(session.createdAt) : Number.NaN;
+				if (Date.now() - createdAt < NEW_WORKER_MS) added.push(key);
+			}
+		}
+		useSidebarViewStore.getState().addNewWorkers(added);
+	}, [workersByProject]);
+	useEffect(() => useSidebarViewStore.getState().noteSessionOpened(activeListKey), [activeListKey, newWorkers]);
+	useEffect(() => {
+		const { setFolderCollapsed } = useSidebarViewStore.getState();
+		for (const [key, { addedAt }] of newWorkers) {
+			if (revealedWorkerKeys.has(key) || Date.now() - addedAt > NEW_WORKER_REVEAL_MS) continue;
+			const owner = nestedOwners.get(key);
+			const folder = owner ? foldersOf(projectFolders, owner)?.find((candidate) => candidate.sessionKeys.includes(key)) : undefined;
+			if (!folder) continue;
+			revealedWorkerKeys.add(key);
+			if (folder.collapsed) setFolderCollapsed(folder.id, false);
+		}
+	}, [nestedOwners, newWorkers, projectFolders]);
 	const openFolderOf = useLatestCallback((owner: string | null, key: string) => {
 		const folders = owner === null ? standaloneFolders : foldersOf(projectFolders, owner);
 		const entry = (owner === null ? listEntries : workersByProject.get(owner))?.find((candidate) => candidate.key === key);
@@ -910,7 +935,12 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
 			const projectFolderList = (folderScopeOf(project) && foldersOf(projectFolders, key)) || [];
-			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], projectFolderList, projectFolderList.length > 0);
+			const { lifted, pinned, folders, rest } = arrangeProjectSessions(
+				workersByProject.get(key) ?? [],
+				projectFolderList,
+				projectFolderList.length > 0,
+				projectFolderList.length > 0 ? (entry, filed) => liftsAboveFolders(entry, filed, newWorkers) : undefined,
+			);
 			const sectionOpen = shown.has(key);
 			const add = (workers: readonly SidebarListEntry[], open = true) => {
 				for (const worker of workers) {
@@ -919,6 +949,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				}
 			};
 			add(pinned, !(projectFolderList.length > 0 && collapsedFolders.has(pinnedFolderId(key))));
+			add(lifted);
 			for (const { folder, entries } of folders) add(entries, !folder.collapsed);
 			add(rest);
 		}
@@ -937,7 +968,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [collapsedFolders, collapsedPlaces, collapsedSharers, expandedBots, listedBots, listEntries, orchestratorLayout, pinnedOpen, projectFolders, sessionsOpen, sharedOpen, sharedSections, standaloneFolders, workersByProject]);
+	}, [collapsedFolders, collapsedPlaces, collapsedSharers, expandedBots, listedBots, listEntries, newWorkers, orchestratorLayout, pinnedOpen, projectFolders, sessionsOpen, sharedOpen, sharedSections, standaloneFolders, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -2815,6 +2846,17 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 
 const NO_WORKERS: readonly SidebarListEntry[] = [];
 const NO_FOLDERS: readonly ListedFolder[] = [];
+/** A worker created this recently when the sidebar first lists it is new: it shows above its list's folders and flashes. */
+const NEW_WORKER_MS = 2 * 60_000;
+/** How long after a new worker shows up a collapsed folder it was spawned into still opens. */
+const NEW_WORKER_REVEAL_MS = 10_000;
+const listedWorkerKeys = new Set<string>();
+const revealedWorkerKeys = new Set<string>();
+
+/** A worker an orchestrator's list with folders shows above them: one waiting on the user, or a new one in no folder. */
+function liftsAboveFolders(entry: SidebarListEntry, filed: boolean, newWorkers: ReadonlyMap<string, NewWorker>): boolean {
+	return getSessionRowIndicator(entry.session) === "input" || (!filed && newWorkers.has(entry.key));
+}
 
 /** An expanded orchestrator's sessions: pinned ones (in a Pinned folder once it has folders), then its folders, then the rest. */
 function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId, hiddenHostId, onKilled, onOpenEntry, onPlace, onReorder, onRootOver, projectRef }: {
@@ -2836,7 +2878,11 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
 	const hasFolderRows = folders.length > 0 || namingFolder;
 	const pinnedFolder = usePinnedFolder(folderScope && folders.length > 0 ? folderScope.key : null);
-	const arranged = useMemo(() => arrangeProjectSessions(workers, folders, pinnedFolder !== null), [folders, pinnedFolder, workers]);
+	const newWorkers = useSidebarViewStore((state) => state.newWorkers);
+	const arranged = useMemo(
+		() => arrangeProjectSessions(workers, folders, pinnedFolder !== null, folders.length > 0 ? (entry, filed) => liftsAboveFolders(entry, filed, newWorkers) : undefined),
+		[folders, newWorkers, pinnedFolder, workers],
+	);
 	const sessionOf = useLatestCallback((key: string) => workers.find((entry) => entry.key === key)?.session);
 	if (!hasFolderRows) {
 		return (
@@ -2878,6 +2924,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{pinnedFolder.collapsed ? null : arranged.pinned.map((entry) => renderRow(entry, consumeDragClick))}
 					</ProjectFolder>
 				) : arranged.pinned.map((entry) => renderRow(entry, consumeDragClick))}
+				{arranged.lifted.map((entry) => renderRow(entry, consumeDragClick))}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (
 					<ProjectFolder
 						activeKey={activeKey}
@@ -2914,14 +2961,32 @@ function ProjectFolder({ activeKey, entries, folder, ...row }: { activeKey?: str
 	const { t } = useTranslation();
 	const signalKey = useSessionReadStore((state) => (folder.collapsed ? folderSignalEntry(entries, state)?.key : undefined));
 	const session = entries.find((entry) => entry.key === signalKey)?.session;
+	let waiting = 0;
+	let working: FolderSignal["working"] = null;
+	if (folder.collapsed) {
+		for (const entry of entries) {
+			const indicator = getSessionRowIndicator(entry.session);
+			if (indicator === "input") waiting += 1;
+			else if (indicator === "working" || (indicator === "fixing_ci" && !working)) working = indicator;
+		}
+	}
 	let signal: FolderSignal | null = null;
-	if (session) {
+	if (waiting > 0 || working) {
+		signal = {
+			waiting,
+			working,
+			marker: null,
+			urgent: waiting > 0,
+			label: [waiting > 0 ? t("shell.folderWaiting", { count: waiting }) : "", working ? t(ACTIVITY_LABEL_KEYS[working]) : ""].filter(Boolean).join(", "),
+		};
+	} else if (session) {
 		const indicator = getSessionRowIndicator(session);
 		signal = {
-			indicator,
+			waiting: 0,
+			working: null,
+			marker: { indicator, session },
 			urgent: !indicator || isUrgentMarker(isSessionRowWorkingIndicator(indicator) ? null : indicator),
 			label: indicator ? t(indicator === "attention" ? attentionLabelKey(session.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : t("threads.unread"),
-			session,
 		};
 	}
 	return <SidebarFolderRow containsActive={entries.some((entry) => entry.key === activeKey)} count={entries.length} folder={folder} signal={signal} {...row} />;
@@ -3726,10 +3791,12 @@ const ListSessionRow = memo(function ListSessionRow({
 		[attributes, consumeDragClick, entry.key, isDragging, listeners, setActivatorNodeRef, setNodeRef],
 	);
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
+	const flash = useSidebarViewStore((state) => state.flashingWorkers.has(entry.key));
 	return (
 		<SessionRow
 			active={active}
 			cloud={entry.cloud}
+			flash={flash}
 			hostLabel={hideHost ? undefined : entry.hostLabel}
 			indented={false}
 			onKilled={onKilled}
@@ -3751,10 +3818,12 @@ const StaticSessionRow = memo(function StaticSessionRow({ entry, active, onOpenE
 	hideHost?: boolean;
 }) {
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
+	const flash = useSidebarViewStore((state) => state.flashingWorkers.has(entry.key));
 	return (
 		<SessionRow
 			active={active}
 			cloud={entry.cloud}
+			flash={flash}
 			hostLabel={hideHost ? undefined : entry.hostLabel}
 			indented={false}
 			onKilled={onKilled}
@@ -3913,12 +3982,15 @@ const SessionRow = memo(function SessionRow({
 	indented = true,
 	tree = false,
 	listIsDragging = false,
+	flash = false,
 	onKilled,
 	onOpen,
 	reorder,
 }: {
 	session: WorkspaceSession;
 	active: boolean;
+	/** A new worker's row takes the chat's jump-to-message flash once. */
+	flash?: boolean;
 	hostLabel?: string;
 	/** Mark the row as a Cloud session, in a list (the Scratchpad) that mixes them with local ones. */
 	cloud?: boolean;
@@ -4142,6 +4214,7 @@ const SessionRow = memo(function SessionRow({
 						detailed ? detailedRowClass : cn("h-8 py-0 pr-1", tree ? "pl-0.5" : "pl-1"),
 						active && "text-foreground",
 					)}
+					data-chat-flash={flash ? "" : undefined}
 					data-session-row={sessionUiKey(session.id, session.hostId)}
 				>
 					<NavRowHighlight active={active} />
@@ -4186,6 +4259,7 @@ const SessionRow = memo(function SessionRow({
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
+					data-chat-flash={flash ? "" : undefined}
 					data-session-row={sessionUiKey(session.id, session.hostId)}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-preview-open={preview.open ? "" : undefined}

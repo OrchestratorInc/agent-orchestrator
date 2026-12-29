@@ -1,4 +1,4 @@
-import { MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
+import { MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -474,6 +474,19 @@ async function readArtifactTextResponse(response: Response): Promise<{ binary: b
 	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
 	const decoded = decodeArtifactText(bytes, truncated);
 	return { ...decoded, bytes, size, truncated };
+}
+
+export type ArtifactSource = { content: string; fingerprint: string };
+
+/** A local text artifact's whole content as it is now, past what the file view shows, with the fingerprint a save must name. */
+export async function fetchArtifactSource(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string): Promise<ArtifactSource> {
+	const url = artifactContentUrl(sessionId, path, rawUrl);
+	const response = url ? await fetch(url, { cache: "no-store" }) : undefined;
+	if (!response?.ok) throw new Error(errorMessage);
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_SOURCE_BYTES);
+	const { binary, content } = decodeArtifactText(bytes, truncated);
+	if (binary || truncated) throw new Error(errorMessage);
+	return { content, fingerprint: await artifactFingerprint(bytes) };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */

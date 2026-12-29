@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -62,6 +63,11 @@ func newAdapter(dataDir string, client *http.Client) Adapter {
 // LookPath resolves file against the daemon process PATH.
 func (Adapter) LookPath(file string) (string, error) {
 	return exec.LookPath(file)
+}
+
+// GitHubCLI resolves gh for onboarding and post-install verification.
+func (Adapter) GitHubCLI(ctx context.Context) (string, error) {
+	return forgecli.LookPath(ctx, "gh")
 }
 
 // RunInstall executes a server-owned installer command without interactive
