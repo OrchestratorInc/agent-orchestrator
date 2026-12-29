@@ -365,6 +365,7 @@ describe("partitionTurnItems", () => {
 		expect(visible("Checking the store next.", {}, "Done.").final).toEqual(["end"]);
 		expect(visible(long, {}, long).final).toEqual(["end"]);
 		expect(visible(long, { activityKind: "file_change" }, "Done.").final).toEqual(["end"]);
+		expect(visible(long, { detail: { command: "sed -i s/old/new/ a.ts" } }, "Done.").final).toEqual(["end"]);
 		expect(visible(long, {}, "Done.", {}).final).toEqual(["end"]);
 		expect(visible(long, {}, "Done.", { detail: { command: "ao report --done" } }).final).toEqual(["long", "end"]);
 		expect(visible(long, {}, "Done.", { activityKind: "mcp_tool", detail: { providerToolName: "mcp__ao__report" } }).final).toEqual(["long", "end"]);

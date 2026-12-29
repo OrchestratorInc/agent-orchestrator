@@ -18,10 +18,14 @@ const MAX_STEPS_AFTER_ANSWER = 1;
 type Reply = { start: number; length: number; steps: number; answerStart?: number };
 
 /** Orchestrator's own commands, such as `ao report`, are bookkeeping rather than work. */
-function isWorkStep(activity: StepActivity): boolean {
-	if (activity.detail?.parentProviderItemId) return false;
-	if (activity.activityKind === "command") return commandIntent(activity.detail?.command ?? activity.summary).program !== "ao";
-	return activity.activityKind === "mcp_tool" && mcpToolName(activity).server !== "ao";
+function workSteps(activity: StepActivity): number {
+	if (activity.activityKind === "file_change") return Infinity;
+	if (activity.detail?.parentProviderItemId) return 0;
+	if (activity.activityKind === "command") {
+		const { program, writes } = commandIntent(activity.detail?.command ?? activity.summary);
+		return writes ? Infinity : program === "ao" ? 0 : 1;
+	}
+	return activity.activityKind === "mcp_tool" && mcpToolName(activity).server !== "ao" ? 1 : 0;
 }
 
 /** Long text followed by a file edit or more than one step is usually a plan, not the answer. */
@@ -49,8 +53,8 @@ export function indexSplitReplies(items: readonly Item[]) {
 		} else {
 			const earlier = item.turnId ? lastReplies.get(item.turnId) : undefined;
 			if (item.turnId && earlier && earlier.length >= ANSWER_MIN_LENGTH && item.kind === "activity") {
-				if (isWorkStep(item)) earlier.steps++;
-				if (item.activityKind === "file_change" || earlier.steps > MAX_STEPS_AFTER_ANSWER) lastReplies.delete(item.turnId);
+				earlier.steps += workSteps(item);
+				if (earlier.steps > MAX_STEPS_AFTER_ANSWER) lastReplies.delete(item.turnId);
 			}
 			previousReply = undefined;
 		}
