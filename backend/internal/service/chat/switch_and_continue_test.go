@@ -626,7 +626,8 @@ func TestSetModel(t *testing.T) {
 	}{
 		{name: "no effort takes the default", model: "opus", wantModel: "opus"},
 		{name: "saved effort", model: "opus", effort: "low", wantModel: "opus", wantEffort: "low"},
-		{name: "unoffered effort keeps the provider's", model: "sonnet", effort: "ultra", wantModel: "sonnet", wantEffort: "high"},
+		{name: "unoffered effort keeps the provider's", model: "sonnet", effort: "ultra", wantModel: "sonnet", wantEffort: "high",
+			setup: func(c *switchContinueFakeConversation) { c.options[2].Current.Select = "auto" }},
 		{name: "refused switch", model: "opus", wantErr: true, wantModel: "sonnet", wantEffort: "high",
 			setup: func(c *switchContinueFakeConversation) { c.validateSwitchErr = refused }},
 		{name: "failed provider model write", model: "opus", wantErr: true, wantModel: "sonnet", wantEffort: "high",
@@ -642,8 +643,8 @@ func TestSetModel(t *testing.T) {
 				Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "low"}, {Value: "high"}},
 			}, ports.ChatConfigOption{
 				ID: "mode", Type: ports.ChatConfigOptionSelect,
-				Current: ports.ChatConfigOptionValue{Select: "ask"},
-				Choices: []ports.ChatConfigOptionChoice{{Value: "ask", PermissionMode: domain.PermissionModeDefault}, {Value: "auto", PermissionMode: domain.PermissionModeAuto}},
+				Current: ports.ChatConfigOptionValue{Select: "default"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "auto"}},
 			})
 			if tc.setup != nil {
 				tc.setup(conv)
@@ -662,7 +663,7 @@ func TestSetModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := controller.Settings()
-			if got.Model != tc.wantModel || strings.TrimPrefix(got.ReasoningEffort, "default") != tc.wantEffort || got.ApprovalMode != previous.ApprovalMode {
+			if got.Model != tc.wantModel || got.ReasoningEffort != tc.wantEffort || got.ApprovalMode != previous.ApprovalMode {
 				t.Fatalf("settings = %+v, want %s/%s with approvals kept", got, tc.wantModel, tc.wantEffort)
 			}
 			options, err := conv.ListConfigOptions(ctx)
