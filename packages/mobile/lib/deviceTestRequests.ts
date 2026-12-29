@@ -31,7 +31,7 @@ export async function listHostDeviceTestRequests(hostId: string, signal?: AbortS
     signal,
     timeoutMs: 10_000,
   }, async (response) => {
-    if (!response.ok) return [];
+    if (!response.ok) throw new Error(`Failed to load device test requests (${response.status})`);
     const body = (await response.json()) as { requests: DeviceTestRequest[] };
     return body.requests ?? [];
   });
@@ -55,7 +55,7 @@ export async function decideDeviceTestRequest(
     body: JSON.stringify(body),
     timeoutMs: 10_000,
   }, async (response) => {
-    if (!response.ok) return null;
+    if (!response.ok) throw new Error(`Could not ${action} the request (${response.status})`);
     const result = (await response.json()) as { request: DeviceTestRequest };
     return result.request ?? null;
   });
