@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 const askRequestPrefix = "ao-ask-"
@@ -101,7 +102,7 @@ func (c *Controller) showQuestion(ctx context.Context, question *askQuestion, me
 // restoreAskQuestions takes over the ask_user questions left open by an earlier
 // daemon. The calls that asked them are gone, so an answer goes out as the
 // user's next message.
-func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivity) {
+func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivity, files SecretFiles) {
 	for _, activity := range activities {
 		if activity.Status != domain.ActivityStatusPending || !strings.HasPrefix(activity.RequestID, askRequestPrefix) {
 			continue
@@ -115,7 +116,11 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 		if c.askQuestions == nil {
 			c.askQuestions = map[string]*askQuestion{}
 		}
-		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema)}
+		question := &askQuestion{questions: askuser.FormQuestions(detail.Schema)}
+		if request, ok := secretrequest.FormRequest(detail.Schema); ok {
+			question = &askQuestion{secret: &secretCard{request: request, files: files}}
+		}
+		c.askQuestions[activity.RequestID] = question
 	}
 }
 

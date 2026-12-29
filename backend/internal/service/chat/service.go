@@ -1566,7 +1566,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, errors.Errorf("settle uncertain queued batch: %w", err)
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
-		controller.restoreAskQuestions(liveRows.Activities)
+		controller.restoreAskQuestions(liveRows.Activities, s.secretFiles)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1597,7 +1597,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			// Independent context: retain only the current Terminal hook proof.
 			existing = ConversationRows{}
 		} else {
-			controller.restoreAskQuestions(existing.Activities)
+			controller.restoreAskQuestions(existing.Activities, s.secretFiles)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)

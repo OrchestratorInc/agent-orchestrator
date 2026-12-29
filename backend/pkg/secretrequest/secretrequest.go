@@ -5,9 +5,11 @@
 package secretrequest
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -175,6 +177,31 @@ func Form(request Request) (string, map[string]any) {
 	return request.Label, map[string]any{
 		"type": "object", "properties": properties, "required": required, "additionalProperties": false, "secretRequest": card,
 	}
+}
+
+// FormRequest reads a card's inputs back from its form. It is false for any other form.
+func FormRequest(schema []byte) (Request, bool) {
+	var form struct {
+		Properties map[string]struct {
+			Title     string `json:"title"`
+			WriteOnly bool   `json:"writeOnly"`
+		} `json:"properties"`
+		Required      []string        `json:"required"`
+		SecretRequest json.RawMessage `json:"secretRequest"`
+	}
+	if json.Unmarshal(schema, &form) != nil || form.SecretRequest == nil {
+		return Request{}, false
+	}
+	var request Request
+	for index := range MaxFields {
+		id := inputID(index)
+		input, ok := form.Properties[id]
+		if !ok {
+			break
+		}
+		request.Fields = append(request.Fields, Field{Name: id, Label: input.Title, Secret: &input.WriteOnly, Optional: !slices.Contains(form.Required, id)})
+	}
+	return request, true
 }
 
 // Value is one value the user gave, or a 1Password reference to read it from.
