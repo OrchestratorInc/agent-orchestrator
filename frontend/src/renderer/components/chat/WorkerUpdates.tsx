@@ -45,6 +45,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
 import { AGENT_LABELS, agentLabel, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
+import { isRelayedMention } from "./relayedMention";
 import { isSubagentSpawn } from "./subagent-team";
 import { WorkingSweep } from "./WorkingSweep";
 
@@ -172,7 +173,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human" || item.clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return [];
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item) || item.clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {

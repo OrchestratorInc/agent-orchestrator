@@ -79,7 +79,7 @@ func (c *conversation) RequestPermission(
 	if noFileEdits {
 		// AO decides for a V2 orchestrator and does not ask the user: what it leaves
 		// to workers is refused with the reason, and the rest runs.
-		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy(workDir, writableDir)); reason != "" {
+		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy(workDir, writableDir, c.approvalRefusal)); reason != "" {
 			if c.log != nil {
 				// Only the call's shape is logged: its input and a free-text title can carry credentials.
 				title := pointerValue(params.ToolCall.Title)

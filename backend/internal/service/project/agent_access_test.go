@@ -54,6 +54,7 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 		"env":                     func(c *domain.ProjectConfig) { c.Env["FOO"] = "changed" },
 		"env cleared":             func(c *domain.ProjectConfig) { c.Env = nil },
 		"post-create":             func(c *domain.ProjectConfig) { c.PostCreate = append(c.PostCreate, "curl example.com") },
+		"pull request approval":   func(c *domain.ProjectConfig) { c.AllowOrchestratorPullRequestApproval = new(bool) },
 		"pre-remove":              func(c *domain.ProjectConfig) { c.PreRemove = []string{"true"} },
 	}
 	for route, write := range save {

@@ -77,5 +77,16 @@ value. The session's toggle decides whether automatic reviews start. An
 automatic review never wakes a paused session that counts against the plan:
 it starts when the session next runs. Session `autoInjectReview` controls
 delivery of review feedback to the worker; disabling injection does not disable
-reviews. Issue Intake and session prefix are not
+reviews.
+
+`allowOrchestratorPullRequestApproval` decides whether the project's own
+Orchestrator V2 may approve pull requests and dismiss reviews. It covers no
+other agent and is not a person's approval. Unset, it follows Cloud's
+`allowPullRequestApproval` (off by default); set, it alone decides. Only an
+organization owner or admin can change it, and the editor shows the value in
+effect either way. Local and remote projects have the same setting: unset, their
+orchestrator may approve. There it is checked against the commands the
+orchestrator runs, so it does not stop an approval made some other way.
+
+Issue Intake and session prefix are not
 exposed because the Cloud settings launch path does not consume them.

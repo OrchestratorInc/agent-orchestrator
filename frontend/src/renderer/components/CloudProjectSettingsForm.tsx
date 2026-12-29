@@ -16,7 +16,7 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { canManageBilling, CODER_PROVIDER, ORCHESTRATOR_APPROVAL_FEATURE, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
@@ -129,11 +129,13 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		{intakeVisible ? <CloudIntakeStatus project={project} /> : null}
 		{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
 	</> : undefined;
+	const approvalStatus = project.config.allowOrchestratorPullRequestApproval !== undefined ? undefined
+		: t(project.config.allowPullRequestApproval === true ? "settings.orchestrator.approvalInheritedOn" : "settings.orchestrator.approvalInheritedOff");
 	// An orchestrator made without a repository has pull requests once one is added.
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, orchestratorApproval: offering.features.includes(ORCHESTRATOR_APPROVAL_FEATURE) ? { status: approvalStatus, readOnly: !canManageBilling(offering.org) } : undefined, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
@@ -523,7 +525,7 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, autoReview: values.autoReview,
-		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
+		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled, orchestratorApproval: values.orchestratorApproval,
 		intakeEnabled: values.intake.enabled, intakeRepo: values.intake.repo, intakeAssignee: values.intake.assignee, intakeLabel: values.intake.label,
 		workerAgent: values.worker.agent, orchestratorAgent: values.orchestrator.agent, reviewerHarness: values.reviewer.agent,
 		workerModel: values.worker.agentConfig.model, orchestratorModel: values.orchestrator.agentConfig.model, reviewerModel: values.reviewer.agentConfig.model,
@@ -552,6 +554,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		workersRequestReview: values.workersRequestReview ?? false,
 		coAuthorCommits: values.coAuthorCommits ?? true,
 		digestEnabled: values.digestEnabled ?? false,
+		orchestratorApproval: values.orchestratorApproval ?? false,
 		intake: { enabled: values.intakeEnabled, repo: values.intakeRepo, assignee: values.intakeAssignee, label: values.intakeLabel ?? "" },
 		worker: role("worker"), orchestrator: role("orchestrator"), reviewer: role("reviewer"),
 	};

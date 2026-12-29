@@ -113,6 +113,10 @@ or admin flag alone can be misleading. The provider still enforces its rules.
 If access is unconfirmed or the merge fails, stop and report the blocker.
 Never self-approve or retry through another account.
 
+A project can stop its Orchestrator V2 from approving pull requests or dismissing
+reviews. A refusal says so. Tell the user and link the pull request; never have a
+worker, a subagent or another account approve it instead.
+
 ## Reviewing someone else's
 
 1. Claim it with `ao session claim-pr <pr-ref> --no-takeover --review`. This first

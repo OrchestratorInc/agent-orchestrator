@@ -484,7 +484,12 @@ export type CloudSendMessageInput = {
 	composerEpoch?: number;
 	/** Carries on with the turn the person stopped (offering turn-continue). */
 	continuation?: boolean;
+	/** The organization's other orchestrators the text names (offering mentions.orchestrators). */
+	mentions?: { kind: "orchestrator"; projectId: string }[];
 };
+
+/** An orchestrator the caller can mention in a Cloud chat. */
+export type CloudMentionOrchestrator = { projectId: string; name: string; look: string };
 
 /** A session's conversation branches; `hiddenTurnIds` are on the ones not shown. */
 export type CloudChatBranches = { activeBranchId: string; hiddenTurnIds: string[] };

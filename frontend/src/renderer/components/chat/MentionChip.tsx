@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, type ComponentProps, type ReactNod
 import { splitByMentions } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { BotMascot } from "../bots/BotMascot";
+import { useChatLinkWorkspaces } from "./ChatMarkdown";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 
 /**
@@ -44,18 +45,20 @@ export function MentionChip({ kind, name, look, tinted, className, ...props }: {
 /** Text with the people and teams it names drawn as chips; the rest as `renderText` draws it. */
 export function MentionedText({ text, mentions, renderText }: {
 	text: string;
-	mentions: readonly { kind: "person" | "team"; id: string; name: string }[];
+	mentions: readonly { kind: "person" | "team" | "orchestrator"; id: string; name: string }[];
 	renderText?: (text: string) => ReactNode;
 }) {
 	const tint = useContext(MentionTintContext);
+	const workspaces = useChatLinkWorkspaces();
 	return splitByMentions(text, mentions).map((part, index) => typeof part === "string"
 		? <Fragment key={index}>{renderText ? renderText(part) : part}</Fragment>
 		: (
 			<MentionChip
 				key={index}
-				kind={part.kind}
+				kind={part.kind === "orchestrator" ? "bot" : part.kind}
 				name={part.name}
-				tinted={part.kind === "person" ? part.id === tint.userId : tint.teamIds?.has(part.id) === true}
+				look={part.kind === "orchestrator" ? workspaces.find((workspace) => workspace.id === part.id)?.identity?.color : undefined}
+				tinted={part.kind === "person" ? part.id === tint.userId : part.kind === "team" && tint.teamIds?.has(part.id) === true}
 			/>
 		));
 }

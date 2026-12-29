@@ -19,6 +19,8 @@ export type CloudProjectSettingsDraft = {
 	coAuthorCommits: boolean;
 	/** Orchestrator V2: the chat shows a "While you were away" summary. */
 	digestEnabled: boolean;
+	/** Orchestrator V2: the orchestrator itself may approve pull requests, as it stands: its own setting, else the project's for every agent. */
+	orchestratorApproval: boolean;
 	intake: { enabled: boolean; repo: string; assignee: string; label: string };
 };
 
@@ -57,6 +59,7 @@ export function cloudProjectSettingsDraft(project: CloudCpProject): CloudProject
 		workersRequestReview: config.workersRequestReview ?? false,
 		coAuthorCommits: config.coAuthorCommits ?? true,
 		digestEnabled: config.digest?.enabled ?? false,
+		orchestratorApproval: config.allowOrchestratorPullRequestApproval ?? (config.allowPullRequestApproval === true),
 		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "", label: intake.label ?? "" },
 	};
 }
@@ -80,6 +83,7 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	if (before.workersRequestReview !== after.workersRequestReview) config.workersRequestReview = after.workersRequestReview;
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
 	if (before.digestEnabled !== after.digestEnabled) config.digest = { enabled: after.digestEnabled };
+	if (before.orchestratorApproval !== after.orchestratorApproval) config.allowOrchestratorPullRequestApproval = after.orchestratorApproval;
 	const intake: NonNullable<typeof config.trackerIntake> = {};
 	if (before.intake.enabled && !after.intake.enabled) intake.enabled = false;
 	else {

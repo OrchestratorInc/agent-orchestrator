@@ -90,6 +90,11 @@ export function isGreetingNote(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && Boolean(item.clientMessageId?.startsWith("orchestrator-greeting:"));
 }
 
+/** AO Cloud's copy of a message that mentioned this orchestrator in another chat. Someone waits for its answer, so it and the reply show. */
+export function isRelayedMention(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && Boolean(item.clientMessageId?.startsWith("orchestrator-mention:"));
+}
+
 /** Nothing has been said or asked in the chat yet beyond the note that asks for its hello. */
 export function onlyGreetingNote(items: readonly ConversationItem[]): boolean {
 	return items.every((item) => item.kind === "message" ? isGreetingNote(item) : item.activityKind !== "user_input" && item.activityKind !== "approval");
@@ -127,7 +132,7 @@ function isSentAutomation(item: ConversationItem): boolean {
 /** A prompt AO wrote to open a turn: a wake, a batch of worker reports, a worker's message. */
 export function isDaemonLead(item: ConversationItem | undefined): boolean {
 	if (item?.kind !== "message" || item.role !== "user") return false;
-	if (isUserWritten(item) || isGreetingNote(item) || item.continuation) return false;
+	if (isUserWritten(item) || isGreetingNote(item) || isRelayedMention(item) || item.continuation) return false;
 	if (item.senderLabel === CLOUD_PULL_REQUEST_SENDER || isSentAutomation(item)) return false;
 	return item.origin === "daemon" || item.origin === "automation";
 }
@@ -282,7 +287,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		const next = items[index + 1];
 		if (next && orchestratorEraMarker(next) === "v2" && item.kind === "activity" && item.detail?.event === "context.reset") return false;
 		if (!eras[index]) return true;
-		if (item.kind === "message" && item.role === "user" && !isUserWritten(item) && !isSentAutomation(item)) return false;
+		if (item.kind === "message" && item.role === "user" && !isUserWritten(item) && !isSentAutomation(item) && !isRelayedMention(item)) return false;
 		if (isDigestReply(item) || beforeYou.has(item)) return false;
 		if (wakeOnly(item.turnId)) return isOrchestratorMessage(item);
 		return !repeatsQuestion(item) && unsaid(item) !== undefined;

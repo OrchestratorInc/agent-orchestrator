@@ -197,6 +197,9 @@ func (s *scan) forge(name string, args []value) {
 		s.block(reason)
 		return
 	}
+	if s.reviewCommand(name, group.text, action.text, args) {
+		return
+	}
 	folder := func(flags ...string) {
 		if dir, ok := flagValue(args, flags...); ok {
 			s.write(dir)
@@ -237,7 +240,7 @@ func (s *scan) forgeAPI(name string, args []value) {
 		discussion = glabDiscussion
 	}
 	method, body, mutation, reads, endpoint := "", false, false, false, ""
-	opaque := false
+	opaque, input, events := false, "", []value{}
 	for i := 0; i < len(args); i++ {
 		text := args[i].text
 		mutation = mutation || strings.Contains(text, "mutation")
@@ -253,7 +256,13 @@ func (s *scan) forgeAPI(name string, args []value) {
 		}
 		if !strings.HasPrefix(text, "-") {
 			if text != "api" && endpoint == "" {
-				endpoint, _, _ = strings.Cut(strings.TrimPrefix(text, "https://api.github.com"), "?")
+				var query string
+				endpoint, query, _ = strings.Cut(strings.TrimPrefix(text, "https://api.github.com"), "?")
+				for field := range strings.SplitSeq(query, "&") {
+					if event, ok := strings.CutPrefix(field, "event="); ok {
+						events = append(events, value{event, args[i].known})
+					}
+				}
 				endpoint = "/" + strings.Trim(endpoint, "/")
 			}
 			continue
@@ -276,8 +285,16 @@ func (s *scan) forgeAPI(name string, args []value) {
 			if query, ok := strings.CutPrefix(attached, "query="); ok {
 				reads = graphQLRead.MatchString(query)
 			}
+			if field, event, _ := strings.Cut(attached, "="); field == "event" {
+				read := args[i].known && (!strings.HasPrefix(event, "@") || flag == "-f" || flag == "--raw-field")
+				events = append(events, value{event, read})
+			} else if field == "" && !args[i].known {
+				events = append(events, value{})
+			}
 		case "--input":
-			opaque = true
+			if opaque = true; attached == "-" {
+				input = s.input
+			}
 		}
 	}
 	switch {
@@ -285,6 +302,7 @@ func (s *scan) forgeAPI(name string, args []value) {
 	case endpoint == "/graphql" && !mutation && reads && !opaque:
 	case endpoint == "/graphql" && !mutation:
 		s.block("can't tell whether this GraphQL call only reads; write the query out with -f query='query { ... }'")
+	case s.reviewCall(name, endpoint, events, opaque, input):
 	case discussion.MatchString(endpoint) && !strings.Contains(endpoint, ".."):
 	default:
 		s.block("this " + name + " api call can change a repo, which an orchestrator can't do" + useWorker)

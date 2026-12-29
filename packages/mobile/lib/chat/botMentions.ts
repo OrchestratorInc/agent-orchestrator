@@ -70,6 +70,8 @@ export type BotReply = {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
+	private?: boolean;
 };
 
 export function botReplyOf(item: ConversationItem): BotReply | undefined {

@@ -94,7 +94,7 @@ func TestEveryCommandFlagIsRefusedOrKnownSafeForAnOrchestrator(t *testing.T) {
 				return
 			}
 			name := strings.Join(path, " ") + " --" + flag.Name
-			if localshell.Policy("", "").Command("ao "+name+" x", "") == "" {
+			if localshell.Policy("", "", nil).Command("ao "+name+" x", "") == "" {
 				allowed = append(allowed, name)
 			}
 		})

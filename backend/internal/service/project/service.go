@@ -1203,6 +1203,8 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 	}
 	p.Config = projectConfigPtr(row.Config)
 	p.ConfigRevision = row.ConfigRevision
+	mayApprove := row.Config.OrchestratorMayApprove()
+	p.OrchestratorMayApprovePullRequests = &mayApprove
 	return p
 }
 

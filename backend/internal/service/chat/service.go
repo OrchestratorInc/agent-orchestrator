@@ -106,6 +106,8 @@ type Service struct {
 	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
 	orchestratorsBypass func(context.Context) (bool, error)
+	// orchestratorMayApprove: see Options.OrchestratorMayApprove.
+	orchestratorMayApprove func(context.Context, domain.ProjectID) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)
@@ -414,6 +416,10 @@ type Options struct {
 	// with permissions bypassed (Orchestrator V2). Nil leaves the mode to the user;
 	// an error (the mode could not be read) fails the start.
 	OrchestratorPermissionsFixed func(context.Context) (bool, error)
+	// OrchestratorMayApprove reports whether a project lets its V2 orchestrator
+	// approve pull requests. It is read before each command, so a change counts
+	// at once. Nil allows it.
+	OrchestratorMayApprove func(context.Context, domain.ProjectID) (bool, error)
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
@@ -465,6 +471,7 @@ func New(opts Options) *Service {
 		reconcileOutput:        opts.ReconcileOutputType,
 		hibernationEnabled:     opts.HibernationEnabled,
 		orchestratorsBypass:    opts.OrchestratorPermissionsFixed,
+		orchestratorMayApprove: opts.OrchestratorMayApprove,
 		versionRefresh:         opts.VersionRefresh,
 		sideCleanupStartDelay:  opts.SideCleanupStartDelay,
 		controllers:            make(map[domain.SessionID]*Controller),
@@ -787,6 +794,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	if writesOnlyArtifacts {
 		cfg.NoFileEdits = true
+		cfg.ApprovalRefusal = s.approvalRefusal(cfg.ProjectID)
 	}
 	if cfg.Kind == domain.KindSubagent && s.sessions != nil && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
 		if cfg.Permissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
@@ -1316,6 +1324,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Permissions:            cfg.Permissions,
 			ReadOnly:               cfg.ReadOnly,
 			NoFileEdits:            cfg.NoFileEdits,
+			ApprovalRefusal:        cfg.ApprovalRefusal,
 			SystemPrompt:           providerSystemPrompt,
 			ProviderScopeID:        providerScopeID,
 			ProviderIDsScoped:      providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
@@ -1337,6 +1346,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Permissions:           cfg.Permissions,
 			ReadOnly:              cfg.ReadOnly,
 			NoFileEdits:           cfg.NoFileEdits,
+			ApprovalRefusal:       cfg.ApprovalRefusal,
 			SystemPrompt:          providerSystemPrompt,
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,
@@ -3971,6 +3981,30 @@ func (s *Service) orchestratorWritesOnlyArtifacts(ctx context.Context, cfg Start
 		return false, errors.Errorf("read orchestrator mode for edit access: %w", err)
 	}
 	return v2, nil
+}
+
+// approvalReadTimeout bounds the settings read before an orchestrator's command.
+const approvalReadTimeout = 5 * time.Second
+
+// approvalRefusal says, each time it is asked, why the project's V2 orchestrator
+// may not approve pull requests. A setting that can't be read refuses them.
+func (s *Service) approvalRefusal(project domain.ProjectID) func() string {
+	if s.orchestratorMayApprove == nil {
+		return nil
+	}
+	return func() string {
+		ctx, cancel := context.WithTimeout(context.Background(), approvalReadTimeout)
+		defer cancel()
+		allowed, err := s.orchestratorMayApprove(ctx, project)
+		switch {
+		case err != nil:
+			s.log.Error("chat: read whether the orchestrator may approve pull requests", "project", project, "error", err)
+			return "Orchestrator couldn't read whether you may approve pull requests; try again, and tell the user if it keeps failing"
+		case !allowed:
+			return domain.OrchestratorApprovalOff
+		}
+		return ""
+	}
 }
 
 // sessionPermissionsFixed reports whether the controller's session is a V2

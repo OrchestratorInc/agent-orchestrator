@@ -83,7 +83,9 @@ type conversation struct {
 	// sandbox, and AO answers each command and patch (localshell.Policy).
 	// writableDir is its artifacts folder.
 	noFileEdits bool
-	writableDir string
+	// approvalRefusal: see ports.ChatStartConfig.ApprovalRefusal.
+	approvalRefusal func() string
+	writableDir     string
 	// turnMode is the approval mode the latest turn asked for, if any.
 	turnMode ports.PermissionMode
 	// launchMode is the permission mode the thread started or resumed with;
@@ -1262,7 +1264,7 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 // orchestratorDecision answers a V2 orchestrator's command or patch, with the
 // reason for a decline. It is empty for a request the user answers.
 func (c *conversation) orchestratorDecision(method string, params json.RawMessage) (decision, reason string) {
-	policy := localshell.Policy(c.workspace, c.writableDir)
+	policy := localshell.Policy(c.workspace, c.writableDir, c.approvalRefusal)
 	switch method {
 	case codexproto.MethodItemCommandExecutionRequestApproval:
 		var p approvalPayload

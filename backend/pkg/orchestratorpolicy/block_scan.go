@@ -201,6 +201,9 @@ func (s *scan) trap(words []*syntax.Word) {
 	}
 }
 
+// unreadPart stands in a rendered text for what can't be read.
+const unreadPart = "${unread_part}"
+
 // render is word's text with a variable in place of each part that can't be read.
 func (s *scan) render(word *syntax.Word) string {
 	var b strings.Builder
@@ -209,7 +212,7 @@ func (s *scan) render(word *syntax.Word) string {
 		if s.part(&text, part) {
 			b.WriteString(text.String())
 		} else {
-			b.WriteString("${unread_part}")
+			b.WriteString(unreadPart)
 		}
 	}
 	for _, part := range word.Parts {

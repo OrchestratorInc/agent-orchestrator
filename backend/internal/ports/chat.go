@@ -418,6 +418,9 @@ type ChatStartConfig struct {
 	// refuses those (localshell.Policy) and runs the rest under the user's mode,
 	// without asking. A driver that can do none of these refuses the start.
 	NoFileEdits bool
+	// ApprovalRefusal is asked before each command a NoFileEdits session runs: the
+	// reason it may not approve pull requests now, or "" when it may. Nil allows them.
+	ApprovalRefusal func() string
 	// DisableNetwork requests tool network isolation for read-only background
 	// conversations. Supporting drivers must not inherit reviewer network access.
 	DisableNetwork bool
@@ -476,6 +479,8 @@ type ChatResumeConfig struct {
 	ReadOnly    bool
 	// See ChatStartConfig.NoFileEdits.
 	NoFileEdits bool
+	// See ChatStartConfig.ApprovalRefusal.
+	ApprovalRefusal func() string
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
 	// to the provider process. It is not persisted in the conversation transcript.
 	SystemPrompt string

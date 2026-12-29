@@ -9,11 +9,16 @@ import (
 )
 
 // Policy is what an orchestrator working in workDir, with its own folder at
-// artifacts, may do.
-func Policy(workDir, artifacts string) orchestratorpolicy.Policy {
-	return orchestratorpolicy.Policy{
+// artifacts, may do. approvalRefusal, when set, gives the reason it may not
+// approve pull requests now, or "".
+func Policy(workDir, artifacts string, approvalRefusal func() string) orchestratorpolicy.Policy {
+	policy := orchestratorpolicy.Policy{
 		WorkDir: workDir, Artifacts: artifacts, AO: Orchestrator, Merge: "merge pull requests with ao pr merge",
 	}
+	if approvalRefusal != nil {
+		policy.Approve = approvalRefusal()
+	}
+	return policy
 }
 
 // Orchestrator holds the ao commands of a local orchestrator.

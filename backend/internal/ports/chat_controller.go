@@ -52,6 +52,8 @@ type ChatControllerStart struct {
 	// NoFileEdits denies the provider's file-edit tools while shell commands
 	// still run. Orchestrator V2 orchestrators coordinate and never edit files.
 	NoFileEdits bool
+	// ApprovalRefusal: see ChatStartConfig.ApprovalRefusal.
+	ApprovalRefusal func() string
 	// ForkHandoffNote is a text-handoff fork's copy of its original's
 	// conversation. The first start stores it with the conversation, so every
 	// later start of this agent gets it too.

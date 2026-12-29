@@ -49,6 +49,11 @@ type Project struct {
 	// Bot is how Orchestrator V2 shows the project. V1 ignores it.
 	Identity *IdentityView `json:"identity,omitempty"`
 
+	// OrchestratorMayApprovePullRequests is what
+	// config.allowOrchestratorPullRequestApproval comes to with its default. A
+	// daemon from before the setting leaves it out.
+	OrchestratorMayApprovePullRequests *bool `json:"orchestratorMayApprovePullRequests,omitempty"`
+
 	// CanonicalRepo is GitHub's current owner/name for a github.com Repo,
 	// which differs from Repo's path after a rename or transfer. Omitted for
 	// other hosts and while GitHub has not answered.

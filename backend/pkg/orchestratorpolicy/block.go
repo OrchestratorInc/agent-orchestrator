@@ -35,6 +35,9 @@ type Policy struct {
 	AO orchestratorshell.Shell
 	// Merge is the reason gh pr merge is refused with, since hosts merge differently.
 	Merge string
+	// Approve is the reason approving a pull request, or dismissing a review, is
+	// refused with. Empty allows both.
+	Approve string
 	// Protected are more folders whose files it may not change, such as the
 	// host's own tools and the agent's settings.
 	Protected []string
