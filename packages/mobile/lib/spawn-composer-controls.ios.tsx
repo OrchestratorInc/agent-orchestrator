@@ -90,6 +90,7 @@ export function SpawnComposerControls({
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? `Choose ${words.one}`;
+	const unchosen: SpawnComposerOption = { id: "", label: "", icon: words.kind === "orchestrator" ? "orchestrator" : "folder" };
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose agent";
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
@@ -123,7 +124,7 @@ export function SpawnComposerControls({
 
 					<HStack>
 						<Menu
-							label={<SelectorLabel icon={<SelectorGlyph name={projectSystemImage(selectedProject)} />} title={projectLabel} />}
+							label={<SelectorLabel icon={<SelectorGlyph name={projectSystemImage(selectedProject ?? unchosen)} />} title={projectLabel} />}
 							modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityIdentifier("spawn-project")]}
 						>
 							{projects.flatMap((project) => [

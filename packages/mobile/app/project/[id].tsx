@@ -143,7 +143,8 @@ function ProjectScreenContent() {
 	const hostWords = useProjectWords(routeHostId ?? currentHostId);
 	const boardWords = useFleetProjectWords();
 	const shown = useOrchestratorPresentation(currentHostId, row?.project.name ?? "", row?.project.identity);
-	const words = row && shown.kind === "project" ? PROJECT_WORDS : hostWords;
+	const knownMachine = hostMatches || routeHostId === CLOUD_HOST_ID || machineStates.some((host) => host.hostId === routeHostId);
+	const words = row && shown.kind === "project" ? PROJECT_WORDS : knownMachine ? hostWords : boardWords;
 	const title = row ? nameOf({ ...row.project, hostId: currentHostId ?? undefined }) : words.One;
 	// The native header's title, and this page's name in the back-history menu
 	// of a page opened from here.
