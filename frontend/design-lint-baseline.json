@@ -217,7 +217,6 @@
 		"src/renderer/components/usage/CloudPlanUsage.tsx": 5,
 		"src/renderer/components/usage/CloudUsageLimits.tsx": 1,
 		"src/renderer/components/usage/UsageChart.tsx": 1,
-		"src/renderer/components/usage/UsageLimits.tsx": 1,
 		"src/renderer/components/usage/UsagePrices.tsx": 3,
 		"src/renderer/components/usage/UsageSkeleton.tsx": 3,
 		"src/renderer/components/usage/UsageSpend.tsx": 3,
