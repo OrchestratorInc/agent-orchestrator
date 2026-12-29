@@ -789,7 +789,7 @@ function FormField({
 	if (options.length > 0) {
 		return (
 			<fieldset
-				className="group/answers min-w-0"
+				className="min-w-0"
 				disabled={disabled}
 				aria-required={required || undefined}
 				aria-invalid={invalid || undefined}
@@ -818,6 +818,20 @@ function FormField({
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
+								<span className="mt-0.5">
+									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
+								</span>
+								<span className="peer min-w-0 flex-1">
+									<span className="relative z-1 block w-fit max-w-full">
+										<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
+										{option.description ? (
+											<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
+												{option.description}
+											</span>
+										) : null}
+									</span>
+								</span>
+								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} className="select-none" /> : null}
 								<input
 									data-elicitation-answer={name}
 									type={multi ? "checkbox" : "radio"}
@@ -829,22 +843,8 @@ function FormField({
 									}
 									// Invisible but laid over the row, so a pointer beside the text lands on the real radio.
 									// It steps aside while the text is pressed, so a highlight can run past the text's end.
-									className="group-has-[[data-answer-text]:active]/answers:pointer-events-none absolute inset-0 m-0 size-full opacity-0"
+									className="absolute inset-0 m-0 size-full opacity-0 peer-active:pointer-events-none"
 								/>
-								<span className="mt-0.5">
-									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
-								</span>
-								<span className="min-w-0 flex-1">
-									<span data-answer-text="" className="relative block w-fit max-w-full">
-										<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
-										{option.description ? (
-											<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
-												{option.description}
-											</span>
-										) : null}
-									</span>
-								</span>
-								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} className="select-none" /> : null}
 							</AnswerLabel>
 						);
 					})}
@@ -1037,6 +1037,7 @@ function AnswerLabel({ className, children }: { className: string; children: Rea
 				if (event.target instanceof HTMLInputElement) return;
 				// Chromium drops a label click once a slip of the pointer selects a letter, so pick here.
 				event.preventDefault();
+				if (event.detail > 2) return;
 				const moved = Math.hypot(event.clientX - pressed.current.x, event.clientY - pressed.current.y);
 				if (moved > 4 && window.getSelection()?.isCollapsed === false) return;
 				const control = event.currentTarget.control;
