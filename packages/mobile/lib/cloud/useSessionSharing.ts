@@ -215,7 +215,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 
 	const checked = access.visit === visit && allLinks.visit === visit;
 	const broadest = broadestLink(links);
-	const url = checked ? urlForBroadest(broadest, links, urls) : undefined;
+	const url = urlForBroadest(broadest, links, urls);
 	const copyMode: ShareCopyMode = shareCopyMode(broadest, url);
 
 	// ---- People and teams -----------------------------------------------------
@@ -468,7 +468,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		/** The link general access describes. */
 		broadest,
 		/** The URL that shares the broadest link's access, when this phone made one. */
-		url,
+		url: checked ? url : undefined,
 		/** Every live link's URL this phone made, by link id. */
 		urls: checked ? urls : {},
 		copyMode,

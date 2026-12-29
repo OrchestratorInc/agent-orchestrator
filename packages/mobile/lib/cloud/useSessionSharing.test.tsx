@@ -522,6 +522,7 @@ it("withholds the local URL on return until the new visit checks access and live
 	client.listShareLinks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
 	await act(async () => renderer!.update(<Probe client={client} />));
 	expect(sharing.linkBusy).toBe(true);
+	expect(sharing.copyMode).toBe("ready");
 	expect(sharing.url).toBeUndefined();
 	expect(sharing.urls).toEqual({});
 	await act(async () => finish({ links: [] }));
