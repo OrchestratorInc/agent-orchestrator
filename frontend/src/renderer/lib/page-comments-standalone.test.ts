@@ -694,27 +694,36 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 
 		cloud.emitDocument("mousedown", { target: textNode, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
 		expect(sent("ao/commentDismiss")).toHaveLength(1);
-		cloud.page.getSelection()!.removeAllRanges();
 		cloud.emitDocument("mouseup", { target: textNode, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+
+		// Dismissing the selection must not re-report it on a later modifier release until selection changes.
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: "Release", marks: [] } });
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: null, marks: [] } });
+		const picksBeforeDismissedKeyup = sent("ao/commentPick").length;
+		cloud.emitDocument("keyup", { target: textNode, key: "Shift", isTrusted: true });
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup);
+		cloud.emitDocument("selectionchange", { target: cloud.page });
+		cloud.page.getSelection()!.removeAllRanges();
 
 		// Range crossing from page text into a button is rejected.
 		cloud.page.getSelection()!.setBaseAndExtent(textNode, 0, buttonText, 4);
 		cloud.emitDocument("mousedown", { target: textNode, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
 		cloud.emitDocument("mouseup", { target: buttonText, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		expect(sent("ao/commentPick")).toHaveLength(1);
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup);
 
 		// A button press/release must not block a subsequent keyboard selection.
 		drag(button, buttonText, 4);
 		cloud.page.getSelection()!.setBaseAndExtent(textNode, 0, textNode, 7);
 		cloud.emitDocument("keyup", { target: textNode, key: "Control", isTrusted: true });
-		expect(sent("ao/commentPick")).toHaveLength(2);
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 1);
 
-		// Releasing Shift mid-drag must not report before mouseup.
+		// Releasing Shift mid-drag must not report before mouseup, even across a pending context update.
 		cloud.emitDocument("mousedown", { target: textNode, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: null, marks: [] } });
 		cloud.page.getSelection()!.setBaseAndExtent(textNode, 0, textNode, 7);
 		cloud.emitDocument("keyup", { target: textNode, key: "Shift", isTrusted: true });
-		expect(sent("ao/commentPick")).toHaveLength(2);
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 1);
 		cloud.emitDocument("mouseup", { target: textNode, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		expect(sent("ao/commentPick")).toHaveLength(3);
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 2);
 	});
 });
