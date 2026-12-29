@@ -153,6 +153,52 @@ describe("SessionFileWorkspace", () => {
 		rerender(<SessionFileWorkspace annotation={annotation} path="src/Shorter.tsx" sessionId="shorter-scroll-session" split={false} />);
 		expect(scroll.scrollTop).toBe(100);
 	});
+
+	it("keeps a revealed line instead of finishing a stale scroll restoration on a shrunk file", async () => {
+		const onInitialLineConsumed = vi.fn();
+		const { rerender } = render(<SessionFileWorkspace annotation={annotation} path="src/LineReveal.tsx" sessionId="line-reveal-scroll-session" split={false} />);
+		const scroll = screen.getByTestId("session-file-scroll");
+		let maxScrollTop = 500;
+		let scrollTop = 0;
+		Object.defineProperties(scroll, {
+			clientHeight: { configurable: true, get: () => 100 },
+			scrollHeight: { configurable: true, get: () => maxScrollTop + 100 },
+			scrollTop: {
+				configurable: true,
+				get: () => scrollTop,
+				set: (value: number) => { scrollTop = Math.min(value, maxScrollTop); },
+			},
+		});
+		scroll.scrollTop = 500;
+		fireEvent.scroll(scroll);
+
+		rerender(<SessionFileWorkspace annotation={annotation} path="src/Other.tsx" sessionId="line-reveal-scroll-session" split={false} />);
+		maxScrollTop = 200;
+		rerender(
+			<SessionFileWorkspace
+				annotation={annotation}
+				initialLine={25}
+				initialRequestKey={9}
+				onInitialLineConsumed={onInitialLineConsumed}
+				path="src/LineReveal.tsx"
+				sessionId="line-reveal-scroll-session"
+				split={false}
+			/>,
+		);
+		expect(scroll.scrollTop).toBe(200);
+
+		fireEvent.click(screen.getByRole("button", { name: "content ready" }));
+		scroll.scrollTop = 40;
+		fireEvent.scroll(scroll);
+		fireEvent.click(screen.getByRole("button", { name: "consume line" }));
+		await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+		expect(onInitialLineConsumed).toHaveBeenCalledWith("src/LineReveal.tsx", 9);
+		expect(scroll.scrollTop).toBe(40);
+		rerender(<SessionFileWorkspace annotation={annotation} path="src/Other.tsx" sessionId="line-reveal-scroll-session" split={false} />);
+		rerender(<SessionFileWorkspace annotation={annotation} path="src/LineReveal.tsx" sessionId="line-reveal-scroll-session" split={false} />);
+		expect(scroll.scrollTop).toBe(40);
+	});
 });
 
 it("moves keyboard focus into an activated read-only file without focusing an inactive pane", async () => {
