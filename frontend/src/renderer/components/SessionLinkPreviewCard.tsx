@@ -1,6 +1,7 @@
 import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
 import { artifactTitle } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -393,7 +394,7 @@ function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArti
 				<p className="truncate text-sm font-semibold text-foreground">{artifactTitle(artifact.name)}</p>
 				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt, t)}</span>
 				<p className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-					{author}
+					{artifactTypeLabel(t, artifact)} · {author}
 					{author !== session.id ? <span> · {session.id}</span> : null}
 				</p>
 			</div>

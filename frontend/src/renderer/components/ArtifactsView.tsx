@@ -1,4 +1,4 @@
-import { artifactFileIcon } from "./artifact-file-icon";
+import { artifactFileIcon, artifactTypeLabel } from "./artifact-file-icon";
 import { ChevronDown, ChevronRight, File, Filter, List, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -1083,7 +1083,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 								) : null}
 								<span className="min-w-0 truncate text-control font-medium text-foreground">{artifactTitle(row.name)}</span>
 							</span>
-							<span className="min-w-0 truncate text-xs text-muted-foreground">{context}</span>
+							<span className="min-w-0 truncate text-xs text-muted-foreground">{[artifactTypeLabel(t, row), context].filter(Boolean).join(" · ")}</span>
 						</span>
 					</Pressable>
 					<div className="relative z-[2] flex shrink-0 items-center gap-3">

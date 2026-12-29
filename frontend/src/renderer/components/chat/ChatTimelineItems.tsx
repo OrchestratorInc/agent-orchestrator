@@ -30,6 +30,7 @@ import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./cha
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
+import { artifactTypeLabel } from "../artifact-file-icon";
 import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
@@ -6415,7 +6416,7 @@ export function TurnArtifacts({
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifactTitle(artifact.name)}</span>
-								<span className="truncate text-caption leading-4 text-passive">{t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
+								<span className="truncate text-caption leading-4 text-passive">{artifactTypeLabel(t, artifact)} · {t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
 							</span>
 						</>
 					);
