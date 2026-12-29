@@ -143,7 +143,7 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 	const noteDraft = useCallback((full: string, position?: number, hadText = false) => {
 		const text = splitCloudAttachmentReferences(full).text;
 		const edited = text !== draft.current.text;
-		const restored = (hadText && !draft.current.text) || (!keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS);
+		const restored = (text !== "" && hadText && !draft.current.text) || (!keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS);
 		// What someone wrote while alone was not meant for whoever opens the session next.
 		const writtenAlone = edited && !now.current.active && text !== "";
 		draft.current = restored || writtenAlone

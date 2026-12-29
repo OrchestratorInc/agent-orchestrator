@@ -256,12 +256,17 @@ describe("useComposerLease", () => {
 		expect(client.acquireComposer).not.toHaveBeenCalled();
 	});
 
-	it("reports a failed request", async () => {
+	it("reports a failed request only in the session that made it", async () => {
 		const client = fakeClient();
 		client.acquireComposer.mockRejectedValueOnce(new Error("offline"));
-		const { result } = render(client, live([me, aliceEditor]));
+		const { result, rerender } = renderHook(
+			(sessionId) => useComposerLease({ client, orgId: "org-1", sessionId, userId: ME, live: live([me, aliceEditor]), canWrite: true }),
+			{ initialProps: "first" },
+		);
 		act(() => result.current.noteDraft("h"));
 		await waitFor(() => expect(result.current.error).toBe("offline"));
+		rerender("second");
+		expect(result.current.error).toBeUndefined();
 	});
 
 	it("shares the holder's draft and caret, gathering quick keystrokes into one update", async () => {
