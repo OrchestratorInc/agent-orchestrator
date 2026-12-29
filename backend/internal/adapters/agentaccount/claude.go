@@ -301,8 +301,8 @@ func (c *Claude) readLimits(ctx context.Context, bin, home string, extra ...stri
 }
 
 type claudeUsageWindow struct {
-	Utilization *float64 `json:"utilization"`
-	ResetsAt    *string  `json:"resets_at"`
+	Utilization *float64   `json:"utilization"`
+	ResetsAt    usageReset `json:"resets_at"`
 }
 
 type claudeUsageBody struct {
@@ -353,6 +353,13 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 			out.Incomplete = true
 			return
 		}
+		if w.ResetsAt.invalid {
+			out.Incomplete = true
+			if *w.Utilization >= 100 {
+				out.ReachedScopes = append(out.ReachedScopes, scope)
+			}
+			return
+		}
 		if *w.Utilization < 0 || *w.Utilization > 100 {
 			out.Incomplete = true
 		}
@@ -360,11 +367,7 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 		if id == "five_hour" {
 			window.DurationMinutes = 5 * 60
 		}
-		if w.ResetsAt != nil {
-			if at, err := time.Parse(time.RFC3339, *w.ResetsAt); err == nil {
-				window.ResetsAt = &at
-			}
-		}
+		window.ResetsAt = w.ResetsAt.at
 		out.Windows = append(out.Windows, window)
 	}
 	add("five_hour", "Session (5h)", "", r.FiveHour)
@@ -391,7 +394,7 @@ func (b claudeUsageBody) autoResumeResetAt(now time.Time) *time.Time {
 		return nil
 	}
 	valid := func(w *claudeUsageWindow) bool {
-		return w != nil && w.Utilization != nil && !math.IsNaN(*w.Utilization) &&
+		return w != nil && !w.ResetsAt.invalid && w.Utilization != nil && !math.IsNaN(*w.Utilization) &&
 			!math.IsInf(*w.Utilization, 0) && *w.Utilization >= 0 && *w.Utilization <= 100
 	}
 	// Without a model-specific failure identity, a saturated model meter cannot
@@ -416,11 +419,8 @@ func (b claudeUsageBody) autoResumeResetAt(now time.Time) *time.Time {
 		if *w.Utilization < 100 {
 			continue
 		}
-		if w.ResetsAt == nil {
-			return nil
-		}
-		reset, err := time.Parse(time.RFC3339, *w.ResetsAt)
-		if err != nil || !reset.After(now) {
+		reset := w.ResetsAt.at
+		if reset == nil || !reset.After(now) {
 			return nil
 		}
 		if reset.After(latest) {

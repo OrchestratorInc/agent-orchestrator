@@ -138,10 +138,11 @@ func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {
 		t.Fatalf("window[1] = %+v, want clamped Weekly at 0%% with Gemini scope", limits.Windows[1])
 	}
 	zero := 0.0
+	reset := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	singleFull := agyUsageData{
 		Groups: []agyUsageGroup{{
 			Name:    "Gemini Models",
-			Buckets: []agyUsageBucket{{ID: "gemini-weekly", Window: "weekly", RemainingFraction: &zero, ResetTime: "2026-12-02T00:00:00Z"}},
+			Buckets: []agyUsageBucket{{ID: "gemini-weekly", Window: "weekly", RemainingFraction: &zero, ResetTime: usageReset{at: &reset}}},
 		}},
 	}.limits(now)
 	if singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "claude-opus-5-5-high", now) != nil {
