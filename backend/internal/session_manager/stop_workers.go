@@ -118,6 +118,10 @@ func (m *Manager) ForceStopWorkersForShutdown(
 	var targets []target
 	var inspectFailures []error
 	for _, rec := range records {
+		if err := ctx.Err(); err != nil {
+			inspectFailures = append(inspectFailures, errors.Errorf("force stop workers for shutdown: %w", err))
+			break
+		}
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
 		}
@@ -255,7 +259,7 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 		if rootPID <= 0 {
 			return
 		}
-		tree := aoprocess.Descendants(rootPID)
+		tree := aoprocess.Descendants(ctx, rootPID)
 		if len(tree) == 0 {
 			tree = []int{rootPID}
 		}

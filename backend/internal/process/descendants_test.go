@@ -54,7 +54,7 @@ func TestDescendantsIncludesGrandchildAndExcludesUnrelated(t *testing.T) {
 		t.Fatal("grandchild PID was not written")
 	}
 
-	got := Descendants(parent.Process.Pid)
+	got := Descendants(context.Background(), parent.Process.Pid)
 	if !slices.Contains(got, parent.Process.Pid) {
 		t.Fatalf("Descendants(%d) = %v, missing parent", parent.Process.Pid, got)
 	}

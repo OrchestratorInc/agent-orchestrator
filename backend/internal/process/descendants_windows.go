@@ -3,16 +3,17 @@
 package process
 
 import (
+	"context"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 // Descendants returns rootPID followed by all live descendant PIDs in its
-// process tree, sorted and deduplicated. Returns nil if rootPID is invalid or
-// not present in the current process table.
-func Descendants(rootPID int) []int {
-	if rootPID <= 0 {
+// process tree, sorted and deduplicated. Returns nil if rootPID is invalid,
+// ctx is canceled, or rootPID is not present in the current process table.
+func Descendants(ctx context.Context, rootPID int) []int {
+	if rootPID <= 0 || ctx.Err() != nil {
 		return nil
 	}
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -49,6 +50,9 @@ func Descendants(rootPID int) []int {
 		return ts, ok
 	}
 	return collectDescendantsWithGuard(rootPID, children, func(parent, child int) bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		parentTS, parentOK := lookupCreated(parent)
 		childTS, childOK := lookupCreated(child)
 		if parentOK && childOK && childTS < parentTS {
