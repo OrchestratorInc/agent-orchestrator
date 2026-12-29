@@ -38571,6 +38571,8 @@ components:
           items:
             $ref: '#/components/schemas/ReposetupRepoGap'
           type: array
+        hasUncommittedFiles:
+          type: boolean
         name:
           type: string
         owners:
