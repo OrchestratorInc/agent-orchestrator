@@ -157,7 +157,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 		: stage === "installing" ? (percent === undefined ? t("settings.harness.installing") : t("settings.harness.progress.installingPercent", { percent }))
 		: currentOperation === "update" ? t("settings.harness.updating")
 		: currentOperation === "install" ? t("settings.harness.installing") : t("settings.harness.working");
-	const rowError = actionError ?? authState?.error ?? (jobFailed ? npmInstallFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
+	const rowError = actionError ?? authState?.error ?? (jobFailed ? installFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
 	const listTone: HarnessTone = !isInstalled || isUnusedBuiltIn ? (rowError ? "error" : "off")
 		: rowError || needsLogin || perplexityNotConnected ? "error" : "ok";
 	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
@@ -189,11 +189,11 @@ export function reportsAuthDiagnostic(agent: { authentication: { diagnostics?: {
 
 export type HarnessDetails = ReturnType<typeof describeHarness>;
 
-function npmInstallFailureSummary(job: InstallJob | undefined, t: TFunction): string | undefined {
+function installFailureSummary(job: InstallJob | undefined, t: TFunction): string | undefined {
+	if (job?.failureCause === "disk_full") return t("settings.harness.installFailure.diskFull");
 	if (job?.method !== "npm") return undefined;
 	switch (job.failureCause) {
 		case "network": return t("settings.harness.installFailure.network");
-		case "disk_full": return t("settings.harness.installFailure.diskFull");
 		case "permission_denied": return t("settings.harness.installFailure.permissionDenied");
 		default: return undefined;
 	}
