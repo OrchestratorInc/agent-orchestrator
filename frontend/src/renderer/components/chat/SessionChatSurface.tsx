@@ -901,7 +901,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
-	const sinceMove = useMemo(() => (movedAt && renderSnapshot ? chatSinceMove(renderSnapshot.items, movedAt) : undefined), [movedAt, renderSnapshot]);
+	const renderItems = renderSnapshot?.items;
+	const sinceMove = useMemo(() => (movedAt && renderItems ? chatSinceMove(renderItems, movedAt) : undefined), [movedAt, renderItems]);
 	const shownSnapshot = useMemo(() => {
 		if (!renderSnapshot) return renderSnapshot;
 		const visible = withoutRemoteControlNotices(sinceMove ?? renderSnapshot.items);
