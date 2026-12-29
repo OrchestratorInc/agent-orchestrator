@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ComposerBot } from "../chat/botMentions";
+import { PROJECT_MARK, type ComposerBot } from "../chat/botMentions";
 import type { CloudClient } from "./client";
 import type { CloudMentionOrchestrator } from "./types";
 
@@ -9,12 +9,13 @@ export const ORCHESTRATOR_MENTIONS_FEATURE = "mentions.orchestrators";
 /**
  * The phone's composer holds a mention as its words alone, and Cloud lets a
  * private orchestrator and a shared one have the same name. Those carry the
- * start of their project's id, so the words always say which one was picked.
+ * start of their project's id, so the words always say which one was picked. So
+ * does one whose own name ends like that, or it could pass for another.
  */
 function withDistinctNames(orchestrators: readonly CloudMentionOrchestrator[]): ComposerBot[] {
 	const uses = new Map<string, number>();
 	for (const { name } of orchestrators) uses.set(name.toLowerCase(), (uses.get(name.toLowerCase()) ?? 0) + 1);
-	return orchestrators.map(({ projectId, name, look }) => uses.get(name.toLowerCase())! > 1
+	return orchestrators.map(({ projectId, name, look }) => uses.get(name.toLowerCase())! > 1 || name.search(PROJECT_MARK) >= 0
 		? { projectId, name: `${name} (${projectId.split("-", 1)[0]})`, look, sharedName: name }
 		: { projectId, name, look });
 }

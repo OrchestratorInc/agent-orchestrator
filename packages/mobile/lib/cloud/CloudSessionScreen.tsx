@@ -1306,10 +1306,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 const NO_SKILLS: never[] = [];
 const NO_MODELS: never[] = [];
 
-/** A name two orchestrators share would reach either one, or neither: nothing is sent until one is picked. */
+/** A mention that could mean another orchestrator sends nothing until one is picked. */
 function refuseAmbiguousMention(text: string, bots: readonly ComposerBot[] | undefined) {
 	const name = ambiguousMention(text, bots);
-	if (name) throw new AoError("BOT_MENTION_AMBIGUOUS", `More than one orchestrator is called ${name}. Pick the one you mean from the @ list.`);
+	if (name) throw new AoError("BOT_MENTION_AMBIGUOUS", `It isn't clear which orchestrator @${name} is. Pick it again from the @ list.`);
 }
 
 /** What a send or steer presents in a session someone else has open: the lease's grant while holding it. */

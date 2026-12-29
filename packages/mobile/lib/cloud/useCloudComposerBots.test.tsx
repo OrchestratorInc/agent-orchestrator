@@ -38,6 +38,7 @@ describe("the orchestrators a Cloud chat can mention", () => {
 	it("have names that tell apart a private and a shared one called the same", async () => {
 		const client = { listMentionCandidates: async () => ({ orchestrators: [
 			{ projectId: "3f2a91bc-1", name: "Nova", look: "violet" }, { projectId: "77d0e4aa-2", name: "nova", look: "blue" }, { projectId: "p-3", name: "Atlas", look: "red" },
+			{ projectId: "c4d5e6f7-4", name: "Nova (3f2a91bc)", look: "green" },
 		] }) } as unknown as Parameters<typeof useCloudComposerBots>[0];
 		let bots: readonly ComposerBot[] | undefined;
 		function Chat() {
@@ -48,6 +49,8 @@ describe("the orchestrators a Cloud chat can mention", () => {
 		await act(async () => { renderer = create(<Chat />); });
 		expect(bots?.map(({ projectId, name, sharedName }) => [projectId, name, sharedName])).toEqual([
 			["3f2a91bc-1", "Nova (3f2a91bc)", "Nova"], ["77d0e4aa-2", "nova (77d0e4aa)", "nova"], ["p-3", "Atlas", undefined],
+			// A name made to look like another's words keeps its own.
+			["c4d5e6f7-4", "Nova (3f2a91bc) (c4d5e6f7)", "Nova (3f2a91bc)"],
 		]);
 		await act(async () => renderer!.unmount());
 	});

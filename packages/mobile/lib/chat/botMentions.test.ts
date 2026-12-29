@@ -35,6 +35,12 @@ describe("who a message mentions", () => {
 		expect(ambiguousMention("@Bo", bots)).toBeUndefined();
 	});
 
+	it("never takes one picked earlier, and gone since, for the one left with its name", () => {
+		const left = [{ projectId: "77d0e4aa-2", name: "Nova", look: "" }];
+		expect(ambiguousMention("@Nova (3f2a91bc) ship it", left)).toBe("Nova (3f2a91bc)");
+		expect(ambiguousMention("@Nova ship it (3f2a91bc)", left)).toBeUndefined();
+	});
+
 	it("knows the machines that would silently ignore a mention", () => {
 		const old = ["0.16.2", "0.9.12", "0.16.3-nightly.202612230110", "0.16.3-nightly.202612230110+9f0c1ab"];
 		const able = ["0.16.3", "0.16.3-nightly.202612231938", "0.17.0-nightly.202701010000", "0.16.10", "1.0.0", "dev", undefined];

@@ -52,10 +52,21 @@ export function mentionedBots(text: string, bots: readonly ComposerBot[] = []): 
 	return found.sort((a, b) => a.at - b.at).map(({ mention }) => mention);
 }
 
-/** The name `text` mentions that several orchestrators go by, so it can't tell which one is meant. */
+/** How a shared name's own words end: the start of the orchestrator's project id. */
+export const PROJECT_MARK = / \([0-9a-f]{8}\)/gi;
+
+/**
+ * The words in `text` that can't tell which orchestrator is meant: a name that
+ * several go by, or one picked from the list (an older draft's) that has left it,
+ * which must not reach the one now listed by the plain name.
+ */
 export function ambiguousMention(text: string, bots: readonly ComposerBot[] = []): string | undefined {
-	const shared = bots.flatMap(({ sharedName }) => sharedName ? [{ projectId: "", name: sharedName, look: "" }] : []);
-	return shared.length ? mentionedBots(text, [...bots, ...shared]).find((mention) => !mention.projectId)?.name : undefined;
+	const listed = new Set(bots.map((bot) => bot.name.toLowerCase()));
+	const marks = new Set((text.match(PROJECT_MARK) ?? []).map((mark) => mark.toLowerCase()));
+	const unsure = bots.flatMap(({ name, sharedName }) => [...(sharedName ? [sharedName] : []), ...[...marks].map((mark) => name + mark)])
+		.filter((name) => !listed.has(name.toLowerCase()))
+		.map((name) => ({ projectId: "", name, look: "" }));
+	return unsure.length ? mentionedBots(text, [...bots, ...unsure]).find((mention) => !mention.projectId)?.name : undefined;
 }
 
 export function rankComposerBots(bots: readonly ComposerBot[], query: string): ComposerBot[] {
