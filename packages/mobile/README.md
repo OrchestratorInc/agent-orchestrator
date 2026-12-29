@@ -73,6 +73,12 @@ Cloud message images use an on-device cache scoped by server, account, organizat
 attachment ID. A workspace change hides the previous source and discards late transfers. A cache hit
 does not recheck access on the server. If the OS removes a copy, loading or retrying it fetches it again.
 
+Downloads use the mobile request lanes, with up to two long transfers per host on Android and four on
+iOS. The app tracks up to 128 pending attachment requests and remembers up to 128 missing attachments.
+After successful downloads, cleanup aims for 256 copies and 200 MiB, retaining the newest file and
+active transfers. Sign-out removes the departing account's scoped copies. Older unscoped copies stay
+unread and are eligible for eviction.
+
 | Flow | What the phone does |
 | --- | --- |
 | Sign in | The account's own sign-in, which also syncs the account's machines: Settings → Account, Sign in on an empty board, or onboarding's Sign in (an account with Cloud goes straight to the board, with no machine needed). The workspace is chosen as the desktop chooses it; a first sign-in creates one. |
