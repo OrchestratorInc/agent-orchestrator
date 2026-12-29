@@ -39,17 +39,31 @@ An active orchestrator session exists for this project.
 `+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
 
-// WorkerReviews is a V2 worker's rule for a review of its own PR. asksUser: it asks the user itself, not in its report.
-func WorkerReviews(host Host, asksUser bool) string {
+// reviewYes is what the user's yes to a review covers.
+const reviewYes = "A yes covers one pass, on that PR, by that agent. Another PR or another agent needs a new yes, and so does another pass, unless they asked for more: ask, and suggest the same agent. " +
+	"Reviews that the user's own rules or settings ask for need no question, but what they said about one PR comes first."
+
+// startReview is how to start a review the user agreed to with command, or, on a host that can't keep it to the PR and
+// agent they named (PromptInput.ExactReviews), who starts it instead: the user, in the Reviews tab of whose session.
+func startReview(exact bool, command, whose string) string {
+	if !exact {
+		return "This version of AO Cloud can't keep a review to one PR and one agent: `ao review trigger` and the `review_trigger` tool can review every open PR, on another agent. " +
+			"So never use either for a review the user agreed to, or ask anyone else to. Tell them they can start it in " + whose + " Reviews tab, with the agent they want."
+	}
+	return "With both answers, run `" + command + " --pr <url> --agent <agent>`. Always give both, with the PR's full URL: without them it can review other PRs or use another agent. " +
+		"Add `--model` and `--effort` only if the user named them, exactly as they did. The `review_trigger` tool needs the same, as `prUrl` and `agent`. " +
+		"`ao agent ls` shows which agents are ready. If the user wants the agent from their settings, find out which it is and name it. " +
+		"If the review is refused, tell them why and ask; never try again with less, or with another PR, agent, model or effort. If it reports another PR or agent than you gave, tell them at once."
+}
+
+// WorkerReviews is a V2 worker's rule for a review of its own PR. exact is PromptInput.ExactReviews; asksUser: it asks
+// the user itself, not in its report.
+func WorkerReviews(exact, asksUser bool) string {
 	ask := "Don't ask for them yourself: say in your done report which one is missing, so the user can be asked. Nobody else can answer for them."
 	if asksUser {
 		ask = "When the PR or its fixes are ready, ask the user only for what is missing, once, in one question."
 	}
-	start := "With both answers, run `ao review trigger --agent <agent>` (right after opening the PR, add `--pr <url>`) and check the agent it prints. Leave `--agent` out only when the user chose the reviewer in their settings."
-	if host == Cloud {
-		start = "You can't choose the reviewer from here: `--agent` is ignored, and `ao review trigger` runs the agent set in this session's Reviews tab, where the user can also start the review. Run it only once the user agreed to a review and set the agent they want there."
-	}
-	return `Never start or request a review of your PR on your own, by the built-in reviewer or a subagent, including another pass after you push fixes. It needs the user's answer to two things: whether they want it, and which agent runs it. Look for both in your task, in what the user said, and in what the orchestrator passed on from them. ` + ask + ` A yes covers one pass unless they asked for more; an agent they chose stays for later passes on this PR. Reviews that the user's own rules or settings ask for need no question.
-
-` + start + ` If their agent can't run it, say so and stop; never use another.`
+	return "Never start or request a review of your PR on your own, by the built-in reviewer or a subagent, including another pass after you push fixes. " +
+		"It needs the user's yes for that exact PR, and the agent they choose to run it. Look for both in your task, in what the user said, and in what the orchestrator passed on from them. " +
+		ask + " " + reviewYes + "\n\n" + startReview(exact, "ao review trigger", "this session's")
 }

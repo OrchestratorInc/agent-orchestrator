@@ -694,7 +694,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator, v2, asksUs
 	}
 	policy := `This project leaves starting a review to people: before running ` + "`" + `ao review trigger` + "`" + `, ask ` + askWho + ` whether to start a built-in review of your PR, and run it once they agree or ask for one.`
 	if v2 {
-		policy = orchestratorv2.WorkerReviews(orchestratorv2.Local, asksUser)
+		policy = orchestratorv2.WorkerReviews(true, asksUser)
 	}
 	if project.WorkersRequestReview {
 		policy = `This project asks workers to request it:
@@ -703,7 +703,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator, v2, asksUs
 - The reviewer's findings arrive in this session as PR review comments. Address each one, push, and run ` + "`ao review trigger`" + ` again for the new head.
 - When a review you requested ends, AO sends the requesting session one "AO review done" message with the verdict. For changes requested, read the linked review before reporting completion or requesting another pass. Inline findings may still be arriving. If delivery fails, check ` + "`ao review ls`" + `. Do not retry a user-cancelled review unless asked.`
 		if v2 {
-			policy += "\n- What the user said about this PR comes first: request no review they declined, and if they named an agent, pass it as `--agent <agent>` and never use another."
+			policy += "\n- What the user said about one PR comes first: add `--pr <url>` every time, so a PR whose review they declined is left out, and if they named an agent, model or effort for it, add that too and never use another."
 		}
 	}
 	return `## Native Review

@@ -22,8 +22,9 @@ create an ownership-only placeholder, or require an implementation owner just
 to review the PR.
 
 Your instructions say who must agree before you start a review. When the user
-named a reviewer agent, pass it with `--agent`: without the flag, the defaults
-under `ao review trigger` pick one.
+agreed to one, pass its PR with `--pr` and their agent with `--agent`, and any
+model or effort they named. Without `--pr` every eligible PR on the session is
+reviewed, and without `--agent` the defaults under `ao review trigger` pick one.
 
 Orchestrator's review is internal. An Orchestrator approval is not a GitHub approval: it does not
 satisfy required or independent-account reviews or branch protection, and it
@@ -191,7 +192,7 @@ forwards those comments to the worker like any other review comments. For review
 
 ```bash
 # Inside a worker: request the review of this session's PR that the user asked for
-ao review trigger --agent codex
+ao review trigger --pr https://github.com/acme/app/pull/7 --agent codex
 ```
 
 ```bash

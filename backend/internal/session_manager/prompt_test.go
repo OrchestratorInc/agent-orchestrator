@@ -522,17 +522,17 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 			Project: promptProject{ID: "mer", Name: "Mercury", Repo: "https://github.com/acme/mercury", WorkersRequestReview: requestReview},
 		})
 	}
-	const optedIn, usersWord = "Your rules ask you to request it", "request no review they declined"
+	const optedIn, usersWord = "Your rules ask you to request it", "add `--pr <url>` every time, so a PR whose review they declined is left out"
 	for _, startedByUser := range []bool{false, true} {
 		asks := v2(false, startedByUser)
-		if !strings.Contains(asks, orchestratorv2.WorkerReviews(orchestratorv2.Local, startedByUser)) || strings.Contains(asks, "ask the user or the orchestrator whether") || strings.Contains(asks, optedIn) {
-			t.Fatalf("V2 worker (started by the user: %v) should need the user's yes and choice of agent:\n%s", startedByUser, asks)
+		if !strings.Contains(asks, orchestratorv2.WorkerReviews(true, startedByUser)) || strings.Contains(asks, "ask the user or the orchestrator whether") || strings.Contains(asks, optedIn) {
+			t.Fatalf("V2 worker (started by the user: %v) should need a yes for the exact PR and agent:\n%s", startedByUser, asks)
 		}
 		if opted := v2(true, startedByUser); !strings.Contains(opted, optedIn) || !strings.Contains(opted, usersWord) || strings.Contains(opted, "Never start or request a review") {
 			t.Fatalf("V2 worker should follow the user's setting to request reviews:\n%s", opted)
 		}
 	}
-	if strings.Contains(on, usersWord) || strings.Contains(off, "which agent runs it") {
+	if strings.Contains(on, usersWord) || strings.Contains(off, "that exact PR") {
 		t.Fatal("the V1 worker's review rules changed")
 	}
 	if strings.Contains(on, "- - ") || strings.Contains(off, "- - ") {
