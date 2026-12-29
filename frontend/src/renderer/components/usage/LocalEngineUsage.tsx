@@ -5,10 +5,11 @@ import { useUsageReport } from "../../hooks/useUsageReport";
 import { apiClient } from "../../lib/api-client";
 import { formatTokens, formatUsd } from "../../lib/usage-format";
 import { usageByHarness, type UsageReport } from "../../lib/usage-report";
+import { Button } from "../ui/button";
 import { AgentAvatar } from "../AgentAvatar";
 
 import { formatRelativeTime } from "../../lib/usage-format";
-import { LimitWindowRow } from "./UsageLimits";
+import { limitGridClass, LimitWindowRow } from "./UsageLimits";
 
 type Engine = {
 	previousCheck?: number;
@@ -166,7 +167,7 @@ function ExtraEngine({ row, now, verifying, revision }: { revision: number; veri
 					</span>
 				) : null}
 			</div>
-			<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
+			<div className={limitGridClass}>
 				{grouped && meters.length>0 ? <div className="col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
  <span className="truncate text-control font-medium text-foreground">{meters[0]?.plan}</span>
 
@@ -209,7 +210,7 @@ function ExtraEngine({ row, now, verifying, revision }: { revision: number; veri
 								? t("meter.loading")
 								: quota.error || !quota.data?.rows
 									? t("meter.failed")
-									: id==="copilot" ? "No quota returned for this Copilot CLI account." : t("meter.empty")}
+									: id==="copilot" ? t("meter.copilot") : t("meter.empty")}
 					</p>
 				) : null}
 				{window.aoLocalReadings?.website && Object.hasOwn(webNames,id) ? <WebMeter id={id} now={now}/> : null}
@@ -236,6 +237,7 @@ export function webInterval(state?:WebsiteReading["state"]){
  return 180000;
 }
 function WebMeter({id,now}:{id:string;now:Date}) {
+ const { t, i18n } = useTranslation();
  const bridge=window.aoLocalReadings;
  const q=useQuery({
  queryKey:["usage","website",id],gcTime:0,retry:false,enabled:!!bridge?.website,
@@ -243,20 +245,20 @@ function WebMeter({id,now}:{id:string;now:Date}) {
  refetchIntervalInBackground:true,refetchInterval:query=>webInterval(query.state.data?.state)
  });
  const data=q.error?undefined:q.data;
- const source=data?.source==="grok"?"Grok · Cursor dashboard redirect":webNames[id];
+ const source=data?.source==="grok"?t("meter.grok"):webNames[id];
  const rows=data?.state==="ok"?data.rows??[]:[];
  return <>
  <div className="col-span-full flex flex-wrap items-baseline gap-x-2 gap-y-1">
- <span className="text-control font-medium text-foreground">{source} · Separate web account</span>
- {data?.at&&rows.length>0?<span className="text-xs text-muted-foreground">Page checked {formatRelativeTime(data.at,now,"en")}{q.isFetching?" · Updating…":""}</span>:null}
- {!q.isFetching&&!rows.length&&data?.state!=="historical"?<button type="button" className="ms-auto text-xs text-muted-foreground hover:text-foreground hover:underline" onClick={()=>void q.refetch()}>Retry {webNames[id]}</button>:null}
+ <span className="text-control font-medium text-foreground">{source} · {t("meter.separate")}</span>
+ {data?.at&&rows.length>0?<span className="text-xs text-muted-foreground">{t("meter.checked", {time: formatRelativeTime(data.at,now,i18n.language)})}{q.isFetching ? " · " + t("meter.updating") : ""}</span>:null}
+ {!q.isFetching&&!rows.length&&data?.state!=="historical"?<Button type="button" variant="quiet" size="xs" className="ms-auto" onClick={()=>void q.refetch()}>{t("meter.retry", {name: webNames[id]})}</Button>:null}
  </div>
  {rows.map((r,i)=><div className="contents" key={r.label}>
  <LimitWindowRow window={{id:id+"-web-"+i,label:r.label,usedPercent:r.used}} now={now} harness={id}/>
  {r.detail?<span className="col-span-full -mt-2 text-end text-xs tabular-nums text-muted-foreground">{r.detail}</span>:null}
  </div>)}
  {!rows.length?<p className="col-span-full text-xs text-muted-foreground" role="status">
- {q.isFetching?"Checking allowance…":data?.state==="setup"?"Separate Edge profile unavailable.":data?.state==="expired"?"Sign-in expired. Automatic checks paused.":data?.state==="redirect"?"Unexpected provider page. Automatic checks paused.":data?.state==="historical"?"AI Studio shows 28-day historical peaks only. No live balance. Checks paused until you reopen Limits.":"No verified web allowance available."}
+ {q.isFetching?t("meter.loading"):data?.state==="setup"?t("meter.setup"):data?.state==="expired"?t("meter.expired"):data?.state==="redirect"?t("meter.redirect"):data?.state==="historical"?t("meter.historical"):t("meter.unavailable")}
  </p>:null}
  </>
 }

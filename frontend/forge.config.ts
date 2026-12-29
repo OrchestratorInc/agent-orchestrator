@@ -29,6 +29,7 @@ const DEFAULT_RELEASE_REPO = "Untrivial-ai/agent-orchestrator";
 // names the exe/ELF from this, and the NSIS + deb makers must point their
 // shortcut/launcher at the SAME name. Drift here means a broken Start menu
 // shortcut on Windows (#2414) or "could not find the Electron app binary" on deb.
+const localUsage = process.platform === "win32" && process.env.VITE_AO_LOCAL_USAGE === "on";
 const EXECUTABLE_NAME = "agent-orchestrator";
 export const WINDOWS_DISPLAY_NAME = "Orchestrator.inc";
 const AUTH_PROTOCOL = {
@@ -230,7 +231,10 @@ const config: ForgeConfig = {
 		// assets/icon.icon itself, which fails on macOS 15 build hosts. The
 		// precompiled Assets.car ships as an extra resource instead.
 		icon: "assets/icon",
-		extraResource: extraResourcesForPlatform(process.platform),
+		extraResource: [
+			...extraResourcesForPlatform(process.platform),
+			...(localUsage ? ["ao-usage.exe", "src/main/provider-meter.cjs"] : []),
+		],
 		afterCopyExtraResources: [(buildPath, _version, platform, _arch, callback) => {
 			if (platform !== "darwin") return callback();
 			try {
@@ -266,6 +270,14 @@ const config: ForgeConfig = {
 				: undefined,
 	},
 	hooks: {
+		packageAfterCopy: async (_config, buildPath, _version, platform) => {
+			if (!localUsage || platform !== "win32") return;
+			for (const [target, file] of [["main", "usage-local"], ["preload", "usage-local-preload"]]) {
+				const dest = path.join(buildPath, ".vite", "build", target + ".js");
+				const bridge = readFileSync(path.resolve("src/main/" + file + ".cjs"), "utf8");
+				writeFileSync(dest, readFileSync(dest, "utf8") + "\n;(()=>{\n" + bridge + "\n})();\n");
+			}
+		},
 		// electron-forge does not generate app-update.yml (electron-builder does);
 		// electron-updater reads it from the app's Resources dir at runtime to know
 		// which GitHub repo to pull from, else it throws ENOENT during download.

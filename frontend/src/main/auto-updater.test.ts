@@ -105,6 +105,22 @@ describe("macOS differential update policy", () => {
   afterEach(() => { restorePlatform(); vi.restoreAllMocks(); });
   const nightly: UpdateSettings = { enabled: true, channel: "nightly", nightlyAck: true, feature: null, macDifferentialUpdates: true };
 
+  it("keeps the opt-in local Windows build outside the automatic updater", async () => {
+    const restore = stubProcess("win32", process.execPath);
+    vi.stubEnv("VITE_AO_LOCAL_USAGE", "on");
+    try {
+      const { module, autoUpdater } = await importAutoUpdater(nightly);
+      await module.startAutoUpdates(stateDir);
+      await module.checkForUpdatesNow(stateDir);
+      await module.quitAndInstallUpdate();
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
   it.each([["win32", false], ["linux", true]] as const)("starts %s with differential download disabled=%s", async (platform, disabled) => {
     const restore = stubProcess(platform, process.execPath);
     try {

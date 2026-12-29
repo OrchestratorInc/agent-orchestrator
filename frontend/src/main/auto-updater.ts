@@ -2938,6 +2938,7 @@ async function runStartupAutomaticCheck(stateDir: string): Promise<void> {
 }
 
 export async function startAutoUpdates(stateDir: string): Promise<void> {
+  if (process.platform === "win32" && import.meta.env.VITE_AO_LOCAL_USAGE === "on") return;
   escalationStateDir = stateDir;
   restoreStagedBuild(stateDir);
   recordUpdateDiagnostic("automatic-updates-started", { stagedVersion, stagedAtMs });
@@ -3002,6 +3003,7 @@ export async function checkForUpdatesNow(
   options: UpdateCheckOptions = {},
 ): Promise<void> {
   escalationStateDir = stateDir;
+  if (process.platform === "win32" && import.meta.env.VITE_AO_LOCAL_USAGE === "on") return;
   wireUpdaterEvents();
   // Asking again IS the explicit retry the exhausted message points at.
   forgetInstallRejections();
@@ -3381,6 +3383,7 @@ export function clearUpdateRestartRequest(): void {
 }
 
 export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
+  if (process.platform === "win32" && import.meta.env.VITE_AO_LOCAL_USAGE === "on") return;
   recordUpdateDiagnostic("install-requested", { confirmedVersion });
   if (confirmedVersion !== undefined && (typeof confirmedVersion !== "string" || !confirmedVersion.trim())) {
     throw new Error("A valid confirmed update version is required.");

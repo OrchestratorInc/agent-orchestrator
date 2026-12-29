@@ -13,6 +13,10 @@ const DESKTOP_TASKS = [
 	{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },
 ];
 
+if (process.platform === "win32" && process.env.VITE_AO_LOCAL_USAGE === "on") {
+	DESKTOP_TASKS.push({ name: "build:local-usage", script: "build-local-usage.mjs" });
+}
+
 const HOST_TASKS = [
 	{ name: "build:daemon", script: "build-daemon.mjs" },
 	{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },

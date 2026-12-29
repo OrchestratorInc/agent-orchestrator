@@ -94,6 +94,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						onEvent: unsubscribe,
 					},
 					app: {
+						usesPublicOpenRouter: async () => false,
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
 						chooseDirectories: async () => [],
@@ -1231,6 +1232,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						onEvent: unsubscribe,
 					},
 					app: {
+						usesPublicOpenRouter: async () => false,
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
 						chooseDirectories: async () => [],

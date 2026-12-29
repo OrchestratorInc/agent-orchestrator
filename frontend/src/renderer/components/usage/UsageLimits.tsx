@@ -18,6 +18,8 @@ export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
+export const limitGridClass = "grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3";
+
 export function UsageLimits({ accounts, now, illustration = true }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
@@ -49,7 +51,7 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 							<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
 						) : null}
 					</div>
-					<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
+					<div className={limitGridClass}>
 						{entry.accounts.map((account, index) => (
 							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
 						))}

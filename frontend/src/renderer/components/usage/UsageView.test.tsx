@@ -87,6 +87,16 @@ describe("UsageView", () => {
 		useUiStore.setState({ developerMode: false });
 	});
 
+	it("shows local engine readings when the local desktop bridge is available", () => {
+		vi.stubGlobal("aoLocalReadings", {});
+		try {
+			renderView();
+			expect(screen.getByText("Installed engine summary")).toBeInTheDocument();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("keeps only the title in the topbar and switches views from pills", async () => {
 		const user = userEvent.setup();
 		renderView();
@@ -97,7 +107,7 @@ describe("UsageView", () => {
 		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
 		expect(within(views).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Limits content")).toBeInTheDocument();
-		expect(screen.getByText("Installed engine summary")).toBeInTheDocument();
+		expect(screen.queryByText("Installed engine summary")).not.toBeInTheDocument();
 		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, false);
 		// Project and period only apply to spend; refresh stays for every view.
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();

@@ -1,6 +1,6 @@
 // Fixed provider pages only. No credentials, page HTML or balances are saved by the reader.
 const path=require("node:path"),fs=require("node:fs");
-const base=path.join(process.env.LOCALAPPDATA,"AO-Lab");
+
 const pages={muse:"https://muse.ai/",cursor:"https://cursor.com/dashboard",copilot:"https://github.com/settings/copilot",gemini:"https://aistudio.google.com/rate-limit"};
 const edge="C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 function permitted(id,url){
@@ -96,6 +96,8 @@ async function guardedRead(readPage, session) {
 }
 async function run(id){
  if(!Object.hasOwn(pages,id))throw Error();
+ if(!process.env.LOCALAPPDATA)return {state:"setup"};
+ const base=path.join(process.env.LOCALAPPDATA,"AO-Lab");
  const dir=path.join(base,"usage-profiles",id);
  if(!fs.existsSync(path.join(dir,"Default","Preferences")))return {state:"setup"};
  if(fs.realpathSync.native(dir).toLowerCase()!==dir.toLowerCase())throw Error();
@@ -132,4 +134,4 @@ async function run(id){
  }finally{clearTimeout(watchdog);await ctx.close()}
 }
 module.exports={navigationState,guardedRead,parse,permitted,transition,run};
-if(require.main===module)run(process.argv[2]).catch(()=>({state:"unavailable"})).then(v=>process.stdout.write(JSON.stringify(v)));
+if(require.main===module) void run(process.argv[2]).catch(()=>({state:"unavailable"})).then(v=>process.stdout.write(JSON.stringify(v)));

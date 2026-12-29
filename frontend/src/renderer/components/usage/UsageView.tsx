@@ -289,7 +289,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 									<div className="flex flex-col gap-10">
 										{staleError(accounts.error)}
 										<UsageLimits accounts={accounts.data} illustration={!accounts.error && !window.aoLocalReadings} now={now} />
-										{!accounts.error ? (
+										{window.aoLocalReadings && !accounts.error ? (
 											<LocalEngineUsage
 												revision={accounts.dataUpdatedAt}
 												verifying={accounts.isFetching || accounts.isPlaceholderData}
