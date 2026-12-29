@@ -342,8 +342,10 @@ func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, h
 		return err
 	}
 	if !exists {
-		_, err := w.run(ctx, w.binary, "-C", repo, "branch", "--no-track", branch, head)
-		return err
+		if out, err := w.run(ctx, w.binary, "-C", repo, "branch", "--no-track", branch, head); err != nil {
+			return errors.Errorf("%w: %s", ports.ErrTransferFetch, gitSaid(out))
+		}
+		return nil
 	}
 	current, err := w.revParse(ctx, repo, local)
 	if err != nil || current == head {
@@ -370,6 +372,24 @@ func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, h
 		return errors.Errorf("%w: %s: %w", ports.ErrTransferBranchDiverged, branch, err)
 	}
 	return nil
+}
+
+// DropPreserved implements ports.WorkspaceTransfer.
+func (w *Workspace) DropPreserved(ctx context.Context, repoPath, ref string) error {
+	if !strings.HasPrefix(ref, "refs/ao/preserved/") {
+		return errors.Errorf("gitworktree: %q is not a preserved ref", ref)
+	}
+	for _, name := range []string{ref, ref + indexSuffix} {
+		if out, err := w.run(ctx, w.binary, "-C", repoPath, "update-ref", "-d", name); err != nil {
+			return errors.Errorf("gitworktree: delete %s: %s: %w", name, gitSaid(out), err)
+		}
+	}
+	return nil
+}
+
+// RefExists reports whether the repository has a ref.
+func (w *Workspace) RefExists(ctx context.Context, repoPath, ref string) (bool, error) {
+	return w.refExists(ctx, repoPath, ref)
 }
 
 // RevParse resolves a ref in the repository.

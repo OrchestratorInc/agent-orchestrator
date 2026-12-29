@@ -2111,11 +2111,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
+	// The checkout that takes a moved session's work: the workspace, or one repo in it.
+	moved := ws
+	if cfg.Transfer != nil && cfg.Transfer.RepoName != "" && workspaceProject != nil {
+		for _, row := range workspaceProject.Worktrees {
+			if row.RepoName == cfg.Transfer.RepoName {
+				moved = workspaceInfoFromRepoInfo(row)
+			}
+		}
+	}
 	if cfg.Transfer != nil && cfg.Transfer.ExpectedHead != "" {
 		git, ok := m.workspace.(ports.WorkspaceTransfer)
 		var tip string
 		if ok {
-			tip, err = git.RevParse(ctx, ws.Path, "HEAD")
+			tip, err = git.RevParse(ctx, moved.Path, "HEAD")
 		}
 		if err != nil || tip != cfg.Transfer.ExpectedHead {
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
@@ -2132,7 +2141,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	if cfg.Transfer != nil && cfg.Transfer.PreservedRef != "" {
-		if err := m.workspace.ApplyPreserved(ctx, ws, cfg.Transfer.PreservedRef); err != nil {
+		if git, ok := m.workspace.(ports.WorkspaceTransfer); ok && workspaceProject != nil {
+			workspaceProject.ReceivedTree, _ = git.RevParse(ctx, moved.RepoPath, cfg.Transfer.PreservedRef+"^{tree}")
+		}
+		if err := m.workspace.ApplyPreserved(ctx, moved, cfg.Transfer.PreservedRef); err != nil {
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
 		}
@@ -2152,7 +2164,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Setup may change the index. Restore the source staging before launch.
 	if cfg.Transfer != nil && cfg.Transfer.PreservedRef != "" {
 		if git, ok := m.workspace.(ports.WorkspaceTransfer); ok {
-			if err := git.RestoreTransferIndex(ctx, ws, cfg.Transfer.PreservedRef); err != nil {
+			if err := git.RestoreTransferIndex(ctx, moved, cfg.Transfer.PreservedRef); err != nil {
 				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
 			}
@@ -2277,7 +2289,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	transferNativeID := ""
 	if cfg.Transfer != nil {
 		if cfg.Transfer.NativeArchive != "" {
-			transferNativeID, err = m.placeTransferConversation(ctx, cfg.Harness, ws.Path, env, cfg.Transfer.NativeArchive)
+			transferNativeID, err = m.placeTransferConversation(ctx, cfg.Harness, ws.Path, moved.Path, env, cfg.Transfer.NativeArchive)
 			if err != nil {
 				m.logger.Warn("spawn: moved conversation cannot be resumed; starting from the handoff note", "sessionID", id, "error", err)
 				transferNativeID = ""
@@ -3379,6 +3391,10 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			BaseRef:    baseRefs[filepath.Clean(repoPath)],
 		})
 	}
+	movedRepo := ""
+	if cfg.Transfer != nil {
+		movedRepo = cfg.Transfer.RepoName
+	}
 	info, err := workspaceProject.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
 		ProjectID:        cfg.ProjectID,
 		SessionID:        id,
@@ -3393,6 +3409,8 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		BaseRef:          baseRefs[filepath.Clean(project.Path)],
 		StartRef:         startRef,
 		Repos:            childRepos,
+		MovedRepo:        movedRepo,
+		OtherBranch:      DefaultSpawnBranch(id, cfg.Kind, sessionPrefix(project), projectKind, m.dataDir),
 	})
 	if err != nil && (cfg.TaskPreparation == "" || len(info.Worktrees) == 0) {
 		return ports.WorkspaceInfo{}, nil, err
@@ -3522,7 +3540,9 @@ func (m *Manager) destroySpawnWorkspace(ctx context.Context, ws ports.WorkspaceI
 		m.logger.Warn("spawn rollback: workspace ownership changed; preserving workspace", "sessionID", ws.SessionID, "error", err)
 		return false
 	}
-	if workspaceProject != nil {
+	if workspaceProject != nil && workspaceProject.Received {
+		err = m.discardReceivedWorkspace(ctx, workspaceProject)
+	} else if workspaceProject != nil {
 		if adapter, ok := m.workspace.(ports.WorkspaceProject); ok {
 			err = adapter.DestroyWorkspaceProject(ctx, *workspaceProject)
 		} else {
@@ -6809,6 +6829,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		}
 	}
 	ws := workspaceInfoFromRepoInfo(root)
+	if movedHere(rec) && rec.Metadata.Branch != "" {
+		// The root may be on another branch; the session's is the one that moved.
+		ws.Branch = rec.Metadata.Branch
+	}
 	if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)
 	}
@@ -6924,6 +6948,9 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 			ProjectID:    rec.ProjectID,
 			RelativePath: repo.RelativePath,
 		})
+	}
+	if err := m.restoreBranchesBesideMoved(ctx, project, rec, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

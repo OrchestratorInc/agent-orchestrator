@@ -119,7 +119,7 @@ func (c *commandContext) moveSession(ctx context.Context, out io.Writer, id, to,
 		return err
 	}
 	if project == "" {
-		if project, err = c.matchingProject(ctx, dest, sess.Session.ProjectID); err != nil {
+		if project, err = c.matchingProject(ctx, dest, sess.Session.ProjectID, sess.Session.Kind != "orchestrator"); err != nil {
 			return err
 		}
 	}
@@ -139,17 +139,21 @@ func (c *commandContext) moveSession(ctx context.Context, out io.Writer, id, to,
 	return c.reportMove(ctx, out, id, move, asJSON)
 }
 
-// matchingProject is the destination's one project with the repository of projectID here.
 type projectRepoList struct {
 	Projects []struct {
 		ID             string `json:"id"`
+		Kind           string `json:"kind"`
 		RepoKey        string `json:"repoKey"`
 		CurrentRepoKey string `json:"currentRepoKey"`
+		// WorkspaceRepoKeys is nil for a workspace on a version that cannot receive a session.
+		WorkspaceRepoKeys []domain.WorkspaceRepoKey `json:"workspaceRepoKeys"`
 	} `json:"projects"`
 }
 
-// matchingProject is the destination's one project with the repository of projectID here.
-func (c *commandContext) matchingProject(ctx context.Context, dest accountHost, projectID string) (string, error) {
+// matchingProject is the destination's one project with the repository of
+// projectID here: one of just that repository, or else, for a session that can
+// move into one, a workspace that holds it.
+func (c *commandContext) matchingProject(ctx context.Context, dest accountHost, projectID string, intoWorkspace bool) (string, error) {
 	var here projectRepoList
 	if err := c.getJSON(ctx, "projects", &here); err != nil {
 		return "", err
@@ -157,6 +161,9 @@ func (c *commandContext) matchingProject(ctx context.Context, dest accountHost, 
 	repoKey, keys := "", []string(nil)
 	for _, p := range here.Projects {
 		if p.ID == projectID {
+			if p.Kind == "workspace" {
+				return "", errors.Errorf("%s is a workspace of several repositories, and moving out of one is not supported: work in its other repositories would stay behind", projectID)
+			}
 			repoKey, keys = p.RepoKey, []string{p.RepoKey, p.CurrentRepoKey}
 		}
 	}
@@ -172,14 +179,29 @@ func (c *commandContext) matchingProject(ctx context.Context, dest accountHost, 
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&there) != nil {
 		return "", errors.Errorf("could not list the projects on %s (HTTP %d)", dest.Label, resp.StatusCode)
 	}
-	var matches []string
+	var matches, workspaces []string
+	olderWorkspace := false
 	for _, p := range there.Projects {
-		if domain.RepoKeysMatch(keys, []string{p.RepoKey, p.CurrentRepoKey}) {
+		switch {
+		case domain.RepoKeysMatch(keys, []string{p.RepoKey, p.CurrentRepoKey}):
 			matches = append(matches, p.ID)
+		case len(domain.MatchWorkspaceRepos(p.WorkspaceRepoKeys, keys)) > 0:
+			workspaces = append(workspaces, p.ID)
+		case p.Kind == "workspace" && p.WorkspaceRepoKeys == nil:
+			olderWorkspace = true
 		}
+	}
+	if len(matches) == 0 && intoWorkspace {
+		matches = workspaces
 	}
 	switch len(matches) {
 	case 0:
+		switch {
+		case len(workspaces) > 0:
+			return "", errors.Errorf("%s has %s only in a workspace of several repositories (%s), which takes a worker session, not an orchestrator or a whole project; add it there as its own project first", dest.Label, repoKey, strings.Join(workspaces, ", "))
+		case olderWorkspace && intoWorkspace:
+			return "", errors.Errorf("%s runs an older version that can't receive a session into a workspace; if %s is in a workspace there, update Orchestrator on %s, then move the session", dest.Label, repoKey, dest.Label)
+		}
 		return "", errors.Errorf("no project on %s has %s; add it there first", dest.Label, repoKey)
 	case 1:
 		return matches[0], nil

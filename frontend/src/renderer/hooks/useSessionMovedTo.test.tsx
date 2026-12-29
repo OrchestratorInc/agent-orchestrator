@@ -10,12 +10,12 @@ import { usePendingMove, useSessionMovedTo } from "./useSessionMovedTo";
 const { navigate, start, state } = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	start: vi.fn(),
-	state: { local: [] as unknown[], remote: [] as unknown[], targets: [] as unknown[] },
+	state: { local: [] as unknown[], remote: [] as unknown[] },
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../lib/host-clients", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/host-clients")>(), clientForSessionHost: () => ({}) }));
-vi.mock("./useMoveSession", () => ({ useMoveTargets: () => ({ targets: state.targets, settled: true }), useMoveSession: () => ({ start }) }));
-vi.mock("./useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.local }), useRemoteWorkspaces: () => ({ data: state.remote }) }));
+vi.mock("./useMoveSession", () => ({ useMoveSession: () => ({ start }) }));
+vi.mock("./useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.local }), useRemoteWorkspaces: () => ({ data: state.remote, failedHostIds: [] }) }));
 
 const project = (id: string, hostId?: string) => ({ id, hostId, sessions: [{ id: "web-9" }] });
 const movedToB = { movedTo: { hostId: "h_b", transferId: "tr1", label: "MacBook B", projectId: "web", sessionId: "web-9" } };
@@ -32,7 +32,7 @@ function render<T>(hook: (session: WorkspaceSession) => T, machineId: string, tr
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	Object.assign(state, { local: [], remote: [], targets: [] });
+	Object.assign(state, { local: [], remote: [] });
 });
 afterEach(() => useMoveStore.setState({ moves: {}, shown: {} }));
 
@@ -66,15 +66,16 @@ it("opens a session that moved to this computer here", () => {
 });
 
 it("finishes a move to the recorded project from either desktop", () => {
-	const local = { hostId: "local", projectId: "web-2", label: "This computer" };
+	const local = { hostId: "local", projectId: "web-2", label: "MacBook B" };
 	const remote = { hostId: "h_b", projectId: "web-2", label: "MacBook B" };
 
-	state.targets = [{ ...remote, projectId: "web" }, remote];
+	state.remote = [project("web", "h_b"), project("web-2", "h_b")];
 	render(usePendingMove, "h_a", pendingToB, {}).current?.finish?.();
-	state.targets = [{ ...local, projectId: "web" }, local];
+	state.local = [project("web"), project("web-2")];
 	render(usePendingMove, "h_b", pendingToB, { hostId: "h_a" }).current?.finish?.();
 	expect(start.mock.calls).toEqual([[remote], [local]]);
 
 	// Another computer viewing A, with B not connected.
+	state.remote = [];
 	expect(render(usePendingMove, "h_c", pendingToB, { hostId: "h_a" }).current?.finish).toBeUndefined();
 });

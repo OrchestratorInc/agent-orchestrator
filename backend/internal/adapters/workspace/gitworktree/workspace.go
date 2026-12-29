@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -516,11 +517,23 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 	}
 	branch := requestedBranch
-	if !recovering && !cfg.ReuseBranch {
+	otherBranch := requestedBranch
+	if !recovering && cfg.MovedRepo != "" {
+		otherBranch, err = w.branchBesideMoved(ctx, repos, cfg)
+		if err != nil {
+			return ports.WorkspaceProjectInfo{}, err
+		}
+	} else if !recovering && !cfg.ReuseBranch {
 		branch, err = w.workspaceProjectBranch(ctx, repos, requestedBranch, cfg.FreshBranch, cfg.RequireNewBranch)
 		if err != nil {
 			return ports.WorkspaceProjectInfo{}, err
 		}
+	}
+	branchOf := func(repo workspaceProjectRepo) string {
+		if cfg.MovedRepo != "" && repo.name != cfg.MovedRepo {
+			return otherBranch
+		}
+		return branch
 	}
 	// Resolve every repository base before creating the first worktree,
 	// preventing a later unresolved child from leaving session branches behind
@@ -534,7 +547,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			repos[i].seedRef, repos[i].baseRef = cfg.StartRef, cfg.StartRef
 			return
 		}
-		resolveErrs[i] = w.resolveWorkspaceProjectBase(ctx, remoteCtx, &repos[i], i == 0, branch)
+		resolveErrs[i] = w.resolveWorkspaceProjectBase(ctx, remoteCtx, &repos[i], i == 0, branchOf(repos[i]))
 	})
 	for _, err := range resolveErrs {
 		if err != nil {
@@ -543,7 +556,8 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	}
 	created := make([]workspaceProjectRepo, 0, len(repos))
 	touched := make([]ports.WorkspaceRepoInfo, 0, len(repos))
-	out := ports.WorkspaceProjectInfo{Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(repos))}
+	out := ports.WorkspaceProjectInfo{Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(repos)), Received: cfg.MovedRepo != ""}
+	added := make([]workspaceProjectAdd, len(repos))
 	fail := func(cause error) (ports.WorkspaceProjectInfo, error) {
 		if cfg.FreshBranch {
 			return w.rollbackWorkspaceProjectPreparation(ctx, out, touched, cause)
@@ -555,14 +569,18 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		for i := len(created) - 1; i >= 0; i-- {
 			_ = w.forceDestroyPath(cleanupCtx, created[i].repoPath, created[i].outputPath)
 		}
+		for _, add := range added {
+			if out.Received && add.info.CreationSHA != "" {
+				_ = w.DeletePreparedBranch(cleanupCtx, ports.WorkspaceInfo{RepoPath: add.info.RepoPath, Path: add.info.Path, Branch: add.info.Branch, BaseSHA: add.info.CreationSHA, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID})
+			}
+		}
 		return ports.WorkspaceProjectInfo{}, cause
 	}
-	added := make([]workspaceProjectAdd, len(repos))
 	for _, wave := range workspaceProjectWaves(repos) {
 		inParallel(len(wave), func(n int) {
 			i := wave[n]
 			_, recovered := existing[i]
-			added[i] = w.addWorkspaceProjectRepo(ctx, cfg, repos[i], branch, recovered)
+			added[i] = w.addWorkspaceProjectRepo(ctx, cfg, repos[i], branchOf(repos[i]), recovered)
 		})
 		var failure error
 		for _, i := range wave {
@@ -609,7 +627,7 @@ type workspaceProjectAdd struct {
 
 func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.WorkspaceProjectConfig, repo workspaceProjectRepo, branch string, recovered bool) workspaceProjectAdd {
 	creationSHA := ""
-	if cfg.FreshBranch {
+	if cfg.FreshBranch || cfg.MovedRepo != "" {
 		localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
 		if err != nil {
 			return workspaceProjectAdd{err: err}
@@ -637,6 +655,12 @@ func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.Works
 		add.touched = cfg.FreshBranch
 		add.baseSHA, add.err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
 		if add.err != nil {
+			if cfg.MovedRepo != "" {
+				// Git keeps a checkout whose post-checkout hook failed.
+				records, err := w.listRecords(context.WithoutCancel(ctx), repo.repoPath)
+				_, add.created = findWorktree(records, repo.outputPath)
+				add.err = errors.Join(add.err, err)
+			}
 			return add
 		}
 		add.created = true
@@ -1967,6 +1991,33 @@ type workspaceProjectRepo struct {
 	baseBranch   string
 	seedRef      string
 	baseRef      string
+}
+
+// branchBesideMoved is the branch for the repos beside cfg.MovedRepo: the
+// session's own name, or cfg.OtherBranch when one of them has or blocks it.
+func (w *Workspace) branchBesideMoved(ctx context.Context, repos []workspaceProjectRepo, cfg ports.WorkspaceProjectConfig) (string, error) {
+	others := slices.DeleteFunc(slices.Clone(repos), func(repo workspaceProjectRepo) bool { return repo.name == cfg.MovedRepo })
+	free, err := w.workspaceProjectBranchFree(ctx, others, cfg.Branch, true)
+	if err != nil {
+		return "", err
+	}
+	for _, repo := range others {
+		if !free {
+			break
+		}
+		// Git keeps branches as paths, so "a" and "a/b" cannot both exist.
+		out, err := w.run(ctx, w.binary, "-C", repo.repoPath, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
+		if err != nil {
+			return "", errors.Errorf("gitworktree: list branches: %w", err)
+		}
+		free = !slices.ContainsFunc(strings.Fields(string(out)), func(name string) bool {
+			return strings.HasPrefix(name, cfg.Branch+"/") || strings.HasPrefix(cfg.Branch, name+"/")
+		})
+	}
+	if free {
+		return cfg.Branch, nil
+	}
+	return w.workspaceProjectBranch(ctx, others, cfg.OtherBranch, true, true)
 }
 
 func (w *Workspace) workspaceProjectBranch(ctx context.Context, repos []workspaceProjectRepo, requested string, fresh, requireNewBranch bool) (string, error) {

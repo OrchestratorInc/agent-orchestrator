@@ -13,6 +13,12 @@ import (
 // CloudCwdPlaceholder) also writes the rest of the home folder as
 // CloudHomePlaceholder; moving here fills that placeholder in.
 func RewriteOpenCodeExport(data []byte, to string) ([]byte, error) {
+	return RewriteOpenCodeExportInto(data, to, to)
+}
+
+// RewriteOpenCodeExportInto is RewriteOpenCodeExport for a session that runs in
+// to while its earlier working directory is now repoPath, a folder inside it.
+func RewriteOpenCodeExportInto(data []byte, to, repoPath string) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc map[string]any
@@ -25,7 +31,7 @@ func RewriteOpenCodeExport(data []byte, to string) ([]byte, error) {
 	if dir == "" {
 		return nil, errors.New("nativetransfer: the OpenCode session names no directory")
 	}
-	pairs := map[string]string{dir: to}
+	pairs := map[string]string{dir: repoPath}
 	var paths pathMap
 	var err error
 	if to == CloudCwdPlaceholder {
@@ -40,6 +46,9 @@ func RewriteOpenCodeExport(data []byte, to string) ([]byte, error) {
 		return nil, err
 	}
 	paths.rewriteValue(doc)
+	if location["directory"] == repoPath {
+		location["directory"] = to
+	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)

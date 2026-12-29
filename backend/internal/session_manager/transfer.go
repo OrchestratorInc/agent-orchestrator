@@ -414,6 +414,8 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 		return errors.Errorf("%w: it has ended", ErrTransferUnsupported)
 	case rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator:
 		return errors.Errorf("%w: only workers and orchestrators can move", ErrTransferUnsupported)
+	case project.Kind.WithDefault() == domain.ProjectKindWorkspace:
+		return errors.Errorf("%w: it is in a workspace of several repositories, and work in the others would stay behind", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
 		return errors.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
 	case ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath):
@@ -923,13 +925,29 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if project.ID == "" {
 		return domain.SessionRecord{}, errors.Errorf("%w: the project no longer exists on that computer", ErrTransferUnsupported)
 	}
-	if project.Kind.WithDefault() != domain.ProjectKindSingleRepo {
-		return domain.SessionRecord{}, errors.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
-	}
 	renames, _ := m.store.ListRepositoryRenames(ctx)
-	key := domain.TransferRepoKey(project.RepoOriginURL)
-	if !domain.RepoKeysMatch([]string{key, domain.CurrentRepoKey(key, renames)}, []string{t.RepoKey, t.CurrentRepoKey, domain.CurrentRepoKey(t.RepoKey, renames)}) {
-		return domain.SessionRecord{}, ErrTransferRepoMismatch
+	keys := []string{t.RepoKey, t.CurrentRepoKey, domain.CurrentRepoKey(t.RepoKey, renames)}
+	repoPath, repoName := project.Path, ""
+	switch project.Kind.WithDefault() {
+	case domain.ProjectKindSingleRepo:
+		key := domain.TransferRepoKey(project.RepoOriginURL)
+		if !domain.RepoKeysMatch([]string{key, domain.CurrentRepoKey(key, renames)}, keys) {
+			return domain.SessionRecord{}, ErrTransferRepoMismatch
+		}
+	case domain.ProjectKindWorkspace:
+		if t.Kind == domain.KindOrchestrator {
+			return domain.SessionRecord{}, errors.Errorf("%w: a workspace of several repositories cannot take another project's orchestrator", ErrTransferUnsupported)
+		}
+		var folder string
+		if repoName, repoPath, folder, err = m.workspaceRepoFor(ctx, project, renames, keys); err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if folder != "" {
+			note := fmt.Sprintf("This computer keeps the repository in a workspace with other repositories. The moved work is in the folder %s, and commands start one level above it: run `cd %s` first.\n\n", folder, folder)
+			prompt, t.HandoffNote = note+prompt, note+t.HandoffNote
+		}
+	default:
+		return domain.SessionRecord{}, errors.Errorf("%w: the project there has no repository", ErrTransferUnsupported)
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {
 		return domain.SessionRecord{}, errors.Errorf("%w: the transfer names no file", ErrTransferArchive)
@@ -950,7 +968,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if !ok {
 		return domain.SessionRecord{}, errors.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
-	releaseBranch, err := m.lockTransfer(ctx, "branch "+project.Path+"\x00"+t.Branch)
+	releaseBranch, err := m.lockTransfer(ctx, "branch "+repoPath+"\x00"+t.Branch)
 	if err != nil {
 		return domain.SessionRecord{}, err
 	}
@@ -969,14 +987,26 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		kind = domain.KindOrchestrator
 		expectedHead = ""
 	} else {
-		if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
+		if repoName != "" {
+			existed, probeErr := git.RefExists(ctx, repoPath, "refs/heads/"+t.Branch)
+			if probeErr != nil {
+				return domain.SessionRecord{}, probeErr
+			}
+			fetched := ports.WorkspaceInfo{RepoPath: repoPath, Branch: t.Branch, BaseSHA: t.HeadSHA, ProjectID: projectID}
+			defer func() {
+				if err != nil && !errors.Is(err, ErrTransferUnconfirmed) {
+					m.dropReceivedRefs(ctx, git, fetched, t.PreservedRef, !existed)
+				}
+			}()
+		}
+		if err := git.FetchTransfer(ctx, repoPath, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
 			return domain.SessionRecord{}, err
 		}
-		if err := git.AlignTransferBranch(ctx, project.Path, t.Branch, t.HeadSHA); err != nil {
+		if err := git.AlignTransferBranch(ctx, repoPath, t.Branch, t.HeadSHA); err != nil {
 			return domain.SessionRecord{}, err
 		}
 		if t.PreservedRef != "" {
-			parent, err := git.RevParse(ctx, project.Path, t.PreservedRef+"^")
+			parent, err := git.RevParse(ctx, repoPath, t.PreservedRef+"^")
 			if err != nil || parent != t.HeadSHA {
 				return domain.SessionRecord{}, ErrTransferPreservedMismatch
 			}
@@ -1017,6 +1047,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		ClientRequestHash: transferRequestHash(t),
 		Transfer: &ports.SpawnTransfer{
 			ExpectedHead:  expectedHead,
+			RepoName:      repoName,
 			PreservedRef:  t.PreservedRef,
 			NativeArchive: conversation,
 			// The note writes paths under the home folder with a placeholder.
@@ -1061,12 +1092,23 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 		if !errors.Is(err, ErrClientRequestIncomplete) {
 			return replay, requestID, err
 		}
+		rows, inWorkspace, err := m.workspaceProjectRows(ctx, rec)
+		if err != nil {
+			return domain.SessionRecord{}, "", errors.Errorf("%w: %w", ErrTransferUnconfirmed, err)
+		}
 		if !rec.IsTerminated {
 			if _, err := m.Kill(ctx, rec.ID); err != nil && !errors.Is(err, ErrTerminated) {
 				return domain.SessionRecord{}, "", errors.Errorf("%w: %w", ErrTransferUnconfirmed, err)
 			}
 		}
-		if err := m.releaseTransferBranch(ctx, rec, ""); err != nil {
+		if inWorkspace {
+			if err := m.discardReceivedWorkspace(ctx, &ports.WorkspaceProjectInfo{Worktrees: rows}); err != nil {
+				return domain.SessionRecord{}, "", errors.Join(ErrTransferUnconfirmed, err)
+			}
+			if err := m.store.DeleteSessionWorktrees(ctx, rec.ID); err != nil {
+				return domain.SessionRecord{}, "", errors.Join(ErrTransferUnconfirmed, err)
+			}
+		} else if err := m.releaseTransferBranch(ctx, rec, ""); err != nil {
 			return domain.SessionRecord{}, "", errors.Join(ErrTransferUnconfirmed, err)
 		}
 		requestID = fmt.Sprintf("transfer-%s-%d", t.TransferID, attempt)

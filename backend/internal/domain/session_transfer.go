@@ -131,6 +131,45 @@ func CurrentRepoKey(key string, renames []RepositoryRename) string {
 	return ""
 }
 
+// WorkspaceRepoKey names a repository of a workspace project across machines.
+type WorkspaceRepoKey struct {
+	// Name is the repository's name in the workspace, RootWorkspaceRepoName for the workspace folder itself.
+	Name           string `json:"name"`
+	RepoKey        string `json:"repoKey"`
+	CurrentRepoKey string `json:"currentRepoKey,omitempty"`
+}
+
+// WorkspaceRepoKeys lists the repositories of a workspace project a session can move into. It is never nil.
+func WorkspaceRepoKeys(project ProjectRecord, repos []WorkspaceRepoRecord, renames []RepositoryRename) []WorkspaceRepoKey {
+	out := []WorkspaceRepoKey{}
+	add := func(name, origin string) {
+		if key := TransferRepoKey(origin); key != "" {
+			out = append(out, WorkspaceRepoKey{Name: name, RepoKey: key, CurrentRepoKey: CurrentRepoKey(key, renames)})
+		}
+	}
+	// An owned root holds no repository, yet carries the origin of one of its children.
+	if !project.RootManaged {
+		add(RootWorkspaceRepoName, project.RepoOriginURL)
+	}
+	for _, repo := range repos {
+		if repo.GitStatus.WithDefault() != GitStatusNeedsInit {
+			add(repo.Name, repo.RepoOriginURL)
+		}
+	}
+	return out
+}
+
+// MatchWorkspaceRepos returns the names of the repositories in repos that keys name.
+func MatchWorkspaceRepos(repos []WorkspaceRepoKey, keys []string) []string {
+	var names []string
+	for _, repo := range repos {
+		if RepoKeysMatch(keys, []string{repo.RepoKey, repo.CurrentRepoKey}) {
+			names = append(names, repo.Name)
+		}
+	}
+	return names
+}
+
 // RepoKeysMatch reports whether a and b share a non-empty repository key.
 func RepoKeysMatch(a, b []string) bool {
 	return slices.ContainsFunc(a, func(key string) bool { return key != "" && slices.Contains(b, key) })

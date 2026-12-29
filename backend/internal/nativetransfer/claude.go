@@ -3,6 +3,7 @@ package nativetransfer
 import (
 	"archive/tar"
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -222,6 +223,9 @@ type ClaudeImportOptions struct {
 	ConfigDir string
 	// LaunchCwd is the working directory Claude Code will run in. It must exist.
 	LaunchCwd string
+	// RepoPath is where the source's working directory now is, when that is a
+	// folder inside LaunchCwd. Empty means LaunchCwd.
+	RepoPath string
 }
 
 // ImportResult describes a placed conversation.
@@ -274,7 +278,11 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 		result.Existing = true
 		return result, nil
 	}
-	paths, err := newPathMap(map[string]string{m.SourceCwd: launchCwd, m.SourceProjectDir: projectDir})
+	repoPath, err := realDir(cmp.Or(opts.RepoPath, launchCwd))
+	if err != nil {
+		return ImportResult{}, err
+	}
+	paths, err := newPathMap(map[string]string{m.SourceCwd: repoPath, m.SourceProjectDir: projectDir})
 	if err != nil {
 		return ImportResult{}, err
 	}

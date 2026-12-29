@@ -239,7 +239,7 @@ func (m *Manager) nativeConfigDir(ctx context.Context, harness domain.AgentHarne
 // finds it from workspacePath and returns its native id. For Codex the
 // archive is the rollout itself, for OpenCode 2 its session export document,
 // for Cursor a tar of the chat's store.db and meta.json.
-func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.AgentHarness, workspacePath string, env map[string]string, archive string) (string, error) {
+func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.AgentHarness, workspacePath, repoPath string, env map[string]string, archive string) (string, error) {
 	if harness == domain.HarnessOpenCodeV2 {
 		t, err := m.conversationTransfer(harness)
 		if err != nil {
@@ -249,7 +249,7 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 		if err != nil {
 			return "", err
 		}
-		if data, err = nativetransfer.RewriteOpenCodeExport(data, workspacePath); err != nil {
+		if data, err = nativetransfer.RewriteOpenCodeExportInto(data, workspacePath, repoPath); err != nil {
 			return "", err
 		}
 		return t.ImportConversation(ctx, data, workspacePath, env)
@@ -262,7 +262,7 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 		return "", err
 	}
 	if harness == domain.HarnessCodex {
-		return nativetransfer.ImportCodex(ctx, archive, nativetransfer.CodexImportOptions{Home: configDir, Cwd: workspacePath, BackupDir: m.moveBackupDir("codex")})
+		return nativetransfer.ImportCodex(ctx, archive, nativetransfer.CodexImportOptions{Home: configDir, Cwd: workspacePath, RepoPath: repoPath, BackupDir: m.moveBackupDir("codex")})
 	}
 	if harness == domain.HarnessCursor {
 		f, err := os.Open(archive)
@@ -277,7 +277,7 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	res, err := nativetransfer.ImportClaude(ctx, f, nativetransfer.ClaudeImportOptions{ConfigDir: configDir, LaunchCwd: workspacePath})
+	res, err := nativetransfer.ImportClaude(ctx, f, nativetransfer.ClaudeImportOptions{ConfigDir: configDir, LaunchCwd: workspacePath, RepoPath: repoPath})
 	if err != nil {
 		return "", err
 	}

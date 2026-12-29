@@ -236,6 +236,13 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})
+		if row.Kind.WithDefault() == domain.ProjectKindWorkspace {
+			repos, err := m.store.ListWorkspaceRepos(ctx, row.ID)
+			if err != nil {
+				return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
+			}
+			out[len(out)-1].WorkspaceRepoKeys = domain.WorkspaceRepoKeys(row, repos, renames)
+		}
 		if view, ok := views[row.ID]; ok {
 			out[len(out)-1].Identity = &view
 		}

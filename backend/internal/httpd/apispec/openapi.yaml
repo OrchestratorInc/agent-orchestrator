@@ -37842,6 +37842,10 @@ components:
           type: boolean
         sessionPrefix:
           type: string
+        workspaceRepoKeys:
+          items:
+            $ref: '#/components/schemas/WorkspaceRepoKey'
+          type: array
       required:
       - id
       - name
@@ -45154,6 +45158,18 @@ components:
       - name
       - relativePath
       - repo
+      type: object
+    WorkspaceRepoKey:
+      properties:
+        currentRepoKey:
+          type: string
+        name:
+          type: string
+        repoKey:
+          type: string
+      required:
+      - name
+      - repoKey
       type: object
     WorkspaceRepoSetup:
       properties:

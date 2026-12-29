@@ -546,9 +546,14 @@ ao session switch --from claude codex --force -m "Claude is down. Take over."
 Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
-repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops. It is not available in a
-Cloud session.
+repository is used, or else a workspace that holds it; `-p` picks one when
+there are several. This machine runs the move, so it finishes even if the
+command stops. It is not available in a Cloud session.
+
+In a workspace, the work lands in that repository's folder and the other
+repositories start fresh. Both machines need a version that can do this. An
+orchestrator cannot move into a workspace, and a session that is itself in a
+workspace cannot move at all.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine

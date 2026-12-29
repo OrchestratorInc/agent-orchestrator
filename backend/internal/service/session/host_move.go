@@ -291,6 +291,8 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 
 // moveSource is the part of Service a move runs on; tests stand in for it.
 type moveSource interface {
+	ProjectRepoKeys(ctx context.Context, id domain.ProjectID) ([]string, error)
+	SessionMovedTo(ctx context.Context, id domain.SessionID) (domain.SessionMovedTo, bool, error)
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
@@ -337,9 +339,14 @@ func (m *hostMover) waitForTurn(ctx context.Context) (bool, error) {
 // here, copy the work there, receive there, then mark this session moved.
 func (m *hostMover) move(ctx context.Context) error {
 	dest := domain.SessionTransferDestination{HostID: m.in.Destination.HostID, Label: m.label(), ProjectID: m.in.ProjectID}
-	// Refused before anything stopped: the agent keeps running here.
+	earlierMove, found, err := m.s.SessionMovedTo(ctx, m.id)
+	if err != nil {
+		return err
+	}
+	pending := found && earlierMove.Pending()
+	// Refused before anything stopped: the agent keeps running here, unless an unfinished move had stopped it.
 	untouched := func(err error) error {
-		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = true })
+		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = !pending })
 		return err
 	}
 	if err := m.checkDestination(ctx); err != nil {
@@ -348,6 +355,12 @@ func (m *hostMover) move(ctx context.Context) error {
 	sess, err := m.s.Get(ctx, m.id)
 	if err != nil {
 		return untouched(err)
+	}
+	// The other computer may already have the session, even if its project changed since.
+	if !pending || earlierMove.HostID != dest.HostID || earlierMove.ProjectID != dest.ProjectID {
+		if err := m.checkDestinationProject(ctx, sess); err != nil {
+			return untouched(err)
+		}
 	}
 	agentName, err := m.checkAgent(ctx, string(sess.Harness))
 	if err != nil {
@@ -471,6 +484,69 @@ func (m *hostMover) checkDestination(ctx context.Context) error {
 		return apierr.Conflict("TRANSFER_UNSUPPORTED", m.label()+" runs an AO version that cannot receive sessions; update AO there first", nil)
 	}
 	return apierr.Unavailable("HOST_UNREACHABLE", m.label()+" is not reachable")
+}
+
+// workspaceThere is the destination project when it is a workspace of several
+// repositories, or nil. Keys is nil on a version that cannot receive into one.
+func (m *hostMover) workspaceThere(ctx context.Context) (*destinationWorkspace, error) {
+	var out struct {
+		Projects []destinationWorkspace `json:"projects"`
+	}
+	if err := m.call(ctx, http.MethodGet, "/api/v1/projects", nil, &out, time.Minute); err != nil {
+		if isUnreachable(err) {
+			return nil, apierr.Unavailable("HOST_UNREACHABLE", m.label()+" is not reachable")
+		}
+		return nil, err
+	}
+	for _, project := range out.Projects {
+		if project.ID == m.in.ProjectID && project.Kind == domain.ProjectKindWorkspace {
+			return &project, nil
+		}
+	}
+	return nil, nil
+}
+
+type destinationWorkspace struct {
+	ID   domain.ProjectID          `json:"id"`
+	Name string                    `json:"name"`
+	Kind domain.ProjectKind        `json:"kind"`
+	Keys []domain.WorkspaceRepoKey `json:"workspaceRepoKeys"`
+}
+
+// checkDestinationProject refuses a workspace that cannot take this session, before the agent here stops.
+func (m *hostMover) checkDestinationProject(ctx context.Context, sess domain.Session) error {
+	there, err := m.workspaceThere(ctx)
+	if err != nil || there == nil {
+		return err
+	}
+	switch {
+	case there.Keys == nil:
+		return apierr.Conflict("TRANSFER_UNSUPPORTED", m.label()+" runs an older version that can't receive a session into a workspace. Update Orchestrator on "+m.label()+", then move the session.", nil)
+	case sess.Kind == domain.KindOrchestrator:
+		return apierr.Conflict("TRANSFER_UNSUPPORTED", there.Name+" on "+m.label()+" is a workspace of several repositories with its own orchestrator, so this one can't move into it.", nil)
+	}
+	keys, err := m.s.ProjectRepoKeys(ctx, sess.ProjectID)
+	if err != nil {
+		return err
+	}
+	switch names := domain.MatchWorkspaceRepos(there.Keys, keys); {
+	case len(names) == 0:
+		return apierr.Conflict("TRANSFER_REPO_MISMATCH", "The workspace "+there.Name+" on "+m.label()+" does not have this session's repository.", nil)
+	case len(names) > 1:
+		return apierr.Conflict("TRANSFER_UNSUPPORTED", "The workspace "+there.Name+" on "+m.label()+" has this repository more than once ("+strings.Join(names, ", ")+"), so there is no one place for the session.", nil)
+	}
+	return nil
+}
+
+// ProjectRepoKeys are the keys that name a project's repository on another computer.
+func (s *Service) ProjectRepoKeys(ctx context.Context, id domain.ProjectID) ([]string, error) {
+	project, ok, err := s.store.GetProject(ctx, string(id))
+	if err != nil || !ok {
+		return nil, err
+	}
+	renames, err := s.store.ListRepositoryRenames(ctx)
+	key := domain.TransferRepoKey(project.RepoOriginURL)
+	return []string{key, domain.CurrentRepoKey(key, renames)}, err
 }
 
 // checkAgent refuses before the agent here stops when the other computer lacks

@@ -3,6 +3,7 @@ package nativetransfer
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -86,6 +87,9 @@ type CodexImportOptions struct {
 	Home string
 	// Cwd is the working directory the agent resumes in.
 	Cwd string
+	// RepoPath is where the source's working directory now is, when that is a
+	// folder inside Cwd. Empty means Cwd.
+	RepoPath string
 	// BackupDir is where a rollout this machine already has for the
 	// conversation is copied before it is replaced (under ~/.ao). Without
 	// one, an existing rollout is not replaced.
@@ -116,7 +120,11 @@ func ImportCodex(ctx context.Context, rolloutPath string, opts CodexImportOption
 	if err != nil {
 		return "", err
 	}
-	paths, err := newPathMap(map[string]string{meta.Cwd: cwd})
+	repoPath, err := realDir(cmp.Or(opts.RepoPath, cwd))
+	if err != nil {
+		return "", err
+	}
+	paths, err := newPathMap(map[string]string{meta.Cwd: repoPath})
 	if err != nil {
 		return "", err
 	}
@@ -145,7 +153,14 @@ func ImportCodex(ctx context.Context, rolloutPath string, opts CodexImportOption
 		return "", err
 	}
 	defer func() { _ = os.Remove(out.Name()) }()
-	_, err = rewriteJSONLines(out, bytes.NewReader(data), paths)
+	if repoPath == cwd {
+		_, err = rewriteJSONLines(out, bytes.NewReader(data), paths)
+	} else {
+		var rewritten bytes.Buffer
+		if _, err = rewriteJSONLines(&rewritten, bytes.NewReader(data), paths); err == nil {
+			err = launchCodexFrom(out, rewritten.Bytes(), repoPath, cwd)
+		}
+	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
@@ -210,6 +225,31 @@ func copyFileExclusive(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// launchCodexFrom copies a rollout with the working directories Codex compares
+// on resume changed from repo to cwd. Codex asks which to use when they differ.
+func launchCodexFrom(w io.Writer, rollout []byte, repo, cwd string) error {
+	for line := range bytes.Lines(rollout) {
+		var record map[string]any
+		dec := json.NewDecoder(bytes.NewReader(line))
+		dec.UseNumber()
+		if dec.Decode(&record) == nil && (record["type"] == "session_meta" || record["type"] == "turn_context") {
+			if payload, ok := record["payload"].(map[string]any); ok && payload["cwd"] == repo {
+				payload["cwd"] = cwd
+				enc := json.NewEncoder(w)
+				enc.SetEscapeHTML(false)
+				if err := enc.Encode(record); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if _, err := w.Write(line); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type codexMeta struct {

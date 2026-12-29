@@ -96,7 +96,7 @@ func writeTreeArgs(worktree string) []string {
 // SHA to set as parent; message is the commit message. When parent is empty
 // (unborn HEAD), the -p flag is omitted.
 func commitTreeArgs(worktree, treeSHA, parent, message string) []string {
-	args := []string{"-C", worktree, "commit-tree", treeSHA}
+	args := []string{"-C", worktree, "-c", "user.name=Orchestrator", "-c", "user.email=orchestrator@localhost", "commit-tree", treeSHA}
 	if parent != "" {
 		args = append(args, "-p", parent)
 	}

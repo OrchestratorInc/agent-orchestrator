@@ -294,9 +294,9 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(row.querySelector("[data-cloud-invite-badge]")).toBeNull();
 			fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
 			expect(screen.queryByTestId("quick-details-move-cloud")).not.toBeInTheDocument();
-			expect(screen.getAllByTestId("quick-details-move-host-ao-akl-10")).toHaveLength(1);
-			fireEvent.click(screen.getByTestId("quick-details-move-host-ao-akl-10"));
-			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "ao-akl-10", projectId: "proj-9" }));
+			expect(screen.getAllByTestId("quick-details-move-host-ao-akl-10").map((item) => item.textContent)).toEqual(["ao-akl-10 · agent-orchestrator", "ao-akl-10 · agent-orchestrator copy"]);
+			fireEvent.click(screen.getByText("ao-akl-10 · agent-orchestrator copy"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "ao-akl-10", projectId: "proj-10" }));
 			expect(useUiStore.getState().moveSessionTarget).toBeNull();
 			local.unmount();
 

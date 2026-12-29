@@ -8,7 +8,7 @@ import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import { askMove, clearMove, midTurn, moveKey, moveShown, runMove, useMoveStore, type MoveTarget } from "../lib/move-runner";
 import { cancelMove, commitMove, resumeSource, type DaemonMove, type MoveInput, type MoveResult } from "../lib/host-move";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { projectsWithRepo } from "../lib/repo-hosts";
+import { projectsWithRepo, workspacesRepeatingRepo, workspacesWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { hostMoveKey } from "./useHostMove";
@@ -16,28 +16,48 @@ import { toWorkspaceSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQu
 
 type Project = components["schemas"]["Project"];
 
-export function useMoveTargets(session: { hostId?: string; workspaceId: string } | undefined, { cachedOnly = false } = {}) {
+/**
+ * Where a session can move: on each other computer, its projects of just this
+ * repository, or else the workspaces that hold it. A whole project moves only
+ * to the former. reason says why there is no target although another computer
+ * may have the repository; hasOtherComputer is whether one is connected at all.
+ */
+export function useMoveTargets(session: { hostId?: string; workspaceId: string } | undefined, { cachedOnly = false, wholeProject = false } = {}) {
 	const { t } = useTranslation();
 	const options = { enabled: Boolean(session) && !cachedOnly, subscribed: Boolean(session) };
 	const localQuery = useWorkspaceQuery({ ...options, includeCloud: false });
 	const remoteQuery = useRemoteWorkspaces(options);
 	const local = localQuery.data ?? [];
 	const remote = (remoteQuery.data ?? []).filter((workspace) => workspace.hostId && !remoteQuery.failedHostIds.includes(workspace.hostId));
-	if (!session) return { targets: [] };
+	if (!session) return { targets: [], hasOtherComputer: false };
 	const sourceHost = session.hostId ?? LOCAL_HOST;
 	const workspaces = sourceHost === LOCAL_HOST ? local : remote.filter((workspace) => workspace.hostId === sourceHost);
 	const source = workspaces.find((workspace) => workspace.id === session.workspaceId);
 	const runsOrchestrator = (hostId: string, projectId: string) =>
 		(hostId === LOCAL_HOST ? local : remote.filter((workspace) => workspace.hostId === hostId))
 			.find((workspace) => workspace.id === projectId)?.sessions.some((other) => isOrchestratorSession(other) && sessionIsActive(other)) ?? false;
-	const targets: (MoveTarget & { projectName: string; orchestrator: boolean })[] = projectsWithRepo(local, remote, source)
-		.filter((project) => project.hostId !== sourceHost)
+	const label = (hostId: HostId) => hostId === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(hostId) ?? hostId;
+	const elsewhere = (project: { hostId: HostId }) => project.hostId !== sourceHost;
+	const projects = projectsWithRepo(local, remote, source).filter(elsewhere);
+	const inWorkspaces = workspacesWithRepo(local, remote, source).filter((workspace) => elsewhere(workspace) && !projects.some((project) => project.hostId === workspace.hostId));
+	const targets: (MoveTarget & { projectName: string; orchestrator: boolean })[] = [...projects, ...(wholeProject ? [] : inWorkspaces)]
 		.map((project) => ({
 			...project,
-			label: project.hostId === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(project.hostId) ?? project.hostId,
+			label: label(project.hostId),
 			orchestrator: runsOrchestrator(project.hostId, project.projectId),
 		}));
-	return { targets };
+	const others = [...local.map((workspace) => ({ ...workspace, hostId: LOCAL_HOST })), ...remote].filter((workspace) => (workspace.hostId ?? LOCAL_HOST) !== sourceHost);
+	const older = others.find((workspace) => workspace.kind === "workspace" && !workspace.workspaceRepoKeys)?.hostId;
+	const reason = () => {
+		if (targets.length) return undefined;
+		if (source?.kind === "workspace") return t("moveSession.fromWorkspace");
+		const repeating = wholeProject ? undefined : workspacesRepeatingRepo(local, remote, source).find(elsewhere)?.hostId;
+		if (repeating) return t("moveSession.repeatedInWorkspace", { host: label(repeating) });
+		const host = (wholeProject ? inWorkspaces[0]?.hostId : undefined) ?? older;
+		if (!host) return undefined;
+		return t(wholeProject ? "moveProject.onlyWorkspace" : "moveSession.olderHost", { host: label(host) });
+	};
+	return { targets, reason: reason(), hasOtherComputer: others.length > 0 };
 }
 
 /** Starts, finishes and settles a session's move: the menu, the banner and the unfinished-move strip share it. */

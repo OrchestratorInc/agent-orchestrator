@@ -741,17 +741,19 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 		const phase = state.moves[moveKey(session.hostId, session.id)]?.phase;
 		return phase === "waiting" || phase === "moving";
 	});
-	const computers = move ? targets.filter((target, index) => targets.findIndex((other) => other.hostId === target.hostId) === index) : [];
+	const computers = move ? targets : [];
+	const several = (hostId: string) => computers.filter((target) => target.hostId === hostId).length > 1;
 	const placeOf = (hostId: string) => (hostId === LOCAL_HOST ? "local" : `host:${hostId}`);
 	const place = session.cloud ? "cloud" : placeOf(session.hostId ?? LOCAL_HOST);
 	const cloudShown = Boolean(session.cloud) || toCloud.available;
-	const localShown = place === "local" || (session.cloud ? toHere.available : computers.some((target) => target.hostId === LOCAL_HOST));
+	const valueOf = (machine: { hostId: string; projectId?: string }) => (machine.projectId && several(machine.hostId) ? `${placeOf(machine.hostId)}:${machine.projectId}` : placeOf(machine.hostId));
+	const localShown = place === "local" || (session.cloud ? toHere.available : computers.some((target) => target.hostId === LOCAL_HOST) && !several(LOCAL_HOST));
 	const remoteHosts = useShellMaybe()?.remoteHosts;
-	const labelOf = (hostId: string) => remoteHosts?.find((host) => host.hostId === hostId)?.label || labelForHost(hostId) || hostId;
+	const labelOf = (hostId: string) => hostId === LOCAL_HOST ? t("shell.orchestratorPreview.thisComputer") : remoteHosts?.find((host) => host.hostId === hostId)?.label || labelForHost(hostId) || hostId;
 	const hostLabel = session.hostId ? labelOf(session.hostId) : "";
-	const machines = [
+	const machines: { hostId: string; projectId?: string; projectName?: string }[] = [
 		...(session.hostId && !session.cloud ? [{ hostId: session.hostId }] : []),
-		...computers.filter((target) => target.hostId !== LOCAL_HOST),
+		...computers.filter((target) => target.hostId !== LOCAL_HOST || several(LOCAL_HOST)),
 	];
 	const offered = (cloudShown && place !== "cloud") || (localShown && place !== "local") || machines.some((machine) => placeOf(machine.hostId) !== place);
 	if (!offered) return null;
@@ -795,7 +797,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 							openMoveSession(session);
 							return;
 						}
-						const target = computers.find((each) => placeOf(each.hostId) === value);
+						const target = computers.find((each) => valueOf(each) === value);
 						if (target) move?.choose(target);
 					}}
 				>
@@ -815,11 +817,11 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 						<DropdownMenuRadioItem
 							data-testid={`quick-details-move-host-${machine.hostId}`}
 							disabled={moving && placeOf(machine.hostId) !== place}
-							key={machine.hostId}
-							value={placeOf(machine.hostId)}
+							key={valueOf(machine)}
+							value={valueOf(machine)}
 						>
 							<Monitor aria-hidden="true" />
-							<span className="truncate">{labelOf(machine.hostId)}</span>
+							<span className="truncate">{several(machine.hostId) ? `${labelOf(machine.hostId)} · ${machine.projectName}` : labelOf(machine.hostId)}</span>
 						</DropdownMenuRadioItem>
 					))}
 				</DropdownMenuRadioGroup>

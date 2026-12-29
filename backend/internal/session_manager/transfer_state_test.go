@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -99,11 +100,14 @@ func (w *moveWorkspace) FetchTransfer(context.Context, string, string, string, s
 func (w *moveWorkspace) AlignTransferBranch(context.Context, string, string, string) error {
 	return nil
 }
+func (w *moveWorkspace) RefExists(context.Context, string, string) (bool, error)  { return true, nil }
 func (w *moveWorkspace) RevParse(context.Context, string, string) (string, error) { return w.head, nil }
 func (w *moveWorkspace) ReleaseTransferBranch(_ context.Context, info ports.WorkspaceInfo, departure string) error {
 	w.released = append(w.released, info.Branch)
 	return nil
 }
+func (w *moveWorkspace) DropPreserved(context.Context, string, string) error { return nil }
+
 func (w *moveWorkspace) RestoreTransferIndex(context.Context, ports.WorkspaceInfo, string) error {
 	return nil
 }
@@ -1006,5 +1010,119 @@ func TestCommitTransferRetriesTheNoteForAnotherAgent(t *testing.T) {
 	}
 	if _, err := m.readMovedQueue("../../secrets"); !errors.Is(err, ErrTransferUnsupported) {
 		t.Fatalf("a session id that is a path = %v", err)
+	}
+}
+
+// A session moves into a workspace that holds its repository. When its agent
+// cannot start there, every repository is left as it was, so the same move can
+// run again.
+func TestReceiveTransferIntoAWorkspaceLeavesNothingWhenItFails(t *testing.T) {
+	t.Run("repositories in the root", func(t *testing.T) { testReceiveTransferIntoAWorkspace(t, false) })
+	t.Run("owned root", func(t *testing.T) { testReceiveTransferIntoAWorkspace(t, true) })
+}
+
+func testReceiveTransferIntoAWorkspace(t *testing.T, ownedRoot bool) {
+	const tid, branch = "trspace01", "ao/mer-1"
+	tmp := t.TempDir()
+	source, project := newManagerGitRepo(t), newManagerGitRepo(t)
+	st := newFakeStore()
+	checkouts, rootOrigin := project, ""
+	if ownedRoot {
+		checkouts, rootOrigin = filepath.Join(tmp, "code"), "https://github.com/o/app"
+		if err := os.WriteFile(filepath.Join(project, ".gitignore"), []byte(domain.ProjectReposFileName+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runManagerGit(t, project, "add", ".")
+		runManagerGit(t, project, "commit", "-qm", "ignore Orchestrator's files")
+	}
+	for _, name := range []string{"app", "landing"} {
+		runManagerGit(t, tmp, "clone", "-q", source, filepath.Join(checkouts, name))
+		st.workspaceRepo["both"] = append(st.workspaceRepo["both"], domain.WorkspaceRepoRecord{ProjectID: "both", Name: name, RelativePath: name, SourcePath: filepath.Join(checkouts, name), RepoOriginURL: "https://github.com/o/" + name, DefaultBranch: "main"})
+	}
+	app, landing := filepath.Join(checkouts, "app"), filepath.Join(checkouts, "landing")
+	runManagerGit(t, landing, "branch", branch)
+	st.projects["both"] = domain.ProjectRecord{ID: "both", Path: project, Kind: domain.ProjectKindWorkspace, RepoOriginURL: rootOrigin, RootManaged: ownedRoot, Config: testRoleAgents()}
+	gw, err := gitworktree.New(gitworktree.Options{ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: gitworktree.StaticRepoResolver{"both": project}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, rt, _ := newManager()
+	m.store, m.lcm, m.workspace, m.dataDir = st, &fakeLCM{store: st}, gw, t.TempDir()
+
+	runManagerGit(t, source, "switch", "-qc", branch)
+	runManagerGit(t, source, "commit", "-q", "--allow-empty", "-m", "unpushed")
+	head := strings.TrimSpace(runManagerGit(t, source, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(source, "new.txt"), []byte("untracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, source, "add", ".")
+	runManagerGit(t, source, "commit", "-qm", "ao preserved")
+	runManagerGit(t, source, "update-ref", "refs/ao/preserved/"+tid, "HEAD")
+	upload := func() *domain.SessionTransferArchive {
+		dir := filepath.Join(m.dataDir, "transfers", tid)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		runManagerGit(t, source, "reset", "-q", "--soft", head)
+		runManagerGit(t, source, "bundle", "create", "-q", filepath.Join(dir, transferBundleName), "refs/heads/"+branch, "refs/ao/preserved/"+tid)
+		archive, _, err := packTransfer(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return archive
+	}
+	receive := func() (domain.SessionRecord, error) {
+		return m.ReceiveTransfer(ctx, "both", domain.SessionTransfer{
+			TransferID: tid, RepoKey: domain.RepositoryKey("https://github.com/o/app"), Branch: branch, HeadSHA: head, Bundle: true,
+			PreservedRef: "refs/ao/preserved/" + tid, Archive: upload(), Harness: domain.HarnessClaudeCode, HandoffNote: "NOTE",
+		}, "")
+	}
+	state := func() string {
+		var out strings.Builder
+		for _, repo := range []string{project, app, landing} {
+			out.WriteString(runManagerGit(t, repo, "for-each-ref") + runManagerGit(t, repo, "worktree", "list") + runManagerGit(t, repo, "status", "--porcelain"))
+		}
+		return out.String()
+	}
+
+	before := state()
+	failsCleanly := func(why string) {
+		t.Helper()
+		if _, err := receive(); err == nil {
+			t.Fatalf("the receive succeeded although %s", why)
+		}
+		if after := state(); after != before {
+			t.Fatalf("a receive that failed because %s changed the workspace's repositories:\n%s\nwant\n%s", why, after, before)
+		}
+	}
+	rt.createErr = errors.New("agent did not start")
+	failsCleanly("the agent did not start")
+	rt.createErr = nil
+	hook := filepath.Join(app, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failsCleanly("a checkout hook failed")
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, err := receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, fresh := filepath.Join(rec.Metadata.WorkspacePath, "app"), filepath.Join(rec.Metadata.WorkspacePath, "landing")
+	if got := strings.TrimSpace(runManagerGit(t, moved, "rev-parse", "HEAD")); got != head {
+		t.Fatalf("moved repository is at %s, want %s", got, head)
+	}
+	if got := strings.TrimSpace(runManagerGit(t, moved, "status", "--porcelain")); got != "?? new.txt" {
+		t.Fatalf("moved work = %q", got)
+	}
+	if got := strings.TrimSpace(runManagerGit(t, fresh, "branch", "--show-current")); got == branch || got == "" {
+		t.Fatalf("the other repository runs on %q, which was already someone's branch there", got)
+	}
+	// A resume records this branch, and a later restore rebuilds the moved repository from it.
+	if ws, err := m.restoreSessionWorkspace(ctx, st.projects["both"], rec); err != nil || ws.Branch != branch {
+		t.Fatalf("resumed on branch %q, %v; want the moved %q", ws.Branch, err, branch)
 	}
 }

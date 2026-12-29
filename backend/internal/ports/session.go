@@ -240,6 +240,8 @@ type ForkTerminalLaunch struct {
 // the first new turn of the resumed conversation.
 type SpawnTransfer struct {
 	ExpectedHead string
+	// RepoName is the workspace project's repo that takes the moved work; empty in a single-repo project.
+	RepoName string
 	// PreservedRef is a local ref holding the moved uncommitted work. It is
 	// applied after the worktree exists and before the agent starts.
 	PreservedRef string

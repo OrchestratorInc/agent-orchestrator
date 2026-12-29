@@ -743,6 +743,8 @@ export type WorkspaceSummary = {
 	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
 	repoKey?: string;
 	currentRepoKey?: string;
+	/** The repositories of a workspace project a session can move into; absent for other kinds and from daemons that cannot receive one. */
+	workspaceRepoKeys?: import("../../api/schema").components["schemas"]["WorkspaceRepoKey"][];
 	intakeMovePending?: boolean;
 	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
 	repo?: string;

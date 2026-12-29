@@ -162,6 +162,8 @@ export type CommandItem = {
 	keywords?: string[];
 	disabled?: boolean;
 	disabledReason?: string;
+	/** The title is a sentence to read, so it wraps. */
+	note?: boolean;
 	searchOnly?: boolean;
 	zone?: AttentionZone;
 	action?: CommandAction;
@@ -511,7 +513,7 @@ export function buildSessionActions(
 /**
  * A context menu's entries as palette rows, so a session's actions here are
  * the ones its right-click menu offers. A submenu (Open in) becomes a row that
- * opens it as a nested list; separators and custom rows have no row.
+ * opens it as a nested list; separators and custom rows other than notes have no row.
  */
 export function menuEntryCommands(entries: readonly MenuEntry[], sessionId: string): CommandItem[] {
 	return entries.flatMap((entry): CommandItem[] => {
@@ -534,6 +536,9 @@ export function menuEntryCommands(entries: readonly MenuEntry[], sessionId: stri
 				icon: entry.icon,
 				action: { kind: "open-view", view: { mode: "menu-submenu", sessionId, entryId: entry.id, title: entry.label } },
 			}];
+		}
+		if (entry.kind === "custom" && entry.note) {
+			return [{ id: `menu:${entry.id}`, group: "current", title: entry.label, note: true, disabled: true }];
 		}
 		return [];
 	});

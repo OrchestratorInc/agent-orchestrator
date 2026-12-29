@@ -57,8 +57,8 @@ export type MenuEntry =
 			onOpenChange?: (open: boolean) => void;
 	  }
 	| { kind: "separator"; id: string }
-	/** A row with its own controls (the terminal agent picker); `label` names it in tests. */
-	| { kind: "custom"; id: string; label: string; render: () => ReactNode };
+	/** A row with its own controls (the terminal agent picker); `label` names it in tests. A `note` only says its label. */
+	| { kind: "custom"; id: string; label: string; note?: boolean; render: () => ReactNode };
 
 type ItemProps = {
 	className?: string;

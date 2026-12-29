@@ -22,7 +22,7 @@ import { sessionPaneTargetFor } from "../lib/session-pane-target";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, primaryPR, sessionAgentExited, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
-import { MenuEntries, type MenuEntry } from "./menu-model";
+import { MenuEntries, useMenuKit, type MenuEntry } from "./menu-model";
 import { OpenTargetIcon } from "./OpenTargetIcon";
 import { useForkSessionFromMenu, useSessionForkOptions, useSessionForkSupported } from "./SessionForkControls";
 
@@ -71,7 +71,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const developerMode = useUiStore((state) => state.developerMode);
 	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
 		!isOrchestratorSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
-	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
+	const { targets: moveTargets, reason: moveReason, hasOtherComputer } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
 	const canResumeDaemon = useCanResumeAgent(!session || isOrchestratorSession(session) ? undefined : session, session?.hostId);
@@ -210,6 +210,11 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			});
 		}
 	}
+	if (move && !moveTargets.length && hasOtherComputer) {
+		if (destinations.length) destinations.push({ kind: "separator", id: "session-move-hosts-sep" });
+		const reason = moveReason ?? t("moveRequest.noTarget");
+		destinations.push({ kind: "custom", id: "session-move-reason", label: reason, note: true, render: () => <MoveReason text={reason} /> });
+	}
 	if (!developerMode) {
 		entries.push(...destinations);
 	} else if (destinations.length) {
@@ -282,6 +287,16 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 /** The sidebar and board rows' menu: a session's entries in the surrounding menu. */
 export function SessionContextMenuItems({ session, ...options }: SessionMenuOptions & { session: WorkspaceSession }) {
 	return <MenuEntries entries={useSessionMenuEntries(session, options)} />;
+}
+
+/** Why no other computer is offered, in place of the computers. */
+export function MoveReason({ text }: { text: string }) {
+	const kit = useMenuKit();
+	return (
+		<kit.Item disabled>
+			<span className="max-w-64 whitespace-normal text-xs">{text}</span>
+		</kit.Item>
+	);
 }
 
 /** Open in the default editor, or any other detected target from its submenu,

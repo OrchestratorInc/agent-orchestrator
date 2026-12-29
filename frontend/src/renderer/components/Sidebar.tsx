@@ -90,7 +90,7 @@ import {
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { isSessionTitleNaming } from "../lib/session-branch";
-import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { MoveReason, SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, useMenuKit, type MenuEntry } from "./menu-model";
@@ -4730,9 +4730,9 @@ function CreateProjectListItem() {
 function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSummary; onPick: (target: MoveTarget) => void }) {
 	const { t } = useTranslation();
 	const kit = useMenuKit();
-	const { targets } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id });
+	const { targets, reason } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id }, { wholeProject: true });
 	const live = workspace.sessions.filter(sessionIsActive);
-	if ((!live.length && !workspace.intakeMovePending) || targets.length === 0) return null;
+	if ((!live.length && !workspace.intakeMovePending) || (targets.length === 0 && (!reason || workspace.kind === "workspace"))) return null;
 	const orchestrator = live.some(isOrchestratorSession);
 	return (
 		<kit.Sub>
@@ -4741,6 +4741,7 @@ function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSumma
 				{t("moveProject.menu")}
 			</kit.SubTrigger>
 			<kit.SubContent className="min-w-40">
+				{reason ? <MoveReason text={reason} /> : null}
 				{targets.map((target) => {
 					const blocked = orchestrator && target.orchestrator;
 					return (
