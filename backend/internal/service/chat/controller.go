@@ -4969,17 +4969,16 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			ctx, c.conversation.ID, event.ProviderTurnID, state, message, failureCode, event.UsageLimitResetsAt, now); err != nil {
 			return err
 		}
-		if event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID() {
-			// Best effort: a turn that ends without its artifact list still ended. Saved before the
-			// queue releases, so no read that sees the next turn misses this list.
-			if err := c.recordTurnArtifacts(ctx, event.ProviderTurnID); err != nil {
-				c.log.Warn("turn artifacts not recorded", "session", c.sessionID, "providerTurn", event.ProviderTurnID, "error", err)
-			}
-		}
 		if holds, ok := c.store.(queueHoldStore); ok && (state == domain.TurnStateCompleted || errors.Is(event.Err, ports.ErrChatPromptStalled)) &&
 			(event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()) {
 			if err := holds.ReleaseConversationQueueAfterTurn(ctx, c.conversation.ID, event.ProviderTurnID); err != nil {
 				return err
+			}
+		}
+		if event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID() {
+			// Best effort: a turn that ends without its artifact list still ended.
+			if err := c.recordTurnArtifacts(ctx, event.ProviderTurnID); err != nil {
+				c.log.Warn("turn artifacts not recorded", "session", c.sessionID, "providerTurn", event.ProviderTurnID, "error", err)
 			}
 		}
 		if errors.Is(event.Err, ports.ErrChatAuthRequired) {
