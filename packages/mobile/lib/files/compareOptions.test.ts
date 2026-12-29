@@ -42,6 +42,7 @@ describe("branchOptions", () => {
 	it("matches a branch name without its accent marks and keeps the original id and title", () => {
 		const options = branchOptions([row({ name: "feat/café-bar" })], "cafe-bar", NOW);
 		expect(options).toEqual([{ id: "branch:feat/café-bar", title: "feat/café-bar", detail: undefined }]);
+		expect(branchOptions([row({ name: "ΟΣᴬ" })], "ΟΣ", NOW).map((option) => option.id)).toEqual(["branch:ΟΣᴬ"]);
 	});
 });
 

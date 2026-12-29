@@ -23,7 +23,7 @@ function totals({ files, additions, deletions }: { files: number; additions: num
 }
 
 function foldSearchText(text: string): string {
-	return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+	return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/ς/g, "σ");
 }
 
 /** The branch sheet's rows, in the daemon's order (the checked-out branch first, then newest first), narrowed by `query`. */
