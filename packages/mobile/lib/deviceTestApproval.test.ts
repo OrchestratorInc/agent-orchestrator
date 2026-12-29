@@ -8,7 +8,7 @@ import {
 	updateRequestState,
 	type PerRequestState,
 } from "./deviceTestApproval";
-import { RefreshSequencer, executeRefresh, validateApproval, type RefreshDeps } from "./deviceTestRefresh";
+import { RefreshSequencer, executeRefresh, validateApproval, submitApproval, type RefreshDeps } from "./deviceTestRefresh";
 import type { DeviceTestRequest } from "./deviceTestRequests";
 import type { DeviceSummary } from "./api";
 
@@ -614,5 +614,198 @@ describe("validateApproval through production handler", () => {
 		expect(validateApproval(r2!.perRequest["req-a"]!, r2!.devices)).toEqual({
 			ok: false, reason: "no_device",
 		});
+	});
+});
+
+describe("host loss invalidates pending refresh", () => {
+	function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: Error) => void } {
+		let resolve!: (v: T) => void;
+		let reject!: (e: Error) => void;
+		const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+		return { promise, resolve, reject };
+	}
+
+	it("invalidate during pending refresh discards the result", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const listDeferred = deferred<DeviceTestRequest[]>();
+		const p = executeRefresh("host-1", {
+			listRequests: () => listDeferred.promise,
+			getDevices: async () => [dev],
+		}, sequencer, {});
+
+		sequencer.invalidate();
+
+		listDeferred.resolve([req]);
+		const result = await p;
+		expect(result).toBeNull();
+	});
+
+	it("invalidate clears state: subsequent refresh for new host works", async () => {
+		const sequencer = new RefreshSequencer();
+		const reqOld = fakeRequest({ id: "old-req", platform: "android" });
+		const reqNew = fakeRequest({ id: "new-req", platform: "ios" });
+		const devOld = fakeDevice({ id: "emu-5554", platform: "android" });
+		const devNew = fakeDevice({ id: "UDID-1", platform: "ios" });
+
+		const r1 = await executeRefresh("host-old", {
+			listRequests: async () => [reqOld],
+			getDevices: async () => [devOld],
+		}, sequencer, {});
+		expect(r1!.perRequest["old-req"]?.selectedDevice).toBe("emu-5554");
+
+		const listPending = deferred<DeviceTestRequest[]>();
+		const pendingRefresh = executeRefresh("host-old", {
+			listRequests: () => listPending.promise,
+			getDevices: async () => [devOld],
+		}, sequencer, r1!.perRequest);
+
+		sequencer.invalidate();
+
+		const r2 = await executeRefresh("host-new", {
+			listRequests: async () => [reqNew],
+			getDevices: async () => [devNew],
+		}, sequencer, {});
+		expect(r2!.perRequest["new-req"]?.selectedDevice).toBe("UDID-1");
+		expect(r2!.perRequest["old-req"]).toBeUndefined();
+
+		listPending.resolve([reqOld]);
+		const staleResult = await pendingRefresh;
+		expect(staleResult).toBeNull();
+	});
+
+	it("no submission possible after host loss clears state", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const r1 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [dev],
+		}, sequencer, {});
+		expect(r1!.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
+
+		sequencer.invalidate();
+
+		const decideFn = vi.fn();
+		const result = await submitApproval("", "req-a", r1!.perRequest["req-a"]!, r1!.devices, { decide: decideFn });
+		expect(result).toEqual({ submitted: false, reason: "no_host" });
+		expect(decideFn).not.toHaveBeenCalled();
+	});
+});
+
+describe("submitApproval through mocked decision API", () => {
+	function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: Error) => void } {
+		let resolve!: (v: T) => void;
+		let reject!: (e: Error) => void;
+		const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+		return { promise, resolve, reject };
+	}
+
+	it("calls decide with correct host, request, device and duration", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const r = await executeRefresh("host-mac", {
+			listRequests: async () => [req],
+			getDevices: async () => [dev],
+		}, sequencer, {});
+		const updated = updateRequestState(r!.perRequest, "req-a", { selectedDuration: "900" });
+
+		const decideFn = vi.fn().mockResolvedValue(fakeRequest({ id: "req-a", status: "approved", deviceId: "emu-5554" }));
+		const result = await submitApproval("host-mac", "req-a", updated["req-a"]!, r!.devices, { decide: decideFn });
+
+		expect(result).toEqual({
+			submitted: true,
+			result: expect.objectContaining({ id: "req-a", status: "approved", deviceId: "emu-5554" }),
+		});
+		expect(decideFn).toHaveBeenCalledWith("host-mac", "req-a", "approve", {
+			deviceId: "emu-5554",
+			durationSeconds: 900,
+		});
+	});
+
+	it("rejects when no device resolved after overlapping refreshes", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const listOld = deferred<DeviceTestRequest[]>();
+		const listNew = deferred<DeviceTestRequest[]>();
+
+		const p1 = executeRefresh("host-1", {
+			listRequests: () => listOld.promise,
+			getDevices: async () => [dev],
+		}, sequencer, {});
+		const p2 = executeRefresh("host-1", {
+			listRequests: () => listNew.promise,
+			getDevices: async () => [],
+		}, sequencer, {});
+
+		listNew.resolve([req]);
+		const r2 = await p2;
+		listOld.resolve([req]);
+		const r1 = await p1;
+		expect(r1).toBeNull();
+
+		const decideFn = vi.fn();
+		const result = await submitApproval("host-1", "req-a", r2!.perRequest["req-a"]!, r2!.devices, { decide: decideFn });
+		expect(result).toEqual({ submitted: false, reason: "no_device" });
+		expect(decideFn).not.toHaveBeenCalled();
+	});
+
+	it("submits with manual device after overlapping refresh clears auto-selection", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const r1 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [dev],
+		}, sequencer, {});
+		expect(r1!.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
+
+		const r2 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [],
+		}, sequencer, r1!.perRequest);
+		expect(r2!.perRequest["req-a"]?.selectedDevice).toBe("");
+
+		const withManual = updateRequestState(r2!.perRequest, "req-a", { manualDeviceId: "custom-serial", selectedDuration: "1800" });
+
+		const decideFn = vi.fn().mockResolvedValue(fakeRequest({ id: "req-a", status: "approved" }));
+		const result = await submitApproval("host-1", "req-a", withManual["req-a"]!, r2!.devices, { decide: decideFn });
+		expect(result).toEqual({ submitted: true, result: expect.objectContaining({ status: "approved" }) });
+		expect(decideFn).toHaveBeenCalledWith("host-1", "req-a", "approve", {
+			deviceId: "custom-serial",
+			durationSeconds: 1800,
+		});
+	});
+
+	it("rejects stale device after it disappears from list", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		const r1 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [devA],
+		}, sequencer, {});
+
+		const decideFn = vi.fn();
+		const result = await submitApproval("host-1", "req-a", r1!.perRequest["req-a"]!, [], { decide: decideFn });
+		expect(result).toEqual({ submitted: false, reason: "device_unavailable" });
+		expect(decideFn).not.toHaveBeenCalled();
+	});
+
+	it("no_host when hostId is empty", async () => {
+		const state = { selectedDevice: "dev-A", manualDeviceId: "", selectedDuration: "300", autoSelectDisabled: false };
+		const decideFn = vi.fn();
+		const result = await submitApproval("", "req-a", state, [], { decide: decideFn });
+		expect(result).toEqual({ submitted: false, reason: "no_host" });
+		expect(decideFn).not.toHaveBeenCalled();
 	});
 });

@@ -24,6 +24,10 @@ export class RefreshSequencer {
 	isCurrent(ticket: number): boolean {
 		return ticket === this.seq;
 	}
+
+	invalidate(): void {
+		this.seq++;
+	}
 }
 
 export async function executeRefresh(
@@ -71,4 +75,30 @@ export function validateApproval(
 		return { ok: false, reason: "device_unavailable" };
 	}
 	return { ok: true, deviceId, durationSeconds: Number(state.selectedDuration) };
+}
+
+export type SubmitDeps = {
+	decide: (
+		hostId: string,
+		requestId: string,
+		action: "approve" | "deny" | "revoke",
+		options?: { deviceId?: string; durationSeconds?: number },
+	) => Promise<DeviceTestRequest | null>;
+};
+
+export async function submitApproval(
+	hostId: string,
+	requestId: string,
+	state: PerRequestState,
+	devices: DeviceSummary[],
+	deps: SubmitDeps,
+): Promise<{ submitted: true; result: DeviceTestRequest | null } | { submitted: false; reason: "no_device" | "device_unavailable" | "no_host" }> {
+	if (!hostId) return { submitted: false, reason: "no_host" };
+	const approval = validateApproval(state, devices);
+	if (!approval.ok) return { submitted: false, reason: approval.reason };
+	const result = await deps.decide(hostId, requestId, "approve", {
+		deviceId: approval.deviceId,
+		durationSeconds: approval.durationSeconds,
+	});
+	return { submitted: true, result };
 }

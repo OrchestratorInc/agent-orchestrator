@@ -4,7 +4,7 @@ import { Alert, StyleSheet, TextInput, View } from "react-native";
 import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
 import { defaultPerRequest, deviceOptionsFor, updateRequestState, type PerRequestState } from "../../../../lib/deviceTestApproval";
-import { RefreshSequencer, executeRefresh, validateApproval } from "../../../../lib/deviceTestRefresh";
+import { RefreshSequencer, executeRefresh, submitApproval } from "../../../../lib/deviceTestRefresh";
 import { haptics } from "../../../../lib/haptics";
 import { hostIdFromMachineRoute } from "../../../../lib/machineRoute";
 import { textSelectionColors } from "../../../../lib/textSelection";
@@ -46,10 +46,25 @@ export default function DeviceTestRequestsScreen() {
 		setPerRequest((prev) => updateRequestState(prev, reqId, patch));
 	}
 
+	const hostIdRef = useRef(hostId);
+	useEffect(() => {
+		if (hostIdRef.current !== hostId) {
+			sequencer.invalidate();
+			setRequests(null);
+			setDevices([]);
+			setPerRequest({});
+			setLoadError(null);
+			hostIdRef.current = hostId;
+		}
+	}, [hostId, sequencer]);
+
 	const refresh = useCallback(async () => {
 		if (!hostId) {
+			sequencer.invalidate();
 			setLoading(false);
 			setRequests([]);
+			setDevices([]);
+			setPerRequest({});
 			return;
 		}
 		setLoading(true);
@@ -71,20 +86,26 @@ export default function DeviceTestRequestsScreen() {
 
 	useEffect(() => { void refresh(); }, [refresh]);
 
+	const actionHostRef = useRef(hostId);
+	actionHostRef.current = hostId;
+
 	async function doAction(
 		req: DeviceTestRequest,
 		action: "approve" | "deny" | "revoke",
 		options?: { deviceId?: string; durationSeconds?: number },
 	) {
 		if (!hostId) return;
+		const actionHost = hostId;
 		setActing(req.id);
 		haptics.select();
 		try {
-			const result = await decideDeviceTestRequest(hostId, req.id, action, options);
+			const result = await decideDeviceTestRequest(actionHost, req.id, action, options);
 			if (!result && action !== "deny") {
 				Alert.alert("Error", `Could not ${action} the request. It may have changed state.`);
 			}
-			await refresh();
+			if (actionHostRef.current === actionHost) {
+				await refresh();
+			}
 		} catch {
 			Alert.alert("Error", `Could not ${action} the request.`);
 		} finally {
@@ -94,16 +115,33 @@ export default function DeviceTestRequestsScreen() {
 
 	function handleApprove(req: DeviceTestRequest) {
 		const state = getState(req.id);
-		const approval = validateApproval(state, devices);
-		if (!approval.ok) {
-			if (approval.reason === "no_device") {
-				Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
-			} else {
-				Alert.alert("Device unavailable", "The selected device is no longer connected. Pick another or enter an ID manually.");
+		void (async () => {
+			setActing(req.id);
+			haptics.select();
+			try {
+				const result = await submitApproval(hostId ?? "", req.id, state, devices, {
+					decide: decideDeviceTestRequest,
+				});
+				if (!result.submitted) {
+					if (result.reason === "no_device") {
+						Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
+					} else if (result.reason === "device_unavailable") {
+						Alert.alert("Device unavailable", "The selected device is no longer connected. Pick another or enter an ID manually.");
+					}
+					return;
+				}
+				if (!result.result) {
+					Alert.alert("Error", "Could not approve the request. It may have changed state.");
+				}
+				if (actionHostRef.current === hostId) {
+					await refresh();
+				}
+			} catch {
+				Alert.alert("Error", "Could not approve the request.");
+			} finally {
+				setActing(null);
 			}
-			return;
-		}
-		void doAction(req, "approve", { deviceId: approval.deviceId, durationSeconds: approval.durationSeconds });
+		})();
 	}
 
 	return (
