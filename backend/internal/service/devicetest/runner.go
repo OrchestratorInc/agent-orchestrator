@@ -53,11 +53,20 @@ func parseCapture(raw string) map[string]bool {
 	return m
 }
 
+func sanitizeSummary(s string) string {
+	for _, prefix := range []string{"install failed:", "test execution failed:", "malformed xcresult:"} {
+		if idx := strings.Index(s, prefix); idx >= 0 {
+			return s[:idx+len(prefix)] + " see logs for details"
+		}
+	}
+	return s
+}
+
 func filterResult(r *Result, capture map[string]bool) *Result {
 	if r == nil {
 		return nil
 	}
-	out := &Result{Passed: r.Passed, Summary: r.Summary}
+	out := &Result{Passed: r.Passed, Summary: sanitizeSummary(r.Summary)}
 	if capture["logs"] {
 		out.Logs = r.Logs
 		if len(out.Logs) > maxLogsBytes {
@@ -209,12 +218,13 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		defer close(rn.done)
 		defer runCancel()
 		if err := p.Install(runCtx, req.DeviceID, artifactPath); err != nil {
+			r := &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
 			rn.mu.Lock()
 			if runCtx.Err() != nil {
 				rn.cancelled.Store(true)
 				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
 			} else {
-				rn.result = &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
+				rn.result = filterResult(r, capture)
 			}
 			rn.mu.Unlock()
 			return
@@ -226,7 +236,8 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 				rn.cancelled.Store(true)
 				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
 			} else {
-				rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
+				r := &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
+				rn.result = filterResult(r, capture)
 			}
 		} else {
 			rn.result = filterResult(&result, capture)
@@ -290,7 +301,7 @@ func (r *Runner) PollTest(_ context.Context, requestID string) (Status, error) {
 		result, err := rn.result, rn.err
 		rn.mu.Unlock()
 		if err != nil {
-			return Status{Result: &Result{Passed: false, Summary: err.Error()}}, nil
+			return Status{Result: &Result{Passed: false, Summary: sanitizeSummary(err.Error())}}, nil
 		}
 		return Status{Cancelled: rn.cancelled.Load(), Result: result}, nil
 	default:

@@ -1665,3 +1665,85 @@ func TestCaptureFilteringOnDuplicateStart(t *testing.T) {
 		t.Fatal("duplicate START result should not contain metrics with summary-only capture")
 	}
 }
+
+func TestSanitizeSummaryStripsRawInstallError(t *testing.T) {
+	fp := &fakePlatform{
+		installErr: errors.New("adb: error: failed to install /tmp/build.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"),
+	}
+	runner := NewRunner(fp, nil)
+	reqID := "00000000-0000-0000-0000-000000000080"
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		TestPlan:    "com.test/runner",
+		DataCapture: "",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result := waitForResult(t, runner, reqID)
+	if result.Result == nil {
+		t.Fatal("expected result")
+	}
+	if strings.Contains(result.Result.Summary, "INSTALL_FAILED") {
+		t.Fatalf("summary should not contain raw adb output, got: %q", result.Result.Summary)
+	}
+	if !strings.Contains(result.Result.Summary, "install failed:") {
+		t.Fatalf("summary should contain install failed prefix, got: %q", result.Result.Summary)
+	}
+}
+
+func TestSanitizeSummaryStripsRawTestError(t *testing.T) {
+	fp := &fakePlatform{
+		runErr: errors.New("INSTRUMENTATION_ABORTED: com.example.test/runner crashed with java.lang.OutOfMemoryError"),
+	}
+	runner := NewRunner(fp, nil)
+	reqID := "00000000-0000-0000-0000-000000000081"
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		TestPlan:    "com.test/runner",
+		DataCapture: "",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result := waitForResult(t, runner, reqID)
+	if result.Result == nil {
+		t.Fatal("expected result")
+	}
+	if strings.Contains(result.Result.Summary, "OutOfMemoryError") {
+		t.Fatalf("summary should not contain raw error, got: %q", result.Result.Summary)
+	}
+	if !strings.Contains(result.Result.Summary, "test execution failed:") {
+		t.Fatalf("summary should contain test execution failed prefix, got: %q", result.Result.Summary)
+	}
+}
+
+func TestSanitizeSummaryUnit(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"Tests completed", "Tests completed"},
+		{"Tests failed", "Tests failed"},
+		{"install failed: adb: Failure [INSTALL_FAILED]", "install failed: see logs for details"},
+		{"test execution failed: INSTRUMENTATION_ABORTED: crash", "test execution failed: see logs for details"},
+		{"malformed xcresult: unexpected EOF", "malformed xcresult: see logs for details"},
+		{"cancelled: approval expired or revoked", "cancelled: approval expired or revoked"},
+	}
+	for _, tc := range cases {
+		got := sanitizeSummary(tc.input)
+		if got != tc.want {
+			t.Errorf("sanitizeSummary(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
