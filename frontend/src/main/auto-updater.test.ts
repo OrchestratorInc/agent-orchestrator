@@ -6126,6 +6126,19 @@ describe("release candidate channel", () => {
     return h;
   }
 
+  it("removes remembered staged stamps after automatic RC discovery keeps failing", async () => {
+    writeFileSync(nodePath.join(stateDir, "staged-update.json"), JSON.stringify({ version: "0.15.11-rc.1", stagedAt: Date.now(), channel: "rc" }));
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("net::ERR_CONNECTION_RESET")));
+    const h = await rcHarness("0.15.10");
+    await h.module.startAutoUpdates(stateDir);
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.module.getUpdateStatus().staged?.version).toBe("0.15.11-rc.1");
+    await h.module.startAutoUpdates(stateDir);
+    await h.module.startAutoUpdates(stateDir);
+    expect(h.module.getUpdateStatus().staged).toBeUndefined();
+    await expect(h.module.quitAndInstallUpdate()).rejects.toThrow(/Check for updates/);
+  });
+
   it("reports failed RC discovery separately from a successful empty release list", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
