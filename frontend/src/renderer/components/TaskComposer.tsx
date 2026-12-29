@@ -1147,8 +1147,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 				models: cloudModels,
 			}
 		: localModelCatalog;
+	// Grok's Auto is a model of its own, whose id is "default".
+	const namesModel = (id: string) => isConcreteModelID(id) || (isCloudProject && selectedAgent === "grok" && id === "default");
 	// An unmarked first row is not evidence of what the provider will run.
-	const catalogModels = (isCloudProject ? cloudModels : offeredModels).filter((item) => isConcreteModelID(item.id));
+	const catalogModels = (isCloudProject ? cloudModels : offeredModels).filter((item) => namesModel(item.id));
 	// Automatic choices never land on a model the picker shows as unavailable.
 	const selectableModels = catalogModels.filter(isModelSelectable);
 	const catalogDefaultOption =
@@ -1180,7 +1182,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// A harness on its own endpoint opens on the endpoint's default model, else its first.
 	const endpointDefaultOption = endpointCatalog?.models.find((item) => item.default && selectableModels.some((option) => option.id === item.id))?.id ?? "";
 	const rememberedModelIsValid =
-		isConcreteModelID(rememberedModel) &&
+		namesModel(rememberedModel) &&
 		!cloudModelUnavailable(rememberedModel) &&
 		!catalogModels.some((item) => item.id === rememberedModel && !isModelSelectable(item)) &&
 		Boolean(
@@ -1252,7 +1254,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		!rememberedModelIsValid && !projectModelIsValid && !orchestratorModelIsValid;
 	const requestedModel = modelFromSettings || cloudStartShown ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
-		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
+		? (namesModel(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
 		// Standalone sessions have no project config to inherit. If the UI shows a
 		// concrete catalog default, send it explicitly; otherwise the native agent

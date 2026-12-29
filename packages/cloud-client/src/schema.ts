@@ -7119,10 +7119,10 @@ export interface components {
              */
             mode?: "" | "plan" | "ask";
             /**
-             * @description Reasoning effort for Codex or Claude Code. Claude Code does not accept xhigh.
+             * @description Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
              * @enum {string}
              */
-            effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
+            effort?: "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             /**
              * @description Native approval policy. OpenCode does not accept accept-edits. Empty uses the session execution policy.
              * @enum {string}

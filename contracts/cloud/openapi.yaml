@@ -14683,8 +14683,8 @@ components:
           description: Cursor CLI mode. Omit or use an empty string for the agent default.
         effort:
           type: string
-          enum: ["", low, medium, high, xhigh, max]
-          description: Reasoning effort for Codex or Claude Code. Claude Code does not accept xhigh.
+          enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
+          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]

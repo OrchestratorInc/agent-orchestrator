@@ -5187,6 +5187,34 @@ it("starts nothing for a Cloud project whose agent Cloud stopped offering, and o
 		expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
 	});
 
+it("sends Grok's Auto over the project's pinned model once it is picked, and remembers it", async () => {
+		h.cloudChatHarnesses = [...h.cloudChatHarnesses, "grok"];
+		const queryClient = cloudFixture("grok", { model: "grok-4.6" }, ["codex", "grok"].map((provider) => (
+			{ id: `${provider}-connection`, provider, label: "default", validationState: "valid", updatedAt: "2026-12-21T00:00:00Z", config: {} })));
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "default", displayName: "Auto", default: false }, { id: "grok-4.7", displayName: "Grok 4.7", default: true }, { id: "grok-4.6", displayName: "Grok 4.6", default: false },
+		]));
+		const view = render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.turnSettings.model).toBe("grok-4.6"));
+		await act(async () => { await task.launch("Inherit the pin", { clientRequestId: "req-pin" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "grok", model: "grok-4.6" });
+
+		act(() => task.switchAgent("codex"));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		act(() => task.switchAgent("grok", { model: "default" }));
+		await waitFor(() => expect(task.turnSettings.model).toBe("default"));
+		expect(task.chatModels.find((model) => model.id === "default")?.displayName).toBe("Auto");
+		await act(async () => { await task.launch("Run on Auto", { clientRequestId: "req-auto" }); });
+		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ harness: "grok", model: "default" });
+
+		view.unmount();
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.turnSettings.model).toBe("default"));
+	});
+
 it("starts a Cloud task on the agent's saved endpoint without a login of its own", async () => {
 		const queryClient = cloudFixture("claude-code", {}, []);
 		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {

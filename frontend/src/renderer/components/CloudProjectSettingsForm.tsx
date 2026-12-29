@@ -537,6 +537,9 @@ function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft 
 	};
 }
 
+const CLOUD_PROJECT_EFFORTS = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const satisfies readonly CloudProjectRoleDraft["agentConfig"]["effort"][];
+const isCloudProjectEffort = (effort: string): effort is (typeof CLOUD_PROJECT_EFFORTS)[number] => (CLOUD_PROJECT_EFFORTS as readonly string[]).includes(effort);
+
 function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 	const role = (name: "worker" | "orchestrator" | "reviewer"): CloudProjectRoleDraft => {
 		const agent = name === "reviewer" ? values.reviewerHarness : values[`${name}Agent`];
@@ -547,7 +550,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		const provider = agent === "" ? "" : CLOUD_AGENT_PROVIDERS.find((provider) => provider === agent);
 		if (provider === undefined) throw new Error("Unsupported Cloud agent");
 		if (mode !== "" && mode !== "plan" && mode !== "ask") throw new Error("Unsupported Cloud mode");
-		if (effort !== "" && effort !== "low" && effort !== "medium" && effort !== "high" && effort !== "xhigh" && effort !== "max") throw new Error("Unsupported Cloud effort");
+		if (!isCloudProjectEffort(effort)) throw new Error("Unsupported Cloud effort");
 		if (permissions !== "" && permissions !== "default" && permissions !== "auto" && permissions !== "accept-edits" && permissions !== "bypass-permissions") throw new Error("Unsupported Cloud permissions");
 		return { agent: provider, agentConfig: { model, mode, effort, permissions } };
 	};
