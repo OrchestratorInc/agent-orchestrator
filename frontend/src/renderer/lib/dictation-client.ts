@@ -37,7 +37,7 @@ export const dictationClient = {
 		listeners.add(listener);
 		const unsubscribe = aoBridge.dictation.onEvent((event) => {
 			if (active?.nativeRun === undefined || active.nativeRun !== event.run) return;
-			listener(event.type === "end" ? { ...event, language: active.language } : event);
+			listener(event.type === "end" ? { ...event, language: event.language ?? active.language } : event);
 		});
 		return () => {
 			listeners.delete(listener);

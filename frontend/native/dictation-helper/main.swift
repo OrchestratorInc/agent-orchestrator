@@ -57,6 +57,8 @@ final class Dictation {
 	private let request = SFSpeechAudioBufferRecognitionRequest()
 	private var task: SFSpeechRecognitionTask?
 	private var text = ""
+	/** The recognizer's locale, which can differ from the requested one when it fell back to the default. */
+	private var language = locale.identifier
 	/** What was heard, one utterance per pause. `end` is the audio time an ended utterance ran to. */
 	private var utterances: [(text: String, end: TimeInterval?)] = []
 	private var stopping = false
@@ -68,6 +70,7 @@ final class Dictation {
 		guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
 			fail(forcedLanguage.map { "Speech recognition is not available for \($0)." } ?? "Speech recognition is not available for your language.")
 		}
+		language = recognizer.locale.identifier
 		request.shouldReportPartialResults = true
 		if #available(macOS 13, *) { request.addsPunctuation = true }
 		if recognizer.supportsOnDeviceRecognition {
@@ -99,11 +102,11 @@ final class Dictation {
 				guard let self else { return }
 				if let result {
 					self.hear(result)
-					if result.isFinal { finish(["type": "end", "text": self.text], code: 0) }
+					if result.isFinal { finish(["type": "end", "text": self.text, "language": self.language], code: 0) }
 					emit(["type": "text", "text": self.text])
 				} else if error != nil {
 					// Stopping with no speech also ends here; keep whatever was heard.
-					if self.stopping { finish(["type": "end", "text": self.text], code: 0) }
+					if self.stopping { finish(["type": "end", "text": self.text, "language": self.language], code: 0) }
 					fail(error?.localizedDescription ?? "Dictation stopped.")
 				}
 			}
@@ -154,7 +157,7 @@ final class Dictation {
 		engine.inputNode.removeTap(onBus: 0)
 		request.endAudio()
 		DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-			finish(["type": "end", "text": self?.text ?? ""], code: 0)
+			finish(["type": "end", "text": self?.text ?? "", "language": self?.language ?? locale.identifier], code: 0)
 		}
 	}
 }

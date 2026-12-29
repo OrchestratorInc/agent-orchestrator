@@ -27,21 +27,31 @@ function capitalize(text: string): string {
 
 const startsSentence = (before: string) => /(?:^|[.!?\n])\s*$/.test(before);
 
+// "replace um with uh" names the words, so they are content.
+const NAMING = /\b(?:replace|swap|remove|delete|strip|filter|rename|says?|words?|words like|called|(?:replace|swap)\s[^.!?\n]{1,60}\swith)\s+$/i;
+
 function removeFillers(text: string): string {
 	const filler = /(,?)(\s*)(?<![\p{L}\p{N}'’./_-])(?:[Uu]+m+|[Uu]+h+m*|[Ee]rm+|[Hh]mm+)(?![\p{L}\p{N}'’/_-]|\.\p{L})(,|\.{3}|…)?/u;
 	let done = "";
 	let rest = text;
+	let named = false;
 	for (let match = filler.exec(rest); match; match = filler.exec(rest)) {
-		const [whole, comma, , trailing] = match;
+		const [whole, comma, space, trailing] = match;
+		const between = rest.slice(0, match.index) + space;
 		done += rest.slice(0, match.index);
 		rest = rest.slice(match.index + whole.length);
+		named = !comma && (NAMING.test(done + space) || (named && /^\s+(?:and|or|with|to)\s+$/.test(between)));
+		if (named) {
+			done += whole;
+			continue;
+		}
 		if (startsSentence(done)) {
 			rest = capitalize(rest.replace(/^[.!?,\s]+/, ""));
 			if (done && !/\s$/.test(done)) done += " ";
 		} else {
 			if (comma && !trailing) done += ",";
 			rest = rest.replace(/^\s+/, "");
-			if (rest && !/^[.!?,;:]/.test(rest)) done += " ";
+			if (rest && !/^[.!?,;:]/.test(rest) && !/\s$/.test(done)) done += " ";
 		}
 	}
 	return (done + rest).replace(/\b(the|a|an|I|we|to|and|of)(?: \1\b)+(?!['’-])/gi, "$1");
@@ -53,13 +63,14 @@ const MONTH = "(?:January|February|March|April|May|June|July|August|September|Oc
 const CORRECTION = String.raw`(?:actually|no,?\s+wait|wait,?\s+no|I\s+mean|or\s+rather|sorry|make\s+that)`;
 
 const REPLACEMENTS = [
-	[NUMBER, "gi"],
-	[DAY, "gi"],
-	[MONTH, "g"],
+	// "Of 5, actually 3 failed" gives a total and a count, not a correction.
+	[NUMBER, "gi", String.raw`(?<!\bof (?:\w+ )?)`],
+	[DAY, "gi", ""],
+	[MONTH, "g", ""],
 ].map(
-	([value, flags]) =>
+	([value, flags, guard]) =>
 		new RegExp(
-			String.raw`(?<!\bof (?:the|those|these) )(?<![\w.,:/$-])(?:\b(at|on|to|in|by|for)\s+)?(${value})(?:,|\.{3}|…)?\s+${CORRECTION}(?:,|\.{3}|…)?\s+(?:\1\s+)?(${value})(?![\w/-]|[.,:]\d)`,
+			String.raw`${guard}(?<![\w.,:/$-])(?:\b(at|on|to|in|by|for)\s+)?(${value})(?:,|\.{3}|…)?\s+${CORRECTION}(?:,|\.{3}|…)?\s+(?:\1\s+)?(${value})(?![\w/-]|[.,:]\d)`,
 			flags,
 		),
 );
@@ -68,13 +79,18 @@ const RETRACTION = /[,.!?;…]\s*(?:scratch that|strike that|never ?mind)(?=([,.
 
 function backtrack(text: string): string {
 	for (const pattern of REPLACEMENTS) {
-		text = text.replace(pattern, (match, preposition: string | undefined, from: string, to: string) => {
+		const correct = (match: string, preposition: string | undefined, from: string, to: string) => {
 			const UNIT = /(?:\s?[ap]\.?m\.?|%)$/i;
 			const unit = UNIT.test(to) ? undefined : UNIT.exec(from)?.[0];
 			if (unit && !/^\d/.test(to)) return match;
 			const kept = unit ? to + unit : to;
 			return preposition ? `${preposition} ${kept}` : kept;
-		});
+		};
+		// Each pass applies one step of "10, actually 20, actually 30".
+		for (let before = ""; before !== text; ) {
+			before = text;
+			text = text.replace(pattern, correct);
+		}
 	}
 	RETRACTION.lastIndex = 0;
 	for (let match = RETRACTION.exec(text); match; match = RETRACTION.exec(text)) {
@@ -100,9 +116,16 @@ function backtrack(text: string): string {
 	return text;
 }
 
+// Without punctuation, "new line" is a command only when a new sentence clearly follows and nothing before it makes it a noun.
+const BEFORE_NOUN = String.raw`(?:an?|the|this|that|these|those|each|every|any|no|one|another|some|per|first|last|next|single|my|your|our|its|of|for|in|on|at|by|to|from|into|with|without|as|like|after|before|between|and|or|than|is|are|was|be|not|(?:add|insert|need|use|want|strip|remov|delet|replac|handl|support|print|output|emit|treat|match|escap|pars|expect|append|prepend|trim|ignor|skip|allow|render|keep|preserv|count|put|writ|send|typ|press|hit|mak|creat|start|begin|convert|detect|call|see|get|show|display|read)(?:e|s|es|ed|ing)?)`;
+const STARTER = String.raw`(?:the|this|these|those|there|here|i|i'm|i'll|i've|i'd|we|we're|we'll|we've|you|you're|he|she|it|it's|they|they're|my|our|your|please|also|can|could|should|do|don't|let's|what|how|why|add|make|remove|ship|write|create|deploy|run|thanks|hi|hello)`;
+const BARE_BREAK = new RegExp(String.raw`[,;]?(?<!\b${BEFORE_NOUN})\s+(new line|new paragraph)[,.;:]?\s+(?=${STARTER}(?![\w'’-]))`, "gi");
+
 function breakLines(text: string): string {
+	const toBreak = (_: string, cue: string) => (/paragraph/i.test(cue) ? "\n\n" : "\n");
 	return text
-		.replace(/[,;]?\s*(?<=(?:^|[,.;:!?])\s*)(new line|new paragraph)(?:[,.;:!?]+\s*|\s*$)/gi, (_, cue: string) => (/paragraph/i.test(cue) ? "\n\n" : "\n"))
+		.replace(/[,;]?\s*(?<=(?:^|[,.;:!?])\s*)(new line|new paragraph)(?:[,.;:!?]+\s*|\s*$)/gi, toBreak)
+		.replace(BARE_BREAK, toBreak)
 		.replace(/(?<=\n)[a-z].*/g, capitalize);
 }
 

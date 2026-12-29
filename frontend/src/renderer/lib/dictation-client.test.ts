@@ -116,6 +116,17 @@ it("carries a forced language to the local stream and to native dictation", asyn
 	await dictationClient.cancel();
 });
 
+it("keeps the system locale native dictation reports when no language is forced", async () => {
+	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const run = mocks.nativeStart.mock.calls.at(-1)![0];
+	for (const listener of mocks.nativeListeners) listener({ type: "end", text: "Um, run tests.", language: "en_US", run } as DictationEvent);
+	expect(events.at(-1)).toMatchObject({ language: "en_US" });
+	off();
+});
+
 it("migrates legacy localStorage language to the daemon once and honors languageControl", async () => {
 	localStorage.setItem("ao.dictation.language", "it-IT");
 	const unconfigured: DictationStatus = {

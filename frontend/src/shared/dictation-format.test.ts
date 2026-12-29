@@ -14,9 +14,11 @@ describe("fillers", () => {
 		["Update the the config and and commit.", "Update the config and commit."],
 		["The the build is green.", "The build is green."],
 		["Um", ""],
+		["Leave it with uh um uh the ramp down.", "Leave it with the ramp down."],
+		["Start with, um, the parser.", "Start with the parser."],
 	])("%s", (spoken, written) => expect(format(spoken)).toBe(written));
 
-	it.each(["Use the album and the umbrella.", "Uh-huh, that works.", "I know that that had had an effect.", "Open um.ts and check it."])(
+	it.each(["Use the album and the umbrella.", "Uh-huh, that works.", "I know that that had had an effect.", "Open um.ts and check it.", "Replace um with uh in the transcript.", "Remove um and uh from the text.", "Replace the pause with um."])(
 		"leaves %s",
 		(text) => expect(format(text)).toBe(text),
 	);
@@ -36,11 +38,16 @@ describe("corrections", () => {
 		["Set the limit to 1,000, actually 2,000.", "Set the limit to 2,000."],
 		["Set the fraction to 1/2, actually 3/4.", "Set the fraction to 3/4."],
 		["Set the threshold to 20%, actually 25.", "Set the threshold to 25%."],
+		["Set the timeout to 10, actually 20, actually 30.", "Set the timeout to 30."],
+		["Meet on Monday, actually Tuesday, no wait, Friday.", "Meet on Friday."],
 	])("%s", (spoken, written) => expect(format(spoken).trim()).toBe(written));
 
 	it.each([
 		"I actually enjoyed the movie.",
 		"Of the 5, actually 3 failed.",
+		"Of 5, actually 3 failed.",
+		"Of five, actually three failed.",
+		"Of all 5, actually 3 failed.",
 		"Never mind the warnings and ship it.",
 		"Scratch that idea and start over.",
 		"Update the parser, scratch that, in the config.",
@@ -59,11 +66,15 @@ describe("lines", () => {
 		);
 	});
 
+	it("breaks without punctuation when a new sentence clearly follows", () => {
+		expect(format("Hello team new line the build is green new paragraph ship it.")).toBe("Hello team\nThe build is green\n\nShip it.");
+	});
+
 	it("keeps a command lowercase at the start of a line", () => {
 		expect(format("Hello, new line, npm run test.")).toBe("Hello\nnpm run test.");
 	});
 
-	it.each(["Add a new line to the file.", "Strip the new line character.", "Insert new line at the end.", "We need new line support."])("leaves %s", (text) =>
+	it.each(["Add a new line to the file.", "Strip the new line character.", "Insert new line at the end.", "We need new line support.", "The parser treats new line the same as a space.", "Add a new line the parser can read."])("leaves %s", (text) =>
 		expect(format(text)).toBe(text),
 	);
 });
