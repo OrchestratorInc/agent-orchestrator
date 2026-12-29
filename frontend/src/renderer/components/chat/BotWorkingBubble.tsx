@@ -57,9 +57,9 @@ const SWEEP_MS = 2400;
 
 /** `sweepAt`: when the replaced row's sweep began, to carry it on from there. */
 function BotWords({ text, fades, sweepAt }: { text: string; fades: boolean; sweepAt?: number }) {
-	const [sweepStyle] = useState(() => sweepAt === undefined ? undefined : { "--sweep-delay": `${-((Date.now() - sweepAt) % SWEEP_MS)}ms` } as CSSProperties);
+	const [sweepDelay] = useState(() => sweepAt === undefined ? undefined : `${-((Date.now() - sweepAt) % SWEEP_MS)}ms`);
 	return (
-		<span className={cn("chat-working-sweep-host min-w-0 truncate", fades && "chat-bot-words-enter")} title={text} style={sweepStyle}>
+		<span className={cn("chat-working-sweep-host min-w-0 truncate", fades && "chat-bot-words-enter")} title={text} style={{ "--sweep-delay": sweepDelay } as CSSProperties}>
 			<span className="text-muted-foreground">{text}</span>
 			<WorkingSweep text={text} />
 		</span>
