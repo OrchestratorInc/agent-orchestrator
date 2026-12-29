@@ -274,7 +274,7 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(within(screen.getByRole("group", { name: "Usage view" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cloud plan"]);
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cloud"]);
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, false);
@@ -311,7 +311,7 @@ describe("UsageView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		const views = screen.getByRole("group", { name: "Usage view" });
-		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend", "Cloud plan"]);
+		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend", "Cloud"]);
 		await user.click(within(views).getByRole("button", { name: "Cloud plan" }));
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();

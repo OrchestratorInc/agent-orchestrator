@@ -24,11 +24,14 @@ export function usedPercent(value: number): number {
 	return Math.max(0, Math.min(100, value));
 }
 
-/** Meter and compact text use the same thresholds, before display rounding. */
+/** Preserve the original meter colors without rounding the reported percentage.
+ * The picker text has always used the unrounded reading. */
 export function limitTone(used: number) {
-	if (used >= 100) return { fill: "bg-error", text: "text-error" };
-	if (used >= 75) return { fill: "bg-warning", text: "text-warning not-dark:text-caution" };
-	return null;
+	const rounded = Math.round(used);
+	return {
+		fill: rounded >= 100 ? "bg-error" : rounded >= 75 ? "bg-warning" : null,
+		text: used >= 100 ? "text-error" : used >= 75 ? "text-warning" : null,
+	};
 }
 
 /** An elapsed window tells us nothing about usage after its reset. Only a

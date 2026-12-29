@@ -123,9 +123,13 @@ describe("UsageLimits", () => {
 		);
 		const reset = "2026-11-30T12:00:00Z";
 		const { rerender } = render(view("2026-11-30T11:59:00Z", 99.9, reset));
+		expect(screen.getByRole("progressbar").firstElementChild).toHaveClass("bg-error");
 		expect(screen.getByRole("progressbar", { name: "Weekly: 99.9% used" })).toHaveAccessibleDescription(/^0.1% remaining Resets in 1m/);
 		rerender(view(reset, 99.9, reset));
-		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
+		const track = screen.getByText("Reset since this reading").previousElementSibling;
+		expect(track).toHaveClass("bg-muted");
+		expect(track).toHaveAttribute("aria-hidden", "true");
+		expect(track).toBeEmptyDOMElement();
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		for (const used of [0, 64]) {
 			rerender(view(reset, used, "invalid"));

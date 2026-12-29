@@ -69,7 +69,10 @@ it("keeps the active reading on the trigger, in its menu and in the summary acro
 		expect(trigger.title).toContain(`Weekly: ${used}% used`);
 		const check = (container: HTMLElement) => {
 			const ui = within(container);
-			expect(ui.getByText("Reset since this reading")).toBeInTheDocument();
+			const track = ui.getByText("Reset since this reading").nextElementSibling;
+			expect(track).toHaveClass("bg-muted");
+			expect(track).toHaveAttribute("aria-hidden", "true");
+			expect(track).toBeEmptyDOMElement();
 			expect(ui.getByRole("progressbar")).toHaveAttribute("aria-valuenow", used);
 			expect(ui.getByRole("progressbar")).toHaveAccessibleName(`Weekly, ${used}% used`);
 		};
@@ -89,6 +92,7 @@ it.each(["local", "cloud"] as const)("expires %s labels while open, then accepts
 	const trigger = screen.getByTestId("quick-details-account-row");
 	expect(trigger).toHaveTextContent("Weekly >99.9%");
 	expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "99.99");
+	expect(screen.getByRole("progressbar").firstElementChild).toHaveClass("bg-error");
 	act(() => { vi.advanceTimersByTime(1000); });
 	expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 	expect(trigger).toHaveTextContent("Reset since this reading");

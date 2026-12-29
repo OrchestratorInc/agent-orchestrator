@@ -132,7 +132,7 @@ export function CloudReadingStatusLine({ reading, now, className }: { reading: C
 	if (!stale && !issue) return null;
 	return (
 		<div className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", className)}>
-			{stale ? <ReadingAge observedAt={reading.observedAt} now={now} /> : null}
+			{stale ? <ReadingAge cloud observedAt={reading.observedAt} now={now} /> : null}
 			{issue ? <CloudReadingIssue issue={issue} /> : null}
 		</div>
 	);

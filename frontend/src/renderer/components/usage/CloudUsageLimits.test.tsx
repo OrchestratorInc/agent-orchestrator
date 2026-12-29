@@ -136,7 +136,10 @@ describe("CloudUsageLimits", () => {
 		const { rerender } = render(view(80, "2026-11-30T11:30:00Z"));
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		expect(screen.queryByText(/remaining/)).not.toBeInTheDocument();
-		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
+		const track = screen.getByText("Reset since this reading").previousElementSibling;
+		expect(track).toHaveClass("bg-muted");
+		expect(track).toHaveAttribute("aria-hidden", "true");
+		expect(track).toBeEmptyDOMElement();
 		for (const used of [0, 64]) {
 			rerender(view(used, "invalid"));
 			expect(screen.getByText("Usage unavailable")).toBeInTheDocument();
@@ -146,6 +149,7 @@ describe("CloudUsageLimits", () => {
 		rerender(view(0));
 		expect(screen.getByRole("progressbar", { name: "Weekly: 0% used" })).toHaveAccessibleDescription(/^100% remaining Reset time unknown/);
 		rerender(view(99.9, "2026-12-03T09:00:00Z"));
+		expect(screen.getByRole("progressbar").firstElementChild).toHaveClass("bg-error");
 		expect(screen.getByRole("progressbar", { name: "Weekly: 99.9% used" })).toHaveAccessibleDescription(/^0.1% remaining Resets/);
 	});
 

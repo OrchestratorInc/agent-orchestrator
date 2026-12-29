@@ -639,15 +639,18 @@ function formatMoney(value: number, currency: string | undefined, locale: string
 
 function LimitRow({ row }: { row: ReturnType<typeof useCompactLimitLabels>[number] }) {
 	const label = <p className="whitespace-nowrap text-foreground">{row.label}</p>;
+	const track = "h-1.5 w-full overflow-hidden rounded-full bg-muted";
 	if (row.used === null) return <>
 		{label}
-		<p className="col-span-3 text-right text-muted-foreground">{row.text}</p>
+		<p className="min-w-0 text-muted-foreground">{row.text}</p>
+		<div aria-hidden="true" className={track} />
+		<span aria-hidden="true" />
 	</>;
-	const fill = row.tone?.fill ?? "bg-foreground/80";
+	const fill = row.tone.fill ?? "bg-foreground/80";
 	return <>
 		{label}
 		<p className="min-w-0 truncate text-muted-foreground" title={row.resetTitle ?? row.resetText}>{row.resetText}</p>
-		<div role="progressbar" aria-label={row.meterLabel} aria-description={row.resetText} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.used} className="h-1.5 w-full overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${fill}`} style={{ width: `${row.used}%` }} /></div>
+		<div role="progressbar" aria-label={row.meterLabel} aria-description={row.resetText} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.used} className={track}><div className={`h-full rounded-full ${fill}`} style={{ width: `${row.used}%` }} /></div>
 		<p className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{row.text}</p>
 	</>;
 }

@@ -70,7 +70,7 @@ export function LimitProvider({ harness, name, count, cloud, children, now, chec
 					{name}
 				</Heading>
 				<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count })}</span>
-				<ReadingAge observedAt={checkedAt} now={now} className="ms-auto" />
+				<ReadingAge observedAt={checkedAt} now={now} cloud={cloud} className="ms-auto" />
 			</div>
 			<div className={cn(LIMIT_GRID, "gap-y-3")}>{children}</div>
 		</section>
@@ -115,14 +115,14 @@ function AccountLimitRows({ account, peers, now, refreshFailed, showAge }: { sho
 	);
 }
 
-export function ReadingAge({ observedAt, now, cached, className }: { observedAt?: string; now: Date; cached?: boolean; className?: string }) {
+export function ReadingAge({ observedAt, now, cached, cloud, className }: { observedAt?: string; now: Date; cached?: boolean; cloud?: boolean; className?: string }) {
 	const { t, i18n } = useTranslation();
 	if (!observedAt) return null;
 	const stale = readingStale(observedAt, now);
 	const age = formatRelativeTime(observedAt, now, i18n.language);
 	const checked = age ? t(cached ? "usage.limits.staleFrom" : "usage.limits.checked", { value: age }) : null;
 	return (
-		<span className={cn("text-xs", stale ? "text-warning not-dark:text-caution" : "text-muted-foreground", className)}>
+		<span className={cn("text-xs", cloud && stale ? "text-warning" : "text-muted-foreground", className)}>
 			{[checked, stale && t("usage.cloudLimits.stale")].filter(Boolean).join(" · ")}
 		</span>
 	);
@@ -156,7 +156,7 @@ export function LimitAccount({ id, name, meta, showAge, cloud, observedAt, now, 
 			<div className="col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
 				<Heading id={headingId} className="truncate text-control font-medium text-foreground" title={name}>{name}</Heading>
 				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
-				{showAge ? <ReadingAge observedAt={observedAt} now={now} cached={cached && windows.length > 0} /> : null}
+				{showAge ? <ReadingAge observedAt={observedAt} now={now} cloud={cloud} cached={cached && windows.length > 0} /> : null}
 				{refreshing ? <span role="status" className="text-xs text-muted-foreground">{t("settings.codexAccounts.capacityChecking")}</span> : null}
 				{issue}
 			</div>
@@ -168,6 +168,8 @@ export function LimitAccount({ id, name, meta, showAge, cloud, observedAt, now, 
 	);
 }
 
+const LIMIT_TRACK = "relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted";
+
 export function LimitWindowBar({ label, percent, used, usedAtReset, harness, describedBy }: {
 	describedBy?: string;
 	label: string;
@@ -177,7 +179,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness, des
 	harness: string;
 }) {
 	const { t } = useTranslation();
-	const tone = limitTone(used)?.fill;
+	const tone = limitTone(used).fill;
 	return (
 		<div
 			role="progressbar"
@@ -186,7 +188,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness, des
 			aria-valuemin={0}
 			aria-valuemax={100}
 			aria-valuenow={used}
-			className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
+			className={LIMIT_TRACK}
 		>
 			<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
 			{usedAtReset !== null && usedAtReset > used ? (
@@ -201,7 +203,7 @@ function LimitWindowPace({ pace, now }: { pace: LimitPace; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const runsOutIn = pace.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now, i18n.language) : null;
 	return (
-		<p className={cn("col-span-2 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums @lg:col-start-3", pace.runsOutAt ? "text-warning not-dark:text-caution" : "text-muted-foreground")}>
+		<p className={cn("col-span-2 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums @lg:col-start-3", pace.runsOutAt ? "text-warning" : "text-muted-foreground")}>
 			{pace.runsOutAt ? <TriangleAlert aria-hidden="true" className="size-icon-sm" /> : null}
 			{pace.runsOutAt
 				? runsOutIn ? t("usage.limits.paceRunsOut", { value: runsOutIn }) : t("usage.limits.paceRanOut")
@@ -215,12 +217,16 @@ function LimitWindowRow({ window, observedAt, harness, now, accountHeading, clou
 	const remainingId = useId();
 	const resetId = useId();
 	const reading = formatLimitWindow(window, now, i18n.language);
+	const label = <span className="truncate text-control text-foreground" title={window.label}>{window.label}</span>;
 	if (reading.used === null) {
+		// Keep the track in its column, without announcing an unmeasured zero.
 		return (
-			<div className="col-span-full flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-				<span className="text-control text-foreground wrap-anywhere">{window.label}</span>
-				<span className="text-xs text-muted-foreground">{t(reading.status)}</span>
-			</div>
+			<>
+				{label}
+				<span aria-hidden="true" />
+				<div aria-hidden="true" className={LIMIT_TRACK} />
+				<span className="text-end text-xs text-muted-foreground">{t(reading.status)}</span>
+			</>
 		);
 	}
 	const { used, usedLabel, remainingLabel, resetAt } = reading;
@@ -230,7 +236,7 @@ function LimitWindowRow({ window, observedAt, harness, now, accountHeading, clou
 	const remaining = t("usage.limits.remaining", { value: remainingLabel });
 	return (
 		<>
-			<span className="truncate text-control text-foreground" title={window.label}>{window.label}</span>
+			{label}
 			<span aria-hidden="true" className="text-end" title={remaining}>
 				<span className="text-heading-sm tabular-nums text-foreground">{usedLabel}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
