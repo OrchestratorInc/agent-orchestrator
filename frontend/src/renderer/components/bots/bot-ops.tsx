@@ -33,6 +33,8 @@ export type BotView = {
 	createdAt?: string;
 	homeSessionId?: string;
 	repos: BotViewRepo[];
+	/** The repos are not read yet, so an empty list says nothing. */
+	reposPending?: boolean;
 	/** Set for a project's orchestrator, whose panel shows and edits it. */
 	objective?: string;
 	/** True when this view represents a project's orchestrator in V2. */
@@ -136,7 +138,7 @@ export function projectBotViewId(workspace: Pick<WorkspaceSummary, "id" | "hostI
 }
 
 /** A project's orchestrator as the bot screens draw it. */
-export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
+export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[] | undefined, homeSessionId?: string): BotView {
 	return {
 		id: projectBotViewId(workspace),
 		name: bot.name,
@@ -146,7 +148,8 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
-		repos: repos.map(projectRepoView),
+		repos: (repos ?? []).map(projectRepoView),
+		reposPending: !repos,
 	};
 }
 

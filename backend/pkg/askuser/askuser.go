@@ -64,6 +64,8 @@ type Question struct {
 	Header      string   `json:"header,omitempty"`
 	Options     []Option `json:"options,omitempty"`
 	MultiSelect bool     `json:"multiSelect,omitempty"`
+	// OwnAnswerLabel replaces "Something else" on the box the user can write in. Agents cannot set it.
+	OwnAnswerLabel string `json:"-"`
 }
 
 // Request is the tool's arguments.
@@ -189,9 +191,13 @@ func Form(questions []Question) (string, map[string]any) {
 			property["oneOf"] = choices
 		}
 		properties[id] = property
+		mark := map[string]any{"questionId": id, "isCustomAnswer": true}
+		if question.OwnAnswerLabel != "" {
+			mark["label"] = question.OwnAnswerLabel
+		}
 		properties[id+"_custom"] = map[string]any{
 			"type": "string", "title": "Other",
-			"_meta": map[string]any{customAnswerMetaKey: map[string]any{"questionId": id, "isCustomAnswer": true}},
+			"_meta": map[string]any{customAnswerMetaKey: mark},
 		}
 	}
 	schema := map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}

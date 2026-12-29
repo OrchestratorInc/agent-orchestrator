@@ -1,7 +1,7 @@
 import { PencilLine } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
@@ -146,6 +146,60 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 	);
 }
 
+/** The orchestrator's character, name and colour, under whatever else the caller asks first. */
+export function CharacterStep({ title, description, name, onName, color, onColor, character, onCharacter, blocked: callerBlocked = false, saving = false, error, onBack, onSkip, onContinue, onClose, children }: {
+	title: string;
+	description: string;
+	name: string;
+	onName: (name: string) => void;
+	color: BotColor;
+	onColor: (color: BotColor) => void;
+	character: BotCharacter;
+	onCharacter: (character: BotCharacter) => void;
+	blocked?: boolean;
+	saving?: boolean;
+	error?: string;
+	onBack?: () => void;
+	onSkip?: () => void;
+	onContinue: () => void;
+	onClose: () => void;
+	children?: ReactNode;
+}) {
+	const { t } = useTranslation();
+	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
+	const [hoverColor, setHoverColor] = useState<BotColor>();
+	const shownColor = hoverColor ?? color;
+	const blocked = saving || !name.trim() || callerBlocked;
+	const next = () => {
+		if (!blocked) onContinue();
+	};
+	return (
+		<OnboardingDialog
+			step="character"
+			preview={<IdentityPreview look={botLookToken(shownColor, character)} title={title} description={description} name={name} onName={onName} onEnter={next} />}
+			heading={t("projectBots.create.identityTitle")}
+			onClose={onClose}
+			closeDisabled={saving}
+			compact={Boolean(onSkip)}
+			footer={
+				<>
+					{onBack ? <OnboardingBack disabled={saving} onClick={onBack} /> : null}
+					{onSkip ? <Button variant="secondary" className="ml-auto" disabled={saving} onClick={onSkip}>{t("bots.question.skip")}</Button> : null}
+					<Button variant="primary" disabled={blocked} onClick={next}>
+						{t("bots.setup.continue")}
+					</Button>
+				</>
+			}
+		>
+			{children ? <div className="mb-6">{children}</div> : null}
+			<p className="mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
+			<CharacterGrid color={shownColor} value={character} onChange={onCharacter} />
+			<BotColorPicker size="lg" value={color} onChange={onColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
+			{error ? <p role="alert" className="mt-4 text-sm text-error">{error}</p> : null}
+		</OnboardingDialog>
+	);
+}
+
 /**
  * Orchestrator V2's "+" as one pop-up over the open page, in three steps: what
  * it works toward (a ready objective or one written from scratch), its
@@ -197,9 +251,6 @@ export function NewOrchestratorOnboarding() {
 	const [color, setColor] = useState<BotColor>(freeColor);
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
-	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
-	const [hoverColor, setHoverColor] = useState<BotColor>();
-	const shownColor = hoverColor ?? color;
 	// A template brings its own bot; from scratch starts from the next free colour and the Bandleader.
 	const pickObjective = (id: OrchestratorObjectiveId) => {
 		if (id === objectiveId) return;
@@ -274,19 +325,19 @@ export function NewOrchestratorOnboarding() {
 	};
 	if (step === "character") {
 		return (
-			<OnboardingDialog
-				step="character"
-				preview={<IdentityPreview look={botLookToken(shownColor, character)} title={templateTitle} description={templateDescription} name={shownName} onName={setName} onEnter={toRepos} />}
-				heading={t("projectBots.create.identityTitle")}
+			<CharacterStep
+				title={templateTitle}
+				description={templateDescription}
+				name={shownName}
+				onName={setName}
+				color={color}
+				onColor={setColor}
+				character={character}
+				onCharacter={setCharacter}
+				onBack={() => setStep("objective")}
+				blocked={objectiveTooLong}
+				onContinue={toRepos}
 				onClose={close}
-				footer={
-					<>
-						<OnboardingBack onClick={() => setStep("objective")} />
-						<Button variant="primary" disabled={!shownName.trim() || objectiveTooLong} onClick={toRepos}>
-							{t("bots.setup.continue")}
-						</Button>
-					</>
-				}
 			>
 				<Label htmlFor="new-orchestrator-objective" className="mb-2.5">{t("projectBots.objective.title")}</Label>
 				<Textarea
@@ -301,10 +352,7 @@ export function NewOrchestratorOnboarding() {
 				/>
 				<p className="mt-1.5 text-right text-xs text-muted-foreground tabular-nums">{objectiveValue.length}/{OBJECTIVE_INPUT_MAX_LENGTH}</p>
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
-				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
-				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
-			</OnboardingDialog>
+			</CharacterStep>
 		);
 	}
 
