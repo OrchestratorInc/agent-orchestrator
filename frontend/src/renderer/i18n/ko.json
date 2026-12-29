@@ -4921,6 +4921,8 @@
 	"chat.draft.steerTurnEnded": "이 안내가 도착하기 전에 차례가 끝나 전달되지 않았습니다. 입력창으로 되돌렸으니 새 메시지로 보내세요.",
 	"chat.input.turnEnded": "차례가 끝나 에이전트가 더 이상 이 답변을 기다리지 않습니다.",
 	"chat.input.queued": "대기 중",
+	"chat.reviewQuestion.decline": "리뷰 안 함",
+	"chat.reviewQuestion.started": "{{agent}}(으)로 리뷰를 시작했습니다",
 	"chat.draft.sendUncertain": "메시지 전송이 확인되지 않았습니다. 동일한 전송 ID로 재시도하세요. 확인될 때까지 초안은 잠긴 상태로 유지됩니다.",
 	"chat.unsent.label": "보내지 않음",
 	"chat.unsent.sending": "보내는 중…",

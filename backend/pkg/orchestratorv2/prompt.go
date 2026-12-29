@@ -46,9 +46,10 @@ func SystemPrompt(in PromptInput) string {
 		PromptInput
 		Cloud       bool
 		ReplyRule   string
+		AskReview   string
 		ReviewYes   string
 		ReviewStart string
-	}{in, in.Host == Cloud, ReplyRule, reviewYes, startReview(in.ExactReviews, "ao review trigger <id>", "the task's")}
+	}{in, in.Host == Cloud, ReplyRule, askReview(in.Host), reviewYes, startReview(in.ExactReviews, "ao review trigger <id>", "the task's")}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}

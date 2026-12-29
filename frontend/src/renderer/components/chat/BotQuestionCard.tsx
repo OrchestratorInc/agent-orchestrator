@@ -9,6 +9,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
+import { reviewOffer } from "./ReviewQuestion";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
@@ -35,7 +36,7 @@ type CardQuestion = {
 
 /** A form's questions when a card can draw every one; undefined leaves it to the dock. */
 export function cardQuestions(activity: ConversationActivity, harness?: string, use: "ask" | "show" = "ask"): CardQuestion[] | undefined {
-	if (activity.detail?.inputMode === "url") return undefined;
+	if (activity.detail?.inputMode === "url" || (use === "ask" && reviewOffer(activity))) return undefined;
 	const schema = activity.detail?.schema;
 	const properties = Object.entries(schema?.properties ?? {}) as PropertyEntry[];
 	const form = questionForm(properties, harness);

@@ -5,13 +5,13 @@ import type { components } from "../../api/schema";
 import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { agentLabel } from "../lib/agent-options";
 import { composerAgentChoices, listedAgentId, unknownAgentReadiness, type AgentInfo } from "../lib/agent-select-options";
+import type { ReviewerModelConfig } from "../lib/reviewer-defaults";
 import { KNOWN_REVIEWER_HARNESS_IDS } from "../lib/reviewer-harnesses";
 import { switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./chat/AgentSwitchPicker";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { TaskModelSelection, type AgentChoice } from "./TaskModelControls";
 import { OptionMenuItem } from "./ui/option-menu";
 
-export type ReviewerModelConfig = { model?: string; mode?: string; effort?: string };
 type ReviewerChoice = { harness: string; model: string; mode: string; effort: string };
 
 const REVIEWER_IDS = [...KNOWN_REVIEWER_HARNESS_IDS];

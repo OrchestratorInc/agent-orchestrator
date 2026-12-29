@@ -2702,9 +2702,9 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} onResolve={onResolveInput} />
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+		[activeRemoteHostId, onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const workingPastQuestion =
 		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);

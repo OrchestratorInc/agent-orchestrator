@@ -4969,6 +4969,8 @@
 	"chat.draft.steerTurnEnded": "The turn ended before this guidance landed, so it was not delivered. It's back in the box: send it as a new message.",
 	"chat.input.turnEnded": "The agent stopped waiting for this answer because its turn ended.",
 	"chat.input.queued": "Queued",
+	"chat.reviewQuestion.decline": "No review",
+	"chat.reviewQuestion.started": "Review started with {{agent}}",
 	"chat.draft.sendUncertain": "Message delivery wasn’t confirmed. Retry safely to reuse the same delivery ID; your draft remains locked until it is reconciled.",
 	"chat.unsent.label": "Not sent",
 	"chat.unsent.sending": "Sending…",

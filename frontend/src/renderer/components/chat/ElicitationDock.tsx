@@ -9,6 +9,7 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { ReviewQuestion, reviewOffer } from "./ReviewQuestion";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -32,9 +33,12 @@ const ANSWER = "[data-elicitation-answer]";
 export function ElicitationDock({
 	activity,
 	harness,
+	hostId,
 	onResolve,
 }: {
 	activity: ConversationActivity;
+	/** The computer the chat runs on, where a review it offers starts too. */
+	hostId?: string;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
 	onResolve?: (
@@ -48,6 +52,7 @@ export function ElicitationDock({
 	const [submitting, setSubmitting] = useState(false);
 	const dockRef = useRef<HTMLDivElement>(null);
 	const [error, setError] = useState<string>();
+	const offer = reviewOffer(activity);
 
 	async function resolve(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve || submitting) return;
@@ -76,6 +81,8 @@ export function ElicitationDock({
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
+			) : offer ? (
+				<ReviewQuestion activity={activity} offer={offer} hostId={hostId} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
 				<FormRequest submitting={submitting} activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
 			)}
@@ -254,7 +261,7 @@ export function answerText(property: Record<string, unknown>, value: unknown): s
 }
 
 /** The full question stays visible above its answers, alongside the step count. */
-function DockHeader({
+export function DockHeader({
 	id,
 	title,
 	pager,
@@ -321,7 +328,7 @@ function DockHeader({
 	);
 }
 
-function DockFooter({ children }: { children: ReactNode }) {
+export function DockFooter({ children }: { children: ReactNode }) {
 	return <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 px-4 pb-3 pt-1.5">{children}</div>;
 }
 

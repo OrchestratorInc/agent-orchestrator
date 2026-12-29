@@ -525,7 +525,7 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	const optedIn, usersWord = "Your rules ask you to request it", "add `--pr <url>` every time, so a PR whose review they declined is left out"
 	for _, startedByUser := range []bool{false, true} {
 		asks := v2(false, startedByUser)
-		if !strings.Contains(asks, orchestratorv2.WorkerReviews(true, startedByUser)) || strings.Contains(asks, "ask the user or the orchestrator whether") || strings.Contains(asks, optedIn) {
+		if !strings.Contains(asks, orchestratorv2.WorkerReviews(orchestratorv2.Local, true, startedByUser)) || strings.Contains(asks, "ask the user or the orchestrator whether") || strings.Contains(asks, optedIn) {
 			t.Fatalf("V2 worker (started by the user: %v) should need a yes for the exact PR and agent:\n%s", startedByUser, asks)
 		}
 		if opted := v2(true, startedByUser); !strings.Contains(opted, optedIn) || !strings.Contains(opted, usersWord) || strings.Contains(opted, "Never start or request a review") {

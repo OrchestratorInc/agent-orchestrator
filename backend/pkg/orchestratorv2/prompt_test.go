@@ -26,19 +26,26 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 }
 
 func TestReviewsNeedAYesForTheExactPRAndAgent(t *testing.T) {
-	const flags = " --pr <url> --agent <agent>`"
+	const (
+		flags = " --pr <url> --agent <agent>`"
+		card  = "call `ask_user` once with `reviewPr`"
+		quiet = "Don't ask whether they want one"
+		tells = "say so in your done report"
+	)
 	for name, c := range map[string]struct {
 		text  string
 		exact bool
 		asks  string
 	}{
-		"local orchestrator":       {SystemPrompt(PromptInput{}), true, "Ask only for what they haven't said, once"},
-		"cloud orchestrator":       {SystemPrompt(PromptInput{Host: Cloud, ExactReviews: true}), true, "Ask only for what they haven't said, once"},
-		"older cloud orchestrator": {SystemPrompt(PromptInput{Host: Cloud}), false, "Ask only for what they haven't said, once"},
-		"worker":                   {WorkerReviews(true, false), true, "say in your done report which one is missing"},
-		"user's task":              {WorkerReviews(true, true), true, "ask the user only for what is missing"},
-		"older cloud worker":       {WorkerReviews(false, false), false, "say in your done report which one is missing"},
-		"older cloud user's task":  {WorkerReviews(false, true), false, "ask the user only for what is missing"},
+		"local orchestrator":       {SystemPrompt(PromptInput{}), true, card},
+		"cloud orchestrator":       {SystemPrompt(PromptInput{Host: Cloud, ExactReviews: true}), true, quiet},
+		"older cloud orchestrator": {SystemPrompt(PromptInput{Host: Cloud}), false, quiet},
+		"worker":                   {WorkerReviews(Local, true, false), true, tells},
+		"user's task":              {WorkerReviews(Local, true, true), true, card},
+		"cloud worker":             {WorkerReviews(Cloud, true, false), true, tells},
+		"cloud user's task":        {WorkerReviews(Cloud, true, true), true, quiet},
+		"older cloud worker":       {WorkerReviews(Cloud, false, false), false, tells},
+		"older cloud user's task":  {WorkerReviews(Cloud, false, true), false, quiet},
 	} {
 		want := []string{
 			c.asks, "Never start or request a review", "including another pass after", "the user's yes for that exact PR, and the agent they choose",
@@ -54,6 +61,9 @@ func TestReviewsNeedAYesForTheExactPRAndAgent(t *testing.T) {
 			if !strings.Contains(c.text, w) {
 				t.Errorf("%s: missing %q", name, w)
 			}
+		}
+		if c.asks != card && strings.Contains(c.text, "reviewPr") {
+			t.Errorf("%s: asks about a review, which only the local card may do", name)
 		}
 		if got := strings.Contains(c.text, flags); got != c.exact {
 			t.Errorf("%s: gives the command = %v, want %v", name, got, c.exact)

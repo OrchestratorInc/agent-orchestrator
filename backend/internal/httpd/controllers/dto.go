@@ -4783,6 +4783,8 @@ type AskConversationQuestion struct {
 	Header      string                          `json:"header,omitempty"`
 	Options     []AskConversationQuestionOption `json:"options,omitempty"`
 	MultiSelect bool                            `json:"multiSelect,omitempty"`
+	ReviewPR    string                          `json:"reviewPr,omitempty" description:"Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests."`
+	ReviewAsked bool                            `json:"reviewAsked,omitempty" description:"With reviewPr: the user already asked for the review, so the card is always shown."`
 }
 
 // AskConversationQuestionOption is one choice a question offers.
@@ -4795,7 +4797,7 @@ type AskConversationQuestionOption struct {
 // when the user has not answered within the wait; a pending question's answer
 // is sent to the agent as the user's next message.
 type AskConversationQuestionsResponse struct {
-	Status    string                          `json:"status" enum:"answered,skipped,pending"`
+	Status    string                          `json:"status" enum:"answered,skipped,pending,not_asked"`
 	RequestID string                          `json:"requestId,omitempty"`
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
 }

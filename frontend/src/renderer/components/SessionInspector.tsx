@@ -74,7 +74,8 @@ import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroun
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
-import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
+import { inheritedReviewerConfig, projectConfigQueryOptions, resolveDefaultReviewerHarness, type ReviewerModelConfig } from "../lib/reviewer-defaults";
+import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { cloudSessionsQueryKey, noteSessionStopRequested, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
@@ -152,7 +153,7 @@ import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
+import { ReviewerPicker } from "./ReviewerPicker";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { formatEffortLabel } from "./settings/EffortPicker";
 import { Textarea } from "./ui/textarea";
@@ -2757,35 +2758,6 @@ function scmTimelineStates(session: WorkspaceSession): ScmTimelineState[] {
 type ReviewerHarness = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 type AgentCatalog = components["schemas"]["AgentReadinessResponse"];
 
-/**
- * The project-level reviewer model/mode/effort the daemon puts under a session's
- * own reviewer settings when the session reviews with the same agent (see
- * projectReviewerSelection and DefaultWorkerReviewer in the daemon). An empty
- * session field means "use this", not the model's own default.
- */
-function inheritedReviewerConfig(config: ProjectConfig | undefined, harness: string): ReviewerModelConfig {
-	const reviewer = config?.reviewers?.[0];
-	if (reviewer) {
-		if (reviewer.harness !== harness) return {};
-		const { model, mode, effort } = reviewer.agentConfig ?? {};
-		return { model: model || undefined, mode: mode || undefined, effort: effort || undefined };
-	}
-	const worker = config?.worker?.agent ?? "";
-	// The project's default worker reviews with its own model and effort, but only
-	// when that agent reviews as itself.
-	if (!worker || WORKER_DEFAULT_REVIEWERS[worker] !== worker || worker !== harness) return {};
-	return {
-		model: config?.worker?.agentConfig?.model || config?.agentConfig?.model || undefined,
-		effort: config?.worker?.agentConfig?.effort || config?.agentConfig?.effort || undefined,
-	};
-}
-
-function resolveDefaultReviewerHarness(config: ProjectConfig | undefined, workerHarness: WorkspaceSession["provider"]): ReviewerHarness {
-	const configuredHarness = config?.reviewers?.[0]?.harness;
-	if (configuredHarness) return configuredHarness as ReviewerHarness;
-	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
-}
-
 const AUTO_REVIEW_IDLE_THRESHOLD_MS = 60_000;
 const AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS = 1_000;
 const AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS = 10_000;
@@ -2955,18 +2927,7 @@ function LocalReviewsSection({
 	);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
-	const projectConfigQuery = useQuery({
-		queryKey: hostId ? ["project-config", hostId, session.workspaceId] : ["project-config", session.workspaceId],
-		enabled: hasPr,
-		queryFn: async () => {
-			if (usePreviewData) return mockProjectConfig();
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", {
-				params: { path: { id: session.workspaceId } },
-			});
-			if (error) return undefined;
-			return projectConfig(data?.project);
-		},
-	});
+	const projectConfigQuery = useQuery({ ...projectConfigQueryOptions(session.workspaceId, hostId), enabled: hasPr });
 	// The reviewer preference belongs to the worker session, not this component
 	// or the whole project. Keep local state responsive while the daemon persists
 	// it, and resync when the inspector moves to another session.
@@ -3871,19 +3832,6 @@ function buildReviewerAgentConfig(
 	if (effort) next.effort = effort;
 	else delete next.effort;
 	return Object.keys(next).length > 0 ? next : undefined;
-}
-
-function projectConfig(project: components["schemas"]["ProjectOrDegraded"] | undefined): ProjectConfig | undefined {
-	if (!project || !("config" in project)) return undefined;
-	return project.config;
-}
-
-function mockProjectConfig(): ProjectConfig {
-	return {
-		worker: { agent: "codex" },
-		orchestrator: { agent: "codex" },
-		reviewers: [{ harness: "codex" }],
-	};
 }
 
 const AUTO_REVIEW_DECISION_KEYS = {

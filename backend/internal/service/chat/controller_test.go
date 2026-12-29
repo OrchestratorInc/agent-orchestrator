@@ -3351,6 +3351,7 @@ func newHarnessInWorkspace(
 		Reader:     fullSnapshotReader(st),
 		PageReader: boundedSnapshotReader(st),
 		Sessions:   st,
+		Reviews:    st,
 		StopProviderHost: func(context.Context, domain.SessionID) error {
 			h.hostStops.Add(1)
 			return nil
@@ -7982,6 +7983,96 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
+	}
+}
+
+func TestAReviewQuestionIsAskedOnlyWhenTheUserReviewedMostRecentPRs(t *testing.T) {
+	const day = 24 * time.Hour
+	none, manual, auto, agent := domain.ReviewTriggerSource(""), domain.ReviewTriggerManual, domain.ReviewTriggerAuto, domain.ReviewTriggerAgent
+	for name, c := range map[string]struct {
+		earlier     []domain.ReviewTriggerSource
+		age         time.Duration
+		current     domain.ReviewTriggerSource
+		autoReview  bool
+		reviewAsked bool
+		asked       bool
+	}{
+		"most reviewed by hand or Auto review": {earlier: []domain.ReviewTriggerSource{manual, auto, none}, age: day, asked: true},
+		"half reviewed":                        {earlier: []domain.ReviewTriggerSource{manual, none}, age: day},
+		"reviews agents started":               {earlier: []domain.ReviewTriggerSource{agent, agent, agent}, age: day},
+		"reviewed over 14 days ago":            {earlier: []domain.ReviewTriggerSource{manual, manual}, age: 15 * day},
+		"no earlier PR":                        {},
+		"this commit already reviewed":         {earlier: []domain.ReviewTriggerSource{manual}, age: day, current: agent},
+		"Auto review on":                       {earlier: []domain.ReviewTriggerSource{manual}, age: day, autoReview: true},
+		"the user asked for the review":        {reviewAsked: true, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			worker, err := h.st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: c.autoReview, CreatedAt: h.now(), UpdatedAt: h.now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.st.UpsertReview(ctx, domain.Review{ID: "rev", SessionID: worker.ID, ProjectID: testProject, Harness: "codex", CreatedAt: h.now(), UpdatedAt: h.now()}); err != nil {
+				t.Fatal(err)
+			}
+			addPR := func(number int, at time.Time, source domain.ReviewTriggerSource) string {
+				url := fmt.Sprintf("https://github.com/acme/app/pull/%d", number)
+				if err := h.st.WriteSCMObservation(ctx, domain.PullRequest{
+					URL: url, SessionID: worker.ID, Number: number, HeadSHA: "head", CreatedAtProvider: at, UpdatedAt: h.now(), ObservedAt: h.now(),
+				}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+					t.Fatal(err)
+				}
+				if source != "" {
+					if err := h.st.InsertReviewRun(ctx, domain.ReviewRun{
+						ID: "run-" + url, ReviewID: "rev", SessionID: worker.ID, Harness: "codex", PRURL: url, TargetSHA: "head",
+						TriggerSource: source, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: at,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return url
+			}
+			for i, source := range c.earlier {
+				addPR(i+1, h.now().Add(-c.age), source)
+			}
+			pr := addPR(99, h.now(), c.current)
+
+			stopWaiting, cancel := context.WithCancel(ctx)
+			defer cancel()
+			answered := make(chan askuser.Response, 1)
+			go func() {
+				response, err := h.svc.AskQuestions(stopWaiting, testSession, []askuser.Question{{Question: "Want it reviewed?", ReviewPR: pr, ReviewAsked: c.reviewAsked}})
+				if err != nil {
+					t.Error(err)
+				}
+				answered <- response
+			}()
+			if !c.asked {
+				if got := <-answered; got.Status != askuser.StatusNotAsked {
+					t.Fatalf("response = %+v, want not asked", got)
+				}
+				return
+			}
+			shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 }).Activities[0]
+			var detail struct {
+				Schema struct {
+					Meta map[string]struct{ SessionID, PRURL string } `json:"_meta"`
+				} `json:"schema"`
+			}
+			if err := json.Unmarshal(shown.Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if offer := detail.Schema.Meta["ao/review"]; offer.SessionID != string(worker.ID) || offer.PRURL != pr {
+				t.Fatalf("the card offers %+v, want %s of %s", offer, pr, worker.ID)
+			}
+			cancel()
+			if got := <-answered; got.Status != askuser.StatusPending {
+				t.Fatalf("response = %+v, want pending", got)
+			}
+		})
 	}
 }
 

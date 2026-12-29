@@ -1,12 +1,19 @@
 import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { ElicitationDock } from "./ElicitationDock";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
+
+const { host } = vi.hoisted(() => ({ host: { GET: vi.fn(), POST: vi.fn(), id: undefined as string | undefined } }));
+vi.mock("../../lib/host-clients", async (original) => ({
+	...(await original<typeof import("../../lib/host-clients")>()),
+	clientForSessionHost: (id?: string) => { host.id = id; return host; },
+}));
 
 function render(ui: ReactElement) {
 	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -752,5 +759,56 @@ describe("ElicitationDock", () => {
 		expect(error).toHaveTextContent("The link could not be opened. Nothing was approved.");
 		expect(screen.getByTestId("elicitation-scroll-body")).not.toContainElement(error);
 		expect(onResolve).not.toHaveBeenCalled();
+	});
+});
+
+describe("ElicitationDock review question", () => {
+	const prUrl = "https://github.com/acme/app/pull/7";
+	const question = (offer: Record<string, unknown> = {}) => activity({
+		inputMode: "form",
+		message: "The date filter PR is ready. Want it reviewed, and by which agent?",
+		schema: {
+			type: "object",
+			properties: { question_0: { type: "string", oneOf: [{ const: "No review", title: "No review" }] } },
+			_meta: { "ao/review": { sessionId: "ao-2", projectId: "app", prUrl, harness: "claude-code", ...offer } },
+		},
+	});
+	const show = (ui: ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+	const triggers = () => host.POST.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/reviews/trigger");
+
+	beforeEach(() => {
+		host.GET.mockReset().mockImplementation(async (path: string) => ({
+			data: path === "/api/v1/projects/{id}" ? { project: { config: { reviewers: [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra", effort: "high" } }] } } } : { agents: [] },
+		}));
+		host.POST.mockReset().mockResolvedValue({ data: {} });
+	});
+
+	it.each([
+		["the project's reviewer", {}, { harness: "codex", agentConfig: { model: "gpt-6.3-astra", effort: "high" } }],
+		["the session's own reviewer", { reviewerHarness: "claude-code", reviewerConfig: { model: "claude-opus-5-6" } }, { harness: "claude-code", agentConfig: { model: "claude-opus-5-6" } }],
+	])("starts one review of the PR by %s, as shown, on the chat's computer", async (_name, offer, reviewer) => {
+		const onResolve = vi.fn();
+		show(<ElicitationDock activity={question(offer)} hostId="remote-1" onResolve={onResolve} />);
+		const button = screen.getByRole("button", { name: "Review now" });
+		await vi.waitFor(() => expect(button).toBeEnabled());
+		expect(triggers()).toHaveLength(0);
+		await userEvent.click(button);
+		expect(triggers()).toEqual([[expect.anything(), { params: { path: { sessionId: "ao-2" } }, body: { ...reviewer, prUrl, rejectReviewedHead: true, enableAutoInject: true } }]]);
+		expect(host.id).toBe("remote-1");
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.stringContaining("Review started with") });
+	});
+
+	it("starts nothing on No review, and keeps the question open when the review is refused", async () => {
+		const onResolve = vi.fn();
+		host.POST.mockImplementation(async (path: string) => (path.endsWith("/reviews/trigger") ? { error: { message: "Codex is not signed in" } } : { data: {} }));
+		show(<ElicitationDock activity={question()} onResolve={onResolve} />);
+		const button = screen.getByRole("button", { name: "Review now" });
+		await vi.waitFor(() => expect(button).toBeEnabled());
+		await userEvent.click(button);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Codex is not signed in");
+		expect(onResolve).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "No review" }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: "No review" });
+		expect(triggers()).toHaveLength(1);
 	});
 });

@@ -29,11 +29,20 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 	if err != nil {
 		return askuser.Response{}, err
 	}
+	var review *reviewOffer
+	if len(questions) == 1 && questions[0].ReviewPR != "" {
+		if review, err = s.offerReview(ctx, record, questions[0]); err != nil {
+			return askuser.Response{}, err
+		}
+		if review == nil {
+			return askuser.Response{Status: askuser.StatusNotAsked}, nil
+		}
+	}
 	controller, err := s.Controller(id)
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	return controller.AskQuestions(ctx, questions, askuser.Wait(string(record.Harness)))
+	return controller.askWithReview(ctx, questions, review, askuser.Wait(string(record.Harness)))
 }
 
 // AskQuestions draws the questions as a pending question in the chat, the
@@ -41,12 +50,19 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 // A question still open after that stays in the chat, and its answer reaches
 // the agent as the user's next message.
 func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Question, wait time.Duration) (askuser.Response, error) {
+	return c.askWithReview(ctx, questions, nil, wait)
+}
+
+func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Question, review *reviewOffer, wait time.Duration) (askuser.Response, error) {
 	questions, err := askuser.Validate(questions)
 	if err != nil {
 		return askuser.Response{}, err
 	}
 	requestID := askRequestPrefix + c.newID()
 	message, schema := askuser.Form(questions)
+	if review != nil {
+		schema["_meta"] = map[string]any{reviewOfferMetaKey: review}
+	}
 	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
 	c.mu.Lock()
 	if c.state == ports.ChatControllerStopped {

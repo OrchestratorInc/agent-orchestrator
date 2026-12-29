@@ -4903,6 +4903,8 @@
 	"chat.draft.steerTurnEnded": "此引导送达前该轮次已结束，因此未投递。内容已放回输入框：请作为新消息发送。",
 	"chat.input.turnEnded": "由于该轮次已结束，代理不再等待此回答。",
 	"chat.input.queued": "已排队",
+	"chat.reviewQuestion.decline": "不审查",
+	"chat.reviewQuestion.started": "已使用 {{agent}} 开始审查",
 	"chat.draft.sendUncertain": "消息投递尚未确认。请使用相同的投递 ID 重试；确认前草稿将保持锁定。",
 	"chat.unsent.label": "未发送",
 	"chat.unsent.sending": "正在发送…",

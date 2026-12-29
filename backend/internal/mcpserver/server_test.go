@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 type mcpReply struct {
@@ -160,7 +163,8 @@ func TestMCPListsBothTools(t *testing.T) {
 			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
 		}
 	}
-	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) {
+	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) ||
+		!strings.Contains(fmt.Sprint(ask.InputSchema.Properties), "reviewPr") || strings.Contains(fmt.Sprint(askuser.InputSchema()), "reviewPr") {
 		t.Errorf("ask_user = %+v", ask)
 	}
 	tools = tools[1:]

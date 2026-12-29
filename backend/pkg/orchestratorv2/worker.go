@@ -40,8 +40,20 @@ An active orchestrator session exists for this project.
 }
 
 // reviewYes is what the user's yes to a review covers.
-const reviewYes = "A yes covers one pass, on that PR, by that agent. Another PR or another agent needs a new yes, and so does another pass, unless they asked for more: ask, and suggest the same agent. " +
+const reviewYes = "A yes covers one pass, on that PR, by that agent. Another PR or another agent needs a new yes, and so does another pass, unless they asked for more. " +
 	"Reviews that the user's own rules or settings ask for need no question, but what they said about one PR comes first."
+
+// askReview is how to ask the user about a review of a ready PR. AO Cloud can't tell who usually reviews their PRs, so
+// there nobody asks unless the user wants one.
+func askReview(host Host) string {
+	if host == Cloud {
+		return "Don't ask whether they want one. If they ask for a review without naming the agent, ask only for that, once."
+	}
+	return "When the PR or its fixes are ready and they haven't said, call `ask_user` once with `reviewPr` set to its URL: \"The date filter [PR](link) is ready. Want it reviewed, and by which agent?\" " +
+		"Only users who usually review their PRs see that card. It lets them pick the agent and model, and starts that review itself, so don't start it again; if they only say yes, as on a phone, start it as below. " +
+		"If you can't ask that way, or are told the user was not asked, start nothing and don't ask in another way. " +
+		"If they asked for a review without naming the agent, add `reviewAsked`, which always shows the card; without the card, ask them for the agent in your reply."
+}
 
 // startReview is how to start a review the user agreed to with command, or, on a host that can't keep it to the PR and
 // agent they named (PromptInput.ExactReviews), who starts it instead: the user, in the Reviews tab of whose session.
@@ -57,11 +69,12 @@ func startReview(exact bool, command, whose string) string {
 }
 
 // WorkerReviews is a V2 worker's rule for a review of its own PR. exact is PromptInput.ExactReviews; asksUser: it asks
-// the user itself, not in its report.
-func WorkerReviews(exact, asksUser bool) string {
-	ask := "Don't ask for them yourself: say in your done report which one is missing, so the user can be asked. Nobody else can answer for them."
+// the user itself, not through its orchestrator.
+func WorkerReviews(host Host, exact, asksUser bool) string {
+	exact = exact || host == Local
+	ask := "Don't ask for them yourself: if they want a review but the agent is missing, say so in your done report. Nobody else can answer for them."
 	if asksUser {
-		ask = "When the PR or its fixes are ready, ask the user only for what is missing, once, in one question."
+		ask = askReview(host)
 	}
 	return "Never start or request a review of your PR on your own, by the built-in reviewer or a subagent, including another pass after you push fixes. " +
 		"It needs the user's yes for that exact PR, and the agent they choose to run it. Look for both in your task, in what the user said, and in what the orchestrator passed on from them. " +

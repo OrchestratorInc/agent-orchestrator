@@ -9001,6 +9001,10 @@ export interface components {
             multiSelect?: boolean;
             options?: components["schemas"]["AskConversationQuestionOption"][];
             question: string;
+            /** @description With reviewPr: the user already asked for the review, so the card is always shown. */
+            reviewAsked?: boolean;
+            /** @description Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests. */
+            reviewPr?: string;
         };
         AskConversationQuestionAnswer: {
             answers: string[];
@@ -9017,7 +9021,7 @@ export interface components {
             answers?: components["schemas"]["AskConversationQuestionAnswer"][];
             requestId?: string;
             /** @enum {string} */
-            status: "answered" | "skipped" | "pending";
+            status: "answered" | "skipped" | "pending" | "not_asked";
         };
         AssignSessionFolderRequest: {
             /** @description Folder to move them into. Omit to take them out of any folder. */

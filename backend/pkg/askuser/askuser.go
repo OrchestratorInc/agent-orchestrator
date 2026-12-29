@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ const (
 	StatusAnswered = "answered"
 	StatusSkipped  = "skipped"
 	StatusPending  = "pending"
+	// StatusNotAsked means a review question was not shown: see Question.ReviewPR.
+	StatusNotAsked = "not_asked"
 
 	customAnswerMetaKey = "_askUserQuestionCustomAnswer"
 )
@@ -64,6 +67,10 @@ type Question struct {
 	Header      string   `json:"header,omitempty"`
 	Options     []Option `json:"options,omitempty"`
 	MultiSelect bool     `json:"multiSelect,omitempty"`
+	// ReviewPR makes this the question whether to review that pull request, on a host that offers ReviewInputSchema.
+	// ReviewAsked says the user already asked for the review.
+	ReviewPR    string `json:"reviewPr,omitempty"`
+	ReviewAsked bool   `json:"reviewAsked,omitempty"`
 }
 
 // Request is the tool's arguments.
@@ -86,7 +93,19 @@ type Response struct {
 }
 
 // InputSchema is the tool's argument schema.
-func InputSchema() map[string]any {
+func InputSchema() map[string]any { return inputSchema(nil) }
+
+// ReviewInputSchema is InputSchema on a host whose card can offer a review.
+func ReviewInputSchema() map[string]any {
+	return inputSchema(map[string]any{
+		"reviewPr": map[string]any{"type": "string", "description": "Only to ask whether to review a pull request, and by which agent: its full URL. " +
+			"Ask nothing else in the same call and leave options out. The card shows the agents and models, and starts the review the user picks. " +
+			"It is shown only to users who usually review their pull requests."},
+		"reviewAsked": map[string]any{"type": "boolean", "description": "With reviewPr: the user already asked for this review, but not by which agent. The card is then always shown."},
+	})
+}
+
+func inputSchema(extra map[string]any) map[string]any {
 	text := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	option := map[string]any{
 		"type": "object",
@@ -96,16 +115,14 @@ func InputSchema() map[string]any {
 		},
 		"required": []string{"label"},
 	}
-	question := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"question":    text("The full question, ending with a question mark."),
-			"header":      text("Optional: a very short label for the question, such as Next step."),
-			"options":     map[string]any{"type": "array", "maxItems": MaxOptions, "items": option, "description": "2 to 4 choices. Leave out for an open question."},
-			"multiSelect": map[string]any{"type": "boolean", "description": "Let the user pick more than one option."},
-		},
-		"required": []string{"question"},
+	fields := map[string]any{
+		"question":    text("The full question, ending with a question mark."),
+		"header":      text("Optional: a very short label for the question, such as Next step."),
+		"options":     map[string]any{"type": "array", "maxItems": MaxOptions, "items": option, "description": "2 to 4 choices. Leave out for an open question."},
+		"multiSelect": map[string]any{"type": "boolean", "description": "Let the user pick more than one option."},
 	}
+	maps.Copy(fields, extra)
+	question := map[string]any{"type": "object", "properties": fields, "required": []string{"question"}}
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -113,6 +130,11 @@ func InputSchema() map[string]any {
 		},
 		"required": []string{"questions"},
 	}
+}
+
+// ReviewOptions are a review question's choices where the card can't show the agents and models.
+func ReviewOptions() []Option {
+	return []Option{{Label: "Review it with my default reviewer"}, {Label: "No review"}}
 }
 
 // Validate trims the questions and refuses ones the card cannot show.
@@ -126,6 +148,13 @@ func Validate(questions []Question) ([]Question, error) {
 		question.Header = strings.TrimSpace(question.Header)
 		if question.Question == "" {
 			return nil, fmt.Errorf("question %d has no text", index+1)
+		}
+		question.ReviewPR = strings.TrimSpace(question.ReviewPR)
+		if question.ReviewPR != "" {
+			if len(questions) > 1 {
+				return nil, errors.New("ask about a review in a call of its own")
+			}
+			question.Options, question.MultiSelect = ReviewOptions(), false
 		}
 		if len(question.Options) > MaxOptions {
 			return nil, fmt.Errorf("question %d has more than %d options", index+1, MaxOptions)
@@ -278,6 +307,9 @@ func ResultText(response Response) (string, error) {
 	case StatusPending:
 		return "The user has not answered yet. The question stays open in their chat, and their answer will arrive as their next message. " +
 			"End your turn now without repeating the question.", nil
+	case StatusNotAsked:
+		return "The user was not asked, and nothing was started: this pull request is already reviewed or will be by itself, or the user rarely reviews theirs. " +
+			"Go on without a review and don't ask in another way.", nil
 	default:
 		return "", errors.New("the question could not be shown")
 	}

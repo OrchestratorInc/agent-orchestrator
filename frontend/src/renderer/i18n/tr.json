@@ -4863,6 +4863,8 @@
 	"chat.draft.steerTurnEnded": "Bu yönlendirme ulaşmadan tur sona erdi, bu yüzden iletilmedi. Yeniden kutuda: yeni bir mesaj olarak gönderin.",
 	"chat.input.turnEnded": "Turu sona erdiği için aracı artık bu yanıtı beklemiyor.",
 	"chat.input.queued": "Sırada",
+	"chat.reviewQuestion.decline": "İnceleme yok",
+	"chat.reviewQuestion.started": "{{agent}} ile inceleme başlatıldı",
 	"chat.draft.sendUncertain": "İleti teslimi onaylanmadı. Aynı teslim kimliğini yeniden kullanmak için güvenle yeniden deneyin; taslağınız uzlaşana kadar kilitli kalır.",
 	"chat.unsent.label": "Gönderilmedi",
 	"chat.unsent.sending": "Gönderiliyor…",

@@ -5068,6 +5068,8 @@
 	"chat.draft.steerTurnEnded": "El turno terminó antes de que llegara esta indicación, así que no se entregó. Vuelve a estar en el cuadro: envíala como un mensaje nuevo.",
 	"chat.input.turnEnded": "El agente dejó de esperar esta respuesta porque su turno terminó.",
 	"chat.input.queued": "En cola",
+	"chat.reviewQuestion.decline": "Sin revisión",
+	"chat.reviewQuestion.started": "Revisión iniciada con {{agent}}",
 	"chat.draft.sendUncertain": "No se confirmó la entrega del mensaje. Reintenta con el mismo ID de entrega; el borrador seguirá bloqueado hasta que se confirme.",
 	"chat.unsent.label": "No enviado",
 	"chat.unsent.sending": "Enviando…",
