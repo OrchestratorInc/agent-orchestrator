@@ -81,7 +81,7 @@ describe("streaming response layout", () => {
 		const reply = source.slice(source.indexOf("function AssistantReply"), source.indexOf("const TimelineItem"));
 		expect(reply).toContain("const live = useLiveReplyText(message);");
 		// Newer live text is as the agent wrote it, so an orchestrator's tag or leading ellipsis comes off here; a settled row's text is left to its era.
-		expect(reply).toContain("const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;");
+		expect(reply).toContain("const written = (v2 || hidesWakes) && live !== message.text ? withoutWakeTag(live) : live;");
 		expect(reply).toContain("const text = usePacedReply(message.id, written, message.streaming);");
 		expect(reply).toContain("const revealing = text.length < written.length;");
 		expect(reply).toContain("streaming={message.streaming || revealing}");
