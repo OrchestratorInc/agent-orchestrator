@@ -8254,6 +8254,44 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 	<-last
 }
 
+func TestBlockedReportIsAskedInAnIdleChatUntilAMessageSettlesIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ask := func(report string) string {
+		t.Helper()
+		if err := h.svc.AskReport(ctx, testSession, report, "Need the staging API key."); err != nil {
+			t.Fatal(err)
+		}
+		return domain.ReportQuestionPrefix + report
+	}
+	open := func() (ids []string) {
+		pending, err := h.st.ListProjectPendingInteractions(ctx, testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range pending {
+			ids = append(ids, item.RequestID)
+		}
+		return ids
+	}
+	first := ask("rpt_1")
+	if !hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") || !slices.Equal(open(), []string{first}) {
+		t.Fatalf("signals = %v, open = %v", h.activity.snapshot(), open())
+	}
+	var asMessage *ports.ChatInputAnswerMessage
+	err := h.ctrl.ResolveInput(ctx, first, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "It is in 1Password"}})
+	if !errors.As(err, &asMessage) || asMessage.Text != "It is in 1Password" {
+		t.Fatalf("answer = %v, want it returned as the next message", err)
+	}
+	ask("rpt_2")
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "Use the mock instead", ClientMessageID: "from-orchestrator", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatal(err)
+	}
+	if left := open(); len(left) != 0 {
+		t.Fatalf("the orchestrator unblocked it, but %v is still open", left)
+	}
+}
+
 func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

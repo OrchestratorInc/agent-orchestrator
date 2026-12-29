@@ -122,7 +122,7 @@ WHERE kind = 'event_watch' AND fired_report_id IN (sqlc.slice(report_ids));
 
 -- name: ListWorkerTrackedPRs :many
 -- PRs live workers track, as the SCM observer discovers them. Merged and closed ones count only while a watch waits on them.
-SELECT sqlc.embed(pr), s.id AS worker_id, s.activity_state,
+SELECT sqlc.embed(pr), s.id AS worker_id, s.project_id, s.activity_state,
     CAST(s.auto_inject_ci OR s.auto_inject_review AS BOOLEAN) AS handled
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id

@@ -15,8 +15,6 @@ const (
 	// reviewUseWindow is how far back pull requests count, and more than reviewUsePercent of them must have been reviewed.
 	reviewUseWindow  = 14 * 24 * time.Hour
 	reviewUsePercent = 50
-
-	reviewOfferMetaKey = "ao/review"
 )
 
 // ErrReviewQuestionInvalid means a review question names no pull request the asking session may offer to review.
@@ -176,7 +174,7 @@ func (o *reviewOffer) hasUnseenPR(content map[string]any) bool {
 func reviewInput(questions []askuser.Question, offer *reviewOffer) *ports.ChatInputRequest {
 	message, schema := askuser.Form(questions)
 	if offer != nil {
-		schema["_meta"] = map[string]any{reviewOfferMetaKey: offer}
+		schema["_meta"] = map[string]any{domain.ReviewQuestionMetaKey: offer}
 	}
 	return &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema}
 }

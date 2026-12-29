@@ -1192,12 +1192,25 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
-	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
+	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
+	needsYou := orchestratorevent.NewNeedsYou(store, settingsSvc.OrchestratorMode, nil)
+	needsYou.SetConnectorRequests(connectorSvc.OpenProposals)
+	workerQuestions := orchestratorevent.NewWorkerQuestions(orchestratorevent.WorkerQuestionDeps{
+		Store: store, NeedsYou: needsYou, Report: reportSvc.FileForSubagent, Notify: notificationWriter.Notify, AskReport: chatSvc.AskReport, Poke: healthLoop.Poke,
+	})
+	notificationWriter.SetQuestionHeld(workerQuestions.Held)
+	healthLoop.AddAnyModeTickHook(workerQuestions)
+	unsubscribeQuestions := cdcPipe.Broadcaster.Subscribe(forwardWorkerQuestions(workerQuestions))
+	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) {
+		wakeOutcomes.TurnEnded(ctx, rec)
+		healthLoop.Poke()
+	})
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
+		unsubscribeQuestions()
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
@@ -1290,7 +1303,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetComputerUseBinding(computerUse.BindSession)
 	// A restored chat keeps the computer its history names.
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
-	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
 	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
 		getSession:   store.GetSession,
@@ -1749,6 +1761,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
+		NeedsYou:           needsYou,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,

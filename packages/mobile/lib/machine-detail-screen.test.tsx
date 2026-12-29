@@ -96,7 +96,7 @@ vi.mock("./store", () => ({
 	}),
 }));
 vi.mock("./haptics", () => ({ haptics: fixtures.haptics }));
-vi.mock("./experiments/store", () => ({ useExperiment: () => fixtures.v2 }));
+vi.mock("./orchestrator/v2Setting", () => ({ useOrchestratorV2: () => fixtures.v2 }));
 vi.mock("./orchestratorMode", () => ({ useOrchestratorMode: () => (fixtures.v2 ? "v2" : "v1") }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./ui", () => ({ EmptyState: "EmptyState" }));

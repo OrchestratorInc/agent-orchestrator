@@ -2101,6 +2101,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,
+			UserPrompted:    turn.UserPrompted,
 			ErrorMessage:    turn.ErrorMessage,
 			FailureCode:     string(turn.FailureCode),
 			UsageLimit:      usageLimitPayload(turn.UsageLimit),

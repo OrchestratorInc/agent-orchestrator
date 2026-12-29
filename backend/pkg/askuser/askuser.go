@@ -117,7 +117,7 @@ func inputSchema(extra map[string]any) map[string]any {
 	}
 	fields := map[string]any{
 		"question":    text("The full question, ending with a question mark."),
-		"header":      text("Optional: a very short label for the question, such as Next step."),
+		"header":      text("A few words that name the problem or decision, such as \"Disk is full: clear old build files?\". The user sees only this in lists and notifications."),
 		"options":     map[string]any{"type": "array", "maxItems": MaxOptions, "items": option, "description": "2 to 4 choices. Leave out for an open question."},
 		"multiSelect": map[string]any{"type": "boolean", "description": "Let the user pick more than one option."},
 	}
@@ -196,6 +196,9 @@ func Form(questions []Question) (string, map[string]any) {
 		property := map[string]any{"type": "string", "title": title, "description": question.Question}
 		if len(question.Options) == 0 {
 			property["title"] = "Answer"
+			if question.Header != "" {
+				property["title"] = question.Header
+			}
 			required = append(required, id)
 			properties[id] = property
 			continue
