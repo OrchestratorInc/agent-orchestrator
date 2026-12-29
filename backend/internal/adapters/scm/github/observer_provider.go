@@ -1145,6 +1145,8 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 	decision := string(reviewDecisionFromGraphQL(pr))
 	own := &ports.SCMOwnReview{}
 	reviewSummaries, _ := pr["reviewSummaries"].(map[string]any)
+	reviewsPage, _ := reviewSummaries["pageInfo"].(map[string]any)
+	own.ReviewsPartial = boolv(reviewsPage["hasPreviousPage"])
 	reviews := make([]ports.SCMReviewSummaryObservation, 0, len(nodes(reviewSummaries["nodes"])))
 	for _, review := range nodes(reviewSummaries["nodes"]) {
 		summary := scmReviewSummaryFromGraphQL(review)
@@ -1184,7 +1186,7 @@ func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews,
 	}
 	reviewSelection := ""
 	if includeReviews {
-		reviewSelection = fmt.Sprintf(" viewerLatestReviewRequest{ id } reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s commit{ oid } viewerDidAuthor author{ login __typename } updatedAt lastEditedAt isMinimized } }", githubReviewSummaryLimit, body)
+		reviewSelection = fmt.Sprintf(" viewerLatestReviewRequest{ id } reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s commit{ oid } viewerDidAuthor author{ login __typename } updatedAt lastEditedAt isMinimized } pageInfo{ hasPreviousPage } }", githubReviewSummaryLimit, body)
 	}
 	return fmt.Sprintf(`query{
 viewer{ id }

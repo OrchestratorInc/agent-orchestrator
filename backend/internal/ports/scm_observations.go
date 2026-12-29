@@ -355,6 +355,9 @@ type SCMOwnReview struct {
 	Standing *SCMReviewSummaryObservation
 	// Approved is true when the account's latest verdict is an approval.
 	Approved bool
+	// ReviewsPartial is true when older reviews were not read, so an absent
+	// Standing does not mean that a change request is gone.
+	ReviewsPartial bool
 	// RequestID is the open request for the account's review, empty without one.
 	RequestID string
 	// Threads counts the threads the account started.

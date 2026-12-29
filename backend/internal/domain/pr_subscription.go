@@ -59,6 +59,8 @@ const PRSubscriptionDeclined = "Canceled by the session."
 var (
 	ErrInvalidPRSubscription      = errors.New("invalid PR subscription")
 	ErrPRSubscriptionLimitReached = errors.New("too many active PR subscriptions")
+	// ErrReviewWatchKept means the session already has, or canceled, the review_addressed watch Orchestrator would set.
+	ErrReviewWatchKept = errors.New("review_addressed watch kept as it is")
 )
 
 // AllPRSubscriptionEvents returns every event a caller may request.

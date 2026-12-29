@@ -808,6 +808,19 @@ func TestReviewSessionWakesOnceTheAuthorAddressedItsReview(t *testing.T) {
 		r := newReviewing(t)
 		r.look(0, "c2")
 		r.want(r.look(time.Hour, "c2"), 0, "older push")
+		r.st.details[watchedPR] = domain.PullRequestDetails{Commits: []domain.PullRequestCommit{{SHA: "c2", CommittedAt: r.own.Standing.SubmittedAt.Add(time.Minute)}}}
+		r.want(r.look(time.Minute, "c2"), 1, "the commit's time, read later, shows it came after the review")
+	})
+
+	t.Run("not on a thread read from before the PR was quiet", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads = answered
+		r.look(0, "c1")
+		r.look(time.Hour, "c2")
+		r.now = r.now.Add(5 * time.Minute)
+		r.st.observe(t, r.m, "mer-1", watchedObservation(domain.CIPending, "c2"))
+		r.want(len(r.msg.sent()), 0, "the review could not be read")
+		r.want(r.look(time.Minute, "c2"), 1, "read again")
 	})
 
 	t.Run("a new review request", func(t *testing.T) {
@@ -874,7 +887,11 @@ func TestAutomaticReviewWatchBelongsOnlyToAWaitingReviewSession(t *testing.T) {
 	if r.look(time.Minute, "c1"); open(r) != 1 {
 		t.Fatalf("watches = %d, want one", open(r))
 	}
-	r.own.Standing, r.own.Approved = nil, true
+	r.own.Standing, r.own.ReviewsPartial = nil, true
+	if r.look(time.Minute, "c1"); open(r) != 1 {
+		t.Fatal("a review that was not read is not withdrawn")
+	}
+	r.own.ReviewsPartial, r.own.Approved = false, true
 	if r.want(r.look(time.Hour, "c2"), 0, "approved"); open(r) != 0 {
 		t.Fatal("the watch must end once the account approves")
 	}

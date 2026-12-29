@@ -68,6 +68,9 @@ func (m *Manager) watchOwnReview(ctx context.Context, store prSubscriptionStore,
 		Status:    domain.PRSubscriptionActive,
 		CreatedAt: now,
 	})
+	if errors.Is(err, domain.ErrReviewWatchKept) {
+		return nil
+	}
 	if errors.Is(err, domain.ErrPRSubscriptionLimitReached) {
 		slog.Default().WarnContext(ctx, "lifecycle: no room for a review_addressed watch", "session", id, "pr", o.URL)
 		return nil
@@ -77,6 +80,11 @@ func (m *Manager) watchOwnReview(ctx context.Context, store prSubscriptionStore,
 
 func requestsChanges(own *ports.SCMOwnReview) bool {
 	return !own.Approved && own.Standing != nil && own.Standing.State == string(domain.ReviewChangesRequest)
+}
+
+// withdrawn reports that the account's review no longer requests changes, which an incomplete read cannot tell.
+func withdrawn(own *ports.SCMOwnReview) bool {
+	return own.Approved || (!own.ReviewsPartial && !requestsChanges(own))
 }
 
 // trackReview brings what a review_addressed watch knows up to date with an observation.
@@ -95,29 +103,28 @@ func trackReview(b domain.PRReviewBaseline, scm *ports.SCMObservation, head stri
 		b.KnownRequest = own.RequestID
 	}
 	b.Request, b.Threads, b.ThreadsAt = own.RequestID, own.Threads, now
-	if review := own.Standing; review != nil && review.ID != b.ReviewID && review.SubmittedAt.After(b.ReviewAt) {
+	if review := own.Standing; review != nil && review.ID != b.ReviewID && review.SubmittedAt.After(b.ReviewAt) &&
+		(review.TargetSHA == "" || review.TargetSHA == b.Head || lastCommit(details).SHA == b.Head) {
 		b.ReviewID, b.ReviewAt, b.KnownRequest = review.ID, review.SubmittedAt, own.RequestID
 		b.SinceHead = b.Head
-		if review.TargetSHA != "" && committedAfter(details, b.Head, review.SubmittedAt) {
+		// A head that differs may also have been pushed while the review was being written, which does not answer it.
+		if review.TargetSHA != "" && review.TargetSHA != b.Head && lastCommit(details).CommittedAt.After(review.SubmittedAt) {
 			b.SinceHead = review.TargetSHA
 		}
 	}
 	return b
 }
 
-// committedAfter reports whether head is a commit made after at. A head that differs from the reviewed commit may also
-// have been pushed while the review was being written, which does not answer it.
-func committedAfter(details *domain.PullRequestDetails, head string, at time.Time) bool {
+func lastCommit(details *domain.PullRequestDetails) domain.PullRequestCommit {
 	if details == nil || len(details.Commits) == 0 {
-		return false
+		return domain.PullRequestCommit{}
 	}
-	last := details.Commits[len(details.Commits)-1]
-	return last.SHA == head && last.CommittedAt.After(at)
+	return details.Commits[len(details.Commits)-1]
 }
 
 // reviewAddressed says what the author did about the account's review, or returns "" while the author may still be at it.
 func reviewAddressed(prLabel string, b domain.PRReviewBaseline, now time.Time) string {
-	if b.Head == "" || b.ThreadsAt.IsZero() || b.ThreadsAt.Before(b.HeadAt) || now.Before(b.QuietAt()) {
+	if b.Head == "" || b.ThreadsAt.IsZero() || now.Before(b.QuietAt()) || b.ThreadsAt.Before(b.QuietAt()) {
 		return ""
 	}
 	since := ""

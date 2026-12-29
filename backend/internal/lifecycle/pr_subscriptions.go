@@ -258,7 +258,7 @@ func evaluatePRSubscription(
 	now time.Time,
 ) (domain.PRSubscriptionEvent, string, *domain.PRSubscriptionBaseline, bool) {
 	prLabel := prIdentity(o)
-	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && !requestsChanges(scm.Review.Own))) {
+	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && withdrawn(scm.Review.Own))) {
 		return "", "", nil, true
 	}
 	if o.Merged || o.Closed {

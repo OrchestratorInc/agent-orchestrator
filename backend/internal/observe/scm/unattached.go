@@ -82,11 +82,14 @@ func (o *Observer) observeUnattachedPRs(ctx context.Context, refs []ports.SCMPRR
 func (o *Observer) observeUnattachedPR(ctx context.Context, lifecycle watchedPRLifecycle, ref ports.SCMPRRef, obs ports.SCMObservation, now time.Time) {
 	obs.ObservedAt = now
 	obs.PR.URL = ref.URL
-	if !obs.PR.Merged && !obs.PR.Closed {
+	if !obs.PR.Merged && !obs.PR.Closed && !o.inRateLimitCooldown(now, ref.Repo.Provider) {
 		started := time.Now()
 		review, err := o.provider.FetchReviewThreads(ctx, ref)
 		o.logProviderRequest("fetch_review_threads", repoFullName(ref.Repo), started, err)
 		if err != nil {
+			if cooldown, ok := rateLimitCooldown(now, err); ok {
+				o.setRateLimitCooldown(now, ref.Repo.Provider, cooldown)
+			}
 			o.logger.Warn("scm observer: read review of unattached watched PR failed", "pr", ref.URL, "err", err)
 		} else {
 			obs.Review = review

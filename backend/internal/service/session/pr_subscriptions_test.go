@@ -201,10 +201,20 @@ func TestReviewAddressedWatchOnAPRTheSessionHasNotAttached(t *testing.T) {
 	}
 
 	seen := subs[0].Baseline
-	seen.Review.ReviewID, seen.Review.Head = "r1", "c2"
+	seen.Review.ReviewID, seen.Review.Head, seen.Review.Request, seen.Review.ThreadsAt = "r1", "c2", "request-2", now
 	if err := st.UpdatePRSubscriptionBaseline(ctx, subs[0].ID, seen); err != nil {
 		t.Fatal(err)
 	}
+	replaced, err := create(theirs, domain.PREventReviewAddressed)
+	if got := replaced.Baseline.Review; err != nil || got.Automatic || got.Request != "request-2" || got.KnownRequest != "" || !got.ThreadsAt.Equal(now) {
+		t.Fatalf("an explicit watch must go on from the automatic one: %+v (%v)", got, err)
+	}
+	late := subs[0]
+	late.ID = "sub_late"
+	if _, err := st.CreatePRSubscription(ctx, late); !errors.Is(err, domain.ErrReviewWatchKept) {
+		t.Fatalf("an automatic watch replaced an explicit one: %v", err)
+	}
+	subs[0] = replaced
 	if _, err := st.ClosePRSubscription(ctx, subs[0].ID, domain.PRSubscriptionFired, domain.PREventReviewAddressed, "fired", now); err != nil {
 		t.Fatal(err)
 	}

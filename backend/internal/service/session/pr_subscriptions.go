@@ -41,9 +41,6 @@ type CreatePRSubscriptionInput struct {
 	automatic bool
 }
 
-// errReviewWatchKept means the session already has, or canceled, the watch Orchestrator would set for it.
-var errReviewWatchKept = errors.New("session: review_addressed watch kept as it is")
-
 // CreatePRSubscriptionResult is the new watch with the PR's state when it was created.
 type CreatePRSubscriptionResult struct {
 	Subscription        domain.PRSubscription
@@ -181,7 +178,8 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 	}, nil
 }
 
-// reviewBaseline starts a review_addressed watch after the commits an earlier one already woke the session for.
+// reviewBaseline starts a review_addressed watch where an open one it replaces stands, or after the commits an earlier
+// one already woke the session for.
 func reviewBaseline(ctx context.Context, store prSubscriptionStore, id domain.SessionID, pr domain.PullRequest, automatic bool) (domain.PRReviewBaseline, error) {
 	baseline := domain.PRReviewBaseline{Automatic: automatic, SinceHead: strings.TrimSpace(pr.HeadSHA)}
 	subs, err := store.ListPRSubscriptionsBySession(ctx, id, true)
@@ -193,9 +191,14 @@ func reviewBaseline(ctx context.Context, store prSubscriptionStore, id domain.Se
 			continue
 		}
 		if automatic && (sub.ClosedAt.IsZero() || sub.FiredSummary == domain.PRSubscriptionDeclined) {
-			return baseline, errReviewWatchKept
+			return baseline, domain.ErrReviewWatchKept
 		}
-		if seen := sub.Baseline.Review; sub.FiredEvent == domain.PREventReviewAddressed && !sub.ClosedAt.IsZero() {
+		seen := sub.Baseline.Review
+		if sub.Status == domain.PRSubscriptionActive && seen.Head != "" {
+			seen.Automatic = automatic
+			return seen, nil
+		}
+		if sub.FiredEvent == domain.PREventReviewAddressed {
 			baseline.ReviewID, baseline.ReviewAt, baseline.SinceHead = seen.ReviewID, seen.ReviewAt, seen.Head
 			break
 		}
