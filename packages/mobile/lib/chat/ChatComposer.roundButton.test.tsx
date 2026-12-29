@@ -53,6 +53,7 @@ vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibility
 
 import type { ComponentProps } from "react";
 import { ChatComposer } from "./ChatComposer";
+import { HardwareReturn } from "./HardwareReturn";
 
 const props = (turnState: "running" | "completed") => ({
 	sessionId: "session", config: null,
@@ -140,7 +141,34 @@ it("keeps Steer on the draft only where queued messages can't steer, even with o
 	expect(steers()).toHaveLength(0);
 
 	await act(async () => { renderer.update(<ChatComposer {...busy} />); });
+	voice.current = { state: "recording", subscribeLevel: () => () => {} };
+	await act(async () => renderer.update(<ChatComposer {...busy} />));
+	expect(steers()[0]!.props.disabled).toBe(true);
+	await act(async () => { steers()[0]!.props.onPress(); });
+	expect(busy.onSteer).not.toHaveBeenCalled();
+	voice.current = { state: "idle" };
+	await act(async () => renderer.update(<ChatComposer {...busy} />));
 	await act(async () => { steers()[0]!.props.onPress(); });
 	expect(busy.onSteer).toHaveBeenCalledWith("Skip the docs");
 	expect(busy.onSend).not.toHaveBeenCalled();
+});
+
+it("waits for the transcript before accepting hardware Return", async () => {
+	const p = props("completed");
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	const input = () => renderer.root.findByType("TextInput" as never);
+	const keyboard = () => renderer.root.findByType(HardwareReturn).props;
+	const modifiers = { command: false, control: false, option: false };
+	await act(async () => input().props.onChangeText("before"));
+	voice.current = { state: "transcribing", subscribeLevel: () => () => {} };
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	await act(async () => keyboard().onReturn(modifiers));
+	expect(p.onSend).not.toHaveBeenCalled();
+	expect(keyboard().enabled).toBe(false);
+	voice.current = { state: "idle" };
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	await act(async () => input().props.onChangeText("before after"));
+	await act(async () => keyboard().onReturn(modifiers));
+	expect(p.onSend).toHaveBeenCalledTimes(1);
+	expect(vi.mocked(p.onSend).mock.calls[0][0]).toBe("before after");
 });
