@@ -174,7 +174,7 @@ type conversation struct {
 	mu                sync.Mutex
 	sessionID         string
 	reportedSessionID string
-	reportedServers   map[string]ports.ChatMCPServer
+	reportedServers   ClaudeToolServers
 	// askedServerOrigins stops askServerOrigins repeating a call that worked.
 	askedServerOrigins bool
 	capabilities       ports.ChatCapabilities
@@ -543,10 +543,15 @@ func newConversation(
 // unique inside one provider session, while reconstructed branches deliberately
 // create new sessions that may reuse those values.
 func (c *conversation) providerItemID(id string) string {
-	if id == "" || c.providerScopeID == "" {
+	return ProviderItemID(c.providerScopeID, id)
+}
+
+// ProviderItemID scopes an item to its provider branch.
+func ProviderItemID(scope, id string) string {
+	if id == "" || scope == "" {
 		return id
 	}
-	return "acp:" + lengthPrefixedTuple(c.providerScopeID, id)
+	return "acp:" + lengthPrefixedTuple(scope, id)
 }
 
 // lengthPrefixedTuple encodes opaque strings injectively. ACP identifiers are

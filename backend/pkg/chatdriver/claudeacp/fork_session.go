@@ -46,6 +46,9 @@ func (d *checkpointDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sour
 	if err != nil {
 		return "", errors.Errorf("claude fork: fork workspace: %w", err)
 	}
+	if src != dst && claudeProjectKey(src) == claudeProjectKey(dst) {
+		return "", errors.New("claude fork: workspaces share a Claude project folder")
+	}
 	cut := ""
 	if upToMessageID != "" {
 		sourceFile := filepath.Join(configDir, "projects", claudeProjectKey(src), sourceID+".jsonl")
@@ -64,6 +67,12 @@ func (d *checkpointDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sour
 	}
 	from := filepath.Join(configDir, "projects", claudeProjectKey(src), childID+".jsonl")
 	to := filepath.Join(configDir, "projects", claudeProjectKey(dst), childID+".jsonl")
+	if src == dst {
+		if file, err := os.Lstat(from); err != nil || !file.Mode().IsRegular() || file.Size() == 0 {
+			return "", errors.New("claude fork: missing or empty child transcript")
+		}
+		return childID, nil
+	}
 	// The transcript may name the worktree as given or as resolved.
 	if err := moveSessionFile(ctx, from, to, []string{src, filepath.Clean(sourceWorkspace)}, dst); err != nil {
 		_ = os.Remove(from)

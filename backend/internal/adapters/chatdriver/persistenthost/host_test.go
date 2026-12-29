@@ -1587,3 +1587,53 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 		t.Fatal("different accounts shared a host")
 	}
 }
+
+func TestNativeClaudePoolKeepsProcessesAndReplaySeparate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	open := func(id string) *Transport {
+		t.Helper()
+		tr, err := ConnectOrStart(ctx, Config{SessionID: id, Workdir: dir, DataDir: dir, Protocol: ProtocolClaude, OwnershipFingerprint: "owner-" + id,
+			Prepare: func(context.Context) (PreparedProvider, error) {
+				return PreparedProvider{ShareClaude: true, Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}, Env: append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1")}, nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tr.Stdin.Close(); _ = Shutdown(context.Background(), dir, id) })
+		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
+		return tr
+	}
+	read := func(tr *Transport) int {
+		t.Helper()
+		var response struct{ Result struct{ PID int } }
+		data := readFrame(t, tr.Stdout.(*bufio.Reader))
+		if err := json.Unmarshal(data, &response); err != nil || response.Result.PID == 0 {
+			t.Fatalf("unexpected reply %s", data)
+		}
+		return response.Result.PID
+	}
+	a, b := open("first"), open("second")
+	if awaitDescriptor(t, dir, "first").PID != awaitDescriptor(t, dir, "second").PID {
+		t.Fatal("expected a shared host")
+	}
+	sendFrame(t, a, `{"type":"ao_prompt","turn":"one","data":{"id":1}}`)
+	sendFrame(t, b, `{"type":"ao_prompt","turn":"two","data":{"id":2}}`)
+	first, second := read(a), read(b)
+	if first == second {
+		t.Fatal("chats shared a provider")
+	}
+	_ = b.Stdin.Close()
+	if err := Shutdown(ctx, dir, "first"); err != nil {
+		t.Fatal(err)
+	}
+	b = open("second")
+	if !b.Reconnected || b.Claude == nil || b.Claude.Turn != "two" || read(b) != second {
+		t.Fatal("wrong replay or provider after reconnect")
+	}
+	sendFrame(t, b, `{"type":"control_request","request_id":"check","request":{"subtype":"get_settings"}}`)
+	if read(b) != second {
+		t.Fatal("provider changed")
+	}
+}

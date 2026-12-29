@@ -18,11 +18,15 @@ import (
 )
 
 const (
+	protocolNativePool Protocol = "claude-native-pool"
 	protocolCodexPool  Protocol = "codex-pool"
 	protocolClaudePool Protocol = "claude-pool"
 )
 
 type poolRequest struct {
+	Args        []string          `json:"args,omitempty"`
+	Workdir     string            `json:"workdir,omitempty"`
+	Environment []string          `json:"environment,omitempty"`
 	ID          string            `json:"id"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
@@ -32,7 +36,14 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 	dir := filepath.Join(cfg.DataDir, "codex-servers")
 	protocol := protocolCodexPool
 	req := &poolRequest{ID: cfg.SessionID}
-	if cfg.Protocol == ProtocolACP {
+	switch cfg.Protocol {
+	case ProtocolClaude:
+		dir = filepath.Join(cfg.DataDir, "claude-native-servers")
+		protocol = protocolNativePool
+		req.Fingerprint, req.Args, req.Workdir, req.Environment = cfg.OwnershipFingerprint, cfg.Argv, cfg.Workdir, cfg.Env
+		cfg.Argv = cfg.Argv[:1]
+		cfg.Env = os.Environ()
+	case ProtocolACP:
 		dir = filepath.Join(cfg.DataDir, "claude-servers")
 		protocol = protocolClaudePool
 		req.Fingerprint = cfg.OwnershipFingerprint
@@ -91,15 +102,16 @@ type providerPool struct {
 }
 
 type pooledSession struct {
-	channel int64
-	env     map[string]string
-	pool    *providerPool
-	host    *host
-	release func()
-	ready   chan struct{}
-	queue   [][]byte
-	queued  int
-	drained chan struct{}
+	channel      int64
+	env          map[string]string
+	pool         *providerPool
+	host         *host
+	release      func()
+	ready        chan struct{}
+	queue        [][]byte
+	queued       int
+	drained      chan struct{}
+	providerDone chan error
 }
 
 func newProviderPool(owner *host, dir string, d Descriptor) *providerPool {
@@ -144,7 +156,11 @@ func (p *providerPool) session(req hello) (*host, error) {
 		return nil, ErrUnauthorized
 	}
 	id := req.NewSession.ID
-	if p.claude != nil && req.NewSession.Fingerprint == "" {
+	native := p.desc.Protocol == protocolNativePool
+	if native && (len(req.NewSession.Args) == 0 || !filepath.IsAbs(req.NewSession.Workdir)) {
+		return nil, ErrIncompatible
+	}
+	if (native || p.claude != nil) && req.NewSession.Fingerprint == "" {
 		return nil, ErrIncompatible
 	}
 	unlock, err := acquireHostLock(p.dir, id)
@@ -157,8 +173,11 @@ func (p *providerPool) session(req hello) (*host, error) {
 		return nil, err
 	}
 	d := Descriptor{Version: ProtocolVersion, SessionID: id, Token: token, Address: p.desc.Address, PID: p.desc.PID, StartedAt: time.Now().UTC()}
-	if p.claude != nil {
+	if native || p.claude != nil {
 		d.Protocol = ProtocolACP
+		if native {
+			d.Protocol = ProtocolClaude
+		}
 		d.OwnershipFingerprint = req.NewSession.Fingerprint
 	}
 	if err = writeDescriptor(p.dir, d); err != nil {
@@ -171,9 +190,7 @@ func (p *providerPool) session(req hello) (*host, error) {
 	s := &pooledSession{
 		pool: p, host: h, ready: make(chan struct{}, 1), drained: make(chan struct{}, 1),
 		release: func() {
-			if current, err := readDescriptor(p.dir, id); err == nil && current.Token == token {
-				_ = os.Remove(path)
-			}
+			removeDescriptor(p.dir, id, token)
 			unlock()
 		},
 	}
@@ -192,9 +209,27 @@ func (p *providerPool) session(req hello) (*host, error) {
 		p.claude[s.channel] = s
 		go h.watchPromptStall(ctx)
 	}
-	go h.watchDetached(ctx, p.dir, id, detachedCheckInterval)
+	if native {
+		r := req.NewSession
+		cfg := Config{DataDir: p.dir, SessionID: id, Workdir: r.Workdir, Argv: r.Args, Env: r.Environment, Protocol: ProtocolClaude}
+		ready := make(chan struct{})
+		s.providerDone = make(chan error, 1)
+		go func() {
+			s.providerDone <- runProvider(h, cfg, d, ready)
+			_ = s.Close()
+		}()
+		select {
+		case <-ready:
+		case err := <-s.providerDone:
+			cancel()
+			s.release()
+			return nil, err
+		}
+	} else {
+		go h.watchDetached(ctx, p.dir, id, detachedCheckInterval)
+		go s.run()
+	}
 	p.sessions[token] = s
-	go s.run()
 	go func() {
 		<-h.shutdown
 		cancel()
@@ -279,6 +314,9 @@ func (s *pooledSession) finish() {
 		cancel()
 	}
 	h.mu.Unlock()
+	if s.providerDone != nil {
+		<-s.providerDone
+	}
 	s.release()
 }
 
@@ -311,7 +349,7 @@ func (p *providerPool) remove(s *pooledSession) {
 		return
 	}
 	var frames []byte
-	if s.channel == 0 {
+	if s.channel == 0 && s.providerDone == nil {
 		frames = p.releaseThreads(s)
 	}
 	p.mu.Unlock()

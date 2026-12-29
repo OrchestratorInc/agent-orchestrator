@@ -572,7 +572,7 @@ func TestClaudeSessionModeUsesAdapterModeIDs(t *testing.T) {
 		ports.PermissionModeBypassPermissions: "bypassPermissions",
 	}
 	for permission, want := range tests {
-		if got := claudeSessionMode(permission); got != want {
+		if got := SessionMode(permission); got != want {
 			t.Errorf("mode(%q) = %q, want %q", permission, got, want)
 		}
 	}
@@ -725,7 +725,7 @@ func TestClaudePromptResponseFailureIgnoresAssistantAuthProse(t *testing.T) {
 
 func TestClaudeAuthRejectionNotifiesDaemon(t *testing.T) {
 	called := 0
-	callback := claudeAuthRejected(func() { called++ })
+	callback := AuthRejected(func() { called++ })
 	callback()
 	if called != 1 {
 		t.Fatalf("daemon callback calls = %d, want 1", called)

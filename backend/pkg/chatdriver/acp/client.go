@@ -628,7 +628,7 @@ func (c *conversation) requestInputWithMode(
 	if c.host != nil && c.host.Ask != nil {
 		response, err := c.host.Ask(ctx, request)
 		if err == nil {
-			err = validateInputResponse(request, response)
+			err = ValidateInputResponse(request, response)
 		}
 		return response, err
 	}
@@ -725,7 +725,7 @@ func (c *conversation) ResolveInput(
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
-	if err := validateInputResponse(request.request, response); err != nil {
+	if err := ValidateInputResponse(request.request, response); err != nil {
 		c.mu.Unlock()
 		return err
 	}
@@ -816,7 +816,8 @@ func acpInputResponse(response ports.ChatInputResponse) acpsdk.UnstableCreateEli
 	}
 }
 
-func validateInputResponse(request ports.ChatInputRequest, response ports.ChatInputResponse) error {
+// ValidateInputResponse checks the action and fields against the pending form.
+func ValidateInputResponse(request ports.ChatInputRequest, response ports.ChatInputResponse) error {
 	switch response.Action {
 	case ports.ChatInputActionDecline, ports.ChatInputActionCancel:
 		return nil
@@ -1173,12 +1174,14 @@ func (c *conversation) handleCompactionUpdate(ctx context.Context, params json.R
 
 const claudeAdapterToolServer = "claude_agent_acp"
 
-type claudeToolServer struct {
-	Name          string `json:"name"`
-	Status        string `json:"status"`
-	Error         string `json:"error"`
-	FailureReason string `json:"failureReason"`
-	URL           string `json:"url"`
+// ClaudeToolServer describes one server in Claude’s status report.
+type ClaudeToolServer struct {
+	Name          string               `json:"name"`
+	Status        string               `json:"status"`
+	Error         string               `json:"error"`
+	FailureReason string               `json:"failureReason"`
+	URL           string               `json:"url"`
+	Config        struct{ URL string } `json:"config"`
 }
 
 // serverOrigin keeps only a server URL's scheme and host: its path and query can
@@ -1216,8 +1219,21 @@ func (c *conversation) askServerOrigins(sessionID string) {
 	}()
 }
 
-func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
-	now := make(map[string]ports.ChatMCPServer, len(reported))
+func (c *conversation) reportClaudeToolServers(reported []ClaudeToolServer) {
+	c.mu.Lock()
+	changed := c.reportedServers.Update(reported)
+	c.mu.Unlock()
+	if len(changed) > 0 {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: changed})
+	}
+}
+
+// ClaudeToolServers tracks reported servers by name.
+type ClaudeToolServers map[string]ports.ChatMCPServer
+
+// Update returns changed and removed servers.
+func (servers *ClaudeToolServers) Update(reported []ClaudeToolServer) []ports.ChatMCPServer {
+	now := make(ClaudeToolServers, len(reported))
 	order := make([]string, 0, len(reported))
 	for _, server := range reported {
 		if server.Name == "" || server.Name == claudeAdapterToolServer {
@@ -1234,19 +1250,20 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 			order = append(order, server.Name)
 		}
 		report := claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		if server.URL == "" {
+			server.URL = server.Config.URL
+		}
 		report.Origin = serverOrigin(server.URL)
 		now[server.Name] = report
 	}
-	c.mu.Lock()
-	before := c.reportedServers
+	before := *servers
 	for name, report := range now {
 		if report.Origin == "" {
 			report.Origin = before[name].Origin
 			now[name] = report
 		}
 	}
-	c.reportedServers = now
-	c.mu.Unlock()
+	*servers = now
 	var changed []ports.ChatMCPServer
 	for _, name := range order {
 		if prev, ok := before[name]; !ok || prev != now[name] {
@@ -1258,9 +1275,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled", Origin: before[name].Origin})
 		}
 	}
-	if len(changed) > 0 {
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: changed})
-	}
+	return changed
 }
 
 const (
@@ -1284,7 +1299,7 @@ func claudeToolServerReport(name, status, cause, reason string) ports.ChatMCPSer
 func (c *conversation) handleClaudeMCPServers(params json.RawMessage) error {
 	var payload struct {
 		SessionID  string             `json:"sessionId"`
-		MCPServers []claudeToolServer `json:"mcp_servers"`
+		MCPServers []ClaudeToolServer `json:"mcp_servers"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
@@ -1312,7 +1327,7 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			Type       string             `json:"type"`
 			Subtype    string             `json:"subtype"`
 			State      string             `json:"state"`
-			MCPServers []claudeToolServer `json:"mcp_servers"`
+			MCPServers []ClaudeToolServer `json:"mcp_servers"`
 			Suggestion string             `json:"suggestion"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
@@ -2156,24 +2171,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			if item.Diff == nil {
 				continue
 			}
-			stats := diffFileFromSnapshot(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
-			patch := acpFilePatch(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
-			file := map[string]any{
-				"path": item.Diff.Path, "status": stats.Status,
-				"additions": stats.Additions, "deletions": stats.Deletions,
-				"patch": patch, "oldText": item.Diff.OldText, "newText": item.Diff.NewText,
-			}
-			if len(patch) > commanddetail.MaxPatchChars {
-				// A client reads the full texts only for a file with no patch, so
-				// past the cap they are not stored.
-				capped, cut := cappedACPPatch(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
-				file["patch"] = capped
-				if cut {
-					file["patchTruncated"] = true
-				}
-				delete(file, "oldText")
-				delete(file, "newText")
-			}
+			_, file := FileChange(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
 			files = append(files, file)
 		}
 		if len(files) > 0 {
@@ -2704,6 +2702,29 @@ func number(value any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// FileChange builds diff statistics and caps the stored patch.
+func FileChange(path string, oldText *string, newText string) (ports.ChatDiffFile, map[string]any) {
+	stats := diffFileFromSnapshot(path, oldText, newText)
+	patch := acpFilePatch(path, oldText, newText)
+	file := map[string]any{
+		"path": path, "status": stats.Status,
+		"additions": stats.Additions, "deletions": stats.Deletions,
+		"patch": patch, "oldText": oldText, "newText": newText,
+	}
+	if len(patch) > commanddetail.MaxPatchChars {
+		// A client reads the full texts only for a file with no patch, so
+		// past the cap they are not stored.
+		capped, cut := cappedACPPatch(path, oldText, newText)
+		file["patch"] = capped
+		if cut {
+			file["patchTruncated"] = true
+		}
+		delete(file, "oldText")
+		delete(file, "newText")
+	}
+	return stats, file
 }
 
 func activityKindFromTool(kind acpsdk.ToolKind) domain.ActivityKind {

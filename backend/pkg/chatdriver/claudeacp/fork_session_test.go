@@ -91,6 +91,21 @@ func TestClaudeForkScriptMovesFile(t *testing.T) {
 	if cwds[0] != dst || cwds[1] != filepath.Join(dst, "sub") || cwds[2] != "" {
 		t.Fatalf("cwds = %v", cwds)
 	}
+	cfg := ports.ChatStartConfig{WorkspacePath: src}
+	id, err = d.ForkIntoWorkspace(t.Context(), "source-id", src, "", cfg)
+	if err != nil || id != "child-id" {
+		t.Fatalf("same workspace fork: %q, %v", id, err)
+	}
+	child := filepath.Join(filepath.Dir(source), id+".jsonl")
+	if b, err := os.ReadFile(child); err != nil || !strings.Contains(string(b), `"uuid":"b"`) {
+		t.Fatalf("missing child history: %s, %v", b, err)
+	}
+	runForkScript = func(context.Context, []string, string, string, string) (string, error) {
+		return "missing", nil
+	}
+	if _, err := d.ForkIntoWorkspace(t.Context(), "source-id", src, "", cfg); err == nil {
+		t.Fatal("accepted a fork without history")
+	}
 	if b, _ := os.ReadFile(source); string(b) != "{}\n" {
 		t.Fatalf("source changed: %q", b)
 	}

@@ -99,12 +99,21 @@ func (c *conversation) browserCapability(fallbackEnv map[string]string) string {
 	return fallbackEnv["AO_BROWSER_CAPABILITY"]
 }
 
-func isSideAOMCPURL(rawURL string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
+// MCPHeaders adds the browser capability only for the main HTTP server.
+func MCPHeaders(config ports.ChatMCPServerConfig, browserCapability string) map[string]string {
+	if strings.TrimSpace(config.Name) != "ao" || browserCapability == "" || !strings.EqualFold(strings.TrimSpace(config.Type), "http") {
+		return config.Headers
 	}
-	return strings.HasPrefix(parsed.Path, "/mcp/side/")
+	parsed, err := url.Parse(strings.TrimSpace(config.URL))
+	if err != nil || strings.HasPrefix(parsed.Path, "/mcp/side/") {
+		return config.Headers
+	}
+	headers := maps.Clone(config.Headers)
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	headers["X-AO-Browser-Capability"] = browserCapability
+	return headers
 }
 
 func aoHTTPMCPURL(configs []ports.ChatMCPServerConfig) string {
@@ -154,14 +163,7 @@ func normalizeMCPServersWithBrowserCapability(configs []ports.ChatMCPServerConfi
 			if strings.TrimSpace(config.URL) == "" {
 				return nil, errors.Errorf("ACP MCP server %q requires a URL", name)
 			}
-			headers := config.Headers
-			if name == "ao" && browserCapability != "" && !isSideAOMCPURL(config.URL) {
-				headers = maps.Clone(headers)
-				if headers == nil {
-					headers = map[string]string{}
-				}
-				headers["X-AO-Browser-Capability"] = browserCapability
-			}
+			headers := MCPHeaders(config, browserCapability)
 			servers = append(servers, acpsdk.McpServer{Http: &acpsdk.McpServerHttpInline{
 				Name: name, Type: "http", Url: config.URL, Headers: httpHeaders(headers),
 			}})

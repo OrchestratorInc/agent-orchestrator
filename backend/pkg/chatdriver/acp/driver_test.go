@@ -4263,7 +4263,7 @@ func TestValidateInputResponseRejectsValuesOutsideTheProviderSchema(t *testing.T
 		"unknown field":    {Action: "accept", Content: map[string]any{"choice": "native", "fast": true, "secret": "x"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateInputResponse(request, response); !errors.Is(err, ports.ErrChatDecisionNotOffered) {
+			if err := ValidateInputResponse(request, response); !errors.Is(err, ports.ErrChatDecisionNotOffered) {
 				t.Fatalf("error = %v, want ErrChatDecisionNotOffered", err)
 			}
 		})
@@ -4287,12 +4287,12 @@ func TestValidateInputResponseAcceptsAMarkedOtherAnswerForARequiredQuestion(t *t
 		"other answer": {"question_0_custom": "Hybrid"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateInputResponse(request, ports.ChatInputResponse{Action: "accept", Content: content}); err != nil {
+			if err := ValidateInputResponse(request, ports.ChatInputResponse{Action: "accept", Content: content}); err != nil {
 				t.Fatalf("error = %v, want nil", err)
 			}
 		})
 	}
-	if err := validateInputResponse(request, ports.ChatInputResponse{
+	if err := ValidateInputResponse(request, ports.ChatInputResponse{
 		Action: "accept", Content: map[string]any{"question_0_custom": "  "},
 	}); !errors.Is(err, ports.ErrChatDecisionNotOffered) {
 		t.Fatalf("blank other answer: error = %v, want ErrChatDecisionNotOffered", err)
@@ -4311,7 +4311,7 @@ func TestValidateInputResponseKeepsUnmarkedCustomFieldsIndependent(t *testing.T)
 					field + "_custom": map[string]any{"type": "string"},
 				},
 			}}
-			err := validateInputResponse(request, ports.ChatInputResponse{
+			err := ValidateInputResponse(request, ports.ChatInputResponse{
 				Action: "accept", Content: map[string]any{field + "_custom": "Alias"},
 			})
 			if !errors.Is(err, ports.ErrChatDecisionNotOffered) {

@@ -52,3 +52,51 @@ func TestACPPromptJournalReplaysResetsAndEnforcesQuota(t *testing.T) {
 		t.Fatalf("quota error = %v", err)
 	}
 }
+
+func TestClaudeReplayUntilMatchingResultCommit(t *testing.T) {
+	ctx := t.Context()
+	j, err := openACPPromptJournal(ctx, filepath.Join(t.TempDir(), "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = j.close(context.Background()) }()
+	r := claudeRelay{journal: j}
+	send := func(line string) []byte {
+		data, _, err := r.clientFrame(ctx, []byte(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	receive := func(line string) {
+		if _, err := r.providerFrame(ctx, []byte(line+"\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(`{"type":"ao_prompt","turn":"a","data":{"type":"user","uuid":"a"}}`)
+	receive(`{"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion"}}`)
+	answer := `{"type":"ao_answer","id":"q","data":{"type":"control_response"},"detail":{"action":"decline"}}`
+	if len(send(answer)) == 0 || len(send(answer)) != 0 {
+		t.Fatal("answer must reach Claude once")
+	}
+	send(`{"type":"ao_steer","id":"b","turn":"a","data":{"type":"user","uuid":"b"}}`)
+	receive(`{"type":"result","uuid":"old","user_message_uuids":["a"],"queued_turn_count":1}`)
+	receive(`{"type":"result","uuid":"final","user_message_uuids":["b"],"queued_turn_count":0}`)
+	send(`{"type":"ao_ack","id":"old"}`)
+	var replay bytes.Buffer
+	if err := r.replay(ctx, &replay); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"AskUserQuestion", "decline", "final"} {
+		if !bytes.Contains(replay.Bytes(), []byte(want)) {
+			t.Fatalf("missing %s in %s", want, replay.String())
+		}
+	}
+	if bytes.Contains(replay.Bytes(), []byte("old")) {
+		t.Fatal("replayed a superseded result")
+	}
+	send(`{"type":"ao_ack","id":"final"}`)
+	if j.size != 0 || r.turn != "" {
+		t.Fatal("result did not release the prompt")
+	}
+}

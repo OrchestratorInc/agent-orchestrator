@@ -56,6 +56,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/auggieacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudenative"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
@@ -89,7 +90,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/agyacp"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/cursoracp"
 )
@@ -119,8 +119,7 @@ func New(drivers ...ports.ChatDriver) *Registry {
 
 // Build returns the drivers the daemon ships.
 //
-// Codex uses its native app-server protocol. Claude Code uses AO's reusable ACP
-// transport plus claude-agent-acp, pointed at the user's own Claude executable.
+// Codex uses its native app-server protocol. Claude Code defaults to ACP.
 // Auggie, Cline, Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid,
 // Grok, Kimi, Kimchi, Pi, Qwen, Vibe, OMP, Command Code, DeepSeek Harness,
 // Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact
@@ -143,7 +142,7 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	codexPlugin := codex.New()
 	add(codexappserver.New(codexPlugin, log), codexPlugin)
 	claudePlugin := claudecode.New()
-	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
+	add(claudenative.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
 	auggiePlugin := auggie.New()
 	add(auggieacp.New(auggiePlugin, log), auggiePlugin)
 	clinePlugin := cline.New()
