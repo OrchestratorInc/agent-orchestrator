@@ -2288,6 +2288,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "Удалить",
 	"settings.cloudAgents.savedGitHubToken.removing": "Удаление…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Не удалось удалить токен GitHub.",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud больше не предлагает {{agent}}. Сохранённый вход по-прежнему можно удалить.",
 	"settings.cloudCustomModels.refresh": "Получить модели заново",
 	"settings.cloudCustomModels.suggestionsHint": "Добавьте ID моделей, которые используют ваши сессии. При вводе предлагается список моделей конечной точки.",
 	"settings.cloudCustomModels.suggestions": "ID моделей из списка конечной точки",

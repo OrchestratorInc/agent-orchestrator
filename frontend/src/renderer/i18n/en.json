@@ -2286,6 +2286,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "Remove",
 	"settings.cloudAgents.savedGitHubToken.removing": "Removing…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Could not remove the GitHub token.",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud no longer offers {{agent}}. You can still remove its saved login.",
 	"settings.cloudCustomModels.refresh": "List models again",
 	"settings.cloudCustomModels.suggestionsHint": "Add the model IDs your sessions use. The endpoint's own model list is suggested as you type.",
 	"settings.cloudCustomModels.suggestions": "Model IDs the endpoint lists",

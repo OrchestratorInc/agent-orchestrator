@@ -1928,6 +1928,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "Supprimer",
 	"settings.cloudAgents.savedGitHubToken.removing": "Suppression…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Impossible de supprimer le jeton GitHub.",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud ne propose plus {{agent}}. Vous pouvez toujours supprimer sa connexion enregistrée.",
 	"settings.cloudAgents.signIn": "Connectez-vous à Orchestrator Cloud (barre latérale gauche) pour gérer les identifiants des agents de code.",
 	"settings.cloudCustomModels.refresh": "Relister les modèles",
 	"settings.cloudCustomModels.suggestionsHint": "Ajoutez les ID de modèle utilisés par vos sessions. La liste de modèles du point de terminaison est suggérée pendant la saisie.",

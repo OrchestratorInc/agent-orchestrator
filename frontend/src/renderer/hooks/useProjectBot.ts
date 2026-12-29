@@ -167,6 +167,10 @@ function ensureChatFailureIsTransient(error: unknown): boolean {
 	return error.status === 0 || error.status === 404 || error.status === 408 || error.status === 409 || error.status === 425 || error.status === 429 || error.status >= 500;
 }
 
+function throwCloudCpError(error: unknown): never {
+	throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
+}
+
 function ensureChatRetryDelay(attempt: number, error: unknown): number {
 	const backoff = Math.min(1_000 * 2 ** attempt, ENSURE_CHAT_RETRY_MAX_MS);
 	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
@@ -211,11 +215,9 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
 				const preferred = selectCloudOrchestratorHarness(connections);
 				const offered = preferred && (cloudAgentOffered(preferred, undefined) ||
-					cloudAgentOffered(preferred, (await client.me()).chatHarnesses));
+					cloudAgentOffered(preferred, (await client.me().catch(throwCloudCpError)).chatHarnesses));
 				const harness = offered ? preferred : undefined;
-				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
-					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
-				});
+				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch(throwCloudCpError);
 				const result = cloudEnsureChatResult(answer);
 				if (result.state === "ready") {
 					const sessionId = result.session?.id;

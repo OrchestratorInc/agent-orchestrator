@@ -1890,6 +1890,7 @@
 	"settings.cloudAgents.savedGitHubToken.remove": "移除",
 	"settings.cloudAgents.savedGitHubToken.removing": "正在移除…",
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "无法移除 GitHub 令牌。",
+	"settings.cloudAgents.withdrawn": "Orchestrator Cloud 不再提供 {{agent}}。您仍可移除已保存的登录信息。",
 	"settings.cloudAgents.signIn": "请登录 Orchestrator Cloud（左侧边栏）以管理编码代理凭据。",
 	"settings.cloudCustomModels.refresh": "重新获取模型",
 	"settings.cloudCustomModels.suggestionsHint": "添加会话使用的模型 ID。输入时会建议端点自身的模型列表。",

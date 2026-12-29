@@ -31,19 +31,21 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
+const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
+const listAgentAccounts = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ agentAccounts: [] })));
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
 // Whether the control-plane client counts as signed in, for hooks that wait for it.
 const cp = vi.hoisted(() => ({ ready: false }));
 // The offering's features, when a test sets them; otherwise the real offering's.
-const offering = vi.hoisted(() => ({ features: undefined as string[] | undefined }));
+const offering = vi.hoisted(() => ({ features: undefined as string[] | undefined, me: undefined as { chatHarnesses: string[]; agentAccounts: boolean } | undefined }));
 vi.mock("../../hooks/useCloudOffering", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudOffering")>();
 	return {
 		...actual,
 		useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => {
 			const result = actual.useCloudOffering(...args);
-			return offering.features ? { ...result, features: offering.features } : result;
+			return { ...result, ...(offering.features ? { features: offering.features } : {}), ...(offering.me ? { ...offering.me, source: "offering" as const } : {}) };
 		},
 	};
 });
@@ -53,7 +55,7 @@ vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 		...actual,
 		useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
 			const real = actual.useCloudCp(...args);
-			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, listUserAgentModels, listCustomModelConnections } };
+			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, deleteUserAgentConnection, listAgentAccounts, listUserAgentModels, listCustomModelConnections } };
 		},
 	};
 });
@@ -148,6 +150,9 @@ describe("Cloud harness tab", () => {
 		listCustomModelConnections.mockReset();
 		listCustomModelConnections.mockResolvedValue({ connections: [], harnessDefaults: [] });
 		offering.features = undefined;
+		offering.me = undefined;
+		deleteUserAgentConnection.mockClear();
+		listAgentAccounts.mockClear();
 		cp.ready = false;
 		layout.wide = false;
 	});
@@ -194,7 +199,33 @@ describe("Cloud harness tab", () => {
 		hidden.unmount();
 		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
 		open();
-		expect(await screen.findByRole("button", { name: "Log in again" })).toBeInTheDocument();
+		await waitFor(() => expect(document.querySelector('div[data-agent="grok"]')).not.toBeNull());
+	});
+
+	it.each([false, true])("only lets a withdrawn agent's saved login be removed (accounts: %s)", async (agentAccounts) => {
+		offering.me = { chatHarnesses: ["claude-code"], agentAccounts };
+		cp.ready = true;
+		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
+		listAgentAccounts.mockResolvedValue({ agentAccounts: [{ id: "g-1", agent: "grok", name: "Work", credentialType: "api_key", isDefault: true, validationState: "invalid", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" }] });
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const content = () => <QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" focusAgentId="grok" /></TooltipProvider></QueryClientProvider>;
+		const view = render(content());
+
+		const remove = await screen.findByRole("button", { name: "Remove account" });
+		expect(screen.getByText(/no longer offers Grok/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /log ?in|sign in|add account/i })).toBeNull();
+		if (agentAccounts) return;
+		deleteUserAgentConnection.mockRejectedValueOnce(new CloudCpError("Cloud is unavailable.", { status: 503 }));
+		await userEvent.click(remove);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Cloud is unavailable.");
+		deleteUserAgentConnection.mockImplementationOnce(async () => { providerConnections.value = []; });
+		await userEvent.click(screen.getByRole("button", { name: "Remove account" }));
+		await waitFor(() => expect(deleteUserAgentConnection).toHaveBeenCalledTimes(2));
+		expect(deleteUserAgentConnection).toHaveBeenLastCalledWith("grok");
+		view.rerender(content());
+		expect(document.querySelector('[data-agent="grok"]')).toBeNull();
+		expect(document.querySelector('button[data-agent="claude-code"]')).not.toBeNull();
 	});
 
 	it("keeps the open page on a harness the search still lists, side by side", async () => {

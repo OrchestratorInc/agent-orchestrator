@@ -23,7 +23,7 @@ vi.mock("../lib/host-clients", () => ({
 
 const cloud = vi.hoisted(() => ({
 	grants: [] as { githubRepositoryId: string; htmlUrl: string }[],
-	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn() },
+	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn(), listUserProviderConnections: vi.fn(), ensureChatOrchestrator: vi.fn() },
 }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud.client }) }));
 vi.mock("./useCloudGitHubAppRepositories", () => ({
@@ -181,6 +181,18 @@ describe("useEnsureChatOrchestrator on a self-hosted machine", () => {
 		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
 		expect(hostPatch).not.toHaveBeenCalled();
 	});
+});
+
+it("asks again what Cloud offers when that read fails, and starts nothing until it knows", async () => {
+	cloud.client.listUserProviderConnections.mockResolvedValue({ providerConnections: [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }] });
+	cloud.client.me.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ chatHarnesses: ["grok"] });
+	cloud.client.ensureChatOrchestrator.mockReset().mockResolvedValue({ state: "ready", session: { id: "s-1" } });
+	const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { cloudOrgId: "org-1" }), { wrapper });
+	await waitFor(() => expect(result.current.failureCount).toBe(1));
+	expect(result.current.isError).toBe(false);
+	expect(cloud.client.ensureChatOrchestrator).not.toHaveBeenCalled();
+	await waitFor(() => expect(result.current.data?.state).toBe("ready"), { timeout: 5_000 });
+	expect(cloud.client.ensureChatOrchestrator).toHaveBeenCalledExactlyOnceWith("org-1", "nova", { harness: "grok" });
 });
 
 it("makes and fills a new orchestrator on the self-hosted machine given, never here", async () => {
