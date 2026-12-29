@@ -8,16 +8,21 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mediadetect"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
 type fakeMediaConversationService struct {
@@ -173,4 +178,133 @@ func TestPublishMediaAndSaveArtifactRoutes(t *testing.T) {
 	if saveResp.StatusCode != http.StatusCreated {
 		t.Fatalf("save artifact status = %d", saveResp.StatusCode)
 	}
+}
+
+func TestFilesSavedFromChatStayListedOnceTheAgentRegisters(t *testing.T) {
+	type step func(*savedArtifactHarness)
+	write := func(name string) step { return func(h *savedArtifactHarness) { h.write(name) } }
+	register := func(name string) step { return func(h *savedArtifactHarness) { h.register(name) } }
+	remove := func(name string) step { return func(h *savedArtifactHarness) { h.remove(name) } }
+	rename := func(from, to string) step { return func(h *savedArtifactHarness) { h.rename(from, to) } }
+	save := func(h *savedArtifactHarness) { h.save() }
+	// Until a file is registered the lists show every root file.
+	noneRegistered := func(h *savedArtifactHarness) { h.wantRegistered() }
+
+	for _, tc := range []struct {
+		name  string
+		steps []step
+		want  []string
+	}{
+		{"saved, then the first registration", []step{write("notes.md"), save, noneRegistered, write("scratch.log"), write("report.md"), register("report.md")}, []string{"Saved.out", "report.md"}},
+		{"saved twice", []step{save, save, noneRegistered, write("report.md"), register("report.md")}, []string{"Saved.out", "report.md"}},
+		{"renamed before the registration", []step{save, noneRegistered, rename("Saved.out", "Kept.out"), write("report.md"), register("report.md")}, []string{"Kept.out", "report.md"}},
+		{"beside a registered file", []step{write("notes.md"), write("report.md"), register("report.md"), save}, []string{"Saved.out", "report.md"}},
+		{"while the registered file is gone", []step{write("notes.md"), write("report.md"), register("report.md"), remove("report.md"), save, noneRegistered, write("report.md")}, []string{"Saved.out", "report.md"}},
+		{"nothing saved", []step{write("Saved.out"), write("report.md"), register("report.md")}, []string{"report.md"}},
+	} {
+		for _, route := range []string{"media/m1.png", "renders/r1"} {
+			t.Run(tc.name+"/"+route, func(t *testing.T) {
+				h := newSavedArtifactHarness(t, route)
+				for _, step := range tc.steps {
+					step(h)
+				}
+				h.wantRegistered(tc.want...)
+				h.wantRegistered(tc.want...)
+			})
+		}
+	}
+}
+
+type savedArtifactHarness struct {
+	t      *testing.T
+	route  string
+	dir    string
+	id     domain.SessionID
+	svc    *sessionsvc.Service
+	router http.Handler
+}
+
+func newSavedArtifactHarness(t *testing.T, route string) *savedArtifactHarness {
+	t.Helper()
+	store, rec, dataDir, dir := storedArtifactSession(t)
+	h := &savedArtifactHarness{t: t, route: route, dir: dir, id: rec.ID}
+	h.svc = sessionsvc.NewWithDeps(sessionsvc.Deps{
+		Store: store, DataDir: dataDir, ArtifactTracker: artifactversions.New(store, dataDir, nil),
+	})
+	r := chi.NewRouter()
+	(&controllers.ConversationsController{
+		Svc:      &savedArtifactStub{fakeMediaConversationService: &fakeMediaConversationService{}, write: h.write},
+		Sessions: &controllers.SessionsController{Svc: h.svc},
+	}).Register(r)
+	h.router = r
+	return h
+}
+
+func (h *savedArtifactHarness) write(name string) {
+	h.t.Helper()
+	if err := os.WriteFile(filepath.Join(h.dir, name), []byte(name), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *savedArtifactHarness) remove(name string) {
+	h.t.Helper()
+	if err := os.Remove(filepath.Join(h.dir, name)); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *savedArtifactHarness) rename(from, to string) {
+	h.t.Helper()
+	if err := os.Rename(filepath.Join(h.dir, from), filepath.Join(h.dir, to)); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *savedArtifactHarness) register(name string) {
+	h.t.Helper()
+	if _, err := h.svc.RegisterArtifacts(context.Background(), h.id, "", []string{name}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *savedArtifactHarness) save() {
+	h.t.Helper()
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/"+string(h.id)+"/"+h.route+"/artifact", strings.NewReader(`{"title":"Saved"}`)))
+	if rec.Code != http.StatusCreated {
+		h.t.Fatalf("save: status = %d, body = %s", rec.Code, rec.Body)
+	}
+}
+
+func (h *savedArtifactHarness) wantRegistered(want ...string) {
+	h.t.Helper()
+	sess, err := h.svc.Get(context.Background(), h.id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var got []string
+	for _, file := range sess.ArtifactFiles {
+		if file.Registered {
+			got = append(got, file.Path)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		h.t.Fatalf("registered %v of %+v, want %v", got, sess.ArtifactFiles, want)
+	}
+}
+
+type savedArtifactStub struct {
+	*fakeMediaConversationService
+	write func(name string)
+}
+
+func (s *savedArtifactStub) SaveMediaAsArtifact(context.Context, domain.SessionID, string, string) (chatsvc.RenderArtifact, error) {
+	s.write("Saved.out")
+	return chatsvc.RenderArtifact{Path: "Saved.out", Name: "Saved.out"}, nil
+}
+
+func (s *savedArtifactStub) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID, renderID, title string) (chatsvc.RenderArtifact, error) {
+	return s.SaveMediaAsArtifact(ctx, id, renderID, title)
 }

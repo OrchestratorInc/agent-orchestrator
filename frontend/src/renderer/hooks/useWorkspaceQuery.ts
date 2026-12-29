@@ -233,6 +233,14 @@ export async function markSessionArchived(queryClient: QueryClient, sessionId: s
 	}
 }
 
+/** Rereads the lists a session's artifacts are shown from, after a file was saved to them. */
+export async function refreshSessionArtifacts(queryClient: QueryClient, sessionId: string, hostId?: string): Promise<void> {
+	await Promise.all([
+		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
+		!hostId && queryClient.invalidateQueries({ queryKey: ["session", sessionId], exact: true }),
+	]);
+}
+
 const lastRemoteHealthRecheck = new Map<string, number>();
 
 function recheckRemoteHost(hostId: string, status?: number): void {

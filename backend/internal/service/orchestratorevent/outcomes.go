@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1305,7 +1304,7 @@ func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
 	o.mu.Unlock()
 	w.userJoined = joined
 	w.answeredUser = slices.ContainsFunc(said, func(text string) bool {
-		tag, _ := orchestratorv2.SplitTag(text)
+		tag, _ := splitTag(text)
 		return tag != DigestMarker && tag != orchestratorv2.SilentTag
 	})
 	w.openQuestion, err = o.d.Store.OpenQuestionText(ctx, endedIn)
@@ -1339,7 +1338,7 @@ const DigestMarker = orchestratorv2.DigestMarker
 // reason is logged with a tell.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
-	tag, text := orchestratorv2.SplitTag(reply)
+	tag, text := splitTag(reply)
 	switch {
 	case tag == orchestratorv2.SilentTag && w.userJoined && !w.answeredUser && text != "":
 		return o.endUserWake(ctx, w, text, true)
@@ -1417,36 +1416,15 @@ func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hi
 	return res, nil
 }
 
-var (
-	sentence = regexp.MustCompile(`[^.?!\n]+[.?!]*`)
-	// Emphasis is Markdown marks at the edge of a word; one inside a word, as in user_id, belongs to it.
-	emphasisOpen  = regexp.MustCompile("(^|[^\\p{L}\\p{N}*_`])[*_`]+")
-	emphasisClose = regexp.MustCompile("[*_`]+([^\\p{L}\\p{N}]|$)")
-)
-
-func sentences(text string) []string {
-	var out []string
-	text = emphasisClose.ReplaceAllString(emphasisOpen.ReplaceAllString(strings.ToLower(text), "$1"), "$1")
-	for _, s := range sentence.FindAllString(text, -1) {
-		if s = strings.Join(strings.Fields(s), " "); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
+func splitTag(reply string) (string, string) {
+	return orchestratorv2.SplitReplyTag(reply)
 }
 
-// repeatsCard reports whether every sentence of text is on an open question card as written.
-func repeatsCard(text, card string) bool {
-	if text == "" || card == "" {
-		return false
-	}
-	known := sentences(card)
-	return !slices.ContainsFunc(sentences(text), func(s string) bool { return !slices.Contains(known, s) })
-}
+func repeatsCard(text, card string) bool { return orchestratorv2.RepeatsCard(text, card) }
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.
 func digestLine(reply string) (string, bool) {
-	tag, text := orchestratorv2.SplitTag(reply)
+	tag, text := splitTag(reply)
 	if tag != DigestMarker {
 		return "", false
 	}

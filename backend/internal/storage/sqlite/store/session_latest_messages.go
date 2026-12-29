@@ -124,7 +124,7 @@ func (s *Store) SessionLatestMessages(ctx context.Context, ids []domain.SessionI
 		if isPrompt {
 			text = prompt
 		} else if scope == string(domain.ConversationScopeProject) {
-			_, text = orchestratorv2.SplitTag(text)
+			_, text = orchestratorv2.SplitReplyTag(text)
 		}
 		if text != "" || scope == string(domain.ConversationScopeProject) {
 			out[domain.SessionID(id)] = text

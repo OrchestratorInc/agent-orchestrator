@@ -26634,6 +26634,7 @@ components:
           - waiting
           - menu
           - terminal_required
+          - connecting
           type: string
         panelOpensLink:
           type: boolean
