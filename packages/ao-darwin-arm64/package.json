@@ -2,7 +2,7 @@
 	"name": "@aoagents/ao-darwin-arm64",
 	"version": "0.10.0",
 	"description": "Orchestrator CLI binary for macOS arm64.",
-	"license": "Apache-2.0",
+	"license": "MIT",
 	"os": [
 		"darwin"
 	],
