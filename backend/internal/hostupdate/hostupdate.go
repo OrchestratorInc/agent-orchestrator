@@ -39,7 +39,6 @@ shift
 bash "$installer" "$@"`
 	cliRun = installerRun + `
 "$HOME/.ao/host/current/resources/daemon/ao" service install`
-	// `service install` only watches a daemon it did not start, such as one from `ao setup`.
 	replaceDaemon = `
 if kill -0 %d 2>/dev/null; then
 "$HOME/.ao/host/current/resources/daemon/ao" stop
@@ -97,8 +96,7 @@ type runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 
 // Updater reads and starts this host's update.
 type Updater struct {
-	mu sync.Mutex
-	// lookup finds a service installed after this daemon started; lookupMu guards kind and cliFile.
+	mu       sync.Mutex
 	lookupMu sync.Mutex
 	lookup   func()
 	version  string
@@ -106,8 +104,7 @@ type Updater struct {
 	root     string
 	run      runner
 	getenv   func(string) string
-	// cliFile is the service file when `ao service install` wrote it, not setup-self-hosted.sh.
-	cliFile string
+	cliFile  string
 
 	app         AppControl
 	resultPath  string
@@ -382,7 +379,6 @@ func (u *Updater) installerEnv() []string {
 		}
 	}
 	if u.cliFile != "" {
-		// Startup removes these from the daemon's own environment.
 		data, _ := os.ReadFile(u.cliFile)
 		for _, match := range analyticsEnv.FindAllStringSubmatch(string(data), -1) {
 			if name := match[1] + match[3]; name != "AO_TELEMETRY_APP_VERSION" {
