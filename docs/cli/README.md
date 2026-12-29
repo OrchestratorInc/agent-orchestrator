@@ -606,8 +606,8 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao start`                    | Open the desktop application, downloading a release if necessary; the app supervises its daemon.                                                                        |
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
 | `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
-| `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS) or systemd user unit (Linux); never needs sudo. |
-| `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
+| `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS), a systemd user unit (Linux) or a Task Scheduler task that starts at logon (Windows); never needs sudo or administrator rights. |
+| `ao update` | Local only, no daemon route: run `scripts/install.sh` (`scripts/install.ps1` on Windows) again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
 | `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state and `git`; on Windows conpty is built in. |
@@ -639,7 +639,9 @@ and needs no account. `--label` sets the name devices show (default: the name
 the account already has for the machine, else the hostname). Running it again
 prints the current details and a new pairing code without rotating the
 password. `ao remote pair` prints another code, and `ao remote devices` lists
-and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+and revokes paired devices. `ao remote view-only on` lets those devices, and
+the account's other machines, see this machine but not send, start, stop or
+type into anything; `off` gives them full access again. The LAN listener uses plain HTTP; do not publish
 its port directly to the internet. Cloudflare terminates tunnel TLS and can see
 its traffic.
 
@@ -695,6 +697,7 @@ the report. Re-running skips rows that already exist.
 | `ao project rm <id>`                | `DELETE /api/v1/projects/{id}`                 |
 | `ao agent ls`                       | `POST /api/v1/agents/readiness/ensure` (`display`) |
 | `ao agent ls --refresh`             | `POST /api/v1/agents/refresh` (forced checks) |
+| `ao agent models <agent>`           | `GET /api/v1/agents/{agent}/models`; `--refresh` uses `POST .../models/refresh` |
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
@@ -730,6 +733,11 @@ the report. Re-running skips rows that already exist.
 | `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
+| `ao folder list` | `GET /api/v1/session-folders?project=<id>`; `__standalone__` is the standalone sessions' folders, and the default in a standalone session |
+| `ao folder create <name> [session...]` | `POST /api/v1/projects/{id}/session-folders`; a folder that already has the name is used |
+| `ao folder add <folder> <session...>`, `ao folder remove <session...>` | `POST /api/v1/projects/{id}/session-folders/assign`; all the sessions move, or none |
+| `ao folder rename <folder> <new-name>` | `PATCH /api/v1/projects/{id}/session-folders/{folderId}` |
+| `ao folder delete <folder>` | `DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1) |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
@@ -765,6 +773,10 @@ the report. Re-running skips rows that already exist.
 existing table or legacy JSON projection. The daemon alone decides whether a
 native check is needed. `--refresh` is a deprecated compatibility flag that
 forces fresh installation and authentication checks before printing.
+
+`ao agent models <agent>` prints the model catalog the app's pickers show, less
+the models of providers that are not set up and those switched off in Settings. `ao spawn --model` and
+`ao review trigger --model` are checked against the same catalog.
 
 `ao spawn` resolves project context in this order: explicit `--project`,
 `AO_PROJECT_ID`, `AO_SESSION_ID` (by fetching the current session from the
@@ -879,10 +891,12 @@ Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.
 The tab previews supported formats; an unsupported binary file shows that it
 can't be previewed. When it is registered while you are viewing a running
-session, the desktop also opens that tab on it, unless you are watching a live
-page in Browser or reviewing Files, where it badges the Artifacts tab and shows
-a notice with an Open button instead; an artifact registered before you opened
-the session, or in a terminated session, waits in the Artifacts tab. `ao
+session, the desktop also opens that tab on it, if no artifact is open and the
+side panel is on Summary, on a Browser with no page (open or closed on either),
+or open on the artifact list. Otherwise it leaves the panel as it is, badges the
+Artifacts tab and shows a notice with an Open button; an artifact registered
+before you opened the session, or in a terminated session, waits in the
+Artifacts tab. `ao
 preview` is for workspace pages and running apps, or an artifact the user
 explicitly asks to see in the Browser panel. Supporting assets must not replace
 an active application preview.

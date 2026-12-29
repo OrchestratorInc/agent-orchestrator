@@ -198,7 +198,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					onFocus={skills.onFocus}
 					onBlur={() => { skills.onBlur(); blurred(); }}
 					placeholder={placeholder}
-					placeholderTextColor={t.textFaint}
+					placeholderTextColor={t.textTertiary}
 					maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 					{...textSelectionColors(t)}
 					// Grows on its own between the style's min and max height, as the

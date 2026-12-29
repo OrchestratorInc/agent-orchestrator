@@ -80,7 +80,7 @@ describe("InlineBanner", () => {
 		const root = render(<InlineBanner tone="danger" icon="warning" title="Session failed to start" action="Retrying…" />);
 		const action = root.findByType("Pressable" as never);
 		expect(action.props.disabled).toBe(true);
-		expect(action.props.accessibilityState).toEqual({ disabled: true });
+		expect(action.props.accessibilityState).toEqual({ disabled: true, busy: true });
 	});
 
 });

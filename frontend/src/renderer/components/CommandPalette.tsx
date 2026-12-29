@@ -8,6 +8,7 @@ import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } fr
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudMemberOrgIds } from "../hooks/useCloudMeUserId";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
@@ -23,7 +24,9 @@ import {
 	buildProjectActions,
 	buildSessionActions,
 	buildSessionSearchCommands,
-	withoutChatHitsCoveredBySessionSearch,
+	arrangeTextMatches,
+	namedPullRequestSessions,
+	unpolledPullRequestUrls,
 	buildWorkspaceFileCommands,
 	goToCommands,
 	findSubmenuEntries,
@@ -49,9 +52,13 @@ import {
 	commandPaletteFileSearchQueryOptions,
 } from "../lib/command-palette-file-search";
 import { iconForCommand } from "../lib/command-palette-icons";
+import { pullRequestPreviewQueryOptions } from "../hooks/usePullRequestPreview";
+import { queryClient as sharedQueryClient } from "../lib/query-client";
+import { prStateIcon } from "./PRPills";
 import { pickerArtifacts, rankArtifacts, searchArtifacts, type PickerArtifact } from "../lib/artifact-picker";
 import { readOpenedArtifacts } from "../lib/opened-artifacts";
 import { useAllArtifacts } from "../hooks/useAllArtifacts";
+import { useStableArray } from "../hooks/useStable";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { startProblemReport } from "../lib/report-problem";
@@ -100,9 +107,11 @@ import {
 	isProjectBotWorkspace,
 	isWorkerTarget,
 	openPRs,
+	primaryPR,
 	STANDALONE_WORKSPACE_ID,
 	workerSessions,
 	worksOutOfSight,
+	type PRState,
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -135,6 +144,7 @@ const PALETTE_SESSION_SEARCH_MIN_CHARS = 2;
 // How many recent sessions the palette lists before a query is typed.
 const PALETTE_RECENTS_LIMIT = 5;
 const EMPTY_REVIEW_STATES: Readonly<Record<string, PRReviewState[]>> = {};
+const NO_WORKSPACES: WorkspaceSummary[] = [];
 type PaletteView =
 	| { mode: "root" }
 	| { mode: "session-actions"; sessionId: string }
@@ -152,6 +162,17 @@ function findSubmenuOwner(entries: readonly MenuEntry[], entryId: string): Extra
 		if (nested) return nested;
 	}
 	return undefined;
+}
+
+/** Rows a daemon or Cloud search fills, which land after the rest of the list. */
+function isTextMatch(item: CommandItemModel): boolean {
+	return item.group === "search" || isSearchGroup(item.group);
+}
+
+/** The session a text match opens: its chat row and its past-session row share it. */
+function textMatchSession({ action }: CommandItemModel): string | undefined {
+	if (action?.kind === "open-search-result") return `${action.hostId ?? ""}:${action.sessionId}`;
+	return action?.kind === "open-chat-message" && action.sessionId ? `:${action.sessionId}` : undefined;
 }
 
 /**
@@ -272,6 +293,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, removeProject } = useShell();
 	const toggleThemePreference = useUiStore((s) => s.toggleThemePreference);
+	const showGlobalToast = useUiStore((s) => s.showGlobalToast);
 	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
 	const markCommandPick = useTelemetrySurface("cmdk", isOpen, { choice: true });
 	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
@@ -283,7 +305,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
 	// snapshot without subscribing this hidden surface to streamed updates.
-	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? [];
+	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? NO_WORKSPACES;
 
 	const [view, setView] = useState<PaletteView>({ mode: "root" });
 	const [query, setQuery] = useState("");
@@ -304,6 +326,15 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// cmdk selects the first row by itself whenever the query changes; only a
 	// navigation key or pointer move counts as the user choosing one.
 	const userPickRef = useRef(false);
+	// True only while such a key or move is handled: cmdk also selects a row by
+	// itself when the chosen one leaves the list.
+	const movingRef = useRef(false);
+	const noteUserMove = () => {
+		userPickRef.current = true;
+		movingRef.current = true;
+		// Not a microtask: one runs before cmdk's own handler of the same event.
+		window.setTimeout(() => { movingRef.current = false; });
+	};
 	// cmdk only re-applies a controlled value when the string changes.
 	// Flipping a trailing space (cmdk trims it) puts the best match back
 	// after cmdk selects its own first row.
@@ -398,7 +429,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		target: activeFileTarget ?? { projectId: "", sessionId: "" },
 		query: normalizedFileQuery,
 		errorMessage: t("command.searchFilesError"),
-		cloud,
 	});
 	// Each search keeps its last answer on screen until the next one lands, so
 	// typing never blanks the rows the user is reading. File answers are kept
@@ -410,14 +440,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		placeholderData: (previous, previousQuery) =>
 			sameSearchTarget(previousQuery?.queryKey, fileSearchOptions.queryKey, normalizedFileQuery) ? previous : undefined,
 	});
-	// File contents (this session's daemon) and chats (this machine) are searched
-	// beside file names; Cloud sessions have no daemon to search their contents.
+	// File contents and chats are searched beside file names.
 	const searchQueryReady = isOpen && normalizedFileQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS;
 	// A Cloud session's contents are searched by its worker, once Cloud is signed in.
 	const contentTarget = activeFileTarget && (!activeFileTarget.cloudOrgId || cloudReady) ? activeFileTarget : undefined;
 	// Text inside files is searched only from Go to file, not the main list.
 	const contentSearchEnabled = searchQueryReady && view.mode === "file-search" && Boolean(contentTarget);
-	const contentSearchOptions = commandPaletteContentSearchQueryOptions(contentTarget ?? { projectId: "", sessionId: "" }, normalizedFileQuery, t("command.searchContentError"), cloud);
+	const contentSearchOptions = commandPaletteContentSearchQueryOptions(contentTarget ?? { projectId: "", sessionId: "" }, normalizedFileQuery, t("command.searchContentError"));
 	const contentSearchQuery = useQuery({
 		...contentSearchOptions,
 		enabled: contentSearchEnabled,
@@ -431,14 +460,18 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		placeholderData: keepPreviousData,
 	});
 	// Cloud chats are searched in the control plane, one organization at a time.
+	// One that only shared a project refuses the search, so only the person's own are asked.
+	const memberOrgIds = useCloudMemberOrgIds(isOpen && workspaces.some((workspace) => workspace.shared));
 	const cloudChatOrgIds = useMemo(
-		() => [...new Set(workspaces.flatMap((workspace) => workspace.kind === "cloud" && workspace.cloudOrgId ? [workspace.cloudOrgId] : []))],
-		[workspaces],
+		() => [...new Set(workspaces.flatMap((workspace) => workspace.kind === "cloud" && workspace.cloudOrgId && (!workspace.shared || memberOrgIds.has(workspace.cloudOrgId)) ? [workspace.cloudOrgId] : []))],
+		[memberOrgIds, workspaces],
 	);
+	const cloudChatSearch = commandPaletteCloudChatSearchQueryOptions(cloud, cloudChatOrgIds, normalizedFileQuery);
 	const cloudChatSearchQuery = useQuery({
-		...commandPaletteCloudChatSearchQueryOptions(cloud, cloudChatOrgIds, normalizedFileQuery),
+		...cloudChatSearch,
 		enabled: chatSearchEnabled && cloudReady && cloudChatOrgIds.length > 0,
-		placeholderData: keepPreviousData,
+		// Kept while typing, never across control planes, accounts or once an organization is gone.
+		placeholderData: (previous, previousQuery) => ([1, 2, 3].every((part) => previousQuery?.queryKey[part] === cloudChatSearch.queryKey[part]) ? previous : undefined),
 	});
 
 	// Session-text search shares the debounced query with file search: one timer
@@ -485,7 +518,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionsWithOpenPRs = useMemo(
 		() =>
 			(reviewActionsReady ? workspaces : []).flatMap((workspace) =>
-				workerSessions(workspace.sessions).filter((session) => openPRs(session).length > 0),
+				workerSessions(workspace.sessions).filter((session) => !session.cloud && openPRs(session).length > 0),
 			),
 		[reviewActionsReady, workspaces],
 	);
@@ -543,6 +576,17 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		});
 	}, [isOpen, reviewActionsReady, reviewQuerySummary.reviewStatesBySessionId]);
 	const reviewStatesForCommands = isOpen && reviewActionsReady ? reviewStatesSnapshot : EMPTY_REVIEW_STATES;
+
+	const unpolledUrls = useStableArray(useMemo(
+		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls(workspaces, debouncedQuery) : []),
+		[debouncedQuery, isOpen, view.mode, workspaces],
+	));
+	const pullRequestStates = useQueries({
+		queries: unpolledUrls.map((url) => pullRequestPreviewQueryOptions(url)),
+		combine: useCallback((results: { data?: { state: PRState } }[]) => new Map(
+			results.flatMap((result, index): [string, PRState][] => (result.data ? [[unpolledUrls[index], result.data.state]] : [])),
+		), [unpolledUrls]),
+	}, sharedQueryClient);
 
 	const themePreference = useUiStore((s) => s.themePreference);
 	const themeStyle = useUiStore((s) => s.themeStyle);
@@ -610,6 +654,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				currentHostId: params.hostId,
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
+				pullRequestStates,
 				cloudReady,
 				orchestrators,
 			}, t),
@@ -629,7 +674,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				: []),
 			{ id: "global-connect-mobile", group: "global" as const, title: t("settings.connectMobile"), icon: <Smartphone aria-hidden="true" />, keywords: ["phone", "pair", "ios", "android", "qr code"], searchOnly: true, action: { kind: "run" as const, run: () => useUiStore.getState().openGlobalSettings("mobile", { startPairing: true }) } },
 		],
-		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, pullRequestStates, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -835,9 +880,25 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const shownRootItems = currentSession
 			? rootItems.map((item) => (item.group === "current" || item.id === "current-copy-branch" ? { ...item, searchOnly: true } : item))
 			: rootItems;
+		// The daemon puts a pasted PR link's owner first even when nothing in it matched; its PR row already opens it.
+		const localGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems], query, t);
+		const pullRequestRows = localGroups.find((group) => group.id === "prs")?.items ?? [];
+		const owners = namedPullRequestSessions(pullRequestRows, query);
+		const ownerOnly = new Set(sessionSearchHits
+			.filter((hit) => !hit.hostId && !hit.sessionMatches && !hit.messageId && !hit.reviewId && owners.has(hit.sessionId))
+			.map((hit) => hit.sessionId));
 		// A message the session-text group already lists is not repeated as a chat row.
-		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t)
+		const textMatches = arrangeTextMatches(query, chatItems, sessionSearchItems.filter(({ action }) =>
+			action?.kind !== "open-search-result" || action.hostId || !ownerOnly.has(action.sessionId)));
+		// The open session's menu offers its main PR too; the Pull requests group says it once.
+		const menuPR = currentSession && primaryPR(currentSession);
+		const repeatedPRCommands = new Set(pullRequestRows.flatMap(({ action }) =>
+			(action?.kind === "open-pr" || action?.kind === "copy-pr-url") && action.url === menuPR?.url
+				? [action.kind === "open-pr" ? "menu:session-open-pr" : "menu:session-copy-pr"]
+				: []));
+		const commandGroups = [...localGroups, ...displayGroups(textMatches.chats, query, t)]
+			.map((group) => (group.id === "session" ? { ...group, items: group.items.filter((item) => !repeatedPRCommands.has(item.id)) } : group))
+			.filter((group) => group.items.length > 0)
 			// Orchestrator V2 shows projects as orchestrators.
 			.map((group) => (orchestrators && group.id === "projects" ? { ...group, label: t("shell.orchestrators") } : group));
 		// Recents are a jumping-off point, so they sit last, capped, and skip
@@ -846,21 +907,26 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const recents = normalizedSessionQuery === "";
 		// The open session heads the list with its own actions, so it is listed too.
 		const listed = new Set([
-			...(currentSession ? [currentSession.id] : []),
+			...(recents && currentSession ? [currentSession.id] : []),
 			// Needs attention and session rows are "attention:<id>" and "session:<id>".
 			...commandGroups.flatMap((group) => (group.id === "attention" || group.id === "sessions"
 				? group.items.map((item) => item.id.slice(item.id.indexOf(":") + 1))
 				: [])),
 		]);
-		const searchRows = recents
-			? sessionSearchItems.filter((item) => item.action?.kind !== "open-search-result" || !listed.has(item.action.sessionId)).slice(0, PALETTE_RECENTS_LIMIT)
-			: sessionSearchItems;
+		// A typed query keeps a listed session's text row when it opens at a message,
+		// or when the name lacks the words, so its session row may be far down.
+		const repeated = new Set(sessionSearchHits
+			.filter((hit) => !hit.hostId && listed.has(hit.sessionId) && (recents || (hit.namedForQuery && !hit.messageId)))
+			.map((hit) => hit.sessionId));
+		const searchRows = textMatches.sessions
+			.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || !repeated.has(item.action.sessionId))
+			.slice(0, recents ? PALETTE_RECENTS_LIMIT : undefined);
 		if (searchRows.length === 0) return commandGroups;
 		const searchGroup = { id: "search" as const, label: recents ? t("command.recentSessions") : t("command.sessionText"), items: searchRows };
-		if (recents) return [...commandGroups, searchGroup];
+		if (recents || textMatches.chatsFirst) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, sessionSearchHits, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -870,11 +936,22 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		|| contentSearchQuery.isPlaceholderData
 		|| chatSearchQuery.isPlaceholderData
 		|| cloudChatSearchQuery.isPlaceholderData;
+	// What was highlighted at the last commit, and for which search.
+	const highlightedRef = useRef<{ search: string; item: CommandItemModel } | null>(null);
 	const autoSelectable = (item: CommandItemModel) => !item.disabled && !(searchStale && isSearchGroup(item.group));
+	const searchKey = `${view.mode}:${query.trim()}`;
+	const heldItem = (() => {
+		const held = highlightedRef.current;
+		if (held?.search !== searchKey || (!selectedValue && !isTextMatch(held.item))) return undefined;
+		const session = textMatchSession(held.item);
+		const enabled = visibleItems.filter((item) => !item.disabled);
+		return enabled.find((item) => item.id === held.item.id)
+			?? (session ? enabled.find((item) => textMatchSession(item) === session) : undefined);
+	})();
 	const value =
 		(visibleItems.some((item) => item.id === selectedValue && !item.disabled)
 			? selectedValue
-			: (visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
+			: (heldItem ?? visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
 
 	// Arrowing through Color theme previews each theme; leaving the list without
 	// picking one puts the saved theme back.
@@ -1080,6 +1157,12 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		[hostSessionRoute],
 	);
 
+	// The machine a listed project is on, which is not always the one on screen.
+	const projectHostId = useCallback((projectId: string) => {
+		const listed = workspaces.filter((workspace) => workspace.id === projectId);
+		return (listed.find((workspace) => (workspace.hostId ?? "") === (params.hostId ?? "")) ?? listed[0])?.hostId;
+	}, [params.hostId, workspaces]);
+
 	const blockedByRestart = useCallback((projectId: string) => {
 		if (!useUiStore.getState().restartingProjectIds.has(projectId)) return false;
 		setError(t("command.orchestratorRestarting"));
@@ -1153,7 +1236,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				// task blocked by a restart keeps the palette open, so it has none.
 				const blockedTask = action.kind === "open-new-task" && (
 					useUiStore.getState().restartingProjectIds.has(action.projectId)
-					|| useUiStore.getState().provisioningProjectIds.has(sessionUiKey(action.projectId, params.hostId))
+					|| useUiStore.getState().provisioningProjectIds.has(sessionUiKey(action.projectId, projectHostId(action.projectId)))
 				);
 				// New task opens a modal only for a cloud project; others get a page.
 				const taskOpensModal = action.kind === "open-new-task"
@@ -1170,6 +1253,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						break;
 					case "copy-branch":
 						await aoBridge.clipboard.writeText(action.branch);
+						showGlobalToast(t("shell.copied"));
 						if (!isCurrentRun()) break;
 						closePalette();
 						break;
@@ -1196,6 +1280,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					break;
 				case "copy-pr-url":
 					await aoBridge.clipboard.writeText(action.url);
+					showGlobalToast(t("shell.copied"));
 					if (!isCurrentRun()) break;
 					closePalette();
 					break;
@@ -1298,6 +1383,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					}
 					case "copy-resume-command":
 						await aoBridge.clipboard.writeText(action.command);
+						showGlobalToast(t("shell.copied"));
+						if (!isCurrentRun()) break;
 						closePalette();
 						break;
 					case "open-new-task":
@@ -1307,7 +1394,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						closePalette();
 						openNewTask({
 							projectId: action.projectId,
-							hostId: params.hostId,
+							hostId: projectHostId(action.projectId),
 							isNewChatRoute: isNewChatLocation(),
 							localWorkspaces: workspaces,
 							navigate,
@@ -1326,7 +1413,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						const returnFocus = returnFocusRef.current;
 						useUiStore.getState().openArchive({
 							...(action.projectId ? { projectId: action.projectId } : {}),
-							hostId: params.hostId,
+							hostId: action.projectId ? projectHostId(action.projectId) : params.hostId,
 							returnFocus: returnFocus instanceof HTMLElement ? returnFocus : null,
 						});
 						closePalette();
@@ -1342,7 +1429,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				}
 			}
 		},
-		[daemonStatus.state, findChatWorkspace, sessionMenuEntries, navigate, navigateToTarget, closePalette, toggleTheme, openOrchestrator, resumeSession, pushView, blockedByRestart, openNewProject, queryClient, t, params.hostId, params.sessionId, fileSessionRoute, hostSessionRoute, sessionRoute, workspaces],
+		[daemonStatus.state, findChatWorkspace, sessionMenuEntries, navigate, navigateToTarget, closePalette, toggleTheme, openOrchestrator, resumeSession, pushView, blockedByRestart, openNewProject, queryClient, t, params.hostId, params.sessionId, fileSessionRoute, hostSessionRoute, projectHostId, returnFocusRef, sessionRoute, showGlobalToast, workspaces],
 	);
 
 	const onSelectItem = useCallback(
@@ -1423,7 +1510,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const searching = searchCatchingUp
 		|| (fileSearchEnabled && fileSearchQuery.isFetching)
 		|| (contentSearchEnabled && contentSearchQuery.isFetching)
-		|| (chatSearchEnabled && chatSearchQuery.isFetching);
+		|| (chatSearchEnabled && (chatSearchQuery.isFetching || cloudChatSearchQuery.isFetching));
+	const searchingPastSessions = sessionSearchEnabled && sessionSearchSettled && sessionSearchPending;
 	const fileSearchError = fileSearchActive && !searchCatchingUp && fileSearchQuery.error
 		? (fileSearchQuery.error instanceof Error ? fileSearchQuery.error.message : t("command.searchFilesError"))
 		: null;
@@ -1433,13 +1521,30 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const chatSearchError = chatSearchEnabled && !searchCatchingUp && chatSearchQuery.error
 		? (chatSearchQuery.error instanceof Error ? chatSearchQuery.error.message : t("command.searchChatsError"))
 		: null;
+	const cloudChatSearchError = chatSearchEnabled && !searchCatchingUp && cloudReady && cloudChatSearchQuery.data?.failed
+		? t("command.searchChatsError")
+		: null;
 	// One notice for everything that went wrong, so a daemon that is down reads
 	// as one problem rather than three red boxes.
 	const sessionSearchError = sessionSearchEnabled && sessionSearchSettled && sessionSearchQuery.error
 		? (sessionSearchQuery.error instanceof Error ? sessionSearchQuery.error.message : t("command.searchSessionsError"))
 		: null;
-	const notices = [...new Set([error, fileSearchError, contentSearchError, chatSearchError, sessionSearchError].filter((message): message is string => Boolean(message)))];
+	const notices = [...new Set([error, fileSearchError, contentSearchError, chatSearchError, cloudChatSearchError, sessionSearchError].filter((message): message is string => Boolean(message)))];
 	const selectedItem = visibleItems.find((item) => item.id === value);
+	useEffect(() => {
+		highlightedRef.current = selectedItem ? { search: searchKey, item: selectedItem } : null;
+	}, [searchKey, selectedItem]);
+	// cmdk names the highlighted row to screen readers only after an arrow key or pointer move.
+	useEffect(() => {
+		const rows = inputRef.current?.closest("[cmdk-root]")?.querySelectorAll("[cmdk-item]") ?? [];
+		const row = value ? Array.from(rows).find((element) => element.getAttribute("data-value") === value) : undefined;
+		if (row) inputRef.current?.setAttribute("aria-activedescendant", row.id);
+		else inputRef.current?.removeAttribute("aria-activedescendant");
+	});
+	// Rows that land above the highlighted one must not push it out of view.
+	useEffect(() => {
+		if (heldItem) document.querySelector("[cmdk-item][aria-selected='true']")?.scrollIntoView?.({ block: "nearest" });
+	}, [heldItem, groups]);
 	const scopeSessionTitle = view.mode === "file-search"
 		? (fileSearchSession?.title ?? t("command.sessionFallback"))
 		: undefined;
@@ -1490,7 +1595,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					// picks the best match instead, so only a row the person moved to
 					// (arrow keys, pointer) replaces it.
 					onValueChange: (next: string) => {
-						if (userPickRef.current) setSelectedValue(next);
+						if (movingRef.current) setSelectedValue(next);
 						else if (next !== value) setValueResync((on) => !on);
 					},
 					onKeyDownCapture: (event) => {
@@ -1498,8 +1603,12 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					},
 						onPointerMoveCapture: (event) => {
 							if (event.target instanceof Element && event.target.closest("[cmdk-item]:not([aria-disabled='true'])")) {
-								userPickRef.current = true;
+								noteUserMove();
 							}
+					},
+					// cmdk calls this just before it moves the selection itself.
+					onKeyDown: (event) => {
+						if (isRowNavigationKey(event)) noteUserMove();
 					},
 					loop: true,
 					label: contextLabel || t("command.palette"),
@@ -1591,8 +1700,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 										: searching
 											? t("command.searchFilesLoading")
 											: t("command.searchFilesEmpty")
-									: searching
-										? t("command.searching")
+									: searching || searchingPastSessions
+										? t(searching ? "command.searching" : "command.searchingSessions")
 										: view.mode === "root" ? (
 											<>
 												<span className="block text-foreground">{t("command.noResults")}</span>
@@ -1620,7 +1729,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 									{t("command.machinesNotSearched", { machines: sessionSearchMachinesNotSearched.join(", ") })}
 								</div>
 							)}
-							{sessionSearchEnabled && sessionSearchSettled && sessionSearchPending && (
+							{searchingPastSessions && visibleItems.length > 0 && (
 								<div role="status" className="px-[var(--size-command-pad-x)] py-2 text-caption text-muted-foreground">{t("command.searchingSessions")}</div>
 							)}
 							{/* An empty session-text result over an incomplete index is not the
@@ -1643,7 +1752,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						)}
 						<CommandFooter aria-hidden="true">
 							<FooterHint keys={["↑", "↓"]} label={t("command.navigate")} />
-							{selectedItem && <FooterHint keys={["Enter"]} label={t("command.open")} />}
+							{selectedItem && !selectedItem.disabled && <FooterHint keys={["Enter"]} label={t("command.open")} />}
 							{selectedItem?.secondaryAction && (
 								<FooterHint
 									keys={[isMac ? "⌘" : "Ctrl", "Enter"]}
@@ -1760,6 +1869,8 @@ function PaletteRow({
 }) {
 	const { t } = useTranslation();
 	const Icon = iconForCommand(item);
+	const prState = item.action?.kind === "navigate" ? item.pullRequest?.state : undefined;
+	const PRStateIcon = prState && prStateIcon[prState].icon;
 	const pathSubtitle = PATH_SUBTITLE_GROUPS.has(item.group);
 	// A row that leads to a list of choices rather than doing something.
 	const opensPicker = rowOpensList(item);
@@ -1775,6 +1886,8 @@ function PaletteRow({
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
 					item.icon
+				) : PRStateIcon ? (
+					<span className={cn("contents", prStateIcon[prState].className)}><PRStateIcon className="text-current!" /></span>
 				) : Icon ? (
 					<Icon />
 				) : null}

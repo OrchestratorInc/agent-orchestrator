@@ -19,6 +19,7 @@ import (
 // Session Manager; focused fakes need not implement it.
 type transferCommander interface {
 	ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []sessionmanager.ReceiveEffect) (bool, []string, error)
+	MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	CancelReceive(ctx context.Context, transferID string) error
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
@@ -42,6 +43,16 @@ func (s *Service) transfers() (transferCommander, error) {
 		return nil, apierr.NotImplemented("TRANSFER_UNAVAILABLE", "Moving sessions is not available in this build")
 	}
 	return tc, nil
+}
+
+// MidTurnForMove reports whether moving the session now would cut its work off.
+func (s *Service) MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error) {
+	tc, err := s.transfers()
+	if err != nil {
+		return false, err
+	}
+	busy, err := tc.MidTurnForMove(ctx, id)
+	return busy, transferError(err)
 }
 
 // PrepareTransfer stops the session's agent, bundles its branch and uncommitted

@@ -418,12 +418,12 @@ func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
 	}
 }
 
-// withoutDataHome drops the XDG_DATA_HOME isolation entry (covered in
+// withoutDataHome drops the OPENCODE_DB isolation entry (covered in
 // datahome_test.go) so these tests can assert the rest of the launch argv.
 func withoutDataHome(cmd []string) []string {
 	out := make([]string, 0, len(cmd))
 	for _, arg := range cmd {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && arg != "OPENCODE_DB=opencode.db" {
+		if !strings.HasPrefix(arg, "OPENCODE_DB=") {
 			out = append(out, arg)
 		}
 	}

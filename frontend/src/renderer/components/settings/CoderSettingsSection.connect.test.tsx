@@ -6,6 +6,7 @@ import { appI18n } from "../../i18n";
 import { CloudCpError } from "../../lib/cloud-cp";
 import { cloudMeQueryKey } from "../../lib/cloud-offering";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
 import { CoderSettingsSection } from "./CoderSettingsSection";
 
 // A control plane that offers Coder once a server is connected, read through the
@@ -30,7 +31,9 @@ async function open() {
 	const user = userEvent.setup();
 	render(
 		<QueryClientProvider client={queryClient}>
-			<CoderSettingsSection />
+			<TooltipProvider>
+				<CoderSettingsSection />
+			</TooltipProvider>
 		</QueryClientProvider>,
 	);
 	await vi.waitFor(() => expect(queryClient.getQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"])).toBeDefined());

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -161,11 +162,11 @@ func TestUserInputMultiQuestionFormIsDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == `"multi"` && f.Method == "" })
-	var payload userInputReply
+	var payload codexreader.FormReply
 	if err := json.Unmarshal(reply.Result, &payload); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]userInputAnswer{
+	want := map[string]codexreader.FormAnswer{
 		"direction": {Answers: []string{"Native"}},
 		"details":   {Answers: []string{"user_note: Ship it"}},
 	}
@@ -196,11 +197,11 @@ func TestUserInputOtherAndFreeText(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == `"other"` && f.Method == "" })
-	var payload userInputReply
+	var payload codexreader.FormReply
 	if err := json.Unmarshal(reply.Result, &payload); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]userInputAnswer{
+	want := map[string]codexreader.FormAnswer{
 		"first_value":   {Answers: []string{"user_note: SDK wrapper"}},
 		"details":       {Answers: []string{"user_note: Include snapshots"}},
 		"codex_other_0": {Answers: []string{"user_note: yes"}},
@@ -256,11 +257,11 @@ func TestUserInputHeaderFallback(t *testing.T) {
 					t.Fatal(err)
 				}
 				reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == `"header"` && f.Method == "" })
-				var payload userInputReply
+				var payload codexreader.FormReply
 				if err := json.Unmarshal(reply.Result, &payload); err != nil {
 					t.Fatal(err)
 				}
-				if reply.Error != nil || !reflect.DeepEqual(payload.Answers, map[string]userInputAnswer{"first_value": {Answers: answers}}) {
+				if reply.Error != nil || !reflect.DeepEqual(payload.Answers, map[string]codexreader.FormAnswer{"first_value": {Answers: answers}}) {
 					t.Fatalf("native answer = %s, error = %#v", reply.Result, reply.Error)
 				}
 			})
@@ -309,7 +310,7 @@ func TestUserInputRefusesMalformedAndSecretRequests(t *testing.T) {
 }
 
 func TestUserInputAcceptsAdditiveFields(t *testing.T) {
-	_, expected, err := parseUserInput(json.RawMessage(inputParams))
+	expected, err := codexreader.ParseForm(json.RawMessage(inputParams))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,12 +321,12 @@ func TestUserInputAcceptsAdditiveFields(t *testing.T) {
 		"all levels": `{"threadId":"thread-1","turnId":"turn-1","itemId":"tool-1","futureContext":{},"questions":[{"id":"first_value","header":"Direction","question":"Which direction should we take?","futureQuestion":[],"options":[{"label":"Native","description":"Use the native protocol","futureOption":null},{"label":"Bridge","description":"Keep the bridge"}]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, input, err := parseUserInput(json.RawMessage(params))
+			form, err := codexreader.ParseForm(json.RawMessage(params))
 			if err != nil {
 				t.Fatalf("additive fields rejected: %v", err)
 			}
-			if !reflect.DeepEqual(input, expected) {
-				t.Fatalf("additive fields changed the known form: %#v", input)
+			if !reflect.DeepEqual(form.Input, expected.Input) {
+				t.Fatalf("additive fields changed the known form: %#v", form.Input)
 			}
 			d, srv := newTestDriver(t)
 			conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
@@ -335,7 +336,7 @@ func TestUserInputAcceptsAdditiveFields(t *testing.T) {
 			defer func() { _ = conv.Close() }()
 			srv.push(`{"id":"additive","method":"item/tool/requestUserInput","params":` + params + `}`)
 			ev := nextEvent(t, conv.Events(), ports.ChatEventInputRequested)
-			if ev.Input == nil || !reflect.DeepEqual(*ev.Input, expected) || ev.ActivityKind != domain.ActivityKindUserInput {
+			if ev.Input == nil || !reflect.DeepEqual(*ev.Input, expected.Input) || ev.ActivityKind != domain.ActivityKindUserInput {
 				t.Fatalf("question was not the known structured form: %#v", ev)
 			}
 			if err := conv.(ports.ChatInputResponder).ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{
@@ -481,10 +482,11 @@ func TestUserInputDeadlineIsOnlyTheOneCodexAsksFor(t *testing.T) {
 }
 
 func TestUserInputCancelledContextKeepsRequestPending(t *testing.T) {
-	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	form, err := codexreader.ParseForm(json.RawMessage(inputParams))
 	if err != nil {
 		t.Fatal(err)
 	}
+	parked := newParkedInput(form)
 	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -507,10 +509,11 @@ func TestUserInputCancelledContextKeepsRequestPending(t *testing.T) {
 // A committed answer must survive caller cancellation: the service still records
 // it, so the adapter reports the post-commit cancellation as undelivered.
 func TestUserInputCommittedAnswerSurvivesCallerCancellation(t *testing.T) {
-	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	form, err := codexreader.ParseForm(json.RawMessage(inputParams))
 	if err != nil {
 		t.Fatal(err)
 	}
+	parked := newParkedInput(form)
 	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -526,10 +529,11 @@ func TestUserInputCommittedAnswerSurvivesCallerCancellation(t *testing.T) {
 
 // A write that already succeeded is not undone by the caller giving up.
 func TestUserInputAcknowledgedReplyIsNotReportedLost(t *testing.T) {
-	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	form, err := codexreader.ParseForm(json.RawMessage(inputParams))
 	if err != nil {
 		t.Fatal(err)
 	}
+	parked := newParkedInput(form)
 	parked.written <- nil
 	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -608,16 +612,16 @@ func TestUserInputCloseUnblocksWithoutAnswering(t *testing.T) {
 
 func TestUserInputOtherPreservesOptionAndNote(t *testing.T) {
 	params := strings.Replace(inputParams, `"header":"Direction"`, `"isOther":true,"header":"Direction"`, 1)
-	parked, _, err := parseUserInput(json.RawMessage(params))
+	form, err := codexreader.ParseForm(json.RawMessage(params))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, content := range []map[string]any{nil, {"codex_other_0": "  "}, {"codex_other_0": true}, {"first_value": "Native", "codex_other_0": []string{"note"}}} {
-		if _, err := parked.reply(ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: content}); err == nil {
+		if _, err := form.Reply(ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: content}); err == nil {
 			t.Fatalf("invalid other answer was accepted: %#v", content)
 		}
 	}
-	reply, err := parked.reply(ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native", "codex_other_0": "Include snapshots"}})
+	reply, err := form.Reply(ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native", "codex_other_0": "Include snapshots"}})
 	if err != nil {
 		t.Fatal(err)
 	}

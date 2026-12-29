@@ -10,8 +10,7 @@ import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
-import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
-import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
+import { refreshCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
@@ -101,7 +100,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	onPendingChange?: (pending: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
@@ -190,10 +189,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	// On success the panel closes; the row's status line shows the connection.
 	// A panel that already left closes nothing, so a newer panel stays open.
 	const finish = async () => {
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-			queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
-		]);
+		await refreshCloudAgentAccounts(queryClient, baseUrl, userId);
 		if (!unmountedRef.current) onClose();
 	};
 

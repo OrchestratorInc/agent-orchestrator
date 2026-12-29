@@ -455,8 +455,10 @@ func (s *Service) EditMessage(
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	replacement.drainFence = &s.drainFenceMu
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished
@@ -990,8 +992,10 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	replacement.drainFence = &s.drainFenceMu
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished
@@ -1123,8 +1127,10 @@ func (s *Service) restoreClosedSourceController(
 		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	replacement.drainFence = &s.drainFenceMu
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished

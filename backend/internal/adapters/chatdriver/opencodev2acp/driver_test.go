@@ -180,7 +180,7 @@ if [ "$1" = "--version" ]; then
 fi
 printf 'argv:%s\n' "$*" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 printf 'config:%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
-printf 'data-home:%s\n' "$XDG_DATA_HOME" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
+printf 'data-home:%s\ndatabase:%s\n' "$XDG_DATA_HOME" "$OPENCODE_DB" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 if [ "$OPENCODE_API_KEY" = "project-test-key" ]; then
   printf 'project-key-forwarded\n' >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 fi
@@ -215,7 +215,9 @@ func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			env := map[string]string{
 				"OPENCODE_CONFIG_CONTENT": `{"provider":{"custom":{"name":"Project provider"}}}`,
-				"OPENCODE_API_KEY":        "project-test-key", "XDG_DATA_HOME": t.TempDir(),
+				"OPENCODE_API_KEY":        "project-test-key",
+				"XDG_DATA_HOME":           t.TempDir(),
+				"OPENCODE_DB":             filepath.Join(t.TempDir(), "project.db"),
 			}
 			got, err := test.list(context.Background(), ports.AgentModelDiscoveryRequest{
 				Binary: binary, WorkingDir: t.TempDir(), Env: env,
@@ -238,20 +240,18 @@ func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
 			if strings.Contains(string(data), "session/prompt:") || strings.Contains(string(data), "session/set_config_option:") {
 				t.Fatalf("discovery sent a prompt or applied settings:\n%s", data)
 			}
-			dataHome := env["XDG_DATA_HOME"]
+			database := env["OPENCODE_DB"]
 			if test.name == "opencode-v2" {
-				dataHome, err = opencodev2.DataHome(context.Background())
-				if err != nil {
-					t.Fatal(err)
-				}
+				database = filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home", "opencode", "opencode.db")
 			}
-			if !strings.Contains(string(data), "data-home:"+dataHome+"\n") || env["XDG_DATA_HOME"] == dataHome && test.name == "opencode-v2" {
-				t.Fatalf("discovery did not use session data home %q:\n%s", dataHome, data)
+			store := "data-home:" + env["XDG_DATA_HOME"] + "\ndatabase:" + database + "\n"
+			probe, cleanup, deleted := strings.Cut(string(data), test.deleteArgv)
+			if !strings.Contains(probe, store) {
+				t.Fatalf("discovery wanted %q:\n%s", store, data)
 			}
 			// OpenCode keeps every session/new in its history; without an ACP
 			// session/delete the probe is removed with the CLI, in the same home.
-			deleted := strings.SplitN(string(data), test.deleteArgv, 2)
-			if len(deleted) != 2 || !strings.Contains(deleted[1], "data-home:"+dataHome+"\n") {
+			if !deleted || !strings.Contains(cleanup, store) {
 				t.Fatalf("discovery did not delete its probe session with %q:\n%s", test.deleteArgv, data)
 			}
 		})
@@ -292,6 +292,9 @@ func TestOpenCodeDiscoveryDeletesProbeSessionOverACP(t *testing.T) {
 
 func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) {
 	binary, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
 	driver := New(opencodev2.New(), nil)
 	if driver.Harness() != domain.HarnessOpenCodeV2 {
 		t.Fatalf("harness = %q", driver.Harness())
@@ -311,6 +314,10 @@ func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) 
 	}
 	if !strings.Contains(string(data), "argv:acp\n") {
 		t.Fatalf("v2 launch did not execute %s acp:\n%s", binary, data)
+	}
+	database := filepath.Join(os.Getenv("HOME"), ".local", "share", "opencode-v2-home", "opencode", "opencode.db")
+	if !strings.Contains(string(data), "data-home:\ndatabase:"+database+"\n") {
+		t.Fatalf("expected the existing v2 database without redirecting XDG tools:\n%s", data)
 	}
 	if !strings.Contains(string(data), `"agents"`) || !strings.Contains(string(data), `"default_agent":"build"`) {
 		t.Fatalf("v2 launch config missing the configured build agent:\n%s", data)
