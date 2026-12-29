@@ -1221,6 +1221,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		terminal    bool
 		setUp       bool
 		setUpDuring bool
+		paused      bool
 		leaves      bool
 		ranBefore   bool
 		wantWritten int
@@ -1231,11 +1232,12 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		{name: "an earlier orchestrator ran", mode: domain.OrchestratorModeV2, ranBefore: true, wantWritten: 1},
 		{name: "a clean start still owed its greeting", mode: domain.OrchestratorModeV2, setUp: true, wantWritten: 1},
 		{name: "set up while it started", mode: domain.OrchestratorModeV2, setUpDuring: true, wantWritten: 1},
+		{name: "started while paused", mode: domain.OrchestratorModeV2, setUp: true, paused: true, wantWritten: 1},
 		{name: "whoever started it left", mode: domain.OrchestratorModeV2, leaves: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
-			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: tc.setUp}}}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: tc.setUp}, Paused: tc.paused}}
 			if tc.ranBefore {
 				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true}
 			}
@@ -1258,11 +1260,14 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 			if tc.terminal {
 				start = domain.SessionModeTUI
 			}
-			if _, err := svc.SpawnOrchestrator(startCtx, "mer", true, start, ""); err != nil {
+			if _, err := svc.SpawnOrchestrator(startCtx, "mer", !tc.paused, start, ""); err != nil {
 				t.Fatal(err)
 			}
 			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
 
+			project := st.projects["mer"]
+			project.Config.Paused = false
+			st.projects["mer"] = project
 			mode = domain.OrchestratorModeV2
 			store.conversation = &domain.ConversationRecord{ID: "c1", LatestSequence: 2}
 			if got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{}); err != nil || got.State != EnsureChatReady {

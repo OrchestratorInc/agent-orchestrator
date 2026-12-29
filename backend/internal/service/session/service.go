@@ -1419,10 +1419,14 @@ func (s *Service) spawnOrchestratorLocked(
 		return domain.Session{}, err
 	}
 	if firstRun && domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat {
-		// Setup may have finished during the start. A set-up project not greeted here is greeted on its first open, which the V2 mark would silence.
+		// The project may have changed during the start. One paused, or set up but not greeted here, is greeted on a later open, which the V2 mark would silence.
 		latest, err := s.requireProject(context.WithoutCancel(ctx), projectID)
-		if err == nil && (greet || latest.Config.Identity == nil || !latest.Config.Identity.SetUp) {
-			s.startsInV2(ctx, project.ID)
+		if err == nil {
+			project = latest
+			setUp := project.Config.Identity != nil && project.Config.Identity.SetUp
+			if !project.Config.Paused && (greet || !setUp) {
+				s.startsInV2(ctx, project.ID)
+			}
 		}
 	}
 	// Only a new orchestrator's first chat is greeted here; a clean start or a
