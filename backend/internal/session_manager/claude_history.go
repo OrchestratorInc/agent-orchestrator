@@ -89,6 +89,12 @@ func (m *Manager) assignClaudeHistoryDir(ctx context.Context, rec *domain.Sessio
 	return nil
 }
 
+func (m *Manager) clearClaudeHistoryDir(ctx context.Context, id domain.SessionID) {
+	if setter, ok := m.store.(claudeHistoryDirStore); ok && id != "" {
+		_, _ = setter.SetSessionClaudeHistoryDir(ctx, id, "", m.clock())
+	}
+}
+
 func (m *Manager) sessionClaudeHistoryDir(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (string, error) {
 	if m.store == nil || id == "" || (harness != "" && harness != domain.HarnessClaudeCode) {
 		return "", nil

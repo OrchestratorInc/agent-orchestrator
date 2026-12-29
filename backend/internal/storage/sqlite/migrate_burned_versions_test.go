@@ -401,6 +401,7 @@ var shippedMigrations = map[int64]string{
 	20261228174216188: "20261228174216188_claude_isolated_history.sql",
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
+	20261229174500000: "20261229174500000_review_claude_history_dir.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

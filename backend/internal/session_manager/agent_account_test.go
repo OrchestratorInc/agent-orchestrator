@@ -945,8 +945,9 @@ func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
 
 type fakeHistoryAccounts struct {
 	*transitionAccounts
-	prepared   map[domain.SessionID]string
-	historyErr error
+	prepared       map[domain.SessionID]string
+	lastHistoryDir string
+	historyErr     error
 }
 
 func (a *fakeHistoryAccounts) IsSavedClaudeAccount(_ context.Context, id domain.SessionID) (bool, error) {
@@ -960,7 +961,8 @@ func (a *fakeHistoryAccounts) PrepareClaudeHistory(_ context.Context, id domain.
 	return nil
 }
 
-func (a *fakeHistoryAccounts) SessionLaunchEnvForHistory(ctx context.Context, id domain.SessionID, h domain.AgentHarness, _ string) (map[string]string, error) {
+func (a *fakeHistoryAccounts) SessionLaunchEnvForHistory(ctx context.Context, id domain.SessionID, h domain.AgentHarness, dir string) (map[string]string, error) {
+	a.lastHistoryDir = dir
 	if a.historyErr != nil {
 		return map[string]string{}, a.historyErr
 	}
@@ -1082,6 +1084,49 @@ func TestAccountTransitionSwitchesStoppedIsolatedChatAfterAccountRemoval(t *test
 	}
 	if _, err := manager.StartAccountTransition(ctx, "session-1", "device-claude", domain.SessionInterfaceTransitionDrain); !errors.Is(err, ports.ErrAgentAccountSavedRequired) {
 		t.Fatalf("move isolated session to device account err = %v, want ErrAgentAccountSavedRequired", err)
+	}
+}
+
+type historyDirTransitionStore struct {
+	*transitionStore
+}
+
+func (s *historyDirTransitionStore) SetSessionClaudeHistoryDir(_ context.Context, id domain.SessionID, dir string, now time.Time) (bool, error) {
+	rec, ok := s.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	rec.Metadata.ClaudeHistoryDir = dir
+	rec.UpdatedAt = now
+	s.sessions[id] = rec
+	return true, nil
+}
+
+func TestSwitchFromCodexToClaudeAssignsIsolatedHistory(t *testing.T) {
+	manager, store, _, _, base, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	manager.store = &historyDirTransitionStore{transitionStore: store}
+	ctx := context.Background()
+	historyRoot := filepath.Join(t.TempDir(), "claude-history")
+	rec := store.sessions["session-1"]
+	rec.Harness = domain.HarnessCodex
+	rec.ProjectID = "proj-1"
+	rec.Metadata.ClaudeHistoryDir = ""
+	store.sessions["session-1"] = rec
+	store.projects["proj-1"] = domain.ProjectRecord{ID: "proj-1", Config: domain.ProjectConfig{}}
+	base.bound["session-1"] = "acct-b"
+	accounts := &fakeHistoryAccounts{transitionAccounts: base, prepared: map[domain.SessionID]string{}}
+	manager.agentAccounts = accounts
+	manager.SetClaudeHistory(historyRoot, func(context.Context) bool { return true }, nil)
+
+	env, err := manager.PrepareChatEnvForHarness(ctx, "session-1", domain.HarnessClaudeCode, rec.ControllerOwner())
+	if err != nil {
+		t.Fatalf("PrepareChatEnvForHarness: %v", err)
+	}
+	if store.sessions["session-1"].Metadata.ClaudeHistoryDir != historyRoot || accounts.prepared["session-1"] != historyRoot || accounts.lastHistoryDir != historyRoot {
+		t.Fatalf("switched session history dir=%q prepared=%q launchHistory=%q, want %q", store.sessions["session-1"].Metadata.ClaudeHistoryDir, accounts.prepared["session-1"], accounts.lastHistoryDir, historyRoot)
+	}
+	if env["CLAUDE_CONFIG_DIR"] != "/accounts/b" {
+		t.Fatalf("CLAUDE_CONFIG_DIR = %q, want /accounts/b", env["CLAUDE_CONFIG_DIR"])
 	}
 }
 

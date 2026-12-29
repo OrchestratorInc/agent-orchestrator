@@ -504,6 +504,18 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		}
 	}
 	reviewerChat, _ := chat.(reviewcore.ReviewerChatController)
+	var isolateClaudeHistory func(context.Context) bool
+	if toggle, ok := defaults.(interface {
+		IsolateClaudeHistoryEnabled(context.Context) bool
+	}); ok {
+		isolateClaudeHistory = toggle.IsolateClaudeHistoryEnabled
+	}
+	var isSavedClaudeAccount func(context.Context, domain.SessionID) (bool, error)
+	if accounts, ok := reviewerAccounts.(interface {
+		IsSavedClaudeAccount(context.Context, domain.SessionID) (bool, error)
+	}); ok {
+		isSavedClaudeAccount = accounts.IsSavedClaudeAccount
+	}
 	reviewEngine := reviewcore.New(reviewcore.Deps{
 		// The manager's installer gate is bound after the installer is built.
 		HarnessUse: mgr,
@@ -519,9 +531,12 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithClaudeAutoMemory(claudecodeagent.ApplyAutoMemoryEnv),
 			reviewcore.WithReviewerChat(reviewerChat)),
 
-		InstalledReviewer: installedReviewer(agentReadiness),
-		ResolveConfig:     reviewerConfigResolver(mgr),
-		ChatRecoveryDone:  reviewerRecoveryDone,
+		InstalledReviewer:    installedReviewer(agentReadiness),
+		ResolveConfig:        reviewerConfigResolver(mgr),
+		ClaudeHistoryRoot:    filepath.Join(cfg.StateDir, "claude-history"),
+		IsolateClaudeHistory: isolateClaudeHistory,
+		IsSavedClaudeAccount: isSavedClaudeAccount,
+		ChatRecoveryDone:     reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
 	})

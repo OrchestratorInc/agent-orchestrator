@@ -4403,3 +4403,40 @@ func TestTriggerSendsReviewerRulesToReplacementReviewer(t *testing.T) {
 		t.Fatalf("replacement reviewer's pass = %+v; want reviewer rules %q", notified, rule)
 	}
 }
+
+func TestTriggerAssignsIsolatedHistoryToClaudeReviewerOnCodexWorker(t *testing.T) {
+	ctx := context.Background()
+	historyRoot := filepath.Join(t.TempDir(), "claude-history")
+	worker := liveWorker()
+	worker.Harness = domain.HarnessCodex
+	worker.Metadata.ClaudeHistoryDir = ""
+	store := &fakeStore{reviews: map[domain.ReviewerHarness]domain.Review{}}
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: "review-chat:1"}
+	isolated := true
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	eng.claudeHistoryRoot = historyRoot
+	eng.isolateClaudeHistory = func(context.Context) bool { return isolated }
+	eng.isSavedClaudeAccount = func(context.Context, domain.SessionID) (bool, error) { return true, nil }
+
+	if _, err := triggerWithSourceAndMode(ctx, eng, worker.ID, domain.ReviewerClaudeCode, domain.AgentConfig{}, domain.ReviewTriggerManual, domain.ReviewerInterfaceChat); err != nil {
+		t.Fatalf("trigger Claude reviewer on Codex worker: %v", err)
+	}
+	if len(launcher.specs) != 1 || launcher.specs[0].ClaudeHistoryDir != historyRoot {
+		t.Fatalf("spawn specs = %+v, want ClaudeHistoryDir=%q", launcher.specs, historyRoot)
+	}
+	saved := store.reviews[domain.ReviewerClaudeCode]
+	if saved.ClaudeHistoryDir != historyRoot {
+		t.Fatalf("saved review ClaudeHistoryDir = %q, want %q", saved.ClaudeHistoryDir, historyRoot)
+	}
+
+	isolated = false
+	if got, err := eng.resolveReviewerClaudeHistoryDir(ctx, worker, saved, domain.ReviewerClaudeCode); err != nil || got != historyRoot {
+		t.Fatalf("existing isolated reviewer after toggle off = (%q, %v), want (%q, nil)", got, err, historyRoot)
+	}
+
+	legacy := domain.Review{ID: "rev-legacy", SessionID: worker.ID, Harness: domain.ReviewerClaudeCode, AgentSessionID: "legacy-1"}
+	isolated = true
+	if got, err := eng.resolveReviewerClaudeHistoryDir(ctx, worker, legacy, domain.ReviewerClaudeCode); err != nil || got != "" {
+		t.Fatalf("legacy reviewer got (%q, %v), want (\"\", nil)", got, err)
+	}
+}

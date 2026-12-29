@@ -69,6 +69,19 @@ func (m *Manager) LaunchColdChatSwitch(
 	// The launch describes the target, never the exited source.
 	targetRec := rec
 	targetRec.Harness = target
+	assignedHistory := false
+	startedOK := false
+	defer func() {
+		if assignedHistory && !startedOK {
+			m.clearClaudeHistoryDir(ctx, rec.ID)
+		}
+	}()
+	if rec.Harness != target && target == domain.HarnessClaudeCode && targetRec.Metadata.ClaudeHistoryDir == "" {
+		if err := m.assignClaudeHistoryDir(ctx, &targetRec, ""); err != nil {
+			return errors.Errorf("switch %s: isolated Claude history: %w", id, err)
+		}
+		assignedHistory = targetRec.Metadata.ClaudeHistoryDir != ""
+	}
 	launch := launchSource{env: project.Config.Env}
 	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, true)
 	if err != nil {
@@ -90,7 +103,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	if hasAgent {
 		m.augmentAgentRuntimeEnv(agent, env)
 	}
-	return start(ctx, ChatStart{
+	err = start(ctx, ChatStart{
 		SessionID:               rec.ID,
 		ProjectID:               rec.ProjectID,
 		Kind:                    rec.Kind,
@@ -114,4 +127,6 @@ func (m *Manager) LaunchColdChatSwitch(
 			return launchEnv, nil
 		},
 	})
+	startedOK = err == nil
+	return err
 }

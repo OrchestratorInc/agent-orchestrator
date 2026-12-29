@@ -44,6 +44,7 @@ type Review struct {
 	ProviderConversationID string                `json:"providerConversationId"`
 	ControllerGeneration   string                `json:"controllerGeneration"`
 	ControllerError        string                `json:"controllerError"`
+	ClaudeHistoryDir       string                `json:"-"`
 	CreatedAt              time.Time             `json:"createdAt"`
 	UpdatedAt              time.Time             `json:"updatedAt"`
 

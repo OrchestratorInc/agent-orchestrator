@@ -231,10 +231,11 @@ func loadOAuth(ctx context.Context, opts ResolveOptions) (stored storedOAuth, so
 	return stored, src, true
 }
 
-// readCredentialsFile reads ~/.claude/.credentials.json.
+// readCredentialsFile reads .credentials.json from the secure-storage directory
+// when set, falling back to Claude Code's config directory.
 func readCredentialsFile(ctx context.Context, opts ResolveOptions) (stored storedOAuth, source string, ok bool) {
 	_ = ctx
-	dir, err := claudeConfigDir(opts)
+	dir, err := claudeCredentialsDir(opts)
 	if err != nil {
 		return storedOAuth{}, "", false
 	}
@@ -284,6 +285,16 @@ func oauthTokenFromCredentialsJSON(data []byte) (storedOAuth, bool) {
 		return stored, true
 	}
 	return storedOAuth{}, false
+}
+
+func claudeCredentialsDir(opts ResolveOptions) (string, error) {
+	if dir := opts.env("CLAUDE_SECURESTORAGE_CONFIG_DIR"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(strings.TrimSpace(opts.WorkingDir), dir)
+		}
+		return filepath.Abs(dir)
+	}
+	return claudeConfigDir(opts)
 }
 
 // claudeConfigDir resolves Claude Code's config directory, honoring the same

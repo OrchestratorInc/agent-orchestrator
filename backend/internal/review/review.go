@@ -124,6 +124,11 @@ type Deps struct {
 	// ResolveConfig checks a model or effort named for one pass the way a
 	// session start checks its own, and returns the config to launch with.
 	ResolveConfig func(ctx stdctx.Context, req ConfigRequest) (domain.AgentConfig, error)
+	// ClaudeHistoryRoot, IsolateClaudeHistory, and IsSavedClaudeAccount assign
+	// isolated history to new Claude reviewers on workers without one.
+	ClaudeHistoryRoot    string
+	IsolateClaudeHistory func(stdctx.Context) bool
+	IsSavedClaudeAccount func(stdctx.Context, domain.SessionID) (bool, error)
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
 	// RunLifecycle sets the review runs' time limits; zero fields take
@@ -160,9 +165,12 @@ type Engine struct {
 	projects   Projects
 	ruleFiles  ProjectRuleFiles
 	launcher   Launcher
-	installed  func(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness
-	resolve    func(ctx stdctx.Context, req ConfigRequest) (domain.AgentConfig, error)
-	clock      func() time.Time
+	installed            func(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness
+	resolve              func(ctx stdctx.Context, req ConfigRequest) (domain.AgentConfig, error)
+	claudeHistoryRoot    string
+	isolateClaudeHistory func(stdctx.Context) bool
+	isSavedClaudeAccount func(stdctx.Context, domain.SessionID) (bool, error)
+	clock                func() time.Time
 	newID      func() string
 
 	chatRecoveryDone <-chan struct{}
@@ -196,9 +204,12 @@ func New(d Deps) *Engine {
 		projects:     d.Projects,
 		ruleFiles:    d.RuleFiles,
 		launcher:     d.Launcher,
-		installed:    d.InstalledReviewer,
-		resolve:      d.ResolveConfig,
-		clock:        clock,
+		installed:            d.InstalledReviewer,
+		resolve:              d.ResolveConfig,
+		claudeHistoryRoot:    strings.TrimSpace(d.ClaudeHistoryRoot),
+		isolateClaudeHistory: d.IsolateClaudeHistory,
+		isSavedClaudeAccount: d.IsSavedClaudeAccount,
+		clock:                clock,
 		newID:        newID,
 		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
 
@@ -930,6 +941,16 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err != nil {
 			return TriggerResult{}, rollbackReplacement(err)
 		}
+		historyDir, err := e.resolveReviewerClaudeHistoryDir(ctx, worker, reviewRow, harness)
+		if err != nil {
+			return TriggerResult{}, rollbackReplacement(err)
+		}
+		if historyDir != "" && reviewRow.ClaudeHistoryDir != historyDir {
+			reviewRow.ClaudeHistoryDir = historyDir
+			if err := e.store.UpsertReview(ctx, reviewRow); err != nil {
+				return TriggerResult{}, rollbackReplacement(err)
+			}
+		}
 		if reviewRow.IsArchived {
 			// Chat must be active before its controller can claim ownership. Only
 			// reopen once launch work is due; rollback restores the archive on failure.
@@ -947,6 +968,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, rollbackReplacement(err)
 		}
 		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, launchAgentSessionID, launchID)
+		launchSpec.ClaudeHistoryDir = historyDir
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.ProjectPath = e.projectPath(ctx, worker.ProjectID)
 		launchSpec.InterfaceMode = selectedMode
@@ -984,6 +1006,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
 		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
+		if reviewRow.ClaudeHistoryDir != "" {
+			launchSpec.ClaudeHistoryDir = reviewRow.ClaudeHistoryDir
+		}
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.PriorFocus = priorFocus
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
@@ -1589,7 +1614,11 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, ProjectPath: e.projectPath(ctx, worker.ProjectID), ClaudeHistoryDir: worker.Metadata.ClaudeHistoryDir, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	historyDir := review.ClaudeHistoryDir
+	if historyDir == "" {
+		historyDir = worker.Metadata.ClaudeHistoryDir
+	}
+	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, ProjectPath: e.projectPath(ctx, worker.ProjectID), ClaudeHistoryDir: historyDir, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
 		return RestoreReviewerResult{}, errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 	}
@@ -1718,6 +1747,10 @@ func (e *Engine) restoreReviewerLocked(
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
+	historyDir := reviewRow.ClaudeHistoryDir
+	if historyDir == "" {
+		historyDir = worker.Metadata.ClaudeHistoryDir
+	}
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{
 		ReviewSessionID:        reviewRow.ID,
 		LaunchID:               launchID,
@@ -1725,7 +1758,7 @@ func (e *Engine) restoreReviewerLocked(
 		ProjectID:              worker.ProjectID,
 		ProjectEnv:             projectEnv,
 		ProjectPath:            e.projectPath(ctx, worker.ProjectID),
-		ClaudeHistoryDir:       worker.Metadata.ClaudeHistoryDir,
+		ClaudeHistoryDir:       historyDir,
 		Harness:                harness,
 		AgentConfig:            config,
 		WorkspacePath:          checkout,
@@ -2569,11 +2602,38 @@ func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, h
 		review.ProviderConversationID = existing.ProviderConversationID
 		review.ControllerGeneration = existing.ControllerGeneration
 		review.ControllerError = existing.ControllerError
+		review.ClaudeHistoryDir = existing.ClaudeHistoryDir
 	}
 	if err := e.store.UpsertReview(ctx, review); err != nil {
 		return domain.Review{}, err
 	}
 	return review, nil
+}
+
+func (e *Engine) resolveReviewerClaudeHistoryDir(ctx stdctx.Context, worker domain.SessionRecord, existing domain.Review, harness domain.ReviewerHarness) (string, error) {
+	if harness != domain.ReviewerClaudeCode {
+		return "", nil
+	}
+	if dir := strings.TrimSpace(existing.ClaudeHistoryDir); dir != "" {
+		return dir, nil
+	}
+	if dir := strings.TrimSpace(worker.Metadata.ClaudeHistoryDir); dir != "" {
+		return dir, nil
+	}
+	if existing.AgentSessionID != "" || existing.ProviderConversationID != "" {
+		return "", nil
+	}
+	if e.claudeHistoryRoot == "" || e.isolateClaudeHistory == nil || !e.isolateClaudeHistory(ctx) || e.isSavedClaudeAccount == nil {
+		return "", nil
+	}
+	saved, err := e.isSavedClaudeAccount(ctx, worker.ID)
+	if err != nil {
+		return "", err
+	}
+	if !saved {
+		return "", nil
+	}
+	return e.claudeHistoryRoot, nil
 }
 
 func (e *Engine) setReviewerInterfaceMode(ctx stdctx.Context, reviewID string, mode domain.ReviewerInterfaceMode, now time.Time) error {

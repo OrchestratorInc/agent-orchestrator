@@ -191,6 +191,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if err := publish(); err != nil {
 		return restoreSource(err, "could not publish target provider ownership")
 	}
+	if !sameAgent && target == domain.HarnessClaudeCode {
+		if err := m.assignClaudeHistoryDir(ctx, &targetRecord, ""); err != nil {
+			return restoreSource(err, "could not prepare isolated Claude history")
+		}
+	}
 
 	if preparer, ok := targetAgent.(interface {
 		PrepareSwitchTarget(context.Context, string)
@@ -365,9 +370,21 @@ func (m *Manager) PrepareChatEnvForHarness(ctx context.Context, id domain.Sessio
 	if err != nil {
 		return nil, err
 	}
-	rec.Harness = harness
+	assignedHistory := false
+	if rec.Harness != harness && harness == domain.HarnessClaudeCode && rec.Metadata.ClaudeHistoryDir == "" {
+		rec.Harness = harness
+		if err := m.assignClaudeHistoryDir(ctx, &rec, ""); err != nil {
+			return nil, err
+		}
+		assignedHistory = rec.Metadata.ClaudeHistoryDir != ""
+	} else {
+		rec.Harness = harness
+	}
 	_, env, err := m.prepareChatControllerEnv(ctx, rec, project.Config.Env, expected)
 	if err != nil {
+		if assignedHistory {
+			m.clearClaudeHistoryDir(ctx, rec.ID)
+		}
 		return nil, err
 	}
 	if agent, ok := m.agents.Agent(harness); ok {

@@ -448,3 +448,38 @@ func TestExpiredLoginWithoutRefreshTokenIsNotRenewable(t *testing.T) {
 		t.Fatal("environment credentials carry no stored expiry")
 	}
 }
+
+func TestCredentialsFilePrefersSecureStorageDirForExpiredIsolatedLogin(t *testing.T) {
+	isolatedDir := t.TempDir()
+	accountDir := t.TempDir()
+	expiresAt := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	refreshExpiresAt := expiresAt.Add(21 * 24 * time.Hour)
+	content := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-stored","refreshToken":"sk-ant-ort01-stored","expiresAt":%d,"refreshTokenExpiresAt":%d}}`,
+		expiresAt.UnixMilli(), refreshExpiresAt.UnixMilli())
+	if err := os.WriteFile(filepath.Join(accountDir, ".credentials.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cred, ok := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+		Env: envFrom(map[string]string{
+			"CLAUDE_CONFIG_DIR":               isolatedDir,
+			"CLAUDE_SECURESTORAGE_CONFIG_DIR": accountDir,
+		}),
+		GOOS: "linux",
+	})
+	if !ok {
+		t.Fatal("expected the expired login in CLAUDE_SECURESTORAGE_CONFIG_DIR to resolve")
+	}
+	if cred.Source != "credentials-file" || !cred.ExpiredButRenewable(expiresAt.Add(time.Minute)) {
+		t.Fatalf("credential = %+v, want renewable expired credentials-file login", cred)
+	}
+	// Empty CLAUDE_SECURESTORAGE_CONFIG_DIR falls back to CLAUDE_CONFIG_DIR / ~/.claude.
+	if _, ok := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+		Env: envFrom(map[string]string{
+			"CLAUDE_CONFIG_DIR":               accountDir,
+			"CLAUDE_SECURESTORAGE_CONFIG_DIR": "",
+		}),
+		GOOS: "linux",
+	}); !ok {
+		t.Fatal("expected empty CLAUDE_SECURESTORAGE_CONFIG_DIR to fall back to CLAUDE_CONFIG_DIR")
+	}
+}
