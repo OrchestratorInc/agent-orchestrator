@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
 const chatRowsTestSession = domain.SessionID("chat-1")
@@ -1038,6 +1039,51 @@ func TestChatRowsEndOnceTheCredentialIsRevoked(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("stream stayed open after revocation")
 		}
+	}
+}
+
+// A device with view only access may read, so its stream keeps getting rows
+// until its own credential is retired.
+func TestChatRowsReachAViewOnlyDevice(t *testing.T) {
+	feed := &chatRowsTestFeed{}
+	pages := newChatRowsModel()
+	router := chi.NewRouter()
+	(&EventsController{Source: feed, Live: feed, ChatPages: pages}).Register(router)
+	state := &authState{}
+	state.setAccountHash(mobilebridge.HashPassword("account-token"))
+	state.viewOnly.Store(true)
+	authed := authMiddleware(state, newLockout(time.Now), nil)(router)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer account-token")
+		authed.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1")
+	defer stop()
+	for _, want := range []string{"chat_rows_ready", "chat_rows"} {
+		if frame := nextChatRowsFrame(t, frames); frame.event != want {
+			t.Fatalf("frame %q, want %q", frame.event, want)
+		}
+	}
+	pages.mu.Lock()
+	pages.rows[len(pages.rows)-1].text += " more"
+	pages.rows[len(pages.rows)-1].rev++
+	pages.mu.Unlock()
+	feed.publish(chatRowsTestSession, true)
+	if frame := nextChatRowsFrame(t, frames); frame.event != "chat_rows" {
+		t.Fatalf("frame %q after a change, want its rows", frame.event)
+	}
+
+	state.setAccountHash(mobilebridge.HashPassword("replacement"))
+	feed.publish(chatRowsTestSession, true)
+	select {
+	case frame, ok := <-frames:
+		if ok {
+			t.Fatalf("got %q after the credential was retired", frame.event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream stayed open after the credential was retired")
 	}
 }
 
