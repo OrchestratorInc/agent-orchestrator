@@ -236,10 +236,8 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 	if mode == remoteHeadNever {
 		return nil
 	}
-	if mode == remoteHeadLeave {
-		if _, ok := r.cachedRemoteHead(ctx, repo, remote); ok {
-			return nil
-		}
+	if mode == remoteHeadLeave && r.remoteHeadSymrefExists(ctx, repo, remote) {
+		return nil
 	}
 	branch, authArgs, err := r.liveRemoteHeadWithAuth(ctx, remoteCtx, repo, remote)
 	if err != nil {
@@ -525,8 +523,9 @@ const (
 	// followRemoteHEAD is unset, so a repository that has not configured Git
 	// still tracks that default.
 	remoteHeadUpdate = "update"
-	// remoteHeadLeave keeps an existing cached remote HEAD and records one
-	// only when it is missing. create, warn, and warn-if-not-* do this.
+	// remoteHeadLeave keeps an existing remote HEAD symref, including a
+	// dangling one, and records a HEAD only when that symref is absent.
+	// create, warn, and warn-if-not-* do this.
 	remoteHeadLeave = "leave"
 	// remoteHeadNever does not create or change the cached remote HEAD.
 	remoteHeadNever = "never"
@@ -564,8 +563,12 @@ func (r *Resolver) gitConfig(ctx context.Context, repo, key string) (string, boo
 	if err != nil {
 		return "", false
 	}
-	value := strings.TrimSpace(string(out))
-	return value, value != ""
+	return strings.TrimSpace(string(out)), true
+}
+
+func (r *Resolver) remoteHeadSymrefExists(ctx context.Context, repo, remote string) bool {
+	_, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", remoteHeadRef(remote))
+	return err == nil
 }
 
 func (r *Resolver) rememberRemoteHead(ctx context.Context, repo, remote, branch, mode string) error {
@@ -573,7 +576,7 @@ func (r *Resolver) rememberRemoteHead(ctx context.Context, repo, remote, branch,
 	case remoteHeadNever:
 		return nil
 	case remoteHeadLeave:
-		if _, ok := r.cachedRemoteHead(ctx, repo, remote); ok {
+		if r.remoteHeadSymrefExists(ctx, repo, remote) {
 			return nil
 		}
 	}
