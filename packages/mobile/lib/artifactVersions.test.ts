@@ -97,6 +97,7 @@ describe("versionPageHtml", () => {
 			'<!doctype html><p style="color:#333">hi</p>',
 			'<!doctype html><style>body .card { background: #fff }</style><div class="card">hi</div>',
 			"<!doctype html><!-- body { background: red } --><p>hi</p>",
+			'<!doctype html><script>const css = "body{background:red}"</script bar><p>hi</p>',
 			"<!doctype html><style>html{--background-color:red}</style><p>hi</p>",
 			"<!doctype html><style>body::before{background:red}</style><p>hi</p>",
 			`<!doctype html><style>body${".a".repeat(5000)} p{}</style><p>hi</p>`,
