@@ -515,7 +515,7 @@ describe("SessionInspector tabs", () => {
 
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     await openPanel("artifacts");
-    expect(screen.getByText("direct.html")).toBeInTheDocument();
+    expect(screen.getByText("Direct")).toBeInTheDocument();
     expect(screen.getByText("chart.html")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
   });
@@ -3193,8 +3193,8 @@ describe("SessionInspector Artifacts section", () => {
     );
 
     expect(screen.getByText("Artifacts (2)")).toBeInTheDocument();
-    expect(screen.getByText("notes.md")).toBeInTheDocument();
-    expect(screen.getByText("report.html")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.getByText("Report")).toBeInTheDocument();
     expect(
       screen.queryByText("No pull request opened yet."),
     ).not.toBeInTheDocument();
@@ -3220,7 +3220,7 @@ describe("SessionInspector Artifacts section", () => {
     expect(screen.getByText("Pull request")).toBeInTheDocument();
     expect(screen.getByText("Artifact")).toBeInTheDocument();
     expect(screen.getAllByText("PR #7").length).toBeGreaterThan(0);
-    expect(screen.getByText("notes.md")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
   });
 
   it("opens an html artifact in the Artifacts tab", async () => {
@@ -3242,7 +3242,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("report.html"));
+    fireEvent.click(screen.getByText("Report"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "report.html" });
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
@@ -3269,7 +3269,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("report.html"));
+    fireEvent.click(screen.getByText("Report"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "report.html" });
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
@@ -3287,7 +3287,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("notes.md"));
+    fireEvent.click(screen.getByText("Notes"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "notes.md" });
     expect(postMock).not.toHaveBeenCalledWith(

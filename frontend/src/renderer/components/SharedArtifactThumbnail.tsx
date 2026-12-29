@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { artifactTitle, isSharedLinkUnavailable, type ArtifactRow } from "../lib/artifacts";
+import { isSharedLinkUnavailable, type ArtifactRow } from "../lib/artifacts";
 import { isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { artifactFileIcon } from "./artifact-file-icon";
 
@@ -109,7 +109,7 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 					src={contentUrl}
 					style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / PAGE_WIDTH})` }}
 					tabIndex={-1}
-					title={artifactTitle(row.name)}
+					title={row.name}
 				/>
 			) : (
 				<span className="absolute inset-0 grid place-items-center text-passive">

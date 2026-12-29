@@ -354,7 +354,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	// The raw route serves an SVG as image/svg+xml, and an <img> runs none of its scripts.
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
 	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
-	if (page) return <ArtifactPagePreview url={page} title={artifactTitle(artifact.name)} />;
+	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
 	if (image) return <ArtifactImagePreview name={artifactTitle(artifact.name)} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;
 	const content = file.data && !file.data.binary ? file.data.content : "";
@@ -394,8 +394,7 @@ function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArti
 				<p className="truncate text-sm font-semibold text-foreground">{artifactTitle(artifact.name)}</p>
 				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt, t)}</span>
 				<p className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-					{artifactTypeLabel(t, artifact)} · {author}
-					{author !== session.id ? <span> · {session.id}</span> : null}
+					{artifactTypeLabel(t, artifact)} · <span>{author}{author !== session.id ? <span> · {session.id}</span> : null}</span>
 				</p>
 			</div>
 			<div className="border-t border-border pt-2">
