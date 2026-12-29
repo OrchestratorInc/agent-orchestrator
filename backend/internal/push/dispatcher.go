@@ -341,9 +341,6 @@ func (d *Dispatcher) sweepReceipts(ctx context.Context) {
 	}
 }
 
-// messageFor builds the Expo message for one device from a notification record.
-// The data blob carries exactly what the app needs to deep-link on tap and to
-// mark the record read; nothing secret beyond the human-readable title/body.
 func categoryFor(rec domain.NotificationRecord) string {
 	switch rec.Type {
 	case domain.NotificationTurnFinished, domain.NotificationOrchestratorMessage:
@@ -356,6 +353,9 @@ func categoryFor(rec domain.NotificationRecord) string {
 	return ""
 }
 
+// messageFor builds the Expo message for one device from a notification record.
+// The data blob carries exactly what the app needs to deep-link on tap and to
+// mark the record read; nothing secret beyond the human-readable title/body.
 func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.PushDevice, hostID string) Message {
 	return Message{
 		To:         dev.Token,
