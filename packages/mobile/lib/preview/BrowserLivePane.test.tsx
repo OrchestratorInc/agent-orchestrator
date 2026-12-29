@@ -1,12 +1,12 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserLiveState } from "../browserLive";
-import type { BrowserCapabilities, BrowserTransport } from "../browserTransport";
+import type { BrowserCapabilities, BrowserFrame, BrowserTransport } from "../browserTransport";
 
 type Handlers = {
 	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
 	onState(state: BrowserLiveState): void;
-	onFrame(frame: { sequence: bigint; capturedAtMs: bigint; width: number; height: number; jpeg: ArrayBuffer }): void;
+	onFrame(frame: BrowserFrame): void;
 	onDisabled?(reason?: string): void;
 };
 
@@ -916,10 +916,47 @@ describe("live browser recovery", () => {
 });
 
 describe("frames on Android", () => {
-	const frameAt = (bytes: number[]) => act(async () => {
-		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
+	const frameAt = (bytes: number[], layout?: { width?: number; height?: number; crop?: BrowserFrame["crop"] }) => act(async () => {
+		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, ...layout, jpeg: Uint8Array.from(bytes).buffer });
 	});
 	const shown = () => frontImage().props.source.uri as string;
+	const back = () => nodes("Image").find((image) => image !== frontImage())!;
+
+	it("keeps a tap aligned with the visible page when a resized frame fails to load", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => frontImage().props.onLoad({}));
+		await toFit();
+		await frameAt([2], { width: 640, height: 1280 });
+		await act(async () => back().props.onError());
+		await act(async () => gesture("tap").onEnd({ x: 39, y: 300 }, true));
+		expect(sent()).toMatchObject([
+			{ payload: { phase: "down", x: 0.1, y: 0.5 } },
+			{ payload: { phase: "up", x: 0.1, y: 0.5 } },
+		]);
+	});
+
+	it("applies the crop of the decoded frame during a burst", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => frontImage().props.onLoad({}));
+		const crop = { width: 1280, height: 800, imageWidth: 1920, imageHeight: 1200 };
+		await frameAt([2], { crop });
+		await frameAt([3]);
+		await frameAt([4], { width: 640, height: 1280 });
+		expect(frontImage().props.resizeMode).toBe("contain");
+		await act(async () => back().props.onLoad({}));
+		const cropped = shown();
+		expect(flatStyle(frontImage())).toMatchObject({ width: 585, height: 365.625 });
+		await act(async () => back().props.onLoad({}));
+		expect(shown()).toBe(`data:image/jpeg;base64,${btoa(String.fromCharCode(4))}`);
+		expect(frontImage().props.resizeMode).toBe("contain");
+		await frameAt([2]);
+		expect(shown()).toBe(cropped);
+		expect(frontImage().props.resizeMode).toBe("contain");
+	});
 
 	it("draws frames with no fade-in, which Android plays on every new source", async () => {
 		await render();

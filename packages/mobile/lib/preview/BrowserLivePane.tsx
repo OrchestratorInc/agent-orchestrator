@@ -52,6 +52,8 @@ const subscribeNetwork = (listener: (connected: boolean) => void) => {
 	return () => subscription.remove();
 };
 
+type FrameLayout = Pick<BrowserFrame, "width" | "height" | "crop">;
+
 export type BrowserLivePaneProps = {
 	sessionID: string;
 	onDisabled?(): void;
@@ -127,7 +129,6 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	const byHand = useRef(false);
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
-	const [frameURI, setFrameURI] = useState<string>();
 	// Two images take turns showing the frame. Changing one <Image>'s source
 	// blanks it on Android until the new bitmap decodes, and fades it in over
 	// 300 ms: at several frames a second the page cycled grey and black. A new
@@ -135,10 +136,26 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	// (the device viewer's fix, see frameLayers.ts).
 	const [frameLayers, setFrameLayers] = useState<FrameLayers>(emptyFrameLayers);
 	const layersRef = useRef<FrameLayers>(emptyFrameLayers);
-	const showLayers = useCallback((next: FrameLayers) => {
+	const layerLayouts = useRef<FrameLayout[]>([]);
+	const pendingLayout = useRef<FrameLayout | null>(null);
+	const [frameSize, setFrameSize] = useState<FrameLayout>({ width: 1, height: 1 });
+	const showLayers = useCallback((next: FrameLayers, frame?: BrowserFrame) => {
 		layersRef.current = next;
+		if (frame) {
+			const { width, height, crop } = frame;
+			pendingLayout.current = { width, height, crop };
+			if (next.pending) return;
+		}
+		if (!next.pending && pendingLayout.current) {
+			const layer = next.latest ? next.uris.indexOf(next.latest) : -1;
+			if (layer >= 0) layerLayouts.current[layer] = pendingLayout.current;
+			pendingLayout.current = null;
+		}
+		const layout = layerLayouts.current[next.front];
+		if (layout) setFrameSize((prev) => prev.width === layout.width && prev.height === layout.height && prev.crop === layout.crop ? prev : layout);
 		setFrameLayers(next);
 	}, []);
+	const frameURI = frameLayers.uris[frameLayers.front];
 	// Whether the frame on screen came from the stream that is running now. The
 	// last stream's frame stays up through a reconnect so the page doesn't blank,
 	// but the desktop page may have moved meanwhile: a tap on it could land on
@@ -146,9 +163,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	// Input goes to the page only while the frame in front is from the stream
 	// running now (see frameLayers.ts).
 	const frameIsLive = isLive(frameLayers);
-	const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
 	// The page part of a padded fullscreen frame; the frame's size is that part's.
-	const [frameCrop, setFrameCrop] = useState<BrowserFrame["crop"]>();
+	const frameCrop = frameSize.crop;
 	const [viewportSize, setViewportSize] = useState({ width: 1, height: 1 });
 	const frameRect = useMemo(() => containBrowserFrame(viewportSize, frameSize), [frameSize, viewportSize]);
 	const frameRectRef = useRef<BrowserFrameRect>(frameRect);
@@ -199,7 +215,6 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	useEffect(() => {
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
-		setFrameURI(undefined);
 		showLayers(emptyFrameLayers);
 	}, [sessionID, showLayers]);
 
@@ -279,8 +294,6 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 				const arrived = performance.now();
 				stats.current?.received(arrived, frame.jpeg.byteLength);
 				try {
-					setFrameSize({ width: frame.width, height: frame.height });
-					setFrameCrop(frame.crop);
 					const uri = browserJPEGDataURI(frame.jpeg);
 					if (stats.current && uri === loadedSource.current && uri === lastSource.current) {
 						// The image on screen already is this frame (a static page's
@@ -299,8 +312,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 						if (arrivedAt.current.size > 8) arrivedAt.current.delete(arrivedAt.current.keys().next().value!);
 					}
 					lastSource.current = uri;
-					setFrameURI(uri);
-					showLayers(withFrame(layersRef.current, uri));
+					showLayers(withFrame(layersRef.current, uri), frame);
 				} catch {
 					setStatus("error");
 					setError("This mobile build couldn't display the browser frame.");
