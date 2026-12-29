@@ -176,6 +176,11 @@ export const dictationClient = {
 			cleanup();
 			emit({ type: "error", message });
 		};
+		const failUnlessFinishedIn = (ms: number) => {
+			if (!cloud) return;
+			window.clearTimeout(endTimer);
+			endTimer = window.setTimeout(() => fail(appI18n.t("dictation.cloudNotFinished")), ms);
+		};
 		// Capture can begin before inference is ready. Keep audio ordered and bounded.
 		const pump = () => {
 			window.clearTimeout(pumpTimer);
@@ -190,7 +195,7 @@ export const dictationClient = {
 				else if (stopAfterFlush && !stopSent) {
 					stopSent = true;
 					socket.send(JSON.stringify({ type: "stop" }));
-					if (cloud) endTimer = window.setTimeout(() => fail(appI18n.t("dictation.cloudNotFinished")), 10_000);
+					failUnlessFinishedIn(10_000);
 				}
 			} catch {
 				fail("Could not send microphone audio.");
@@ -210,6 +215,8 @@ export const dictationClient = {
 				if (stopping || finished) return;
 				stopping = true;
 				emit({ type: "finishing" });
+				// Covers a server that never gets ready and audio that cannot be sent; sending "stop" shortens it.
+				failUnlessFinishedIn(30_000);
 				try {
 					if (node)
 						await new Promise<void>((resolve, reject) => {
@@ -247,13 +254,15 @@ export const dictationClient = {
 			if (finished || started !== generation) return;
 			try {
 				const event: DictationEvent | Extract<DictationServerMessage, { type: "ready" | "error" }> = JSON.parse(message);
+				// The contract may gain message types; this version ignores those it does not know.
+				if (cloud && !["ready", "text", "end", "error"].includes(event.type)) return;
 				if (event.type === "listening" || event.type === "ready") {
 					engineReady = true;
 					pump();
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
-				if (event.type === "error" && "text" in event && event.text) emit({ type: "text", text: event.text });
+				if (event.type === "error" && "text" in event) emit({ type: "text", text: event.text });
 				emit(event);
 			} catch {
 				fail(cloud ? appI18n.t("dictation.cloudDisconnected") : "Invalid response from the local speech engine.");

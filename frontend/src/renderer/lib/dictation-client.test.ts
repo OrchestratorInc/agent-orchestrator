@@ -360,3 +360,40 @@ it("ignores a late migration response after a newer language save", async () => 
 	expect(dictationLanguagePreference()).toBe("fr");
 	expect(localStorage.getItem("ao.dictation.language")).toBe("fr");
 });
+
+const openCloud = async () => ({ url: new URL("wss://cloud.test/dictation"), maxDurationSeconds: 300 });
+
+it("ignores Cloud messages it does not know, and lets an error replace the words heard so far", async () => {
+	const events: DictationEvent[] = [];
+	const unsubscribe = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start(openCloud);
+	const socket = Socket.instances[0];
+	const receive = (message: object) => socket.onmessage?.({ data: JSON.stringify(message) });
+	await receive({ type: "ready" });
+	await receive({ type: "text", text: "partial" });
+	await receive({ type: "exit" });
+	expect(events).not.toContainEqual({ type: "exit" });
+	expect(socket.close).not.toHaveBeenCalled();
+	await receive({ type: "error", code: "DICTATION_PROVIDER_FAILED", message: "Failed", text: "" });
+	expect(events.filter((event) => event.type === "text")).toEqual([
+		{ type: "text", text: "partial" },
+		{ type: "text", text: "" },
+	]);
+	unsubscribe();
+});
+
+it("gives up on a Cloud recording that is stopped before the server is ready", async () => {
+	vi.useFakeTimers();
+	try {
+		const events: DictationEvent[] = [];
+		const unsubscribe = dictationClient.onEvent((event) => events.push(event));
+		await dictationClient.start(openCloud);
+		await dictationClient.stop();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(events.at(-1)).toMatchObject({ type: "error" });
+		expect(Socket.instances[0].close).toHaveBeenCalled();
+		unsubscribe();
+	} finally {
+		vi.useRealTimers();
+	}
+});
