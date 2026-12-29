@@ -196,6 +196,41 @@ function isSameSegment(prev: string, next: string): boolean {
 	return firstWord(a) === firstWord(b) && b.length >= a.length;
 }
 
+// Chinese, Japanese and Thai write no spaces, so each character counts as a word.
+const wordsOf = (text: string) => text
+	.toLowerCase()
+	.replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
+	.replace(/[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g, " $& ")
+	.split(/\s+/)
+	.filter(Boolean);
+
+function sharedWords(a: string[], b: string[]): number {
+	const left = new Map<string, number>();
+	for (const word of a) left.set(word, (left.get(word) ?? 0) + 1);
+	return b.filter((word) => {
+		const count = left.get(word) ?? 0;
+		if (count) left.set(word, count - 1);
+		return count > 0;
+	}).length;
+}
+
+/** Whether an iOS result opens a new phrase instead of restating the one before it. iOS rewrites
+ * and punctuates words it already sent, so this compares words, never the opening letters. */
+function startsNewPhrase(previous: string, next: string, previousEnded: boolean): boolean {
+	const before = wordsOf(previous);
+	const after = wordsOf(next);
+	if (previousEnded) return sharedWords(before, after) * 2 <= before.length;
+	return before.length >= 4 && after.length * 2 < before.length;
+}
+
+/** Whether an iOS result restates the whole recording, earlier phrases included. */
+function restatesAll(earlier: string, current: string, next: string): boolean {
+	const opening = wordsOf(earlier);
+	const all = [...opening, ...wordsOf(current)];
+	const after = wordsOf(next);
+	return sharedWords(all, after) >= all.length * 0.8 && sharedWords(opening, after.slice(0, opening.length)) >= opening.length * 0.8;
+}
+
 // A "no speech" error is what you get from a mis-tap or a silent room. It is the
 // expected outcome of a stray press, not a fault worth showing a banner for.
 const SILENT_ERRORS = new Set(["no-speech", "aborted", "speech-timeout"]);
@@ -244,6 +279,8 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 		// The in-flight segment, replaced as it firms up (partials restate the whole
 		// current segment, they are not deltas).
 		partial: string;
+		// iOS: the last result was a final, so the next may open a new phrase.
+		phraseEnded: boolean;
 		// Set by stop(); fires only if `end` never arrives. See stop().
 		settleTimer?: ReturnType<typeof setTimeout>;
 	};
@@ -352,7 +389,7 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 			// When there is no live session the native side is already stopped (every
 			// settle path follows a native end/error), so don't abort for nothing.
 			if (session) abortSession();
-			const current: Session = { cb, subscriptions: [], finalized: [], partial: "" };
+			const current: Session = { cb, subscriptions: [], finalized: [], partial: "", phraseEnded: false };
 			session = current;
 
 			current.subscriptions.push(
@@ -360,24 +397,20 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 					if (session !== current) return;
 					const transcript = e.results?.[0]?.transcript ?? "";
 
-					// iOS is ONE cumulative stream, not a sequence of segments. A single
-					// recognition task runs over the whole recording and every result —
-					// `isFinal` ones included — restates everything said so far. Banking
-					// those the way Android's segments are banked appends the entire
-					// phrase again on each final, and then the next cumulative partial
-					// adds it a third time, which is why a long dictation snowballed into
-					// "How the How's the system system turning How is the system turning?".
-					//
-					// So iOS keeps its whole stream in `partial` and never banks on a
-					// final. The one case that does bank is a task restart (iOS caps how
-					// long a single recognition task may run): its first result starts
-					// from scratch and shares no opening with what came before, so the
-					// finished task has to be preserved or the earlier speech is lost.
+					// iOS restates the phrase in progress in every result, a final included,
+					// and starts from scratch only after a final (at a pause, since iOS 18)
+					// or when the task restarts. So a result is joined onto the earlier
+					// ones only at such a boundary; anywhere else it replaces them.
 					if (Platform.OS === "ios") {
-						if (!isSameSegment(current.partial, transcript) && current.partial.trim()) {
-							current.finalized.push(current.partial.trim());
+						const next = transcript.trim();
+						if (!next) return;
+						if (current.finalized.length && restatesAll(current.finalized.join(" "), current.partial, next)) {
+							current.finalized = [];
+						} else if (current.partial && startsNewPhrase(current.partial, next, current.phraseEnded)) {
+							current.finalized.push(current.partial);
 						}
-						current.partial = transcript;
+						current.partial = next;
+						current.phraseEnded = e.isFinal;
 						cb.onPartial(transcriptOf(current));
 						return;
 					}

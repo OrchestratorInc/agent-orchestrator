@@ -10,8 +10,9 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-reanimated", () => ({
 	default: { View: "AnimatedView" },
 	useAnimatedStyle: (factory: () => object) => factory(),
+	useDerivedValue: (factory: () => unknown) => ({ value: factory() }),
+	useFrameCallback: () => ({ setActive: () => {} }),
 	useSharedValue: (value: unknown) => ({ value }),
-	withTiming: (value: unknown) => value,
 }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => true }));
 vi.mock("../ThemeProvider", async () => {
@@ -19,7 +20,7 @@ vi.mock("../ThemeProvider", async () => {
 	return { useTheme: () => lightTheme, useThemedStyles: (factory: (t: typeof lightTheme) => unknown) => factory(lightTheme) };
 });
 
-import { DictationField, WAVEFORM_BARS } from "./DictationField";
+import { DictationField, glideWaveform, sampleOfBar } from "./DictationField";
 
 let renderer: ReactTestRenderer | undefined;
 afterEach(() => { if (renderer) act(() => renderer!.unmount()); renderer = undefined; });
@@ -42,7 +43,7 @@ const bars = () => renderer!.root.findAllByType("AnimatedView" as never);
 it("keeps one label through the warm-up and the recording", () => {
 	render({ state: "starting" });
 	expect(label().props.children).toBe("Listening…");
-	expect(bars()).toHaveLength(WAVEFORM_BARS);
+	expect(bars().length).toBeGreaterThan(1);
 	act(() => renderer!.unmount());
 	renderer = undefined;
 	render({ state: "recording" });
@@ -74,6 +75,28 @@ it("draws only the waveform across the field when asked, still naming what it he
 	expect(renderer!.root.findByProps({ accessible: true }).props.accessibilityLabel).toBe("rename the helper");
 	const row = renderer!.root.findByProps({ accessibilityElementsHidden: true });
 	act(() => row.props.onLayout({ nativeEvent: { layout: { width: 300 } } }));
-	// 3pt bars 2pt apart: 60 fit in 300.
-	expect(bars()).toHaveLength(60);
+	// 3pt bars 2pt apart: 60 fit in 300, besides the strip that holds them.
+	expect(bars().length).toBeGreaterThan(60);
+});
+
+it("changes one bar per level, reusing the one that left the strip", () => {
+	const at = (newest: number) => Array.from({ length: 10 }, (_, index) => sampleOfBar(index, 10, newest));
+	expect([...at(23)].sort((a, b) => a - b)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+	expect(at(24).filter((sample, index) => sample !== at(23)[index])).toEqual([24]);
+});
+
+it("glides past levels that arrive unevenly without stopping, jumping back or overrunning", () => {
+	let scroll = 0;
+	let newest = 0;
+	const steps: number[] = [];
+	for (let frame = 0; frame < 240; frame++) {
+		if (frame % 10 === 0 || frame % 10 === 3) newest++;
+		const next = glideWaveform(scroll, newest, 1000 / 60);
+		steps.push(next - scroll);
+		scroll = next;
+		expect(scroll).toBeLessThanOrEqual(newest);
+	}
+	const settled = steps.slice(60);
+	expect(Math.min(...settled)).toBeGreaterThan(0.1);
+	expect(Math.max(...settled)).toBeLessThan(0.35);
 });

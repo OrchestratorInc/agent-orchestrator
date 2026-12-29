@@ -1,7 +1,7 @@
 import { Button, HStack, Label, Menu, Picker, RNHostView, Section, Spacer, Text, Toggle } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, disabled as disabledModifier, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { haptics } from "../haptics";
 import { EffortSliderGauge } from "../effort-slider-host";
 import { PermissionPickerButton } from "../permission-picker";
@@ -59,11 +59,27 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 		if (!choice.selected) choose(row, choice.value);
 	};
 
-	const capsuleLabel = pending
-		? <ModelCapsuleLabel mark={<HarnessImage harness={pending.harness} />} title={pending.modelLabel} />
-		: <ModelCapsuleLabel mark={snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null} title={parts.model || "Model"} />;
+	// The whole name or the agent's mark alone, never a name cut to an ellipsis.
+	const capsuleMark = pending ? <HarnessImage harness={pending.harness} /> : snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null;
+	const capsuleTitle = pending ? pending.modelLabel : parts.model || "Model";
+	const [rowWidth, setRowWidth] = useState<number | null>(null);
+	const [capsuleWidth, setCapsuleWidth] = useState<number | null>(null);
+	const beside = (effort && (effort.choices.length || effort.toggles) ? touchTarget : 0) + (permissions?.choices.length ? touchTarget : 0);
+	const compact = rowWidth !== null && capsuleWidth !== null && capsuleWidth + beside > rowWidth + 0.5;
+	const capsuleLabel = <ModelCapsuleLabel mark={capsuleMark} title={capsuleTitle} compact={compact} />;
 	const capsuleModifiers = useTriggerModifiers({ label: pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: off });
+
 	return (
+		<View style={styles.slot} onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}>
+		<View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.measure}>
+			<View style={styles.measured} onLayout={(event) => setCapsuleWidth(event.nativeEvent.layout.width)}>
+				<InlineHost matchContents colorScheme={scheme}>
+					<HStack modifiers={[controlsRowTypeSize()]}>
+						<ModelCapsuleLabel mark={capsuleMark} title={capsuleTitle} />
+					</HStack>
+				</InlineHost>
+			</View>
+		</View>
 		<InlineHost style={styles.host} colorScheme={scheme}>
 			{/* Who runs the turn and its effort at the row's start beside attach,
 			    approvals at its end beside the round button; the space between
@@ -156,6 +172,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 				) : null}
 			</HStack>
 		</InlineHost>
+		</View>
 	);
 }
 
@@ -183,5 +200,8 @@ function SettingPicker({ row, onChoose }: { row: TurnSettingRow; onChoose(choice
 }
 
 const styles = StyleSheet.create({
+	slot: { alignSelf: "stretch", height: touchTarget },
 	host: { alignSelf: "stretch", height: touchTarget },
+	measure: { position: "absolute", top: 0, left: 0, width: 2000, opacity: 0, flexDirection: "row", alignItems: "flex-start" },
+	measured: { alignSelf: "flex-start" },
 });

@@ -116,7 +116,7 @@ describe("chat composer pill", () => {
 	});
 
 	it("uses the latest native text when a pasted draft grows before React renders", () => {
-		expect(composer).toContain("onChangeText={takeTyped}");
+		expect(composer).toContain("onChangeText={takeField}");
 		expect(composer).toContain("latestText.current = next;\n\t\tsetText(next);");
 		expect(composer).toContain('latestText.current = "";\n\t\t\tsetText("");');
 	});
@@ -210,7 +210,7 @@ describe("collapsed and expanded composer", () => {
 		expect(composer).toContain("const dictating = listening || transcribing;");
 		// `keyboardSend.holding` covers a hardware-Return send, whose read-only field
 		// is away for a moment after the draft clears (see useKeyboardSendRefocus).
-		expect(composer).toContain("const expanded = !dictating && (focused || keyboardSend.holding || hasDraft || attachments.length > 0);");
+		expect(composer).toContain("const expanded = !slimDictation && (inlineDictation || focused || keyboardSend.holding || hasDraft || attachments.length > 0);");
 		expect(composer).toContain('<Animated.View pointerEvents={expanded ? "box-none" : "none"}');
 	});
 
@@ -227,10 +227,11 @@ describe("collapsed and expanded composer", () => {
 	});
 
 	// The round button: stop the mic, stop the turn, send, or dictate, by what
-	// the prompt holds. Dictating drops the keyboard.
+	// the prompt holds. Dictating from the empty mic drops the keyboard; the card's
+	// own mic beside send dictates into the draft in place.
 	it("follows the prompt with one round button", () => {
 		expect(composer).toContain('const primary = listening ? "stopDictation" : transcribing ? "transcribing" : primaryAction === "stop" ? "stopTurn" : nothingToSend && canDictate ? "dictate" : "send";');
-		expect(composer).toContain('onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}');
+		expect(composer).toContain('onPress={() => { if (inlineDictation) { finishInline(); return; } if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}');
 	});
 });
 

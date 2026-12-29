@@ -144,3 +144,121 @@ it("keeps Steer on the draft only where queued messages can't steer, even with o
 	expect(busy.onSteer).toHaveBeenCalledWith("Skip the docs");
 	expect(busy.onSend).not.toHaveBeenCalled();
 });
+
+// Once something is drafted the round button sends, which used to leave no way
+// to dictate more into the draft. A plain mic sits just before it in the card's
+// row, and dictation from it is inline: the keyboard stays up and the card stays
+// open with the draft in view.
+const typeDraft = async (value: string) => {
+	await act(async () => { renderer.root.findByType("TextInput" as never).props.onChangeText(value); });
+};
+const stubVoice = (state: string, extra: Record<string, unknown> = {}) => ({ state, mode: "latched", partial: "", pressIn: vi.fn(), pressOut: vi.fn(), toggleLatched: vi.fn(), subscribeLevel: () => () => {}, ...extra });
+const hidden = (node: { props: { style?: unknown } }) => flatten(node.props.style).display === "none";
+
+it("sends on a tap of the send button, and send does nothing else", async () => {
+	const toggleLatched = vi.fn();
+	voice.current = stubVoice("idle", { toggleLatched });
+	const composerProps = props("completed");
+	await act(async () => { renderer = create(<ChatComposer {...composerProps} />); });
+	await typeDraft("fix the bug");
+	const send = renderer.root.findByProps({ accessibilityLabel: "Send message" });
+	expect(send.props.onLongPress).toBeUndefined();
+	await act(async () => { send.props.onPress(); });
+	expect(composerProps.onSend).toHaveBeenCalledWith("fix the bug", undefined, undefined, undefined);
+	expect(toggleLatched).not.toHaveBeenCalled();
+});
+
+it("shows the plain mic beside send once there is a draft, and dictates inline from it", async () => {
+	const { Keyboard } = await import("react-native");
+	// As the hook does, starting moves the mic to "starting" in the same update.
+	const toggleLatched: ReturnType<typeof vi.fn> = vi.fn(() => { voice.current = stubVoice("starting", { toggleLatched }); });
+	voice.current = stubVoice("idle", { toggleLatched });
+	const composerProps = props("completed");
+	await act(async () => { renderer = create(<ChatComposer {...composerProps} />); });
+	// Empty: the round button is the mic, and there is no second one.
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Dictate" })).toHaveLength(0);
+	await typeDraft("fix the bug");
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Dictate" }).props.onPress(); });
+	expect(toggleLatched).toHaveBeenCalledTimes(1);
+
+	voice.current = stubVoice("recording", { toggleLatched, partial: "and add a test" });
+	await act(async () => { renderer.update(<ChatComposer {...composerProps} />); });
+	// The keyboard and the field stay, and the words follow the draft in it.
+	expect(Keyboard.dismiss).not.toHaveBeenCalled();
+	const field = renderer.root.findByType("TextInput" as never);
+	expect(hidden(field)).toBe(false);
+	expect(field.props.value).toBe("fix the bug and add a test");
+	expect(renderer.root.findAllByType("ChatAttachmentMenu" as never)).toHaveLength(0);
+	expect(renderer.root.findAllByType("ChatTurnSettingsControl" as never)).toHaveLength(0);
+	expect(renderer.root.findByProps({ accessibilityLabel: "and add a test" })).toBeTruthy();
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Dictate" })).toHaveLength(0);
+
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Stop dictating" }).props.onPress(); });
+	expect(toggleLatched).toHaveBeenCalledTimes(2);
+	expect(Keyboard.dismiss).not.toHaveBeenCalled();
+	expect(composerProps.onSend).not.toHaveBeenCalled();
+
+	voice.current = stubVoice("idle", { toggleLatched });
+	await act(async () => { renderer.update(<ChatComposer {...composerProps} />); });
+	expect(renderer.root.findByProps({ accessibilityLabel: "Send message" })).toBeTruthy();
+	expect(renderer.root.findByProps({ accessibilityLabel: "Dictate" })).toBeTruthy();
+});
+
+async function dictateInline(partial: string) {
+	const toggleLatched: ReturnType<typeof vi.fn> = vi.fn(() => { voice.current = stubVoice("starting", { toggleLatched }); });
+	voice.current = stubVoice("idle", { toggleLatched });
+	const composerProps = props("completed");
+	await act(async () => { renderer = create(<ChatComposer {...composerProps} />); });
+	await typeDraft("fix the bug");
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Dictate" }).props.onPress(); });
+	const show = async (state: string, heard: string) => {
+		voice.current = stubVoice(state, { toggleLatched, partial: heard });
+		await act(async () => { renderer.update(<ChatComposer {...composerProps} />); });
+	};
+	await show("recording", partial);
+	return { toggleLatched, show, value: () => renderer.root.findByType("TextInput" as never).props.value as string };
+}
+
+it("ends inline dictation when the words are typed over, keeping what is on screen once", async () => {
+	const { toggleLatched, show, value } = await dictateInline("and add a test");
+	await typeDraft("fix the bug and add a test!");
+	expect(toggleLatched).toHaveBeenCalledTimes(2);
+	await show("recording", "and add a test please");
+	expect(value()).toBe("fix the bug and add a test!");
+	await show("idle", "");
+	expect(value()).toBe("fix the bug and add a test!");
+});
+
+it("keeps the words on screen when inline dictation is cut short", async () => {
+	const { show, value } = await dictateInline("and add a test");
+	await show("idle", "");
+	expect(value()).toBe("fix the bug and add a test");
+});
+
+it("offers the plain mic while a turn runs, beside the stop-turn button", async () => {
+	voice.current = stubVoice("idle");
+	await act(async () => { renderer = create(<ChatComposer {...props("running")} />); });
+	expect(renderer.root.findByProps({ accessibilityLabel: "Stop turn" })).toBeTruthy();
+	expect(renderer.root.findByProps({ accessibilityLabel: "Dictate" })).toBeTruthy();
+});
+
+it("keeps the slim dictation for the empty mic: the keyboard drops and the field hides", async () => {
+	const { Keyboard } = await import("react-native");
+	const toggleLatched = vi.fn();
+	voice.current = stubVoice("idle", { toggleLatched });
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} />); });
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Dictate a message" }).props.onPress(); });
+	expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+	voice.current = stubVoice("recording", { toggleLatched });
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} />); });
+	expect(hidden(renderer.root.findByType("TextInput" as never))).toBe(true);
+	expect(renderer.root.findAllByType("ChatAttachmentMenu" as never)).toHaveLength(0);
+});
+
+it("leaves out the plain mic where the device can't dictate", async () => {
+	voice.current = stubVoice("unavailable");
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} />); });
+	await typeDraft("fix the bug");
+	expect(renderer.root.findByProps({ accessibilityLabel: "Send message" })).toBeTruthy();
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Dictate" })).toHaveLength(0);
+});

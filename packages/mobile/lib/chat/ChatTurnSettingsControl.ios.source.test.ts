@@ -28,8 +28,19 @@ describe("iOS chat controls row", () => {
 		expect(source).toContain("onChoose={() => otherAgents.onPick(repickedSwitch({");
 		expect(source).toContain("}, pending, otherAgents.fast))}");
 		expect(source).toContain("if (pending) otherAgents?.onPick(undefined);");
-		expect(source).toContain("<ModelCapsuleLabel mark={<HarnessImage harness={pending.harness} />} title={pending.modelLabel} />");
+		expect(source).toContain("const capsuleMark = pending ? <HarnessImage harness={pending.harness} /> : snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null;");
+		expect(source).toContain('const capsuleTitle = pending ? pending.modelLabel : parts.model || "Model";');
 		expect(source.indexOf('<Section title="Other agents">')).toBeLessThan(source.indexOf("{otherRows.map((row) => <SettingPicker"));
+	});
+});
+
+describe("iOS model capsule", () => {
+	// A busy row (steer and the mic beside the round button), a narrow phone or
+	// large text cut the model's name down to a bare "…". The capsule shows the
+	// whole name or the agent's mark alone, measured against the row's room.
+	it("shows the whole name or the mark alone, never a name cut to an ellipsis", () => {
+		expect(source).toContain("const compact = rowWidth !== null && capsuleWidth !== null && capsuleWidth + beside > rowWidth + 0.5;");
+		expect(source).toContain("const capsuleLabel = <ModelCapsuleLabel mark={capsuleMark} title={capsuleTitle} compact={compact} />;");
 	});
 });
 
