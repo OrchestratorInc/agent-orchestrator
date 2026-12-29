@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 type questionField struct {
@@ -158,12 +159,48 @@ func FirstSentence(text string) string {
 
 const maxQuestionNote = 3500
 
+// OpenQuestion is a worker's question that waits for the user. AnswerWith is the tool or command that answers it.
+type OpenQuestion struct {
+	Worker, Link, AnswerWith string
+	Since                    time.Time
+	Schema                   json.RawMessage
+	Summary                  string
+}
+
+const (
+	maxOpenQuestions = 10
+	maxOpenQuestion  = 800
+)
+
+// OpenQuestionsNote goes with the user's message to an orchestrator: the worker questions they were asked, oldest first, so
+// it can tell which one the message answers. It is empty when none is open.
+func OpenQuestionsNote(open []OpenQuestion) string {
+	if len(open) == 0 {
+		return ""
+	}
+	open = slices.Clone(open)
+	slices.SortStableFunc(open, func(a, b OpenQuestion) int { return a.Since.Compare(b.Since) })
+	var b strings.Builder
+	b.WriteString("Worker questions the user was asked, still open. If this message answers one, pass it on:")
+	for i, q := range open {
+		if i == maxOpenQuestions {
+			fmt.Fprintf(&b, "\n\nand %d more", len(open)-i)
+			break
+		}
+		fmt.Fprintf(&b, "\n\n[%s](%s), answer with %s:\n%s", q.Worker, q.Link, q.AnswerWith, clip(QuestionBody(q.Schema, q.Summary), maxOpenQuestion))
+	}
+	return b.String()
+}
+
+func clip(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return text
+}
+
 // QuestionNote is what a worker's question tells its orchestrator when it is woken with it. answerWith is the tool or command that answers it.
 func QuestionNote(answerWith string, schema json.RawMessage, summary string) string {
-	text := []rune(QuestionBody(schema, summary))
-	if len(text) > maxQuestionNote {
-		text = append(text[:maxQuestionNote], '…')
-	}
 	return fmt.Sprintf("It asks in its own chat:\n%s\n\nAnswer with %s when the answer follows from the task or from what the user said. "+
-		"Otherwise leave it: once your turn ends the user is asked in that chat, so do not repeat it. If it is no longer open, the user answered it.", string(text), answerWith)
+		"Otherwise leave it: once your turn ends the user is asked in that chat, so do not repeat it. If it is no longer open, the user answered it.", clip(QuestionBody(schema, summary), maxQuestionNote), answerWith)
 }

@@ -29,7 +29,7 @@ type Item struct {
 	WorkerPRs  []string
 	// Others are when the worker's other items waited that only its link names. SettledAt is zero while one still waits.
 	Others []SettledInteraction
-	// Undismissed is set for one no message clears, as a permission request.
+	// Undismissed is set for one no message clears: a question or a permission request waits until it is answered or withdrawn.
 	Undismissed bool
 }
 

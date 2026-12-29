@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -67,6 +69,8 @@ type need struct {
 	aside bool
 	// direct is set for the user's own business with a worker, which the orchestrator does not handle.
 	direct bool
+	// ask is the open question or request it shows.
+	ask domain.OpenInteraction
 }
 
 // List returns a project's open items: permission requests first, then the longest wait first.
@@ -90,6 +94,29 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 		)
 	})
 	return out, nil
+}
+
+// UserMessage lists the worker questions the user was asked with their message to the orchestrator, so it can pass an answer on.
+func (n *NeedsYou) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) (string, func(bool)) {
+	done := func(bool) {}
+	if !n.v2(ctx) || orchestrator.ProjectID == "" {
+		return "", done
+	}
+	needs, _, err := n.open(ctx, orchestrator.ProjectID)
+	if err != nil {
+		slog.Default().Warn("orchestrator: list the workers' open questions", "projectID", orchestrator.ProjectID, "error", err)
+		return "", done
+	}
+	var open []needsyou.OpenQuestion
+	for _, item := range needs {
+		if item.Kind == domain.NeedsYouQuestion && !item.aside && item.ask.RequestID != "" {
+			open = append(open, needsyou.OpenQuestion{
+				Worker: item.SessionName, Link: item.tie.WorkerLink, Since: item.Since, Schema: askSchema(item.ask.Detail), Summary: item.ask.Summary,
+				AnswerWith: fmt.Sprintf("pending_respond (sessionId %s, requestId %s)", item.SessionID, item.ask.RequestID),
+			})
+		}
+	}
+	return needsyou.OpenQuestionsNote(open), done
 }
 
 // open is every need nothing else handles, with the chat that tells which ones the user dealt with.
@@ -286,7 +313,7 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		}
 		item := workerNeed(rec, kind, ask.ID, text, ask.CreatedAt)
 		item.Title, item.More = cmp.Or(title, item.Title), more
-		item.tie.Undismissed, item.aside = kind == domain.NeedsYouPermission, isSub || connector
+		item.tie.Undismissed, item.aside, item.ask = true, isSub || connector, ask
 		if !isSub {
 			if item.handled, err = n.withOrchestrator(ctx, project, orchestrator, rec, ask); err != nil {
 				return nil, err
@@ -310,7 +337,7 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 			continue
 		}
 		item := workerNeed(rec, kind, string(rec.ID), "", rec.Activity.LastActivityAt)
-		item.tie.Undismissed = kind == domain.NeedsYouPermission
+		item.tie.Undismissed = true
 		out = append(out, item)
 	}
 	return out, nil

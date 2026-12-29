@@ -387,29 +387,41 @@ func TestNeedsYouKeepsAPermissionUntilItIsDecided(t *testing.T) {
 	r.wants("decided")
 }
 
-func TestNeedsYouClearsAQuestion(t *testing.T) {
+func TestNeedsYouKeepsAQuestionUntilItIsAnswered(t *testing.T) {
 	r := newNeedsRig(t)
 	chat := r.chat(r.worker, domain.ConversationScopeSession)
-	link := fmt.Sprintf("[The worker](ao://sessions/proj/%s)", r.worker)
-	first := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?"})
+	note := func(when string, want ...string) {
+		t.Helper()
+		got, _ := r.needsYou().UserMessage(r.ctx, domain.SessionRecord{ID: r.orchestratorID(), ProjectID: "proj"})
+		if (got == "") != (len(want) == 0) {
+			t.Fatalf("%s: note = %q", when, got)
+		}
+		for _, text := range want {
+			if !strings.Contains(got, text) {
+				t.Fatalf("%s: note = %q, want %q", when, got, text)
+			}
+		}
+	}
+	region := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?", Options: []askuser.Option{{Label: "Mumbai"}, {Label: "Ohio"}}})
 	r.waited()
-	r.says(r.user(), link+" opened "+workerPRLink)
+	r.wants("asked", domain.NeedsYouQuestion)
+	r.user(r.says(r.user(), fmt.Sprintf("[The worker](ao://sessions/proj/%s) asks for a region.", r.worker)))
 	r.user()
-	r.wants("a message about its PR", domain.NeedsYouQuestion)
-	r.user(r.says(r.user("other"), link+" asks for a region."))
-	r.wants("reacted to")
-	r.must(r.store.ResolveApproval(r.ctx, chat, first, `{}`, r.now))
-	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
+	r.wants("the user reacted, replied and wrote on", domain.NeedsYouQuestion)
+	note("one is open", "requestId "+region, "sessionId "+string(r.worker), "Which region?", "Ohio")
+
+	zone := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
+	r.asks(chat, domain.ActivityKindApproval)
 	r.waited()
-	r.wants("a new question", domain.NeedsYouQuestion)
-	disk := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which disk?"})
-	r.waited()
-	r.user(r.says(r.user("other"), link+" asks for a zone."))
-	r.wants("a reaction that may be about either", domain.NeedsYouQuestion, domain.NeedsYouQuestion)
-	r.must(r.store.ResolveApproval(r.ctx, chat, disk, `{}`, r.now))
-	r.wants("the other one was answered since", domain.NeedsYouQuestion)
-	r.user(r.says(r.user("other"), link+" still asks for a zone."))
-	r.wants("a reaction to a message about the only one left")
+	note("two are open", "requestId "+region, "requestId "+zone, "Which zone?")
+	if got, _ := r.needsYou().UserMessage(r.ctx, domain.SessionRecord{ID: r.orchestratorID(), ProjectID: "proj"}); strings.Contains(got, "Run gh issue create") {
+		t.Fatalf("a permission request is the user's alone: %q", got)
+	}
+	r.must(r.store.ResolveApproval(r.ctx, chat, region, `{}`, r.now))
+	r.wants("one was answered", domain.NeedsYouPermission, domain.NeedsYouQuestion)
+	r.must(r.store.ResolveApproval(r.ctx, chat, zone, `{}`, r.now))
+	r.wants("both were answered", domain.NeedsYouPermission)
+	note("both were answered")
 }
 
 func TestNeedsYouShowsABlockedWorkerOnceNothingHandlesIt(t *testing.T) {
