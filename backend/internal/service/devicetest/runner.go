@@ -520,7 +520,13 @@ func extractZip(archive, destDir, platform string) error {
 		if err != nil {
 			return fmt.Errorf("opening entry %q: %w", clean, err)
 		}
-		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		perm := f.Mode().Perm()
+		if perm&0o111 != 0 {
+			perm = 0o755
+		} else {
+			perm = 0o644
+		}
+		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 		if err != nil {
 			rc.Close()
 			return fmt.Errorf("creating %q: %w", clean, err)
@@ -787,14 +793,14 @@ func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (
 	var appPath, xctestrunPath string
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasSuffix(name, ".app") && (e.IsDir() || e.Type().IsRegular()) {
+		if strings.HasSuffix(name, ".app") && e.IsDir() {
 			appPath = filepath.Join(extractDir, name)
 		} else if strings.HasSuffix(name, ".xctestrun") && e.Type().IsRegular() {
 			xctestrunPath = filepath.Join(extractDir, name)
 		}
 	}
 	if appPath == "" {
-		return BuildPaths{}, fmt.Errorf("no .app bundle found in %s", extractDir)
+		return BuildPaths{}, fmt.Errorf("no .app bundle directory found in %s", extractDir)
 	}
 	if xctestrunPath == "" {
 		return BuildPaths{}, fmt.Errorf("no .xctestrun found in %s: build package must include a companion .xctestrun", extractDir)
