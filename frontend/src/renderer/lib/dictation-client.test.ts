@@ -99,12 +99,20 @@ afterEach(async () => {
 
 it("carries a forced language to the local stream and to native dictation", async () => {
 	localStorage.setItem("ao.dictation.language", "de-DE");
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
 	await dictationClient.start();
 	expect(Socket.instances[0].url).toContain("language=de-DE");
+	await Socket.instances[0].emit({ type: "end", text: "Hallo." });
+	expect(events.at(-1)).toEqual({ type: "end", text: "Hallo.", language: "de-DE" });
 	await dictationClient.cancel();
 	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
 	await dictationClient.start();
 	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true, language: "de-DE" });
+	const run = mocks.nativeStart.mock.calls.at(-1)![0];
+	for (const listener of mocks.nativeListeners) listener({ type: "end", text: "Guten Tag.", run } as DictationEvent);
+	expect(events.at(-1)).toMatchObject({ text: "Guten Tag.", language: "de-DE" });
+	off();
 	await dictationClient.cancel();
 });
 

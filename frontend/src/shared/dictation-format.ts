@@ -4,16 +4,18 @@ export function formatDictation(text: string, language?: string): string {
 }
 
 const ENGLISH_WORDS = new Set(
-	"the and is are was were this that these those it its with for from of to you your we our they have has should would could can will not then when what which there first second third add fix run make use let please i i'm it's don't".split(
+	"the and were this that these those it its with from you your they has should would could then when what which there here because need want think know yeah first second third add fix run make change update remove check please i'm it's don't we're".split(
 		" ",
 	),
 );
+const SHARED_WORDS = new Set("a i is are was will we our of for to at my but not have can let me use just".split(" "));
 
 function isEnglish(text: string, language?: string): boolean {
 	if (language) return /^en(?:[-_]|$)/i.test(language);
 	const words = text.toLowerCase().replaceAll("’", "'").match(/[\p{L}']+/gu) ?? [];
-	const known = words.filter((word) => ENGLISH_WORDS.has(word)).length;
-	return known > 0 && known / words.length >= 0.15;
+	const english = words.filter((word) => ENGLISH_WORDS.has(word));
+	const shared = words.filter((word) => SHARED_WORDS.has(word));
+	return new Set(english).size > 1 && (english.length + shared.length) / words.length >= 0.15;
 }
 
 const COMMANDS = new Set(["npm", "npx", "pnpm", "yarn", "git", "gh", "docker", "kubectl", "curl", "cd", "ls", "ao"]);
@@ -45,7 +47,7 @@ function removeFillers(text: string): string {
 	return (done + rest).replace(/\b(the|a|an|I|we|to|and|of)(?: \1\b)+(?!['’-])/gi, "$1");
 }
 
-const NUMBER = String.raw`(?:\d+(?:[.:]\d+)*%?(?:\s?[ap]\.?m\b\.?)?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)`;
+const NUMBER = String.raw`(?:\d+(?:[.,:/]\d+)*%?(?:\s?[ap]\.?m\b\.?)?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)`;
 const DAY = "(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|tonight)\\b";
 const MONTH = "(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b";
 const CORRECTION = String.raw`(?:actually|no,?\s+wait|wait,?\s+no|I\s+mean|or\s+rather|sorry|make\s+that)`;
@@ -57,29 +59,30 @@ const REPLACEMENTS = [
 ].map(
 	([value, flags]) =>
 		new RegExp(
-			String.raw`(?<!\bof (?:the|those|these) )(?<![\w.:$-])(?:\b(at|on|to|in|by|for)\s+)?(${value})(?:,|\.{3}|…)?\s+${CORRECTION}(?:,|\.{3}|…)?\s+(?:\1\s+)?(${value})(?![\w-])`,
+			String.raw`(?<!\bof (?:the|those|these) )(?<![\w.,:/$-])(?:\b(at|on|to|in|by|for)\s+)?(${value})(?:,|\.{3}|…)?\s+${CORRECTION}(?:,|\.{3}|…)?\s+(?:\1\s+)?(${value})(?![\w/-]|[.,:]\d)`,
 			flags,
 		),
 );
 
-const RETRACTION = /(^|[,.!?;…]\s*|\s)(?:scratch that|strike that|never ?mind)(?=([,.!?;…]+)|\s|$)/gi;
+const RETRACTION = /[,.!?;…]\s*(?:scratch that|strike that|never ?mind)(?=([,.!?;…]+)|\s|$)/gi;
 
 function backtrack(text: string): string {
 	for (const pattern of REPLACEMENTS) {
-		text = text.replace(pattern, (_, preposition: string | undefined, from: string, to: string) => {
-			const meridiem = /\s?[ap]\.?m\.?$/i.exec(from)?.[0];
-			const kept = meridiem && /^\d+(?::\d+)?$/.test(to) ? to + meridiem : to;
+		text = text.replace(pattern, (match, preposition: string | undefined, from: string, to: string) => {
+			const UNIT = /(?:\s?[ap]\.?m\.?|%)$/i;
+			const unit = UNIT.test(to) ? undefined : UNIT.exec(from)?.[0];
+			if (unit && !/^\d/.test(to)) return match;
+			const kept = unit ? to + unit : to;
 			return preposition ? `${preposition} ${kept}` : kept;
 		});
 	}
 	RETRACTION.lastIndex = 0;
 	for (let match = RETRACTION.exec(text); match; match = RETRACTION.exec(text)) {
-		const lead = match[1]!.trim();
-		const tail = match[2] ?? "";
+		const tail = match[1] ?? "";
 		const atEnd = match.index + match[0].length === text.length;
 		if (!tail && !atEnd) continue;
 		const attempt = text.slice(0, match.index);
-		if (!attempt.trim() || (!lead && !tail)) continue;
+		if (!attempt.trim()) continue;
 		const boundary = Math.max(...[...attempt.matchAll(/[.!?]\s+|\n/g)].map((end) => end.index + end[0].length), 0);
 		let before = text.slice(0, boundary);
 		let after = text.slice(match.index + match[0].length + tail.length).trimStart();
@@ -98,13 +101,9 @@ function backtrack(text: string): string {
 }
 
 function breakLines(text: string): string {
-	const NOT_CONTENT = String.raw`(?<!\b(?:a|an|the|each|every|per|this|that|one|any|no|with|insert|add)\s)`;
 	return text
-		.replace(
-			new RegExp(String.raw`([,;]?)\s*${NOT_CONTENT}\b(new line|new paragraph)\b(?!\s+(?:characters?|at|to|in|after|before|between|of|for)\b)[,.;:]?\s*`, "gi"),
-			(_, _comma: string, cue: string) => (/paragraph/i.test(cue) ? "\n\n" : "\n"),
-		)
-		.replace(/\n([a-z])/g, (line) => `\n${capitalize(line.slice(1))}`);
+		.replace(/[,;]?\s*(?<=(?:^|[,.;:!?])\s*)(new line|new paragraph)(?:[,.;:!?]+\s*|\s*$)/gi, (_, cue: string) => (/paragraph/i.test(cue) ? "\n\n" : "\n"))
+		.replace(/(?<=\n)[a-z].*/g, capitalize);
 }
 
 type Marker = { start: number; end: number; value: number };
@@ -113,31 +112,39 @@ const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seven
 const CARDINALS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const CLAUSE = String.raw`(?<=^|[.,:;!?\n]\s*|[.,:;!?\n]\s*(?:and|then|and then)\s+|\b(?:is|are)\s+)`;
 
-const FAMILIES: { pattern: RegExp; minimum: number; value(word: string): number }[] = [
+const nextWord = (words: string[], count: number) => (words[count] ? new RegExp(String.raw`\b${words[count]}(?:ly)?[,.:]\s`, "i") : undefined);
+const nextDigit = (count: number) => new RegExp(String.raw`(?:^|\s)${count + 1}[.)]\s`);
+
+const FAMILIES: { pattern: RegExp; minimum: number; value(word: string): number; next?(count: number): RegExp | undefined }[] = [
 	{
 		pattern: new RegExp(String.raw`${CLAUSE}(${ORDINALS.join("|")})(?:ly)?\b(?:\s+of all)?(?!-)[,:]?\s+`, "gi"),
 		minimum: 2,
 		value: (word) => ORDINALS.indexOf(word) + 1,
+		next: (count) => nextWord(ORDINALS, count),
 	},
 	{
 		pattern: new RegExp(String.raw`(?<=^|\s)(${ORDINALS.map((word) => word[0]!.toUpperCase() + word.slice(1)).join("|")})(?:ly)?[,:]\s+`, "g"),
 		minimum: 2,
 		value: (word) => ORDINALS.indexOf(word) + 1,
+		next: (count) => nextWord(ORDINALS, count),
 	},
 	{
 		pattern: new RegExp(String.raw`${CLAUSE}(?:number\s+)?(${CARDINALS.join("|")})[,.:]\s+`, "gi"),
 		minimum: 2,
 		value: (word) => CARDINALS.indexOf(word) + 1,
+		next: (count) => nextWord(CARDINALS, count),
 	},
 	{
-		pattern: /(?<=^|[.,:;!?\n]\s*|[.,:;!?\n]\s*and\s+)(\d{1,2})[.):,]\s+/g,
+		pattern: /(?<=^|[.,:;!?\n]\s*|[.,:;!?\n]\s*and\s+)(?<!\d[.,:])(\d{1,2})[.):,]\s+/g,
 		minimum: 2,
 		value: Number,
+		next: nextDigit,
 	},
 	{
 		pattern: /(?<=^|\s)(?<!\b(?:step|version|phase|part|page|section|chapter|issue|line|level|number|to|and|or|of|at|is)\s+)(\d{1,2})[.)]\s+/gi,
 		minimum: 3,
 		value: Number,
+		next: nextDigit,
 	},
 	{
 		pattern: /(?<!\b(?:a|the|each|every|this|that|one|first|last|another)\s+)\b(?:next\s+)?bullet(?:\s+point)?\b(?!\s+(?:points?|lists?)\b)[,.:]?\s+/gi,
@@ -159,6 +166,7 @@ function layOutList(text: string): string {
 	for (const family of FAMILIES) {
 		const markers = findMarkers(text, family);
 		if (markers.length < family.minimum) continue;
+		if (family.next?.(markers.length)?.test(text.slice(markers.at(-1)!.end))) continue;
 		const bodies = markers.map((marker, index) => text.slice(marker.end, markers[index + 1]?.start));
 		const openings = bodies.map((body) => /[\p{L}\p{N}]+/u.exec(body)?.[0].toLowerCase());
 		if (openings.some((word) => !word) || new Set(openings).size === 1) continue;
@@ -185,7 +193,12 @@ function layOutList(text: string): string {
 				.replace(/[,;]$/, "");
 			return capitalize(isLong(item) ? item : item.replace(/(?<!\.)\.$/, ""));
 		});
-		const list = items.map((item, index) => (markers[0]!.value > 0 ? `${index + 1}. ${item}` : `- ${item}`)).join("\n");
+		const list = items
+			.map((item, index) => {
+				const gap = index === items.length - 1 ? "" : /\n\n\s*$/.test(bodies[index]!) ? "\n\n" : "\n";
+				return (markers[0]!.value > 0 ? `${index + 1}. ${item}` : `- ${item}`) + gap;
+			})
+			.join("");
 		const lead = text
 			.slice(0, markers[0]!.start)
 			.trim()
