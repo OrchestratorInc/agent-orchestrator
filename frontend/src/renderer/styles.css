@@ -1130,6 +1130,11 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	animation-range: exit-crossing 0% exit-crossing 100%;
 }
 
+/* The slid window still counts as scrollable overflow, so the list clips it. */
+html[data-window-translucent="true"] [data-orchestrators-list] {
+	overflow-y: clip;
+}
+
 @keyframes orchestrator-workers-window {
 	from { transform: translateY(0); }
 	to { transform: translateY(100%); }
