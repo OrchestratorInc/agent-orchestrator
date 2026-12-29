@@ -24,6 +24,12 @@ type deviceTestAction struct {
 	RequestID string `json:"requestId"`
 }
 
+type cancelResponse struct {
+	Cancelled bool               `json:"cancelled"`
+	Running   *bool              `json:"running,omitempty"`
+	Result    *devicetest.Result `json:"result,omitempty"`
+}
+
 func (c *DeviceTestsController) handle(w http.ResponseWriter, r *http.Request) {
 	if c.Runner == nil {
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "error", "not_implemented", "Device testing is not available on this host.", nil)
@@ -43,16 +49,22 @@ func (c *DeviceTestsController) handle(w http.ResponseWriter, r *http.Request) {
 
 	var action deviceTestAction
 	if err := json.Unmarshal(body, &action); err == nil && action.Action == "cancel" {
-		if action.RequestID != "" {
-			c.Runner.CancelTest(action.RequestID)
-		}
-		status, err := c.Runner.PollTest(r.Context(), action.RequestID)
-		if err != nil {
-			envelope.WriteJSON(w, http.StatusOK, devicetest.Status{Cancelled: true})
+		if action.RequestID == "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "error", "bad_request", "Missing requestId for cancel.", nil)
 			return
 		}
-		status.Cancelled = true
-		envelope.WriteJSON(w, http.StatusOK, status)
+		c.Runner.CancelTest(action.RequestID)
+		status, err := c.Runner.PollTest(r.Context(), action.RequestID)
+		if err != nil {
+			envelope.WriteJSON(w, http.StatusOK, cancelResponse{Cancelled: true})
+			return
+		}
+		resp := cancelResponse{
+			Cancelled: true,
+			Running:   &status.Running,
+			Result:    status.Result,
+		}
+		envelope.WriteJSON(w, http.StatusOK, resp)
 		return
 	}
 

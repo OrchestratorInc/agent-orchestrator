@@ -2380,8 +2380,10 @@ func TestValidateBuildURLParseErrorRedacted(t *testing.T) {
 func stageExtractedIOS(t *testing.T, buildDir, localName string) {
 	t.Helper()
 	extractDir := filepath.Join(buildDir, localName)
-	os.MkdirAll(extractDir, 0o755)
-	os.WriteFile(filepath.Join(extractDir, "App.app"), []byte("fake-app"), 0o644)
+	appDir := filepath.Join(extractDir, "App.app")
+	os.MkdirAll(appDir, 0o755)
+	os.WriteFile(filepath.Join(appDir, "Info.plist"), []byte("<plist/>"), 0o644)
+	os.WriteFile(filepath.Join(appDir, "App"), []byte("fake-binary"), 0o644)
 	os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), []byte("fake-xctestrun"), 0o644)
 	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
 }
@@ -2515,8 +2517,9 @@ done
 
 func TestCleanDirectoryIOSProvisioningFixture(t *testing.T) {
 	zipContent := makeTestZip(t, map[string][]byte{
-		"App.app":       []byte("clean-ios-app"),
-		"App.xctestrun": []byte("clean-ios-xctestrun"),
+		"App.app/Info.plist": []byte("<plist/>"),
+		"App.app/App":        []byte("clean-ios-binary"),
+		"App.xctestrun":      []byte("clean-ios-xctestrun"),
 	})
 	digest := digestOf(zipContent)
 
@@ -2576,9 +2579,17 @@ func TestCleanDirectoryIOSProvisioningFixture(t *testing.T) {
 	}
 
 	localName := "build-" + reqID
-	appFile := filepath.Join(buildDir, localName, "App.app")
-	if _, err := os.Stat(appFile); err != nil {
+	appDir := filepath.Join(buildDir, localName, "App.app")
+	info, err := os.Stat(appDir)
+	if err != nil {
 		t.Fatalf(".app not found after provisioning: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatal(".app should be a directory bundle")
+	}
+	plist := filepath.Join(appDir, "Info.plist")
+	if _, err := os.Stat(plist); err != nil {
+		t.Fatalf("Info.plist not found inside .app bundle: %v", err)
 	}
 	xctestrun := filepath.Join(buildDir, localName, "App.xctestrun")
 	if _, err := os.Stat(xctestrun); err != nil {
@@ -2587,23 +2598,29 @@ func TestCleanDirectoryIOSProvisioningFixture(t *testing.T) {
 }
 
 func TestZipPathTraversalRejected(t *testing.T) {
-	var buf bytes.Buffer
-	w := zip.NewWriter(&buf)
-	f, _ := w.Create("../../../etc/evil.apk")
-	f.Write([]byte("evil"))
-	w.Close()
+	for _, name := range []string{
+		"../../../etc/evil.apk",
+		"../evil.apk",
+		"../../passwd",
+	} {
+		var buf bytes.Buffer
+		w := zip.NewWriter(&buf)
+		f, _ := w.Create(name)
+		f.Write([]byte("evil"))
+		w.Close()
 
-	dir := t.TempDir()
-	archive := filepath.Join(dir, "evil.zip")
-	os.WriteFile(archive, buf.Bytes(), 0o644)
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "evil.zip")
+		os.WriteFile(archive, buf.Bytes(), 0o644)
 
-	extractDir := filepath.Join(dir, "extracted")
-	err := extractZip(archive, extractDir, "android")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "evil.apk")); err == nil {
-		t.Fatal("path traversal should not write outside extract directory")
+		extractDir := filepath.Join(dir, "extracted")
+		err := extractZip(archive, extractDir, "android")
+		if err == nil {
+			t.Fatalf("extractZip should reject path %q", name)
+		}
+		if !strings.Contains(err.Error(), "unsafe path") && !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("unexpected error for %q: %v", name, err)
+		}
 	}
 }
 
@@ -2635,5 +2652,38 @@ func TestZipNonArtifactFilesSkipped(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(extractDir, "test.apk")); err != nil {
 		t.Fatal("test.apk should be extracted")
+	}
+}
+
+func TestZipIOSBundlePreservesNestedPaths(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist": []byte("<plist/>"),
+		"App.app/App":        []byte("binary"),
+		"App.app/Frameworks/Lib.framework/Lib": []byte("dylib"),
+		"App.xctestrun":      []byte("xctestrun"),
+		"README.txt":         []byte("skipped"),
+	})
+
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "test.zip")
+	os.WriteFile(archive, zipContent, 0o644)
+
+	extractDir := filepath.Join(dir, "extracted")
+	err := extractZip(archive, extractDir, "ios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		filepath.Join(extractDir, "App.app", "Info.plist"),
+		filepath.Join(extractDir, "App.app", "App"),
+		filepath.Join(extractDir, "App.app", "Frameworks", "Lib.framework", "Lib"),
+		filepath.Join(extractDir, "App.xctestrun"),
+	} {
+		if _, err := os.Stat(want); err != nil {
+			t.Fatalf("expected %s to be extracted: %v", want, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(extractDir, "README.txt")); err == nil {
+		t.Fatal("non-artifact file should be skipped")
 	}
 }

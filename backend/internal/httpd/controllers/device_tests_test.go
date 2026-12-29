@@ -306,13 +306,17 @@ func TestDeviceTestControllerCancelInFlight(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cancel: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var status devicetest.Status
-	json.Unmarshal(rec.Body.Bytes(), &status)
-	if !status.Cancelled {
-		t.Fatal("cancel response must include cancelled=true")
+
+	var resp map[string]json.RawMessage
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if string(resp["cancelled"]) != "true" {
+		t.Fatal("cancel response must include cancelled:true")
 	}
-	if !status.Running {
-		t.Fatal("in-flight cancel should still report running")
+	if string(resp["running"]) != "true" {
+		t.Fatalf("in-flight cancel should report running:true, got %s", string(resp["running"]))
+	}
+	if _, hasResult := resp["result"]; hasResult {
+		t.Fatal("in-flight cancel should not include result")
 	}
 	close(gate)
 }
@@ -348,16 +352,22 @@ func TestDeviceTestControllerCancelAfterCompletion(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cancel after completion: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var status devicetest.Status
-	json.Unmarshal(rec.Body.Bytes(), &status)
-	if !status.Cancelled {
-		t.Fatal("cancel response must include cancelled=true")
+
+	var resp map[string]json.RawMessage
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if string(resp["cancelled"]) != "true" {
+		t.Fatal("cancel response must include cancelled:true")
 	}
-	if status.Result == nil {
-		t.Fatal("cancel after completion should include the result")
+	if string(resp["running"]) != "false" {
+		t.Fatalf("completed cancel should report running:false, got %s", string(resp["running"]))
 	}
-	if !status.Result.Passed {
-		t.Fatalf("result should still be passed, got: %+v", status.Result)
+	if _, hasResult := resp["result"]; !hasResult {
+		t.Fatal("cancel after completion must include the result as evidence")
+	}
+	var result devicetest.Result
+	json.Unmarshal(resp["result"], &result)
+	if !result.Passed || result.Summary != "all passed" {
+		t.Fatalf("result = %+v, want passed with 'all passed'", result)
 	}
 }
 
@@ -373,10 +383,31 @@ func TestDeviceTestControllerCancelUnknownRequest(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cancel unknown: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var status devicetest.Status
-	json.Unmarshal(rec.Body.Bytes(), &status)
-	if !status.Cancelled {
-		t.Fatal("cancel unknown should return cancelled=true")
+
+	var resp map[string]json.RawMessage
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if string(resp["cancelled"]) != "true" {
+		t.Fatal("cancel unknown should return cancelled:true")
+	}
+	if _, hasRunning := resp["running"]; hasRunning {
+		t.Fatalf("unknown cancel must omit running field, got %s", string(resp["running"]))
+	}
+	if _, hasResult := resp["result"]; hasResult {
+		t.Fatal("unknown cancel must omit result field")
+	}
+}
+
+func TestDeviceTestControllerCancelMissingRequestID(t *testing.T) {
+	runner := devicetest.NewRunner(&routerFakePlatform{}, nil)
+	handler := deviceTestRouter(runner)
+
+	cancelBody := `{"action":"cancel"}`
+	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(cancelBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("cancel with no ID: status = %d, want 400, body = %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -404,10 +435,13 @@ func TestDeviceTestControllerCancelRetryStillCancelled(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("retry cancel %d: status = %d", i, rec.Code)
 		}
-		var status devicetest.Status
-		json.Unmarshal(rec.Body.Bytes(), &status)
-		if !status.Cancelled {
-			t.Fatalf("retry cancel %d: expected cancelled=true", i)
+		var resp map[string]json.RawMessage
+		json.Unmarshal(rec.Body.Bytes(), &resp)
+		if string(resp["cancelled"]) != "true" {
+			t.Fatalf("retry cancel %d: expected cancelled:true", i)
+		}
+		if _, hasRunning := resp["running"]; !hasRunning {
+			t.Fatalf("retry cancel %d: response must include running field for a known request", i)
 		}
 	}
 	close(gate)

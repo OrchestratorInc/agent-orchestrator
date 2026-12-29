@@ -473,6 +473,8 @@ func extractZip(archive, destDir, platform string) error {
 		return fmt.Errorf("opening zip: %w", err)
 	}
 	defer r.Close()
+
+	cleanDest := filepath.Clean(destDir) + string(filepath.Separator)
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return err
 	}
@@ -482,42 +484,67 @@ func extractZip(archive, destDir, platform string) error {
 		if count > maxZipEntries {
 			return errors.New("too many entries in archive")
 		}
-		name := filepath.Base(f.Name)
-		if name == "." || name == ".." || strings.Contains(f.Name, "..") {
+
+		clean := filepath.FromSlash(filepath.Clean(f.Name))
+		if clean == "." || strings.HasPrefix(clean, "..") {
+			return fmt.Errorf("unsafe path in archive: %q", f.Name)
+		}
+
+		dest := filepath.Join(destDir, clean)
+		if !strings.HasPrefix(dest, cleanDest) {
+			return fmt.Errorf("path escapes extraction directory: %q", f.Name)
+		}
+
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlinks not allowed in archive: %q", f.Name)
+		}
+
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return fmt.Errorf("creating directory %q: %w", clean, err)
+			}
 			continue
 		}
-		if !isAllowedArtifact(name, platform) {
+
+		if !isAllowedArtifact(clean, platform) {
 			continue
 		}
 		if f.UncompressedSize64 > maxZipEntrySize {
-			return fmt.Errorf("entry %q exceeds size limit", name)
+			return fmt.Errorf("entry %q exceeds size limit", clean)
 		}
-		dest := filepath.Join(destDir, name)
+
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return fmt.Errorf("creating parent for %q: %w", clean, err)
+		}
 		rc, err := f.Open()
 		if err != nil {
-			return fmt.Errorf("opening entry %q: %w", name, err)
+			return fmt.Errorf("opening entry %q: %w", clean, err)
 		}
-		out, err := os.Create(dest)
+		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 		if err != nil {
 			rc.Close()
-			return fmt.Errorf("creating %q: %w", name, err)
+			return fmt.Errorf("creating %q: %w", clean, err)
 		}
 		_, copyErr := io.Copy(out, io.LimitReader(rc, int64(maxZipEntrySize)+1))
 		rc.Close()
 		out.Close()
 		if copyErr != nil {
-			return fmt.Errorf("extracting %q: %w", name, copyErr)
+			return fmt.Errorf("extracting %q: %w", clean, copyErr)
 		}
 	}
 	return nil
 }
 
-func isAllowedArtifact(name, platform string) bool {
+func isAllowedArtifact(cleanPath, platform string) bool {
+	parts := strings.Split(cleanPath, string(filepath.Separator))
 	switch platform {
 	case "android":
-		return strings.HasSuffix(name, ".apk")
+		return len(parts) == 1 && strings.HasSuffix(cleanPath, ".apk")
 	case "ios":
-		return strings.HasSuffix(name, ".app") || strings.HasSuffix(name, ".xctestrun")
+		if len(parts) == 1 {
+			return strings.HasSuffix(cleanPath, ".xctestrun")
+		}
+		return strings.HasSuffix(parts[0], ".app")
 	}
 	return false
 }
@@ -760,9 +787,9 @@ func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (
 	var appPath, xctestrunPath string
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasSuffix(name, ".app") {
+		if strings.HasSuffix(name, ".app") && (e.IsDir() || e.Type().IsRegular()) {
 			appPath = filepath.Join(extractDir, name)
-		} else if strings.HasSuffix(name, ".xctestrun") {
+		} else if strings.HasSuffix(name, ".xctestrun") && e.Type().IsRegular() {
 			xctestrunPath = filepath.Join(extractDir, name)
 		}
 	}
