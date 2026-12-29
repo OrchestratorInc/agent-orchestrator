@@ -154,7 +154,7 @@ export function createDesktopVoiceProvider(
 		}
 	}
 
-	// Closing the socket during a model load makes the daemon kill the engine, so it stays open until the load ends.
+	// The socket stays open so the phone learns when the model has loaded and the desktop can be used.
 	function warmUp(run: Run, cfg: ServerConfig) {
 		const socket = run.socket;
 		if (!socket) return;
