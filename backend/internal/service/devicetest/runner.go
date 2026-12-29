@@ -216,6 +216,13 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			return Status{}, fmt.Errorf("APK metadata verification failed: %w", err)
 		}
 	}
+	if ip, ok := p.(*IOSPhysicalPlatform); ok {
+		if _, err := ip.verifyXCTestRunPackage(paths, req.TestPlan); err != nil {
+			runCancel()
+			r.removeRun(req.RequestID)
+			return Status{}, fmt.Errorf("iOS package verification failed: %w", err)
+		}
+	}
 
 	capture := parseCapture(req.DataCapture)
 
@@ -379,10 +386,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 
 	if _, err := os.Stat(archiveDest); err != nil {
 		if req.BuildURL == "" {
-			if req.BuildDigest != "" {
-				return fmt.Errorf("no verified archive at %s: supply a buildURL for provisioning", filepath.Base(archiveDest))
-			}
-			return nil
+			return fmt.Errorf("no verified archive at %s: supply a buildURL for provisioning", filepath.Base(archiveDest))
 		}
 		if req.BuildDigest == "" {
 			return errors.New("build digest is required")
@@ -903,25 +907,31 @@ func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (
 	if err != nil {
 		return BuildPaths{}, fmt.Errorf("extracted build not found at %s: supply a buildURL for first-run provisioning", extractDir)
 	}
-	var appPath, xctestrunPath string
+	var appPaths, xctestrunPaths []string
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasSuffix(name, ".app") && e.IsDir() {
-			appPath = filepath.Join(extractDir, name)
+			appPaths = append(appPaths, filepath.Join(extractDir, name))
 		} else if strings.HasSuffix(name, ".xctestrun") && e.Type().IsRegular() {
-			xctestrunPath = filepath.Join(extractDir, name)
+			xctestrunPaths = append(xctestrunPaths, filepath.Join(extractDir, name))
 		}
 	}
-	if appPath == "" {
+	if len(appPaths) == 0 {
 		return BuildPaths{}, fmt.Errorf("no .app bundle directory found in %s", extractDir)
 	}
-	if xctestrunPath == "" {
+	if len(appPaths) > 1 {
+		return BuildPaths{}, fmt.Errorf("ambiguous: %d .app bundles found in %s", len(appPaths), extractDir)
+	}
+	if len(xctestrunPaths) == 0 {
 		return BuildPaths{}, fmt.Errorf("no .xctestrun found in %s: build package must include a companion .xctestrun", extractDir)
+	}
+	if len(xctestrunPaths) > 1 {
+		return BuildPaths{}, fmt.Errorf("ambiguous: %d .xctestrun files found in %s", len(xctestrunPaths), extractDir)
 	}
 	return BuildPaths{
 		ArchivePath:  archivePath,
-		AppPath:      appPath,
-		TestPath:     xctestrunPath,
+		AppPath:      appPaths[0],
+		TestPath:     xctestrunPaths[0],
 		ExtractedDir: extractDir,
 	}, nil
 }
@@ -937,6 +947,165 @@ func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID string, path
 }
 
 var validIOSBundleID = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
+
+type xctestrunTarget struct {
+	Name                     string
+	TestHostBundleIdentifier string
+	ProductModuleName        string
+	TestBundlePath           string
+	TestHostPath             string
+}
+
+func parseXCTestRun(data []byte) ([]xctestrunTarget, error) {
+	topKeys, topValues, err := parsePlistDict(data)
+	if err != nil {
+		return nil, fmt.Errorf("parsing xctestrun plist: %w", err)
+	}
+	var targets []xctestrunTarget
+	for idx, key := range topKeys {
+		if key == "__xctestrun_metadata__" {
+			continue
+		}
+		inner, ok := topValues[idx].(map[string]string)
+		if !ok {
+			continue
+		}
+		targets = append(targets, xctestrunTarget{
+			Name:                     key,
+			TestHostBundleIdentifier: inner["TestHostBundleIdentifier"],
+			ProductModuleName:        inner["ProductModuleName"],
+			TestBundlePath:           inner["TestBundlePath"],
+			TestHostPath:             inner["TestHostPath"],
+		})
+	}
+	return targets, nil
+}
+
+func parsePlistDict(data []byte) (keys []string, values []interface{}, err error) {
+	dec := xml.NewDecoder(strings.NewReader(string(data)))
+	depth := 0
+	inPlist := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if t.Name.Local == "plist" {
+				inPlist = true
+				continue
+			}
+			if !inPlist {
+				continue
+			}
+			if t.Name.Local == "dict" && depth == 0 {
+				k, v := parseDictContents(dec)
+				return k, v, nil
+			}
+			depth++
+		case xml.EndElement:
+			if t.Name.Local == "plist" {
+				inPlist = false
+			}
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return nil, nil, fmt.Errorf("no top-level dict found in plist")
+}
+
+func parseDictContents(dec *xml.Decoder) ([]string, []interface{}) {
+	var keys []string
+	var values []interface{}
+	expectValue := false
+	var currentKey string
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if t.Name.Local == "key" && !expectValue {
+				var s string
+				dec.DecodeElement(&s, &t)
+				currentKey = s
+				expectValue = true
+			} else if expectValue {
+				switch t.Name.Local {
+				case "string":
+					var s string
+					dec.DecodeElement(&s, &t)
+					keys = append(keys, currentKey)
+					values = append(values, s)
+				case "dict":
+					k, v := parseDictContents(dec)
+					m := make(map[string]string)
+					for i, dk := range k {
+						if sv, ok := v[i].(string); ok {
+							m[dk] = sv
+						}
+					}
+					keys = append(keys, currentKey)
+					values = append(values, m)
+				default:
+					dec.Skip()
+					keys = append(keys, currentKey)
+					values = append(values, nil)
+				}
+				expectValue = false
+			}
+		case xml.EndElement:
+			if t.Name.Local == "dict" {
+				return keys, values
+			}
+		}
+	}
+	return keys, values
+}
+
+func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan string) (string, error) {
+	data, err := os.ReadFile(paths.TestPath)
+	if err != nil {
+		return "", fmt.Errorf("reading xctestrun: %w", err)
+	}
+	targets, err := parseXCTestRun(data)
+	if err != nil {
+		return "", err
+	}
+	if len(targets) == 0 {
+		return "", fmt.Errorf("xctestrun contains no test targets")
+	}
+
+	appName := filepath.Base(paths.AppPath)
+	var matched *xctestrunTarget
+	for idx := range targets {
+		t := &targets[idx]
+		if t.Name == testPlan || t.ProductModuleName == testPlan || t.TestHostBundleIdentifier == testPlan {
+			matched = t
+			break
+		}
+	}
+	if matched == nil {
+		names := make([]string, len(targets))
+		for j, t := range targets {
+			names[j] = t.Name
+		}
+		return "", fmt.Errorf("test target %q not found in xctestrun (targets: %s)", testPlan, strings.Join(names, ", "))
+	}
+	if matched.TestBundlePath == "" {
+		return "", fmt.Errorf("test target %q has no TestBundlePath", matched.Name)
+	}
+
+	hostBase := filepath.Base(matched.TestHostPath)
+	if hostBase != appName && matched.TestHostPath != "" {
+		return "", fmt.Errorf("test target %q references host app %q but package contains %q", matched.Name, hostBase, appName)
+	}
+
+	return matched.Name, nil
+}
 
 func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan string, paths BuildPaths) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -992,23 +1161,20 @@ func (i *IOSPhysicalPlatform) devicectlPath() string {
 }
 
 type xcTestResultSummary struct {
-	Result     string                 `json:"result"`
-	Statistics xcTestResultStats      `json:"statistics"`
-	Title      string                 `json:"title"`
-	Failures   []xcTestFailureSummary `json:"testFailures"`
-}
-
-type xcTestResultStats struct {
-	TotalTestCount    int `json:"totalTestCount"`
-	PassedTests       int `json:"passedTests"`
-	FailedTests       int `json:"failedTests"`
-	SkippedTests      int `json:"skippedTests"`
-	ExpectedTestCount int `json:"expectedTestCount"`
+	Result         string                 `json:"result"`
+	Title          string                 `json:"title"`
+	TotalTestCount int                    `json:"totalTestCount"`
+	PassedTests    int                    `json:"passedTests"`
+	FailedTests    int                    `json:"failedTests"`
+	SkippedTests   int                    `json:"skippedTests"`
+	Failures       []xcTestFailureSummary `json:"testFailures"`
 }
 
 type xcTestFailureSummary struct {
-	TestName string `json:"testName"`
-	Message  string `json:"message"`
+	TestName             string `json:"testName"`
+	TargetName           string `json:"targetName"`
+	FailureText          string `json:"failureText"`
+	TestIdentifierString string `json:"testIdentifierString"`
 }
 
 func ParseXCResult(data []byte, logs string) (Result, error) {
@@ -1021,8 +1187,7 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		return Result{Passed: false, Summary: "malformed xcresult", Logs: err.Error()}, nil
 	}
 
-	stats := summary.Statistics
-	if stats.TotalTestCount == 0 {
+	if summary.TotalTestCount == 0 {
 		return Result{
 			Passed:  false,
 			Summary: "no tests executed (zero test count in xcresult)",
@@ -1030,24 +1195,42 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		}, nil
 	}
 
-	executed := stats.TotalTestCount - stats.SkippedTests
+	executed := summary.TotalTestCount - summary.SkippedTests
 	if executed == 0 {
 		return Result{
 			Passed:  false,
-			Summary: fmt.Sprintf("all %d tests were skipped", stats.TotalTestCount),
+			Summary: fmt.Sprintf("all %d tests were skipped", summary.TotalTestCount),
 			Logs:    logs,
 			Metrics: map[string]string{
-				"tests":   fmt.Sprintf("%d", stats.TotalTestCount),
-				"failed":  fmt.Sprintf("%d", stats.FailedTests),
-				"skipped": fmt.Sprintf("%d", stats.SkippedTests),
+				"tests":   fmt.Sprintf("%d", summary.TotalTestCount),
+				"failed":  fmt.Sprintf("%d", summary.FailedTests),
+				"skipped": fmt.Sprintf("%d", summary.SkippedTests),
 			},
 		}, nil
 	}
 
-	passed := summary.Result == "Passed" && stats.FailedTests == 0 && stats.SkippedTests == 0
-	s := fmt.Sprintf("%d tests, %d failed, %d skipped", stats.TotalTestCount, stats.FailedTests, stats.SkippedTests)
+	if summary.PassedTests < 0 || summary.FailedTests < 0 || summary.SkippedTests < 0 {
+		return Result{Passed: false, Summary: "invalid negative test counts in xcresult", Logs: logs}, nil
+	}
+	if summary.PassedTests+summary.FailedTests+summary.SkippedTests != summary.TotalTestCount {
+		return Result{
+			Passed:  false,
+			Summary: fmt.Sprintf("inconsistent test counts: %d passed + %d failed + %d skipped != %d total", summary.PassedTests, summary.FailedTests, summary.SkippedTests, summary.TotalTestCount),
+			Logs:    logs,
+		}, nil
+	}
+	if summary.Result == "Passed" && len(summary.Failures) > 0 {
+		return Result{
+			Passed:  false,
+			Summary: fmt.Sprintf("result says Passed but %d test failures reported", len(summary.Failures)),
+			Logs:    logs,
+		}, nil
+	}
+
+	passed := summary.Result == "Passed" && summary.FailedTests == 0 && summary.SkippedTests == 0 && summary.PassedTests > 0
+	s := fmt.Sprintf("%d tests, %d failed, %d skipped", summary.TotalTestCount, summary.FailedTests, summary.SkippedTests)
 	if passed {
-		s = fmt.Sprintf("all %d tests passed", stats.TotalTestCount)
+		s = fmt.Sprintf("all %d tests passed", summary.TotalTestCount)
 	}
 
 	return Result{
@@ -1055,9 +1238,10 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		Summary: s,
 		Logs:    logs,
 		Metrics: map[string]string{
-			"tests":   fmt.Sprintf("%d", stats.TotalTestCount),
-			"failed":  fmt.Sprintf("%d", stats.FailedTests),
-			"skipped": fmt.Sprintf("%d", stats.SkippedTests),
+			"tests":   fmt.Sprintf("%d", summary.TotalTestCount),
+			"passed":  fmt.Sprintf("%d", summary.PassedTests),
+			"failed":  fmt.Sprintf("%d", summary.FailedTests),
+			"skipped": fmt.Sprintf("%d", summary.SkippedTests),
 		},
 	}, nil
 }

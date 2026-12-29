@@ -389,8 +389,13 @@ func TestTwoDistinctRunsIsolated(t *testing.T) {
 }
 
 func xcResultJSON(result string, total, passed, failed, skipped int) string {
-	return fmt.Sprintf(`{"result":"%s","statistics":{"totalTestCount":%d,"passedTests":%d,"failedTests":%d,"skippedTests":%d,"expectedTestCount":%d},"title":"Test Summary","testFailures":[]}`,
-		result, total, passed, failed, skipped, total)
+	return fmt.Sprintf(`{"result":"%s","totalTestCount":%d,"passedTests":%d,"failedTests":%d,"skippedTests":%d,"title":"Test Summary","statistics":[],"testFailures":[]}`,
+		result, total, passed, failed, skipped)
+}
+
+func xcResultJSONWithFailures(result string, total, passed, failed, skipped int, failures string) string {
+	return fmt.Sprintf(`{"result":"%s","totalTestCount":%d,"passedTests":%d,"failedTests":%d,"skippedTests":%d,"title":"Test Summary","statistics":[],"testFailures":%s}`,
+		result, total, passed, failed, skipped, failures)
 }
 
 func TestParseXCResultAllPassed(t *testing.T) {
@@ -509,6 +514,95 @@ func TestParseXCResultUnrelatedPassRequestedSkipped(t *testing.T) {
 	}
 	if r.Summary != "3 tests, 0 failed, 1 skipped" {
 		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultInconsistentCounts(t *testing.T) {
+	data := []byte(xcResultJSON("Passed", 10, 5, 3, 1))
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("inconsistent counts should not pass")
+	}
+	if !strings.Contains(r.Summary, "inconsistent") {
+		t.Fatalf("summary = %q, want inconsistent", r.Summary)
+	}
+}
+
+func TestParseXCResultPassedWithTestFailures(t *testing.T) {
+	data := []byte(xcResultJSONWithFailures("Passed", 5, 5, 0, 0,
+		`[{"testName":"fooTest()","targetName":"MyTests","failureText":"a != b","testIdentifierString":"MyTests/fooTest()"}]`))
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("result says Passed but testFailures is non-empty; should reject")
+	}
+	if !strings.Contains(r.Summary, "failures reported") {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultRepresentativeSuccess(t *testing.T) {
+	data := []byte(`{
+		"result": "Passed",
+		"title": "Test - MyApp",
+		"totalTestCount": 42,
+		"passedTests": 42,
+		"failedTests": 0,
+		"skippedTests": 0,
+		"expectedFailures": 0,
+		"statistics": [{"title": "Duration", "subtitle": "1m 23s"}],
+		"testFailures": [],
+		"environmentDescription": "MyApp · Built with macOS 15.5",
+		"topInsights": []
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed {
+		t.Fatalf("expected passed, summary = %q", r.Summary)
+	}
+	if r.Summary != "all 42 tests passed" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["passed"] != "42" {
+		t.Fatalf("metrics = %v", r.Metrics)
+	}
+}
+
+func TestParseXCResultRepresentativeFailure(t *testing.T) {
+	data := []byte(`{
+		"result": "Failed",
+		"title": "Test - MyApp",
+		"totalTestCount": 11,
+		"passedTests": 10,
+		"failedTests": 1,
+		"skippedTests": 0,
+		"expectedFailures": 0,
+		"statistics": [],
+		"testFailures": [
+			{"testName":"fooTest()","targetName":"MyAppTests","failureText":"\"a\" == \"b\"","testIdentifier":14,"testIdentifierString":"FooTests/fooTest()"}
+		],
+		"environmentDescription": "MyApp · Built with macOS 15.5",
+		"topInsights": []
+	}`)
+	r, err := ParseXCResult(data, "some logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("expected failure")
+	}
+	if r.Summary != "11 tests, 1 failed, 0 skipped" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["failed"] != "1" || r.Metrics["passed"] != "10" {
+		t.Fatalf("metrics = %v", r.Metrics)
 	}
 }
 
@@ -639,6 +733,48 @@ func TestExtractedOnlyWithoutZIPCannotInstall(t *testing.T) {
 	}
 }
 
+func TestNoZIPNoURLNoDigestWithLeftoverRejects(t *testing.T) {
+	buildDir := t.TempDir()
+	reqID := "00000000-0000-0000-0000-00000000000e"
+	localName := "build-" + reqID
+	extractDir := filepath.Join(buildDir, localName)
+	os.MkdirAll(extractDir, 0o755)
+	os.WriteFile(filepath.Join(extractDir, "app.apk"), []byte("leftover-app"), 0o644)
+	os.WriteFile(filepath.Join(extractDir, "test.apk"), []byte("leftover-test"), 0o644)
+
+	var installCount int
+	android := &AndroidPlatform{BuildDir: buildDir, run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		for _, a := range args {
+			if a == "install" {
+				installCount++
+				return []byte("Success"), nil
+			}
+			if a == "version" {
+				return []byte("Android Debug Bridge version 1.0.41"), nil
+			}
+		}
+		return []byte("ok"), nil
+	}}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "leftover",
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for no ZIP, no URL, no digest with leftover extracted dir")
+	}
+	if !strings.Contains(err.Error(), "no verified archive") {
+		t.Fatalf("error = %q, want 'no verified archive'", err.Error())
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+}
+
 func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	buildDir := t.TempDir()
 	localName := "build-00000000-0000-0000-0000-00000000000f"
@@ -712,7 +848,17 @@ func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
 	localName := "build-00000000-0000-0000-0000-000000000011"
 	stageAndroidZip(t, buildDir, localName)
 
-	android := &AndroidPlatform{BuildDir: buildDir}
+	android := &AndroidPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "version" {
+					return []byte("Android Debug Bridge version 1.0.41"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -2168,6 +2314,77 @@ func TestIOSXctestrunRequestSpecific(t *testing.T) {
 	}
 }
 
+func TestIOSXCTestRunPackageValidation(t *testing.T) {
+	buildDir := t.TempDir()
+	extractDir := filepath.Join(buildDir, "build-test")
+	appDir := filepath.Join(extractDir, "MyApp.app")
+	os.MkdirAll(appDir, 0o755)
+	os.WriteFile(filepath.Join(appDir, "Info.plist"), []byte("<plist/>"), 0o644)
+
+	t.Run("valid target matches by name", func(t *testing.T) {
+		plist := fakeXCTestRunPlist("MyApp", "MyAppUITests", "com.example.MyApp")
+		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
+		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
+		name, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if name != "MyAppUITests" {
+			t.Fatalf("resolved name = %q, want MyAppUITests", name)
+		}
+	})
+
+	t.Run("valid target matches by bundle ID", func(t *testing.T) {
+		plist := fakeXCTestRunPlist("MyApp", "MyAppUITests", "com.example.MyApp")
+		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
+		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
+		name, err := ios.verifyXCTestRunPackage(paths, "com.example.MyApp")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if name != "MyAppUITests" {
+			t.Fatalf("resolved name = %q, want MyAppUITests", name)
+		}
+	})
+
+	t.Run("wrong target rejects", func(t *testing.T) {
+		plist := fakeXCTestRunPlist("MyApp", "MyAppUITests", "com.example.MyApp")
+		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
+		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
+		_, err := ios.verifyXCTestRunPackage(paths, "com.other.WrongTests")
+		if err == nil || !strings.Contains(err.Error(), "not found in xctestrun") {
+			t.Fatalf("expected target-not-found error, got: %v", err)
+		}
+	})
+
+	t.Run("mismatched host app rejects", func(t *testing.T) {
+		plist := fakeXCTestRunPlist("WrongApp", "MyAppUITests", "com.example.MyApp")
+		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
+		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
+		_, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
+		if err == nil || !strings.Contains(err.Error(), "references host app") {
+			t.Fatalf("expected host app mismatch error, got: %v", err)
+		}
+	})
+}
+
+func TestIOSAmbiguousAppBundlesRejected(t *testing.T) {
+	buildDir := t.TempDir()
+	extractDir := filepath.Join(buildDir, "build-test")
+	os.MkdirAll(filepath.Join(extractDir, "App1.app"), 0o755)
+	os.MkdirAll(filepath.Join(extractDir, "App2.app"), 0o755)
+	os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), []byte("plist"), 0o644)
+	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+	_, err := ios.VerifyBuild(context.Background(), "build-test")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected ambiguous error for 2 .app bundles, got: %v", err)
+	}
+}
+
 func TestIOSLaunchFailedOverridesPassingXCResult(t *testing.T) {
 	callNum := 0
 	ios := &IOSPhysicalPlatform{
@@ -2177,7 +2394,7 @@ func TestIOSLaunchFailedOverridesPassingXCResult(t *testing.T) {
 			if callNum == 1 {
 				return []byte("xcodebuild output"), fmt.Errorf("exit status 65")
 			}
-			return []byte(`{"result":"Passed","statistics":{"totalTestCount":5,"passedTests":5,"failedTests":0,"skippedTests":0,"expectedTestCount":5},"title":"Test Summary","testFailures":[]}`), nil
+			return []byte(`{"result":"Passed","totalTestCount":5,"passedTests":5,"failedTests":0,"skippedTests":0,"title":"Test Summary","statistics":[],"testFailures":[]}`), nil
 		},
 	}
 	paths := BuildPaths{TestPath: "/fake/test.xctestrun"}
@@ -2319,8 +2536,8 @@ func TestAndroidFakeToolMissingBuildFixture(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing build")
 	}
-	if !strings.Contains(err.Error(), "extracted build not found") {
-		t.Fatalf("error = %q", err.Error())
+	if !strings.Contains(err.Error(), "no verified archive") {
+		t.Fatalf("error = %q, want 'no verified archive'", err.Error())
 	}
 }
 
@@ -2412,12 +2629,32 @@ func stageExtractedIOS(t *testing.T, buildDir, localName string) {
 	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
 }
 
+func fakeXCTestRunPlist(appName, targetName, bundleID string) []byte {
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%s</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>%s</string>
+		<key>ProductModuleName</key>
+		<string>%s</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/%sTests.xctest</string>
+		<key>TestHostPath</key>
+		<string>__TESTROOT__/%s.app</string>
+	</dict>
+</dict>
+</plist>`, targetName, bundleID, targetName, targetName, appName))
+}
+
 func stageIOSZip(t *testing.T, buildDir, localName string) string {
 	t.Helper()
 	zipContent := makeTestZip(t, map[string][]byte{
 		"App.app/Info.plist": []byte("<plist/>"),
 		"App.app/App":        []byte("fake-binary"),
-		"App.xctestrun":      []byte("fake-xctestrun"),
+		"App.xctestrun":      fakeXCTestRunPlist("App", "com.example.UITests", "com.example.App"),
 	})
 	os.MkdirAll(buildDir, 0o755)
 	os.WriteFile(filepath.Join(buildDir, localName+".zip"), zipContent, 0o644)
@@ -2437,7 +2674,7 @@ func TestInterleavedIOSRequestsNoRace(t *testing.T) {
 				<-gate
 				return []byte("xcodebuild output"), nil
 			case name == "xcrun" && len(args) > 0 && args[0] == "xcresulttool":
-				return []byte(`{"result":"Passed","statistics":{"totalTestCount":2,"passedTests":2,"failedTests":0,"skippedTests":0,"expectedTestCount":2},"title":"Test Summary","testFailures":[]}`), nil
+				return []byte(`{"result":"Passed","totalTestCount":2,"passedTests":2,"failedTests":0,"skippedTests":0,"title":"Test Summary","statistics":[],"testFailures":[]}`), nil
 			default:
 				return []byte("ok"), nil
 			}
@@ -2556,7 +2793,7 @@ func TestCleanDirectoryIOSProvisioningFixture(t *testing.T) {
 	zipContent := makeTestZip(t, map[string][]byte{
 		"App.app/Info.plist": []byte("<plist/>"),
 		"App.app/App":        []byte("clean-ios-binary"),
-		"App.xctestrun":      []byte("clean-ios-xctestrun"),
+		"App.xctestrun":      fakeXCTestRunPlist("App", "com.example.UITests", "com.example.App"),
 	})
 	digest := digestOf(zipContent)
 
@@ -2577,7 +2814,7 @@ func TestCleanDirectoryIOSProvisioningFixture(t *testing.T) {
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			switch {
 			case name == "xcrun" && len(args) > 0 && args[0] == "xcresulttool":
-				return []byte(`{"result":"Passed","statistics":{"totalTestCount":3,"passedTests":3,"failedTests":0,"skippedTests":0,"expectedTestCount":3},"title":"Test Summary","testFailures":[]}`), nil
+				return []byte(`{"result":"Passed","totalTestCount":3,"passedTests":3,"failedTests":0,"skippedTests":0,"title":"Test Summary","statistics":[],"testFailures":[]}`), nil
 			case strings.Contains(name, "xcrun") || strings.Contains(name, "devicectl"):
 				return []byte("ok"), nil
 			case name == "xcodebuild":
@@ -3300,4 +3537,159 @@ func TestAPKMetadataNoInstrumentationBlocksRun(t *testing.T) {
 	if installCount != 0 {
 		t.Fatalf("expected zero installs, got %d", installCount)
 	}
+}
+
+func TestAPKRelativeRunnerNormalization(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("app-bytes"),
+		"test.apk": []byte("test-bytes"),
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	t.Run("relative manifest runner matches expanded plan runner", func(t *testing.T) {
+		var installCount int
+		buildDir := t.TempDir()
+		android := &AndroidPlatform{
+			BuildDir: buildDir,
+			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				for i, a := range args {
+					if a == "install" {
+						installCount++
+						return []byte("Success"), nil
+					}
+					if a == "version" {
+						return []byte("Android Debug Bridge version 1.0.41"), nil
+					}
+					if a == "instrument" {
+						return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
+					}
+					if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
+						apkPath := filepath.Base(args[i+2])
+						if strings.Contains(apkPath, "test") {
+							return []byte(testManifestXML("com.test", "com.app", ".AndroidJUnitRunner")), nil
+						}
+						return []byte(appManifestXML("com.app")), nil
+					}
+				}
+				return []byte("ok"), nil
+			},
+		}
+		runner := tlsRunner(srv, android, nil)
+
+		reqID := "00000000-0000-0000-0000-0000000000b1"
+		_, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID:   reqID,
+			Platform:    "android",
+			DeviceID:    "serial-X",
+			BuildRef:    "build-1",
+			BuildDigest: digest,
+			BuildURL:    srv.URL + "/builds/app.zip",
+			TestPlan:    "com.test/com.test.AndroidJUnitRunner",
+		})
+		if err != nil {
+			t.Fatalf("expected success with relative manifest runner matching expanded plan runner: %v", err)
+		}
+		waitForResult(t, runner, reqID)
+		if installCount != 2 {
+			t.Fatalf("expected 2 installs, got %d", installCount)
+		}
+	})
+
+	t.Run("relative plan runner matches expanded manifest runner", func(t *testing.T) {
+		var installCount int
+		buildDir := t.TempDir()
+		android := &AndroidPlatform{
+			BuildDir: buildDir,
+			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				for i, a := range args {
+					if a == "install" {
+						installCount++
+						return []byte("Success"), nil
+					}
+					if a == "version" {
+						return []byte("Android Debug Bridge version 1.0.41"), nil
+					}
+					if a == "instrument" {
+						return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
+					}
+					if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
+						apkPath := filepath.Base(args[i+2])
+						if strings.Contains(apkPath, "test") {
+							return []byte(testManifestXML("com.test", "com.app", "com.test.AndroidJUnitRunner")), nil
+						}
+						return []byte(appManifestXML("com.app")), nil
+					}
+				}
+				return []byte("ok"), nil
+			},
+		}
+		runner := tlsRunner(srv, android, nil)
+
+		reqID := "00000000-0000-0000-0000-0000000000b2"
+		_, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID:   reqID,
+			Platform:    "android",
+			DeviceID:    "serial-X",
+			BuildRef:    "build-2",
+			BuildDigest: digest,
+			BuildURL:    srv.URL + "/builds/app.zip",
+			TestPlan:    "com.test/.AndroidJUnitRunner",
+		})
+		if err != nil {
+			t.Fatalf("expected success with relative plan runner matching expanded manifest runner: %v", err)
+		}
+		waitForResult(t, runner, reqID)
+		if installCount != 2 {
+			t.Fatalf("expected 2 installs, got %d", installCount)
+		}
+	})
+
+	t.Run("mismatched runner rejects even after normalization", func(t *testing.T) {
+		var installCount int
+		buildDir := t.TempDir()
+		android := &AndroidPlatform{
+			BuildDir: buildDir,
+			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				for i, a := range args {
+					if a == "install" {
+						installCount++
+						return []byte("Success"), nil
+					}
+					if a == "version" {
+						return []byte("Android Debug Bridge version 1.0.41"), nil
+					}
+					if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
+						apkPath := filepath.Base(args[i+2])
+						if strings.Contains(apkPath, "test") {
+							return []byte(testManifestXML("com.test", "com.app", ".WrongRunner")), nil
+						}
+						return []byte(appManifestXML("com.app")), nil
+					}
+				}
+				return []byte("ok"), nil
+			},
+		}
+		runner := tlsRunner(srv, android, nil)
+
+		reqID := "00000000-0000-0000-0000-0000000000b3"
+		_, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID:   reqID,
+			Platform:    "android",
+			DeviceID:    "serial-X",
+			BuildRef:    "build-3",
+			BuildDigest: digest,
+			BuildURL:    srv.URL + "/builds/app.zip",
+			TestPlan:    "com.test/.AndroidJUnitRunner",
+		})
+		if err == nil || !strings.Contains(err.Error(), "does not match") {
+			t.Fatalf("expected runner mismatch error, got: %v", err)
+		}
+		if installCount != 0 {
+			t.Fatalf("expected zero installs, got %d", installCount)
+		}
+	})
 }
