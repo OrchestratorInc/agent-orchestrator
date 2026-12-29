@@ -3714,7 +3714,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Make a link to the control plane's own page for this sign-in, which works in any phone or computer browser: there the person signs in to Orchestrator, opens the private window and finishes without the desktop app. Offered with sign-in-links in Offering.features. The link alone opens nothing: only the person who started the session gets past its page, for this one sign-in, once, and before expiresAt. Reading the page, as a link preview does, uses nothing up. A new link replaces an unused one, and once it is used the browser that had the sign-in before loses it. A conflict once the sign-in is over; otherwise refused as openSessionSignIn is. */
+        /** @description Make a link to the control plane's own page for this sign-in, which works in any phone or computer browser: there the person signs in to Orchestrator, opens the private window and finishes without the desktop app. Offered with sign-in-links in Offering.features. The link alone opens nothing: only the person who started the session gets past its page, for this one sign-in, once, and before expiresAt. Reading the page, as a link preview does, uses nothing up. A new link replaces an unused one, and once it is used the browser that had the sign-in before loses it. A link can be made while this sign-in's own window is open: that window then goes on in the browser that uses the link. A conflict once the sign-in is over, and refused where the person may not sign in. The window of another sign-in of the session refuses only the use of the link, on the page. */
         post: operations["createSignInLink"];
         delete?: never;
         options?: never;
@@ -3736,7 +3736,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The person is signed in (state open). The window closes, and AO moves the signed-in state, never what was typed, to the agent's desktop. With save it is kept for the person's next sessions in the project, for 30 days, after they looked at the saved copy (state checking, checkSessionSignIn). Without it the sign-in lasts for this session only and does not leave the machine. */
+        /** @description The person is signed in (state open). AO reads the signed-in state, closes the window and moves that state, never what was typed, to the agent's desktop. When nothing was signed in, the window stays: the state is open again, with problem nothing_found. With save it is kept for the person's next sessions in the project, for 30 days, after they looked at the saved copy (state checking, checkSessionSignIn). Without it the sign-in lasts for this session only and does not leave the machine. */
         post: operations["finishSessionSignIn"];
         delete?: never;
         options?: never;
@@ -3758,7 +3758,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. A conflict when notSaved is keeps_password: there is no copy to look at then (allowSessionSignIn). */
+        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. With signedIn true the state can come back to checking with notSaved keeps_password, when the program kept a password typed into the copy: nothing is saved then, and the person is asked. A conflict while notSaved is keeps_password: there is no copy to look at (allowSessionSignIn). */
         post: operations["checkSessionSignIn"];
         delete?: never;
         options?: never;
@@ -7696,7 +7696,7 @@ export interface components {
             savedUntil?: string;
             /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO could not store it. */
             notSaved?: string;
-            /** @description Why the last window did not end in a sign-in; the state is asked again. window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. nothing_found: nothing was signed in. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. */
+            /** @description Why the last window did not end in a sign-in. The state is asked again, except for nothing_found: nothing was signed in when the person said so, and the window is still open (state open). window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. */
             problem?: string;
             /** @description Why AO took it off the agent's desktop. somebody_else: another person took part in the session. reviewer: a reviewer agent started on the machine. removed: the person deleted the saved copy. expired: its 30 days are over. signed_out: it did not work any more. new_machine: it was for this session only, and the session got a new machine. */
             endedReason?: string;
@@ -7710,7 +7710,7 @@ export interface components {
         SignInLink: {
             /**
              * Format: uri
-             * @description The page's address, on the control plane's own origin. Open it in the person's browser. A client opens no address of another origin, and keeps none: it asks for a new link each time.
+             * @description The page's address: the base address a client reaches this control plane at, then /sign-in/ and one segment of letters, digits, - and _, with no query or fragment. Open it in the person's browser. A client opens no address of another form, and keeps none: it asks for a new link each time.
              */
             url: string;
             /**
