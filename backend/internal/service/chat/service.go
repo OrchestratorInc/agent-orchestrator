@@ -807,6 +807,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 
 	replayCheckpoint := nativeHistoryCheckpoint{harness: cfg.Harness}
+	legacyCodexThread := ""
 	nativeEvidence := ""
 	importingHistory := false
 	if cfg.HistoryMode == ports.ChatHistoryRequired {
@@ -868,6 +869,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			// bypassing it requires explicit provider-history consent.
 			replayCheckpoint.latestUserPrompt = strings.TrimSpace(rec.Metadata.LatestUserPrompt)
 			replayCheckpoint.latestAssistantUpdate = strings.TrimSpace(rec.Metadata.LatestAssistantUpdate)
+			if checkpointState == domain.ConversationCheckpointLegacy && rec.Harness == domain.HarnessCodex &&
+				rec.Mode == domain.SessionModeChat && rec.Metadata.ConversationCheckpointGeneration == "" &&
+				rec.Metadata.ConversationCheckpointNativeID == "" && rec.Metadata.ConversationCheckpointTurnID == "" {
+				legacyCodexThread = rec.Metadata.ProviderConversationID
+			}
 			replayCheckpoint.userMismatch = ports.ChatHistoryMismatchUntrustedUserText
 			replayCheckpoint.assistantMismatch = ports.ChatHistoryMismatchUntrustedAssistantText
 		}
@@ -1618,9 +1624,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 		if cfg.HistoryMode == ports.ChatHistoryRequired {
-			replayCheckpoint.captureAOHighWater(
+			latest := replayCheckpoint.captureAOHighWater(
 				cfg.SessionID, existing.Turns, existing.Messages, existing.Activities,
 			)
+			if legacyCodexThread != "" && cfg.Harness == domain.HarnessCodex &&
+				cfg.ProviderConversationID == legacyCodexThread && activeBranch.ProviderConversationID == legacyCodexThread &&
+				latest != nil && latest.BranchID == activeBranch.ID {
+				replayCheckpoint.legacyBatchInput = replayCheckpoint.drainedBatchInput(latest, retained)
+			}
 		}
 		events, historyErr := controller.readNativeHistory(
 			ctx, existing.Turns, existing.Messages, existing.Activities,

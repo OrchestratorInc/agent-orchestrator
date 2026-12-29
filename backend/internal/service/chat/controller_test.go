@@ -94,6 +94,7 @@ func fullSnapshotReader(st *sqlite.Store) chatsvc.SnapshotReader {
 			Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, Turns: rows.Turns,
 			Messages: rows.Messages, Activities: rows.Activities,
 			BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage,
+			BatchedDeliveries: rows.BatchedDeliveries,
 		}, nil
 	})
 }

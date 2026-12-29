@@ -5,15 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 func TestInterfaceHandoffRecoversLegacyCheckpointFromUnsettledChatTurn(t *testing.T) {
@@ -246,5 +251,108 @@ func checkpointRecoveryReplay() *nativeHistoryConversation {
 			{Kind: ports.ChatEventTurnCompleted, ProviderEventID: "prior-completed", ProviderTurnID: "prior-provider-turn",
 				TurnState: domain.TurnStateCompleted},
 		},
+	}
+}
+
+func TestCodexRestartValidatesDrainedHumanBatch(t *testing.T) {
+	ctx := context.Background()
+	h := newHarnessInWorkspace(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		rec, _, err := st.GetSession(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Metadata.ProviderConversationID = "thread-1"
+		if err := st.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}, domain.HarnessCodex, t.TempDir(), func(cfg *chatsvc.StartConfig) {
+		cfg.Kind, cfg.ProviderConversationID = domain.KindOrchestrator, "thread-1"
+	})
+	for _, text := range []string{"begin", "first queued", "second queued"} {
+		h.advance(time.Second)
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: text, ClientMessageID: text, Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := make([]ports.ChatEvent, 0, 6)
+	for i := 1; i <= 2; i++ {
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == i })
+		id := fmt.Sprintf("provider-turn-%d", i)
+		answer := ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: id, ProviderItemID: id + "-answer", ProviderEventID: id + "-reply", Text: "answer " + id}
+		done := ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, ProviderEventID: id + "-done", TurnState: domain.TurnStateCompleted}
+		h.advance(time.Second)
+		h.conv.emit(answer, done)
+		events = append(events, ports.ChatEvent{Kind: ports.ChatEventUserMessageCompleted, ProviderTurnID: id,
+			ProviderEventID: id + "-user", ProviderItemID: id + "-input", Text: h.conv.sentTexts()[i-1]}, answer, done)
+	}
+	before := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) == 5 && len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted &&
+			h.ctrl.State() == ports.ChatControllerReady
+	})
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil || rec.Metadata.ConversationCheckpointState != domain.ConversationCheckpointLegacy ||
+		rec.Metadata.LatestUserPrompt != "second queued" || len(before.BatchedDeliveries) != 1 {
+		t.Fatalf("missing legacy batch checkpoint: %v", err)
+	}
+	for _, attempt := range []string{"changed batch", "prompt alone", "different turn", "incomplete", "newer prompt", "trusted", "exact", "repeat"} {
+		replay := slices.Clone(events)
+		want := ports.ChatHistoryMismatchUntrustedUserText
+		session := rec
+		switch attempt {
+		case "changed batch":
+			replay[3].Text = strings.Replace(replay[3].Text, "first queued", "different", 1)
+		case "prompt alone":
+			replay[3].Text = rec.Metadata.LatestUserPrompt
+		case "different turn":
+			for i := 3; i < len(replay); i++ {
+				replay[i].ProviderTurnID = "other"
+			}
+		case "incomplete":
+			replay[5].TurnState = domain.TurnStateInterrupted
+		case "newer prompt":
+			session.Metadata.LatestUserPromptAt = h.now().Add(time.Minute)
+		case "trusted":
+			session.Metadata.ConversationCheckpointState = domain.ConversationCheckpointPrompt
+			session.Metadata.ConversationCheckpointNativeID = "thread-1"
+			session.Metadata.ConversationCheckpointGeneration = "terminal"
+			want = ports.ChatHistoryMismatchTrustedUserText
+		}
+		if attempt == "newer prompt" || attempt == "trusted" || attempt == "exact" {
+			if err := h.st.UpdateSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var resumed ports.ChatResumeConfig
+		driver := fakeDriver{conv: &nativeHistoryConversation{fakeConversation: newFakeConversation(), events: replay}, resumeCfg: &resumed}
+		svc := chatsvc.New(chatsvc.Options{Store: h.st, Sessions: h.st, Reader: fullSnapshotReader(h.st),
+			Drivers: fakeRegistry{driver: driver}, NewID: uuid.NewString})
+		_, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Kind: domain.KindOrchestrator,
+			Harness: domain.HarnessCodex, ProviderConversationID: "thread-1", HistoryMode: ports.ChatHistoryRequired})
+		if attempt == "exact" || attempt == "repeat" {
+			if err != nil {
+				t.Fatalf("%s: %v", attempt, err)
+			}
+			if err := svc.Stop(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+		} else if !slices.Contains(ports.ChatHistoryMismatchDimensions(err), want) {
+			t.Fatalf("%s: expected %s, got %v", attempt, want, err)
+		}
+		after, err := h.st.LoadConversationSnapshot(ctx, before.Conversation.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resumed.ProviderConversationID != "thread-1" || !resumed.RequireHistory {
+			t.Fatalf("%s: expected strict resume of original thread", attempt)
+		}
+		if !reflect.DeepEqual(before.Messages, after.Messages) || !reflect.DeepEqual(before.Turns, after.Turns) {
+			t.Fatalf("%s: replay changed the saved conversation", attempt)
+		}
 	}
 }

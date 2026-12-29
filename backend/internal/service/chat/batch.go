@@ -128,8 +128,46 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 	if err != nil {
 		return ports.ChatUserMessage{}, errors.Errorf("encode pending messages: %w", err)
 	}
-	combined.Text = "Orchestrator pending messages: the user's own messages first, then the rest in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + string(encoded)
+	combined.Text = batchInputHeader + string(encoded)
 	return combined, nil
+}
+
+const batchInputHeader = "Orchestrator pending messages: the user's own messages first, then the rest in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n"
+
+func (p nativeHistoryCheckpoint) drainedBatchInput(latest *domain.ConversationTurn, rows ConversationRows) string {
+	if p.latestUserPrompt == "" || p.latestUserPromptAt.IsZero() || len(p.aoHighWaterPeers) != 0 ||
+		latest.CompletedAt == nil || p.latestUserPromptAt.After(*latest.CompletedAt) {
+		return ""
+	}
+	payload, ok := strings.CutPrefix(latest.ProviderInputText, batchInputHeader)
+	if !ok {
+		return ""
+	}
+	members := map[string]bool{latest.ID: true}
+	for _, delivery := range rows.BatchedDeliveries {
+		if delivery.DeliveredWithTurnID == latest.ID && delivery.SteerActivityID == "" {
+			members[delivery.TurnID] = true
+		}
+	}
+	if len(members) < 2 {
+		return ""
+	}
+	for _, message := range rows.Messages {
+		if !members[message.TurnID] || message.Role != domain.MessageRoleUser || message.Origin != domain.MessageOriginHuman ||
+			message.Streaming || !message.CreatedAt.Equal(p.latestUserPromptAt) || strings.TrimSpace(message.Text) != p.latestUserPrompt {
+			continue
+		}
+		var items []batchInputItem
+		if json.Unmarshal([]byte(payload), &items) != nil || len(items) < 2 {
+			return ""
+		}
+		if slices.ContainsFunc(items, func(item batchInputItem) bool {
+			return item.Kind == "message" && item.Origin == domain.MessageOriginHuman && item.Text == message.Text
+		}) {
+			return latest.ProviderInputText
+		}
+	}
+	return ""
 }
 
 func queuedBatchIDs(batch []domain.QueuedTurn) []string {

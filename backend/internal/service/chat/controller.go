@@ -765,6 +765,7 @@ type nativeHistoryCheckpoint struct {
 	requireNewerTurn        bool
 	nativeBoundary          *ports.NativeCheckpointBoundary
 	latestUserPrompt        string
+	legacyBatchInput        string
 	latestAssistantUpdate   string
 	completedUserPrompt     bool
 	providerTurnID          string
@@ -828,7 +829,7 @@ func (p *nativeHistoryCheckpoint) captureAOHighWater(
 	turns []domain.ConversationTurn,
 	messages []domain.ConversationMessage,
 	activities []domain.ConversationActivity,
-) {
+) *domain.ConversationTurn {
 	turnsByID := make(map[string]*domain.ConversationTurn, len(turns))
 	for i := range turns {
 		turnsByID[turns[i].ID] = &turns[i]
@@ -929,11 +930,12 @@ func (p *nativeHistoryCheckpoint) captureAOHighWater(
 		}
 	}
 	if latest == nil {
-		return
+		return nil
 	}
 	p.retireSupersededLegacyFacts(sessionID, turnsByID, messages, latest)
 	p.aoHighWater = evidence(latest)
 	p.replayIndex = indexNativeHistoryTurnsForHarness(p.harness, turns, messages, activities)
+	return latest
 }
 
 func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(sessionID domain.SessionID, turns map[string]*domain.ConversationTurn, messages []domain.ConversationMessage, latest *domain.ConversationTurn) {
@@ -990,10 +992,12 @@ func (p nativeHistoryCheckpoint) mismatches(
 	}
 	turnText := make(map[string]replayTurnText)
 	latestCompletedTurnID := ""
+	var latestState domain.TurnState
 	for _, event := range events {
 		if event.Kind == ports.ChatEventTurnCompleted && event.ProviderTurnID != "" &&
 			!coordinationTurns[event.ProviderTurnID] {
 			latestCompletedTurnID = event.ProviderTurnID
+			latestState = event.TurnState
 		}
 		if event.ProviderTurnID == "" {
 			continue
@@ -1018,6 +1022,11 @@ func (p nativeHistoryCheckpoint) mismatches(
 	// Only an exact native turn ID can match an earlier occurrence. Repeated
 	// prompt/answer pairs are not identities. Unidentified text stays latest-only.
 	latestText := turnText[latestCompletedTurnID]
+	latestUserMatches := p.latestUserPrompt == "" || nativeHistoryTextMatches(p.latestUserPrompt, latestText.user.Text)
+	if p.legacyBatchInput != "" {
+		latestUserMatches = latestCompletedTurnID == p.aoHighWater.providerTurnID &&
+			latestState == domain.TurnStateCompleted && latestText.user.Text == p.legacyBatchInput
+	}
 	checkpointMatched := p.latestUserPrompt == "" && p.latestAssistantUpdate == "" && p.providerTurnID == ""
 	if p.completedUserPrompt && p.providerTurnID != "" {
 		for turnID := range completedTurns {
@@ -1034,7 +1043,7 @@ func (p nativeHistoryCheckpoint) mismatches(
 	} else {
 		// Without an identified completion, retain the latest-turn gate.
 		checkpointMatched =
-			(p.latestUserPrompt == "" || nativeHistoryTextMatches(p.latestUserPrompt, latestText.user.Text)) &&
+			latestUserMatches &&
 				(p.latestAssistantUpdate == "" || nativeHistoryTextMatches(p.latestAssistantUpdate, latestText.assistant.Text)) &&
 				(p.providerTurnID == "" || p.providerTurnID == latestText.nativeID)
 	}
@@ -1058,7 +1067,7 @@ func (p nativeHistoryCheckpoint) mismatches(
 		if p.providerTurnID != "" {
 			mismatches = append(mismatches, ports.ChatHistoryMismatchTrustedTurn)
 		}
-		if p.latestUserPrompt != "" && !nativeHistoryTextMatches(p.latestUserPrompt, latestText.user.Text) {
+		if !latestUserMatches {
 			mismatches = append(mismatches, p.userMismatch)
 		}
 		if p.latestAssistantUpdate != "" && !nativeHistoryTextMatches(p.latestAssistantUpdate, latestText.assistant.Text) {
