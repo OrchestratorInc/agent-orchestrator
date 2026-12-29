@@ -120,8 +120,17 @@ describe("queued message attachments", () => {
 		expect(within(row).queryByRole("button", { name: "Open image: Image 1" })).not.toBeInTheDocument();
 	});
 
-	it("draws a staged image once when it was also sent inline, and names it if its file fails", () => {
+	it("keeps an inline image the edit retained beside a new staged one", () => {
 		setup(suffix, [{ type: "image", mimeType: "image/png" }]);
+		const row = screen.getByTestId("queued-message-q1");
+		expect(within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")?.getAttribute("src"))
+			.toContain("/preview/files/.ao/attachments/attachment-shot.png");
+		expect(within(row).getByRole("button", { name: "Open image: Image 2" }).querySelector("img")?.getAttribute("src"))
+			.toContain("/conversation/turns/q1/queue/images/0?revision=0");
+	});
+
+	it("draws a staged image once when it was also sent inline, and names it if its file fails", () => {
+		setup(suffix, [{ type: "image", mimeType: "image/png", stagedImage: true }]);
 		const row = screen.getByTestId("queued-message-q1");
 		const image = within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")!;
 		expect(image.getAttribute("src")).toContain("/preview/files/.ao/attachments/attachment-shot.png");
@@ -190,7 +199,7 @@ describe("queued message attachments", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		await waitFor(() =>
 			expect(edit).toHaveBeenCalledWith("q1", `inspect this ${path}\n\n${suffix}`, {
-				attachments: [{ mimeType: "image/png", data: expect.any(String) }],
+				attachments: [{ mimeType: "image/png", staged: true, data: expect.any(String) }],
 				retainedContent: [],
 				clientMessageId: expect.any(String), expectedRevision: 0,
 			}),
@@ -253,7 +262,7 @@ describe("queued message attachments", () => {
 			"q1", count === 8 ? `inspect this carefully ${path}\n\n${suffix}` : "inspect this carefully",
 			{
 				retainedContent: resources.map((_, index) => index), clientMessageId: expect.any(String), expectedRevision: 0,
-				...(count === 8 ? { attachments: [{ mimeType: "image/png", data: expect.any(String) }] } : {}),
+				...(count === 8 ? { attachments: [{ mimeType: "image/png", staged: true, data: expect.any(String) }] } : {}),
 			},
 		));
 	});
@@ -433,7 +442,7 @@ describe("queued message attachments", () => {
 			await waitFor(() => expect(second.edit).toHaveBeenCalledOnce());
 			expect(second.edit.mock.calls[0]?.[2]).toEqual({
 				retainedContent: [], clientMessageId: expect.any(String), expectedRevision: 0,
-				attachments: [{ mimeType: "image/png", data: btoa("restored-first") }, { mimeType: "image/png", data: "iVBORw==" }],
+				attachments: [{ mimeType: "image/png", staged: true, data: btoa("restored-first") }, { mimeType: "image/png", staged: true, data: "iVBORw==" }],
 			});
 			expect(fetch).toHaveBeenCalledOnce();
 		} finally { fetch.mockRestore(); }
@@ -447,7 +456,7 @@ describe("queued message attachments", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		await screen.findByText("response lost");
 		const request = first.edit.mock.calls[0];
-		expect(request?.[2].attachments).toEqual([{ mimeType: "image/png", data: "iVBORw==" }]);
+		expect(request?.[2].attachments).toEqual([{ mimeType: "image/png", staged: true, data: "iVBORw==" }]);
 		first.unmount();
 		purgeFileAttachmentsForSession(chatFixture.sessionId);
 		const second = setup("inspect this", [], false);

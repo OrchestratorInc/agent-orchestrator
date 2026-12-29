@@ -1509,7 +1509,8 @@ func conversationContent(req SendConversationMessageRequest) ([]ports.ChatConten
 	for _, attachment := range req.Attachments {
 		content = append(content, ports.ChatContent{
 			Type: "image", Data: attachment.Data,
-			MIMEType: strings.ToLower(strings.TrimSpace(attachment.MIMEType)),
+			MIMEType:    strings.ToLower(strings.TrimSpace(attachment.MIMEType)),
+			StagedImage: attachment.Staged,
 		})
 	}
 	for _, resource := range req.Resources {
@@ -2212,7 +2213,7 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		if name == "" && block.Type != "image" && block.Type != "resource" && block.Type != "resource_link" {
 			name = block.Type
 		}
-		summary := ConversationContentSummaryResponse{Type: block.Type, MIMEType: block.MIMEType, Name: name}
+		summary := ConversationContentSummaryResponse{Type: block.Type, MIMEType: block.MIMEType, Name: name, StagedImage: block.Type == "image" && block.StagedImage}
 		if block.Type == "file_reference" && block.FileReference != nil {
 			ref := ConversationFileReferenceRequest(*block.FileReference)
 			summary.FileReference = &ref

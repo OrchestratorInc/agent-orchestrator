@@ -4524,6 +4524,7 @@ type SubagentResultResponse struct {
 type ConversationImageContentRequest struct {
 	MIMEType string `json:"mimeType"`
 	Data     string `json:"data"`
+	Staged   bool   `json:"staged,omitempty" description:"The same image is also attached as a staged workspace file named in the message text."`
 }
 
 // EditQueuedConversationMessageRequest changes an undispatched prompt. Omitted
@@ -4626,6 +4627,7 @@ type ConversationContentSummaryResponse struct {
 	MIMEType        string                            `json:"mimeType,omitempty"`
 	URI             string                            `json:"uri,omitempty"`
 	Name            string                            `json:"name,omitempty"`
+	StagedImage     bool                              `json:"stagedImage,omitempty" description:"An image block that copies a staged workspace file named in the message text."`
 	// Text is the readable chat excerpt, separate from captured raw source.
 	Text    string `json:"text,omitempty"`
 	Comment string `json:"comment,omitempty"`

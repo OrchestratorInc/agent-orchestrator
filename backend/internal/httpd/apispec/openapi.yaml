@@ -32495,6 +32495,10 @@ components:
           type:
           - "null"
           - integer
+        stagedImage:
+          description: An image block that copies a staged workspace file named in
+            the message text.
+          type: boolean
         text:
           type: string
         type:
@@ -32680,6 +32684,10 @@ components:
           type: string
         mimeType:
           type: string
+        staged:
+          description: The same image is also attached as a staged workspace file
+            named in the message text.
+          type: boolean
       required:
       - mimeType
       - data
