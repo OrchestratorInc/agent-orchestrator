@@ -28,12 +28,13 @@ const remotes = vi.hoisted(() => ({
 	}),
 }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes } }));
-const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[] }));
+const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls: [] as string[], codeFails: false }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: {
 		GET: vi.fn(async (path: string) => ({ data: path.endsWith("/status") ? mobile.status : { devices: [] } })),
 		POST: vi.fn(async (path: string) => {
 			mobile.calls.push(path);
+			if (path.endsWith("/pairing-code") && mobile.codeFails) return { error: { message: "code failed" } };
 			if (path.endsWith("/pairing-code")) return { data: { code: "ABCD-1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } };
 			mobile.status = { ...mobile.status, enabled: true, securePairing: { active: true, host: "mac-mini.example.ts.net" } };
 			return { data: mobile.status };
@@ -58,6 +59,7 @@ afterEach(() => {
 	saved.entries = [];
 	mobile.status = {};
 	mobile.calls = [];
+	mobile.codeFails = false;
 	useUiStore.setState({ remoteHosts: false });
 	remotes.connect.mockClear();
 	remotes.list.mockClear();
@@ -93,6 +95,19 @@ it("lets another computer pair with this one signed out, over Tailscale", async 
 	expect(await screen.findByText("ABCD-1234")).toBeVisible();
 	expect(screen.getByText("https://mac-mini.example.ts.net")).toBeVisible();
 	expect(mobile.calls[0]).toBe("/api/v1/mobile/enable");
+});
+
+it("shows the internet address without Tailscale, and retries a failed pairing code", async () => {
+	account.status = "unauthenticated";
+	mobile.codeFails = true;
+	mobile.status = { enabled: true, useTailscale: false, noPublicTunnel: false, password: "secret", endpoints: [{ kind: "lan", host: "192.168.1.20", port: 3011 }, { kind: "tunnel", host: "mac-mini.example.com", port: 443, secure: true }], securePairing: { active: false, host: "" } };
+	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
+	const retry = await screen.findByRole("button", { name: "Retry" });
+	mobile.codeFails = false;
+	fireEvent.click(retry);
+	expect(await screen.findByText("ABCD-1234")).toBeVisible();
+	expect(screen.getByText("https://mac-mini.example.com:443")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it("drops the account's hosts on sign-out, even when the signed-out list fails", async () => {

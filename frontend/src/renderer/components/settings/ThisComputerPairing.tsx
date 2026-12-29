@@ -4,8 +4,9 @@ import { usePairingCode } from "../../hooks/usePairingCode";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { CopyButton } from "../chat/CopyButton";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
-import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tailnetUrl } from "./ConnectMobileContent";
+import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tailnetUrl, tunnelUrl } from "./ConnectMobileContent";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { UseTailscaleRow } from "./UseTailscaleSection";
@@ -28,12 +29,13 @@ export function ThisComputerPairing() {
 		onSettled: () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey }),
 	});
 
-	const endpoint = status?.endpoints?.[0];
+	const local = status?.endpoints?.[0];
 	let address = "";
 	if (status?.useTailscale) address = tailnetUrl(status) ?? "";
-	else if (endpoint) address = `${endpoint.secure ? "https" : "http"}://${endpoint.host}:${endpoint.port}`;
+	else if (status) address = tunnelUrl(status) ?? (local ? `http://${local.host}:${local.port}` : "");
 	const on = change.isPending ? change.variables : status?.enabled === true;
-	const failure = change.error ?? query.error ?? (status?.enabled ? pairing.error : null);
+	const codeFailed = status?.enabled === true && pairing.isError && !pairingCode;
+	const failure = change.error ?? query.error ?? (codeFailed ? pairing.error : null);
 
 	return (
 		<SettingsSection title={t("remote.thisComputer")} grouped>
@@ -60,6 +62,11 @@ export function ThisComputerPairing() {
 					<PairingValue label={t("mobile.address")} value={address} copyLabel={t("mobile.copyAddress")} copiedLabel={t("mobile.addressCopied")} />
 					<PairingValue label={t("mobile.pairingCode")} value={pairingCode} copyLabel={t("mobile.copyPairingCode")} copiedLabel={t("mobile.pairingCodeCopied")} />
 				</>
+			) : null}
+			{codeFailed ? (
+				<SettingsRow label={t("mobile.pairingCode")}>
+					<Button loading={pairing.isFetching} onClick={() => void pairing.refetch()} size="sm" type="button" variant="quiet">{t("notify.retry")}</Button>
+				</SettingsRow>
 			) : null}
 		</SettingsSection>
 	);

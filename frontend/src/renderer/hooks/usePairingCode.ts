@@ -5,7 +5,7 @@ import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } 
 
 export function usePairingCode(active: boolean, status: { enabled: boolean; password: string } | undefined) {
 	const queryClient = useQueryClient();
-	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, enabled: active && status?.enabled === true });
+	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, enabled: active && status?.enabled === true, refetchInterval: 3_000 });
 	// The QR carries this one-time code, not the password. Settings prefetches it for the first paint.
 	const pairing = useQuery({
 		queryKey: mobilePairingCodeQueryKey,
