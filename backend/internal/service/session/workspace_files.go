@@ -2615,7 +2615,7 @@ func countWorkspaceTextLines(file string, maxBytes int64) (int, bool) {
 		if !utf8.Valid(chunk[:validEnd]) {
 			return 0, false
 		}
-		carryLen = copy(buf[:], chunk[validEnd:])
+		carryLen = copy(buf, chunk[validEnd:])
 	}
 }
 
