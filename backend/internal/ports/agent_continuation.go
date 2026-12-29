@@ -175,6 +175,13 @@ type AgentImportVersionChecker interface {
 	CheckImportVersion(context.Context) error
 }
 
+// AgentImportTranscriptChecker is an OPTIONAL capability for adapters whose CLI
+// refuses or silently empties some transcripts that parse. Import calls it before
+// it reads a conversation, so only history the CLI would load is offered.
+type AgentImportTranscriptChecker interface {
+	CheckImportTranscript(ctx context.Context, root, path, nativeID string) error
+}
+
 // ImportRefusedError reports that an imported conversation cannot be prepared
 // for a reason the user can fix, such as an agent CLI version that changed
 // between import and first open. Message is fixed adapter text: never a path,

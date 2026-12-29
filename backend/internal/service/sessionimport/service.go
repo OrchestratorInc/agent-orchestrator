@@ -109,13 +109,34 @@ type Service struct {
 	// importVersion reports whether harness's installed CLI can prepare a new
 	// import; nil skips the check. It is late-bound by the daemon.
 	importVersion func(context.Context, domain.AgentHarness) error
+	// checkTranscript reports whether harness's CLI would load a transcript; nil
+	// skips the check. It is late-bound by the daemon.
+	checkTranscript TranscriptCheck
 }
+
+// TranscriptCheck refuses a transcript that harness's CLI would not load.
+type TranscriptCheck func(ctx context.Context, harness domain.AgentHarness, root, path, nativeID string) error
 
 // SetImportVersionCheck late-binds the installed-CLI version gate for import.
 func (s *Service) SetImportVersionCheck(check func(context.Context, domain.AgentHarness) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.importVersion = check
+}
+
+// SetTranscriptCheck late-binds the adapters' own transcript validation.
+func (s *Service) SetTranscriptCheck(check TranscriptCheck) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checkTranscript = check
+}
+
+func (s *Service) readChecked(ctx context.Context, harness domain.AgentHarness, root string, projects []string, paths ...string) (transcript, error) {
+	t, err := readTranscriptForProjects(ctx, harness, root, projects, paths...)
+	if err == nil && s.checkTranscript != nil {
+		err = s.checkTranscript(ctx, harness, t.root, t.path, t.nativeID)
+	}
+	return t, err
 }
 
 // New uses the same provider homes as ordinary native AO launches. AO's own
@@ -609,7 +630,7 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 				continue
 			}
 			group.Go(func() error {
-				source, err := readTranscriptForProjects(groupCtx, harness, file.root, projects, file.paths...)
+				source, err := s.readChecked(groupCtx, harness, file.root, projects, file.paths...)
 				if ctxErr := groupCtx.Err(); ctxErr != nil {
 					return ctxErr
 				}
@@ -731,7 +752,7 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 			paths = segments
 		}
 	}
-	fresh, err := readTranscriptForProjects(ctx, rec.Harness, root, projects, paths...)
+	fresh, err := s.readChecked(ctx, rec.Harness, root, projects, paths...)
 	if err != nil {
 		return err
 	}
@@ -865,7 +886,7 @@ func (s *Service) Import(ctx context.Context, ids []string) ([]Result, error) {
 			}
 			group.Go(func() error {
 				// The fresh read is what gets stored, so ordinary growth since the scan is fine.
-				reads[i].source, reads[i].err = readTranscriptForProjects(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
+				reads[i].source, reads[i].err = s.readChecked(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
 				return nil
 			})
 		}
