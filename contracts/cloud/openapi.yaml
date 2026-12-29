@@ -7443,6 +7443,34 @@ paths:
                 $ref: "#/components/schemas/SessionSignIn"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/link:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: createSignInLink
+      tags: [Sessions]
+      description: >-
+        Make a link to the control plane's own page for this sign-in, which
+        works in any phone or computer browser: there the person signs in to
+        Orchestrator, opens the private window and finishes without the
+        desktop app. Offered with sign-in-links in Offering.features. The link
+        alone opens nothing: only the person who started the session gets
+        past its page, for this one sign-in, once, and before expiresAt.
+        Reading the page, as a link preview does, uses nothing up. A new link
+        replaces an unused one, and once it is used the browser that had the
+        sign-in before loses it. A conflict once the sign-in is over;
+        otherwise refused as openSessionSignIn is.
+      responses:
+        "201":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInLink"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/finish:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -14054,7 +14082,9 @@ components:
             (listSessionSignIns, listSavedSignIns; the window's stream is
             outside this contract, like the desktop's); without it a client
             shows no sign-in card, and lists saved sign-ins only for the
-            person to remove. repository-requests
+            person to remove. sign-in-links when the person can also do so in
+            any browser (createSignInLink); without it a client offers its own
+            private window, or says where one is. repository-requests
             when a session may ask for a repository outside its project
             (listProjectRepositoryRequests); without it no new requests are
             recorded and a client shows none and reads none. Empty when none
@@ -15832,6 +15862,22 @@ components:
         updatedAt:
           type: string
           format: date-time
+    SignInLink:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: >-
+            The page's address, on the control plane's own origin. Open it in
+            the person's browser. A client opens no address of another origin,
+            and keeps none: it asks for a new link each time.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Until when the link can be used, some minutes from now.
     FinishSessionSignInInput:
       type: object
       additionalProperties: false

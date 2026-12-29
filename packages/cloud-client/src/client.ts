@@ -30,6 +30,7 @@ import type {
   SavedSignInList,
   SessionSignIn,
   SessionSignInList,
+  SignInLink,
   OrchestratorMode,
   ProjectRoutineList,
   ProjectFollowUpList,
@@ -373,6 +374,11 @@ export class CloudClient {
     return this.signInAction(orgId, sessionId, signInId, "open", undefined, options);
   }
 
+  /** Makes a short-lived link to the control plane's own page, where the person signs in in any browser. It opens nothing for anyone else. */
+  createSignInLink(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SignInLink> {
+    return this.signInAction(orgId, sessionId, signInId, "link", undefined, options);
+  }
+
   /** The person is signed in, in the window with this windowId. Saving it for their next sessions is their explicit choice. */
   finishSessionSignIn(orgId: string, sessionId: string, signInId: string, windowId: string, save: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
     return this.signInAction(orgId, sessionId, signInId, "finish", { windowId, save }, options);
@@ -396,10 +402,10 @@ export class CloudClient {
     return this.signInAction(orgId, sessionId, signInId, "decline", undefined, options);
   }
 
-  private signInAction(
-    orgId: string, sessionId: string, signInId: string, action: "open" | "finish" | "check" | "allow" | "close" | "decline",
+  private signInAction<Answer = SessionSignIn>(
+    orgId: string, sessionId: string, signInId: string, action: "open" | "link" | "finish" | "check" | "allow" | "close" | "decline",
     body: { windowId: string; save?: boolean; signedIn?: boolean } | undefined, options: RequestOptions,
-  ): Promise<SessionSignIn> {
+  ): Promise<Answer> {
     return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/sign-ins/${encodeURIComponent(signInId)}/${action}`), {
       method: "POST", ...(body ? { body } : {}), signal: options.signal,
     });
