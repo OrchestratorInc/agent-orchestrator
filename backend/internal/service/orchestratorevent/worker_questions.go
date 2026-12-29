@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -291,7 +292,7 @@ func (q *WorkerQuestions) checkWorker(ctx context.Context, project domain.Projec
 			if due := ask.CreatedAt.Add(needsyou.QuestionWait); q.next.IsZero() || due.Before(q.next) {
 				q.next = due
 			}
-			if err := q.d.Report(ctx, worker, reportsvc.SubagentReport{ID: questionReportPrefix + ask.ID, State: domain.ReportNeedsInput, Note: needsyou.QuestionNote(string(worker.ID), ask.RequestID, askSchema(ask.Detail), ask.Summary)}); err != nil {
+			if err := q.d.Report(ctx, worker, reportsvc.SubagentReport{ID: questionReportPrefix + ask.ID, State: domain.ReportNeedsInput, Note: needsyou.QuestionNote(fmt.Sprintf("pending_respond (sessionId %s, requestId %s; pending_list has its schema)", worker.ID, ask.RequestID), askSchema(ask.Detail), ask.Summary)}); err != nil {
 				return err
 			}
 			continue

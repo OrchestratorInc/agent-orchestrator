@@ -158,12 +158,12 @@ func FirstSentence(text string) string {
 
 const maxQuestionNote = 3500
 
-// QuestionNote is what a worker's question tells its orchestrator when it is woken with it.
-func QuestionNote(sessionID, requestID string, schema json.RawMessage, summary string) string {
+// QuestionNote is what a worker's question tells its orchestrator when it is woken with it. answerWith is the tool or command that answers it.
+func QuestionNote(answerWith string, schema json.RawMessage, summary string) string {
 	text := []rune(QuestionBody(schema, summary))
 	if len(text) > maxQuestionNote {
 		text = append(text[:maxQuestionNote], '…')
 	}
-	return fmt.Sprintf("It asks in its own chat:\n%s\n\nAnswer with pending_respond (sessionId %s, requestId %s; pending_list has its schema) when the answer follows from the task or from what the user said. "+
-		"Otherwise leave it: once your turn ends the user is asked in that chat, so do not repeat it. If it is no longer open, the user answered it.", string(text), sessionID, requestID)
+	return fmt.Sprintf("It asks in its own chat:\n%s\n\nAnswer with %s when the answer follows from the task or from what the user said. "+
+		"Otherwise leave it: once your turn ends the user is asked in that chat, so do not repeat it. If it is no longer open, the user answered it.", string(text), answerWith)
 }
