@@ -516,6 +516,22 @@ func TestEmptyRemoteFollowRemoteHeadSelectsUpdate(t *testing.T) {
 	}
 }
 
+func TestSpacedRemoteFollowRemoteHeadStaysUnrecognized(t *testing.T) {
+	origin, repo := remoteRepo(t, "main")
+	runGit(t, origin, "branch", "dev")
+	runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/dev")
+	runGit(t, repo, "config", "remote.origin.followRemoteHEAD", " never ")
+
+	resolver := New("", nil)
+	ctx := context.Background()
+	if err := resolver.RefreshRemoteHead(ctx, ctx, repo); err != nil {
+		t.Fatalf("RefreshRemoteHead: %v", err)
+	}
+	if got := gitOutput(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/dev" {
+		t.Fatalf("after refresh, cached remote HEAD = %q, want refs/remotes/origin/dev", got)
+	}
+}
+
 func TestLeaveModeKeepsDanglingRemoteHead(t *testing.T) {
 	origin, repo := remoteRepo(t, "main")
 	runGit(t, origin, "branch", "dev")

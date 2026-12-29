@@ -563,7 +563,8 @@ func (r *Resolver) gitConfig(ctx context.Context, repo, key string) (string, boo
 	if err != nil {
 		return "", false
 	}
-	return strings.TrimSpace(string(out)), true
+	value := strings.TrimSuffix(string(out), "\n")
+	return strings.TrimSuffix(value, "\r"), true
 }
 
 func (r *Resolver) remoteHeadSymrefExists(ctx context.Context, repo, remote string) bool {
