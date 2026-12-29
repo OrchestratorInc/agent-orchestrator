@@ -66,11 +66,17 @@ func newBrowserTargetCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comma
 				state = "connected"
 			}
 			label := "Orchestrator Browser panel"
-			if target == "chrome" {
+			relayed := resp.Result["transport"] == chromeRelayTransport
+			switch {
+			case target == "chrome" && relayed:
+				label = "your Chrome on your own machine (Chrome relay)"
+			case target == "chrome":
 				label = "your Chrome (Orchestrator Browser Bridge)"
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Browser target: %s, %s\n", label, state)
-			if err == nil && target == "chrome" && !connected {
+			if err == nil && relayed && !connected {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "The user's Chrome is not reachable. Ask the user to keep Orchestrator running on their machine with the Chrome relay on and Chrome mode set up.")
+			} else if err == nil && target == "chrome" && !connected {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "Chrome is not connected. Ask the user to run `ao browser chrome setup` and load the extension.")
 			}
 			return err

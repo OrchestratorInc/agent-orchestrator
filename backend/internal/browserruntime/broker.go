@@ -71,6 +71,8 @@ var ErrUnavailable = errors.New("browser runtime is unavailable")
 // unavailable classification while newer callers can offer a retry action.
 var ErrReconnecting = errors.New("browser runtime is reconnecting")
 
+var errFrameTooLarge = errors.New("browser command is too large")
+
 // ErrUnresponsive is the disconnect cause recorded when the runtime stops
 // answering liveness pings.
 var ErrUnresponsive = errors.New("browser runtime is unresponsive")
@@ -291,6 +293,19 @@ func (b *Broker) Status() Status {
 
 // Execute sends one browser command to the connected Electron runtime.
 func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (Result, error) {
+	return b.execute(ctx, 0, sessionID, action, args)
+}
+
+// ExecuteSettled is Execute, except that a cancelled command returns only
+// once the runtime has answered it, the runtime disconnected, or settle
+// passed. Execute returns as soon as it has sent the cancel, while the
+// runtime may still be working on the command; a caller that must not act
+// until the runtime is done with it (tearing the session down) uses this.
+func (b *Broker) ExecuteSettled(ctx context.Context, settle time.Duration, sessionID domain.SessionID, action string, args map[string]interface{}) (Result, error) {
+	return b.execute(ctx, settle, sessionID, action, args)
+}
+
+func (b *Broker) execute(ctx context.Context, settle time.Duration, sessionID domain.SessionID, action string, args map[string]interface{}) (Result, error) {
 	requestID := uuid.NewString()
 	resultCh := make(chan pendingResult, 1)
 
@@ -322,16 +337,35 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}
+		if errors.Is(err, errFrameTooLarge) {
+			// Nothing was written: the connection still serves other commands.
+			return Result{}, CommandError{Code: "BROWSER_COMMAND_TOO_LARGE", Message: err.Error()}
+		}
 		b.disconnect(conn, errors.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
 	}
 
 	select {
 	case <-ctx.Done():
-		b.removePending(requestID)
+		if settle <= 0 {
+			b.removePending(requestID)
+		}
 		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		_ = b.write(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
 		cancel()
+		if settle > 0 {
+			// The runtime answers a cancelled command once it has stopped;
+			// a disconnect fails it (Detach), so either way it is done. Wait
+			// even when the cancel could not be written: the runtime then
+			// never heard it and may still be running the command.
+			timer := time.NewTimer(settle)
+			select {
+			case <-resultCh:
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		b.removePending(requestID)
 		return Result{}, ctx.Err()
 	case result := <-resultCh:
 		if result.err != nil {
@@ -666,7 +700,7 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	})
 	frame, err := json.Marshal(msg)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
-		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
+		err = errors.Errorf("%w: over %d bytes", errFrameTooLarge, maxRuntimeFrameBytes)
 	}
 	if err == nil {
 		frame = append(frame, '\n')
