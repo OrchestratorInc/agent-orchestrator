@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -414,7 +415,7 @@ func TestResolveRetriesGitHubHTTPSWithGHCredentialHelperOnAuthFailure(t *testing
 			sawRetryLSRemote = true
 			return []byte("ref: refs/heads/dev\tHEAD\nabc123\tHEAD\n"), nil
 		}
-		if strings.Contains(joined, "fetch") {
+		if slices.Contains(args, "fetch") {
 			if !hasGHHelper {
 				t.Fatalf("fetch did not reuse gh credential helper args: %v", args)
 			}
