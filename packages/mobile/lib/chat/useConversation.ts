@@ -535,13 +535,13 @@ export function useMobileConversation(
 						full: () => getConversationPage(cfg, sessionId),
 						tail: (request) => getConversationTailSince(cfg, sessionId, request),
 						current: () => newestPages.current[0],
-					}, untailedChat.current !== cacheKey, lastWholeRead.current?.chat !== cacheKey || Date.now() - lastWholeRead.current.at >= LIVE_PAGE_FULL_READ_MS).then((read) => {
+					}, untailedChat.current !== cacheKey, lastWholeRead.current?.chat !== cacheKey || monotonicNow() - lastWholeRead.current.at >= LIVE_PAGE_FULL_READ_MS).then((read) => {
 						if (read.kind === "untailed") untailedChat.current = cacheKey;
 						wholeRead = read.kind !== "tail";
 						return read.page;
 					});
 				if (!mounted.current || !isCurrent()) return false;
-				if (wholeRead) lastWholeRead.current = { chat: cacheKey, at: Date.now() };
+				if (wholeRead) lastWholeRead.current = { chat: cacheKey, at: monotonicNow() };
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
