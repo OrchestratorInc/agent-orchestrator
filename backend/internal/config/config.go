@@ -266,6 +266,10 @@ type Config struct {
 	// TerminateOnPRMerge is the daemon-wide default for whether worker sessions auto-terminate
 	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded true.
 	TerminateOnPRMerge *bool
+	// DeviceTestArtifactHost is the trusted HTTPS origin for device test build
+	// artifact downloads (AO_DEVICE_TEST_ARTIFACT_HOST). Downloads are refused
+	// when this is empty.
+	DeviceTestArtifactHost string
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -609,6 +613,8 @@ func Load() (Config, error) {
 			return Config{}, errors.Errorf("AO_AGENT_BROWSER_URL is set but AO_AGENT_BROWSER_TOKEN is empty: the agent browser refuses every request without its token")
 		}
 	}
+
+	cfg.DeviceTestArtifactHost = strings.TrimSpace(os.Getenv("AO_DEVICE_TEST_ARTIFACT_HOST"))
 
 	stateDir, dataDir, runFile, err := ResolvePaths()
 	if err != nil {

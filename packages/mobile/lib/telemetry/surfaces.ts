@@ -131,6 +131,7 @@ const ROUTES: Record<string, Surface> = {
 	"settings/machine/[id]": "settings_machine",
 	"settings/machine/[id]/edit": "settings_machine",
 	"settings/machine/[id]/orchestrators": "settings_machine",
+	"settings/machine/[id]/device-test-requests": "settings_machine",
 	"settings/cloud": "settings_cloud",
 	"settings/cloud/agent/[agent]": "settings_cloud",
 	"+not-found": "not_found",

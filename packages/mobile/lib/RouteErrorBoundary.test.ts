@@ -31,6 +31,7 @@ const screenRoutes = [
 	"settings/machine/[id]/index.tsx",
 	"settings/machine/[id]/edit.tsx",
 	"settings/machine/[id]/orchestrators.tsx",
+	"settings/machine/[id]/device-test-requests.tsx",
 	"settings/cloud/index.tsx",
 	"settings/cloud/agent/[agent].tsx",
 	"cloud/browser.tsx",

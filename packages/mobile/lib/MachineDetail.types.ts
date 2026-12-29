@@ -25,6 +25,8 @@ export type MachineDetailProps = {
 	onEdit: () => void;
 	/** Opens what this machine's orchestrators notify about; only for a V2 machine. */
 	onOrchestratorNotifications?: () => void;
+	/** Opens the device test requests pending for this host. */
+	onDeviceTestRequests?: () => void;
 	/** Says something briefly, such as a copied address, in the page's toast. */
 	notify: ToastController["show"];
 };
