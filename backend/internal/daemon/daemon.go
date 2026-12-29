@@ -2252,8 +2252,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
 	switch {
 	case srv.ForceStopWorkersRequested():
-		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (int, bool) {
-			return persistenthost.HostPID(cfg.DataDir, string(id))
+		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
+			pid, startedAt, ok := persistenthost.HostPIDWithStart(cfg.DataDir, string(id))
+			if !ok {
+				return ports.ProcessRoot{}, false
+			}
+			return ports.ProcessRoot{PID: pid, StartedBy: startedAt}, true
 		}); err != nil {
 			log.Error("force stop worker shutdown", "err", err)
 		}

@@ -102,7 +102,7 @@ func (m *Manager) ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, erro
 func (m *Manager) ForceStopWorkersForShutdown(
 	ctx context.Context,
 	dataDir string,
-	hostPID func(domain.SessionID) (int, bool),
+	hostRoot func(domain.SessionID) (ports.ProcessRoot, bool),
 ) ([]TerminationReceipt, error) {
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
@@ -124,7 +124,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		}
 		isActive := rec.HibernatedAt == nil &&
 			(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked)
-		pids, inspectErr := m.collectWorkerPIDs(ctx, rec, hostPID)
+		pids, inspectErr := m.collectWorkerPIDs(ctx, rec, hostRoot)
 		if !isActive && len(pids) == 0 {
 			if inspectErr != nil {
 				inspectFailures = append(inspectFailures, errors.Errorf("force stop worker %s: %w", rec.ID, inspectErr))
@@ -255,7 +255,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 	return receipts, errors.Join(failures...)
 }
 
-func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecord, hostPID func(domain.SessionID) (int, bool)) ([]int, error) {
+func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecord, hostRoot func(domain.SessionID) (ports.ProcessRoot, bool)) ([]int, error) {
 	seen := make(map[int]struct{})
 	addTree := func(rootPID int) {
 		if rootPID <= 0 {
@@ -271,9 +271,10 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 			}
 		}
 	}
-	if hostPID != nil {
-		if pid, ok := hostPID(rec.ID); ok && pid > 0 {
-			addTree(pid)
+	var boundedRoots []ports.ProcessRoot
+	if hostRoot != nil {
+		if root, ok := hostRoot(rec.ID); ok && root.PID > 0 {
+			boundedRoots = append(boundedRoots, root)
 		}
 	}
 	var inspectErr error
@@ -284,39 +285,8 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 			roots, err := inspector.BoundedProcessRoots(ctx, handle)
 			if err != nil {
 				inspectErr = errors.Errorf("inspect bounded runtime roots: %w", err)
-			} else if len(roots) > 0 {
-				needsCheck := false
-				for _, root := range roots {
-					if !root.StartedBy.IsZero() {
-						needsCheck = true
-						break
-					}
-				}
-				var identities map[int]procmem.Identity
-				if needsCheck {
-					identities, err = procmem.Identities(ctx)
-					if err != nil {
-						inspectErr = errors.Errorf("read process identities: %w", err)
-					}
-				}
-				if inspectErr == nil {
-					for _, root := range roots {
-						if !root.StartedBy.IsZero() {
-							ident, ok := identities[root.PID]
-							if !ok {
-								continue
-							}
-							if ident.StartedAt.IsZero() {
-								inspectErr = errors.Errorf("cannot read start time for runtime root %d", root.PID)
-								continue
-							}
-							if ident.StartedAt.After(root.StartedBy.Add(workerRootStartSlack)) {
-								continue
-							}
-						}
-						addTree(root.PID)
-					}
-				}
+			} else {
+				boundedRoots = append(boundedRoots, roots...)
 			}
 		case ports.RuntimeProcessRootInspector:
 			roots, err := inspector.ProcessRootPIDs(ctx, handle)
@@ -326,6 +296,44 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 				for _, pid := range roots {
 					addTree(pid)
 				}
+			}
+		}
+	}
+	if len(boundedRoots) > 0 {
+		needsCheck := false
+		for _, root := range boundedRoots {
+			if root.PID > 0 && !root.StartedBy.IsZero() {
+				needsCheck = true
+				break
+			}
+		}
+		var identities map[int]procmem.Identity
+		var identErr error
+		if needsCheck {
+			identities, identErr = procmem.Identities(ctx)
+			if identErr != nil {
+				inspectErr = errors.Join(inspectErr, errors.Errorf("read process identities: %w", identErr))
+			}
+		}
+		if identErr == nil {
+			for _, root := range boundedRoots {
+				if root.PID <= 0 {
+					continue
+				}
+				if !root.StartedBy.IsZero() {
+					ident, ok := identities[root.PID]
+					if !ok {
+						continue
+					}
+					if ident.StartedAt.IsZero() {
+						inspectErr = errors.Join(inspectErr, errors.Errorf("cannot read start time for runtime root %d", root.PID))
+						continue
+					}
+					if ident.StartedAt.After(root.StartedBy.Add(workerRootStartSlack)) {
+						continue
+					}
+				}
+				addTree(root.PID)
 			}
 		}
 	}

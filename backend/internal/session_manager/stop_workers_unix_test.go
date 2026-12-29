@@ -113,11 +113,11 @@ func TestForceStopWorkersForShutdownTerminatesTreeWritesReceiptAndMarksExited(t 
 		t.Fatalf("ActiveWorkerIDs = %v, want [demo-1]", active)
 	}
 
-	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (int, bool) {
+	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
 		if id == "demo-1" {
-			return workerPID, true
+			return ports.ProcessRoot{PID: workerPID}, true
 		}
-		return 0, false
+		return ports.ProcessRoot{}, false
 	})
 	if err != nil {
 		t.Fatalf("ForceStopWorkersForShutdown: %v", err)
@@ -183,11 +183,11 @@ func TestRepeatedStopServeCyclesLeaveNoOrphanedChatHosts(t *testing.T) {
 			LookPath: func(string) (string, error) { return "/bin/true", nil },
 		})
 
-		if _, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (int, bool) {
+		if _, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
 			if id == sessionID {
-				return hostPID, true
+				return ports.ProcessRoot{PID: hostPID}, true
 			}
-			return 0, false
+			return ports.ProcessRoot{}, false
 		}); err != nil {
 			t.Fatalf("cycle %d: ForceStopWorkersForShutdown: %v", cycle, err)
 		}
@@ -221,11 +221,11 @@ func TestForceStopWorkersDoesNotWriteReceiptWhenProcessSurvives(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
 
-	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (int, bool) {
+	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
 		if id == "demo-stuck" {
-			return hostPID, true
+			return ports.ProcessRoot{PID: hostPID}, true
 		}
-		return 0, false
+		return ports.ProcessRoot{}, false
 	})
 	if err == nil || !strings.Contains(err.Error(), "surviving pids") {
 		t.Fatalf("err = %v, want surviving pids error", err)
@@ -313,5 +313,49 @@ func TestForceStopWorkersPropagatesRuntimeRootInspectionError(t *testing.T) {
 	_, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, nil)
 	if err == nil || !strings.Contains(err.Error(), "runtime root lookup failed") {
 		t.Fatalf("err = %v, want runtime root lookup failed", err)
+	}
+}
+
+func TestForceStopWorkersIgnoresReusedHostPIDForInactiveWorker(t *testing.T) {
+	dataDir := t.TempDir()
+	replacement := exec.CommandContext(context.Background(), "sleep", "60")
+	replacement.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := replacement.Start(); err != nil {
+		t.Fatalf("start replacement process: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = aoprocess.TerminateGroup(replacement.Process.Pid, 500*time.Millisecond)
+		_ = replacement.Wait()
+	})
+
+	st := newFakeStore()
+	st.projects["demo"] = domain.ProjectRecord{ID: "demo", Config: testRoleAgents()}
+	st.sessions["demo-exited-chat"] = domain.SessionRecord{
+		ID: "demo-exited-chat", ProjectID: "demo", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityExited},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/demo-exited-chat", Branch: "ao/demo-exited-chat"},
+	}
+
+	chat := &recordingLauncher{}
+	manager := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: chat,
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+
+	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
+		if id == "demo-exited-chat" {
+			return ports.ProcessRoot{PID: replacement.Process.Pid, StartedBy: time.Now().Add(-10 * time.Minute)}, true
+		}
+		return ports.ProcessRoot{}, false
+	})
+	if err != nil {
+		t.Fatalf("ForceStopWorkersForShutdown: %v", err)
+	}
+	if len(receipts) != 0 {
+		t.Fatalf("reused host PID selected inactive worker: receipts=%+v", receipts)
+	}
+	if !processalive.Alive(replacement.Process.Pid) {
+		t.Fatalf("replacement process %d was unexpectedly terminated", replacement.Process.Pid)
 	}
 }
