@@ -1009,6 +1009,48 @@ func TestPromoteQueuedTurnWithNothingRunningSendsItAsTheNextTurn(t *testing.T) {
 	})
 }
 
+func TestPromoteQueuedTurnWithNothingRunningBatchesHeldMessages(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	texts := []string{"use the staging DB", "and skip the migration", "then open a PR"}
+	var firstID string
+	for i, text := range texts {
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: text, ClientMessageID: fmt.Sprintf("queued-batch-%d", i), Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatalf("queue %q: %v", text, err)
+		}
+		if i == 0 {
+			firstID = queued.ID
+		}
+	}
+	failSteerHarnessTurn(t, h, provider)
+	for _, text := range texts {
+		assertTurnStaysQueued(t, h, text)
+	}
+
+	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, firstID)
+	if err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if result.SourceTurnID != firstID {
+		t.Fatalf("SourceTurnID = %q, want %q", result.SourceTurnID, firstID)
+	}
+	got := provider.sentTexts()
+	if len(got) != 2 {
+		t.Fatalf("provider received %d prompts (%v), want the failed turn and one combined batch", len(got), got)
+	}
+	for _, text := range texts {
+		if !strings.Contains(got[1], text) {
+			t.Fatalf("combined prompt %q missing %q", got[1], text)
+		}
+	}
+	if _, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID()); !errors.Is(err, domain.ErrNoQueuedTurn) {
+		t.Fatalf("NextQueuedTurn = %v, want ErrNoQueuedTurn after batch promotion", err)
+	}
+}
+
 // Starting the queue sends its earliest message, so a later one cannot jump it.
 func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
 	h, provider := steerHarness(t)
@@ -1240,9 +1282,10 @@ func (s *releaseHookStore) ReleaseConversationQueue(ctx context.Context, convers
 	return s.Store.ReleaseConversationQueue(ctx, conversationID)
 }
 
-func (s *releaseHookStore) ReleaseQueueAndStartQueuedTurn(ctx context.Context, conversationID, turnID string, engaged bool, now time.Time) error {
-	if err := s.Store.ReleaseQueueAndStartQueuedTurn(ctx, conversationID, turnID, engaged, now); err != nil {
-		return err
+func (s *releaseHookStore) ReleaseQueueAndClaimQueuedBatch(ctx context.Context, conversationID, expectedFirstTurnID string, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	batch, err := s.Store.ReleaseQueueAndClaimQueuedBatch(ctx, conversationID, expectedFirstTurnID, limit, now)
+	if err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	hook := s.onStarted
@@ -1251,7 +1294,7 @@ func (s *releaseHookStore) ReleaseQueueAndStartQueuedTurn(ctx context.Context, c
 	if hook != nil {
 		hook()
 	}
-	return nil
+	return batch, nil
 }
 
 func TestPromoteQueuedTurnFencesConcurrentFailureBetweenReleaseAndClaim(t *testing.T) {

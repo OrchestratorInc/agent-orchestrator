@@ -709,7 +709,7 @@ func TestFailAutomationRunIfTurnFailedFollowsBranchLineage(t *testing.T) {
 	})
 }
 
-func TestReleaseQueueAndStartQueuedTurnRollsBackAtomically(t *testing.T) {
+func TestReleaseQueueAndClaimQueuedBatchRollsBackAtomically(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	s := sqlitetest.MustOpenAt(t, dir)
@@ -726,7 +726,8 @@ func TestReleaseQueueAndStartQueuedTurnRollsBackAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	appendBranchPrompt(t, s, session, conv, "generation-root", "a", "First work")
-	appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Queued work")
+	appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Queued work 1")
+	appendBranchPrompt(t, s, session, conv, "generation-root", "queued-2", "Queued work 2")
 	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "You've hit your usage limit.", testNow); err != nil {
 		t.Fatal(err)
 	}
@@ -761,26 +762,32 @@ func TestReleaseQueueAndStartQueuedTurnRollsBackAtomically(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReleaseQueueAndStartQueuedTurn(ctx, conv.ID, "turn-queued", true, testNow.Add(time.Second)); err == nil {
+	if _, err := s.ReleaseQueueAndClaimQueuedBatch(ctx, conv.ID, "turn-queued", 2, testNow.Add(time.Second)); err == nil {
 		t.Fatal("expected injected trigger failure")
 	}
 	if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
 		t.Fatalf("expected queue hold preserved after rollback: held=%v err=%v", held, err)
 	}
-	var promo sql.NullTime
-	var state string
-	if err := raw.QueryRowContext(ctx, `SELECT state, promotion_started_at FROM conversation_turns WHERE id = 'turn-queued'`).Scan(&state, &promo); err != nil {
-		t.Fatal(err)
-	}
-	if state != string(domain.TurnStateQueued) || promo.Valid {
-		t.Fatalf("turn after rollback = state:%s promotion_started_at:%+v, want queued with NULL promotion_started_at", state, promo)
+	for _, id := range []string{"turn-queued", "turn-queued-2"} {
+		var promo sql.NullTime
+		var state string
+		if err := raw.QueryRowContext(ctx, `SELECT state, promotion_started_at FROM conversation_turns WHERE id = ?`, id).Scan(&state, &promo); err != nil {
+			t.Fatal(err)
+		}
+		if state != string(domain.TurnStateQueued) || promo.Valid {
+			t.Fatalf("turn %s after rollback = state:%s promotion_started_at:%+v, want queued with NULL promotion_started_at", id, state, promo)
+		}
 	}
 
 	if _, err := raw.ExecContext(ctx, `DROP TRIGGER abort_turn_running`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReleaseQueueAndStartQueuedTurn(ctx, conv.ID, "turn-queued", true, testNow.Add(2*time.Second)); err != nil {
-		t.Fatalf("ReleaseQueueAndStartQueuedTurn: %v", err)
+	batch, err := s.ReleaseQueueAndClaimQueuedBatch(ctx, conv.ID, "turn-queued", 2, testNow.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("ReleaseQueueAndClaimQueuedBatch: %v", err)
+	}
+	if len(batch) != 2 || batch[0].TurnID != "turn-queued" || batch[1].TurnID != "turn-queued-2" {
+		t.Fatalf("batch = %+v, want [turn-queued, turn-queued-2]", batch)
 	}
 	if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
 		t.Fatalf("expected queue hold released after commit: held=%v err=%v", held, err)

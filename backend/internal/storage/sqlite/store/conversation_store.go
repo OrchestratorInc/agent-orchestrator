@@ -3213,51 +3213,69 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
 	err := s.inTx(ctx, "claim queued batch", func(q *gen.Queries) error {
-		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
-		if err != nil {
-			return err
-		}
-		if limit > 0 && len(rows) > limit {
-			rows = rows[:limit]
-		}
-		for _, row := range rows {
-			// A message sent to another agent, and those behind it, wait for that switch.
-			if row.ProviderSwitchJson != "" {
-				break
-			}
-			changed, err := q.ReserveQueuedConversationTurnForPromotion(ctx, gen.ReserveQueuedConversationTurnForPromotionParams{
-				PromotionStartedAt: sql.NullTime{Time: now, Valid: true}, ID: row.ID, ConversationID: conversationID,
-			})
-			if checkErr := expectBatchRow("reserve queued batch turn", row.ID, changed, err); checkErr != nil {
-				return checkErr
-			}
-			batch = append(batch, domain.QueuedTurn{
-				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
-				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
-				SenderDisplayName: row.SenderDisplayName, AuthoredByUser: row.AuthoredByUser != 0,
-				SenderHost: senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
-			})
-		}
-		domain.TypedFirst(batch)
-		if len(batch) > 0 && domain.UserSentMessage(batch[0].Origin, batch[0].SenderSessionID, batch[0].AuthoredByUser) {
-			if err := q.RecordConversationEngaged(ctx, gen.RecordConversationEngagedParams{EngagedAt: timeToNullTime(now.UTC()), ConversationID: conversationID}); err != nil {
-				return err
-			}
-		}
-		if dispatch && len(batch) > 0 {
-			rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID})
-			if checkErr := expectBatchRow("dispatch queued batch turn", batch[0].TurnID, rows, err); checkErr != nil {
-				return checkErr
-			}
-		}
-		return nil
+		var claimErr error
+		batch, claimErr = claimQueuedBatchTx(ctx, q, conversationID, dispatch, limit, "", now)
+		return claimErr
 	})
 	if err != nil {
 		return nil, errors.Errorf("claim queued batch: %w", err)
 	}
 	if len(batch) == 0 {
 		return nil, domain.ErrNoQueuedTurn
+	}
+	return batch, nil
+}
+
+func claimQueuedBatchTx(
+	ctx context.Context,
+	q *gen.Queries,
+	conversationID string,
+	dispatch bool,
+	limit int,
+	expectedFirstTurnID string,
+	now time.Time,
+) ([]domain.QueuedTurn, error) {
+	rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	if expectedFirstTurnID != "" && (len(rows) == 0 || rows[0].ID != expectedFirstTurnID) {
+		return nil, errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, expectedFirstTurnID)
+	}
+	var batch []domain.QueuedTurn
+	for _, row := range rows {
+		// A message sent to another agent, and those behind it, wait for that switch.
+		if row.ProviderSwitchJson != "" {
+			break
+		}
+		changed, err := q.ReserveQueuedConversationTurnForPromotion(ctx, gen.ReserveQueuedConversationTurnForPromotionParams{
+			PromotionStartedAt: sql.NullTime{Time: now, Valid: true}, ID: row.ID, ConversationID: conversationID,
+		})
+		if checkErr := expectBatchRow("reserve queued batch turn", row.ID, changed, err); checkErr != nil {
+			return nil, checkErr
+		}
+		batch = append(batch, domain.QueuedTurn{
+			TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
+			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
+			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+			SenderDisplayName: row.SenderDisplayName, AuthoredByUser: row.AuthoredByUser != 0,
+			SenderHost: senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
+		})
+	}
+	domain.TypedFirst(batch)
+	if len(batch) > 0 && domain.UserSentMessage(batch[0].Origin, batch[0].SenderSessionID, batch[0].AuthoredByUser) {
+		if err := q.RecordConversationEngaged(ctx, gen.RecordConversationEngagedParams{EngagedAt: timeToNullTime(now.UTC()), ConversationID: conversationID}); err != nil {
+			return nil, err
+		}
+	}
+	if dispatch && len(batch) > 0 {
+		rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID})
+		if checkErr := expectBatchRow("dispatch queued batch turn", batch[0].TurnID, rows, err); checkErr != nil {
+			return nil, checkErr
+		}
 	}
 	return batch, nil
 }
@@ -3410,45 +3428,33 @@ func (s *Store) ReleaseQueuedTurnPromotion(
 	return nil
 }
 
-// ReleaseQueueAndStartQueuedTurn reserves turnID, releases the queue hold,
-// records engagement if engaged, and marks turnID running in one transaction.
-func (s *Store) ReleaseQueueAndStartQueuedTurn(
+// ReleaseQueueAndClaimQueuedBatch claims the same batch a drain would take,
+// requiring expectedFirstTurnID to still lead the queue, and releases the queue
+// hold in one transaction.
+func (s *Store) ReleaseQueueAndClaimQueuedBatch(
 	ctx context.Context,
-	conversationID, turnID string,
-	engaged bool,
+	conversationID, expectedFirstTurnID string,
+	limit int,
 	now time.Time,
-) error {
+) ([]domain.QueuedTurn, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err := s.inTx(ctx, "release queue and start queued turn", func(q *gen.Queries) error {
-		rows, err := q.ReserveQueuedConversationTurnForPromotion(ctx,
-			gen.ReserveQueuedConversationTurnForPromotionParams{
-				PromotionStartedAt: sql.NullTime{Time: now, Valid: true},
-				ID:                 turnID, ConversationID: conversationID,
-			})
-		if err != nil {
-			return err
+	var batch []domain.QueuedTurn
+	err := s.inTx(ctx, "release queue and claim queued batch", func(q *gen.Queries) error {
+		var claimErr error
+		batch, claimErr = claimQueuedBatchTx(ctx, q, conversationID, true, limit, expectedFirstTurnID, now)
+		if claimErr != nil {
+			return claimErr
 		}
-		if rows == 0 {
-			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		if len(batch) == 0 {
+			return domain.ErrNoQueuedTurn
 		}
-		if err := q.ReleaseConversationQueue(ctx, conversationID); err != nil {
-			return err
-		}
-		if engaged {
-			if err := q.RecordConversationEngaged(ctx, gen.RecordConversationEngagedParams{
-				EngagedAt: timeToNullTime(now.UTC()), ConversationID: conversationID,
-			}); err != nil {
-				return err
-			}
-		}
-		rows, err = q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: turnID})
-		return expectBatchRow("dispatch promoted queued turn", turnID, rows, err)
+		return q.ReleaseConversationQueue(ctx, conversationID)
 	})
 	if err != nil {
-		return errors.Errorf("start queued turn %s: %w", turnID, err)
+		return nil, errors.Errorf("start queued batch %s: %w", expectedFirstTurnID, err)
 	}
-	return nil
+	return batch, nil
 }
 
 // CompleteQueuedTurnPromotion records the visible steer and retires its queued

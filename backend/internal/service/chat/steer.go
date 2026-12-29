@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -426,8 +427,17 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	}, nil
 }
 
-type atomicQueuedTurnStarter interface {
-	ReleaseQueueAndStartQueuedTurn(ctx context.Context, conversationID, turnID string, engaged bool, now time.Time) error
+type atomicQueuedBatchStarter interface {
+	ReleaseQueueAndClaimQueuedBatch(ctx context.Context, conversationID, expectedFirstTurnID string, limit int, now time.Time) ([]domain.QueuedTurn, error)
+}
+
+func (c *Controller) startQueueDeferral(switchJSON string) (handoff, deferred bool) {
+	needsRefresh := c.needsEndpointRefresh()
+	c.mu.Lock()
+	handoff = c.handoff != controllerHandoffNone
+	deferred = c.stopCleanups > 0 || c.pauseDrainForSwitch || len(c.queueStops) > 0 || c.endpointRefreshInFlight || switchJSON != "" || needsRefresh
+	c.mu.Unlock()
+	return handoff, deferred
 }
 
 // startQueueLocked sends the next queued turn when no turn is running, so there
@@ -458,8 +468,7 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	}
 	// A drain skips a message it cannot send and starts the next one. The user chose
 	// this one, so check it while the queue is still held.
-	msg, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil)
-	if err != nil {
+	if _, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil); err != nil {
 		if _, invalid := invalidBatchTurn(err); !invalid {
 			return PromoteQueuedTurnResult{}, err
 		}
@@ -468,35 +477,97 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 		}
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
 	}
-	needsRefresh := c.needsEndpointRefresh()
-	starter, canStartAtomically := c.store.(atomicQueuedTurnStarter)
-	now := c.now()
-	c.stopMu.Lock()
-	c.mu.Lock()
-	handoff := c.handoff != controllerHandoffNone
-	deferred := c.stopCleanups > 0 || c.pauseDrainForSwitch || len(c.queueStops) > 0 || c.endpointRefreshInFlight || next.ProviderSwitchJSON != "" || needsRefresh
-	c.mu.Unlock()
-	if handoff {
-		c.stopMu.Unlock()
-		return PromoteQueuedTurnResult{}, ErrControllerHandoff
-	}
-	if canStartAtomically && !deferred {
-		engaged := domain.UserSentMessage(next.Origin, next.SenderSessionID, next.AuthoredByUser)
-		startErr := starter.ReleaseQueueAndStartQueuedTurn(ctx, c.conversation.ID, turnID, engaged, now)
-		c.stopMu.Unlock()
-		if startErr != nil {
-			if errors.Is(startErr, domain.ErrQueuedTurnNotAvailable) {
-				return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, startErr)
+	starter, canStartAtomically := c.store.(atomicQueuedBatchStarter)
+	if canStartAtomically {
+		handoff, deferred := c.startQueueDeferral(next.ProviderSwitchJSON)
+		if handoff {
+			return PromoteQueuedTurnResult{}, ErrControllerHandoff
+		}
+		if !deferred {
+			c.dropStaleQueuedAutomation(ctx)
+			userFirst := c.putsUserFirst(ctx)
+			if userFirst && typedByUser(next) {
+				c.orderUserFirst(ctx)
 			}
-			return PromoteQueuedTurnResult{}, startErr
+			var preview []domain.QueuedTurn
+			var previewMsg ports.ChatUserMessage
+			var take int
+			for {
+				preview, err = c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+				if errors.Is(err, domain.ErrNoQueuedTurn) {
+					return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+				}
+				if err != nil {
+					return PromoteQueuedTurnResult{}, err
+				}
+				if preview[0].TurnID != turnID {
+					return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotNextQueued, turnID)
+				}
+				if preview[0].ProviderSwitchJSON != "" {
+					break
+				}
+				preview = preview[:drainRun(preview)]
+				if userFirst {
+					preview = preview[:userRun(preview)]
+				}
+				take = len(preview)
+				if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
+					return PromoteQueuedTurnResult{}, err
+				} else if cancelled {
+					continue
+				}
+				previewMsg, err = c.queuedBatchInput(ctx, preview, nil)
+				if err != nil {
+					if id, ok := invalidBatchTurn(err); ok {
+						if settleErr := c.store.SettleTurnByID(ctx, id, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+							return PromoteQueuedTurnResult{}, settleErr
+						}
+						if id == turnID {
+							return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+						}
+						continue
+					}
+					return PromoteQueuedTurnResult{}, err
+				}
+				break
+			}
+			now := c.now()
+			c.stopMu.Lock()
+			handoff, deferred = c.startQueueDeferral(preview[0].ProviderSwitchJSON)
+			if handoff {
+				c.stopMu.Unlock()
+				return PromoteQueuedTurnResult{}, ErrControllerHandoff
+			}
+			if !deferred {
+				batch, startErr := starter.ReleaseQueueAndClaimQueuedBatch(ctx, c.conversation.ID, turnID, take, now)
+				c.stopMu.Unlock()
+				if startErr != nil {
+					if errors.Is(startErr, domain.ErrQueuedTurnNotAvailable) || errors.Is(startErr, domain.ErrNoQueuedTurn) {
+						return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, startErr)
+					}
+					return PromoteQueuedTurnResult{}, startErr
+				}
+				msg := previewMsg
+				if !slices.Equal(preview, batch) {
+					msg, err = c.queuedBatchInput(ctx, batch, nil)
+					if err != nil {
+						if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
+							queuedBatchIDs(batch), err.Error(), c.now(), false); failErr != nil {
+							return PromoteQueuedTurnResult{}, errors.Join(err, failErr)
+						}
+						return PromoteQueuedTurnResult{}, err
+					}
+				}
+				followers := queuedBatchIDs(batch[1:])
+				sent, err := c.dispatch(ctx, batch[0].TurnID, msg, now, true, followers, queuedClientIDs(batch))
+				if err != nil {
+					return PromoteQueuedTurnResult{}, err
+				}
+				return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
+			}
+			c.stopMu.Unlock()
 		}
-		sent, err := c.dispatch(ctx, turnID, msg, now, true, nil, queuedClientIDs([]domain.QueuedTurn{next}))
-		if err != nil {
-			return PromoteQueuedTurnResult{}, err
-		}
-		return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
 	}
-	c.stopMu.Unlock()
 	if c.drainFence != nil {
 		c.drainFence.Lock()
 	}
