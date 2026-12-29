@@ -12,7 +12,7 @@ import { Pressable } from "../ui/pressable";
 import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { AttachmentReader, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
-import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, IMAGE_ATTACHMENT_PATH, showsContentsOnTile } from "./messageAttachments";
+import { attachmentPreviewKind, attachmentTypeLabel, decodeTextBytes, formatAttachmentSize, IMAGE_ATTACHMENT_PATH, showsContentsOnTile } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
 
@@ -339,11 +339,11 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
 		setText(undefined);
 		const controller = new AbortController();
 		const read = file
-			? file.slice(0, TEXT_PREVIEW_BYTES).text()
+			? file.slice(0, TEXT_PREVIEW_BYTES).arrayBuffer().then((buffer) => decodeTextBytes(new Uint8Array(buffer), file.size > TEXT_PREVIEW_BYTES))
 			: url
 				? fetch(`${url}${url.includes("?") ? "&" : "?"}raw=true`, {
 					signal: controller.signal,
-					headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` },
+					headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES}` },
 				}).then((response) => (response.ok ? readTextPrefix(response) : undefined))
 				: undefined;
 		void read?.then((value) => {

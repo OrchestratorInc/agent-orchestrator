@@ -128,11 +128,21 @@ func (s Spec) probeOrder() []AuthStyle {
 	return out
 }
 
+func modelsURL(baseURL, route string) string {
+	base, _, _ := strings.Cut(baseURL, "#")
+	path, query, _ := strings.Cut(base, "?")
+	target := strings.TrimRight(path, "/") + route
+	if query != "" {
+		target += "?" + query
+	}
+	return target
+}
+
 func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL string, style AuthStyle, key string) ([]string, error) {
 	if client == nil {
 		client = ProbeClient
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+spec.ModelsPath, http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL(baseURL, spec.ModelsPath), http.NoBody)
 	if err != nil {
 		return nil, errors.New("build the model listing request")
 	}

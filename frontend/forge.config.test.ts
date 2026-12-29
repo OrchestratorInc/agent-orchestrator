@@ -181,3 +181,14 @@ describe("native runtime resources", () => {
 		await expect(hook(config, { platform: "darwin", arch: "arm64", outputPaths: [fixtureDir] })).rejects.toThrow("packaged cloudflared missing");
 	});
 });
+
+describe("Linux .deb dependencies", () => {
+	it("requires ALSA, which the executable links at startup", () => {
+		const makers = config.makers as Array<{
+			name?: string;
+			config?: { options?: { depends?: string[] } };
+		}>;
+		const deb = makers.find((maker) => maker.name === "@electron-forge/maker-deb");
+		expect(deb?.config?.options?.depends).toContain("libasound2t64 | libasound2");
+	});
+});

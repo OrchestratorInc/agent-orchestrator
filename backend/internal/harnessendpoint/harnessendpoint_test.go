@@ -587,7 +587,9 @@ func TestProjectEnvDropsTheAddedModelsForAnotherPath(t *testing.T) {
 	if _, ok := env[CodexModelListEnv]; ok || env[CodexAPIKeyEnv] != "sk-test" {
 		t.Fatalf("env = %v, want the saved key and no added models for another path", env)
 	}
-	if env, err = store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://gateway.example.com/tenant-a/v1/"}, false); err != nil || env[CodexModelListEnv] != "tenant-a-only" {
-		t.Fatalf("ProjectEnv = %v, %v; want the added models on the saved base URL", env, err)
+	for _, same := range []string{"https://gateway.example.com/tenant-a/v1/", "https://gateway.example.com/tenant-a/v1?"} {
+		if env, err = store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: same}, false); err != nil || env[CodexModelListEnv] != "tenant-a-only" {
+			t.Fatalf("ProjectEnv(%q) = %v, %v; want the added models on the saved base URL", same, env, err)
+		}
 	}
 }
