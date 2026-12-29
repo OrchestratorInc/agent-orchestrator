@@ -656,7 +656,7 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("stacked child blocked by an open parent is exempt from the rebase nudge", func(t *testing.T) {
+	t.Run("stacked child on a settled open parent is told to rebase onto the parent's branch", func(t *testing.T) {
 		ctx := context.Background()
 		f := newSCMFixture(t, "feat/x")
 		const (
@@ -666,8 +666,7 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 		f.provider.detected["feat/x"] = detectedPR(rootURL, 301, "feat/x", "main", "sha-root")
 		f.provider.detected["feat/x/auth"] = detectedPR(childURL, 302, "feat/x/auth", "feat/x", "sha-child")
 		// Poll 1 establishes both rows (open, mergeable) so the stack relationship
-		// is durable before conflicts appear, making the poll-2 reaction order
-		// independent of map iteration.
+		// is durable before conflicts appear.
 		f.provider.observations[301] = openSCMObservation(rootURL, 301, "sha-root", "feat/x", "main", domain.MergeMergeable)
 		f.provider.observations[302] = openSCMObservation(childURL, 302, "sha-child", "feat/x/auth", "feat/x", domain.MergeMergeable)
 		if err := f.observer.Poll(ctx); err != nil {
@@ -677,11 +676,12 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 			t.Fatalf("clean establishing poll must not nudge, got %d: %+v", got, f.spy.snapshot())
 		}
 
-		// Poll 2: both PRs now report merge conflicts. Only the bottom of the
-		// stack (the root, targeting main) is eligible for the rebase nudge; the
-		// child targets feat/x, the still-open root's source branch, so it is
-		// expected to conflict against its parent until the parent merges and is
-		// suppressed.
+		// Poll 2: both PRs now report merge conflicts. The provider judges the
+		// child against feat/x, the parent's branch, so its conflict is one with
+		// the parent's current head; the parent landing never clears it, and
+		// rebasing onto feat/x does. The parent is not moving, so each PR is told
+		// to rebase onto its own base. (A parent still moving holds the child's
+		// notice: lifecycle's TestConflictReactionWaitsForAStackedPRsParentToSettle.)
 		f.provider.observations[301] = openSCMObservation(rootURL, 301, "sha-root", "feat/x", "main", domain.MergeConflicting)
 		f.provider.observations[302] = openSCMObservation(childURL, 302, "sha-child", "feat/x/auth", "feat/x", domain.MergeConflicting)
 		if err := f.observer.Poll(ctx); err != nil {
@@ -689,32 +689,39 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 		}
 
 		msgs := f.spy.snapshot()
-		if len(msgs) != 1 {
-			t.Fatalf("exactly one PR (the stack bottom) should be nudged, got %d: %+v", len(msgs), msgs)
+		if len(msgs) != 2 {
+			t.Fatalf("both conflicting PRs should be nudged, got %d: %+v", len(msgs), msgs)
 		}
-		if msgs[0].session != f.session.ID {
-			t.Fatalf("nudge addressed to %q, want %q", msgs[0].session, f.session.ID)
+		want := map[string]string{
+			rootURL:  "Rebase onto its base branch, main,",
+			childURL: "Rebase onto its base branch, feat/x,",
 		}
-		if !strings.Contains(msgs[0].body, "merge conflicts") {
-			t.Fatalf("nudge body missing merge-conflict cue: %q", msgs[0].body)
+		for _, msg := range msgs {
+			if msg.session != f.session.ID {
+				t.Fatalf("nudge addressed to %q, want %q", msg.session, f.session.ID)
+			}
+			matched := false
+			for url, onto := range want {
+				if strings.Contains(msg.body, "PR: "+url) {
+					matched = true
+					if !strings.Contains(msg.body, onto) {
+						t.Fatalf("nudge for %s should say %q: %q", url, onto, msg.body)
+					}
+					delete(want, url)
+				}
+			}
+			if !matched {
+				t.Fatalf("unexpected nudge: %q", msg.body)
+			}
 		}
-
-		// The persisted dedup signature must be the root's, never the child's —
-		// proving the child was suppressed at the reaction layer, not merely
-		// deduped after sending.
-		rootSig, err := f.store.GetPRLastNudgeSignature(ctx, rootURL)
-		if err != nil {
-			t.Fatalf("GetPRLastNudgeSignature root: %v", err)
-		}
-		if rootSig == "" {
-			t.Fatal("root PR should have a persisted nudge signature")
-		}
-		childSig, err := f.store.GetPRLastNudgeSignature(ctx, childURL)
-		if err != nil {
-			t.Fatalf("GetPRLastNudgeSignature child: %v", err)
-		}
-		if childSig != "" {
-			t.Fatalf("stacked child must not record a nudge signature: %q", childSig)
+		for _, url := range []string{rootURL, childURL} {
+			sig, err := f.store.GetPRLastNudgeSignature(ctx, url)
+			if err != nil {
+				t.Fatalf("GetPRLastNudgeSignature %s: %v", url, err)
+			}
+			if sig == "" {
+				t.Fatalf("%s should have a persisted nudge signature", url)
+			}
 		}
 	})
 }

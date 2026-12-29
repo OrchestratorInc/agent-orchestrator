@@ -24,6 +24,7 @@ const (
 	agentOperationRetire            agentOperationKind = "retire"
 	agentOperationReconcile         agentOperationKind = "reconcile"
 	agentOperationInterfaceRecovery agentOperationKind = "interface_recovery"
+	agentOperationMoveExport        agentOperationKind = "move_export"
 	agentOperationProviderSwitch    agentOperationKind = "provider_switch"
 )
 

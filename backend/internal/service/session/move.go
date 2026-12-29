@@ -139,6 +139,12 @@ type MoveCompleteInput struct {
 	Destination domain.SessionMove
 }
 
+// moveExportGate is the session manager's hold on a session's agent
+// operations for the length of a move export.
+type moveExportGate interface {
+	BeginMoveExport(ctx context.Context, id domain.SessionID) (func(), error)
+}
+
 // ExportMove pushes a stopped session's branch, with its uncommitted work as
 // one commit on top, and returns its settings and handoff note for AO Cloud.
 func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveExportInput) (MoveExport, error) {
@@ -149,6 +155,18 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 }
 
 func (s *Service) exportMove(ctx context.Context, id domain.SessionID, in MoveExportInput) (MoveExport, error) {
+	// Held from the stopped check through the push, so an automatic resume
+	// cannot start the agent on the worktree being captured.
+	if gate, ok := s.manager.(moveExportGate); ok {
+		release, err := gate.BeginMoveExport(ctx, id)
+		if errors.Is(err, sessionmanager.ErrResumeInProgress) {
+			return MoveExport{}, apierr.Conflict("MOVE_AGENT_STARTING", "The agent is starting or stopping. Try the move again in a moment.", nil)
+		}
+		if err != nil {
+			return MoveExport{}, err
+		}
+		defer release()
+	}
 	rec, project, repoKey, err := s.moveSource(ctx, id, true)
 	if err != nil {
 		return MoveExport{}, err

@@ -139,7 +139,7 @@ func TestPausedProjectKeepsOldReportsFromExpiryAndSweep(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	asker := f.session(domain.KindWorker)
-	ask := f.report(asker, domain.ReportNeedsInput, "before the pause")
+	ask := f.report(asker, domain.ReportNeedsInput, "before the pause?")
 	f.setPaused(true)
 	checkpoint := f.report(worker, domain.ReportCheckpoint, "halfway")
 	h := f.healthLoop(domain.OrchestratorModeV2)

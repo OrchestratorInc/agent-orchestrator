@@ -2960,7 +2960,8 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var delivery ports.MessageDeliveryState
 	if in.ClientMessageID != "" || in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
-		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
+		// A message someone sends wakes a chat agent that is not running.
+		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host, WakeIfExited: true}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
 			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
@@ -2998,6 +2999,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
 	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: string(delivery)}
+	if queued, ok := c.Svc.(interface {
+		MessageQueued(context.Context, domain.SessionID) bool
+	}); ok && (delivery == "" || delivery == ports.MessageDeliveryQueued) && queued.MessageQueued(r.Context(), sessionID(r)) {
+		response.Status = MessageQueuedStatus
+	}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}

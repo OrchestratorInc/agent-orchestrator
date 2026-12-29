@@ -201,6 +201,8 @@ function renderBoard(ui: ReactNode) {
 
 // The kanban columns render as <section> elements; the empty states render none.
 const columnCount = () => document.querySelectorAll("section").length;
+// Working, Validating, Needs attention, Ready to merge and Finished.
+const BOARD_LANES = 5;
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -455,7 +457,7 @@ describe("global board first launch", () => {
 
 		expect(await screen.findByText("fix the bug")).toBeInTheDocument();
 		expect(screen.queryByText("New project")).not.toBeInTheDocument();
-		expect(columnCount()).toBe(4);
+		expect(columnCount()).toBe(BOARD_LANES);
 	});
 
 	it("keeps populated columns visible after the daemon reports a startup failure", async () => {
@@ -479,7 +481,7 @@ describe("global board first launch", () => {
 
 		expect(await screen.findByText("fix the bug")).toBeInTheDocument();
 		expect(screen.queryByTestId("daemon-startup-loader")).not.toBeInTheDocument();
-		expect(columnCount()).toBe(4);
+		expect(columnCount()).toBe(BOARD_LANES);
 	});
 });
 
@@ -657,7 +659,7 @@ describe("project board with no sessions", () => {
 
 		expect(await screen.findByText("fix the bug")).toBeInTheDocument();
 		expect(screen.queryByText("No tasks yet")).not.toBeInTheDocument();
-		expect(columnCount()).toBe(4);
+		expect(columnCount()).toBe(BOARD_LANES);
 	});
 });
 

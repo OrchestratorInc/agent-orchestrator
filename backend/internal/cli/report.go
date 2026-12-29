@@ -22,6 +22,9 @@ type reportOptions struct {
 	waitingFor                          string
 	followUp                            string
 	json                                bool
+	forAudience                         string
+	// forValue is --for: a duration with --waiting, else an audience.
+	forValue string
 }
 
 type reportAPIOutput struct {
@@ -36,6 +39,7 @@ type reportAPIRequest struct {
 	Message    string            `json:"message,omitempty"`
 	Outputs    []reportAPIOutput `json:"outputs,omitempty"`
 	FollowUpID string            `json:"followUpId,omitempty"`
+	For        string            `json:"for,omitempty"`
 	WaitingFor string            `json:"waitingFor,omitempty"`
 }
 
@@ -60,7 +64,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.blocked, "blocked", false, "Report that you have a question or cannot proceed; wakes the orchestrator")
 	f.BoolVar(&o.done, "done", false, "Report that work is done; wakes the orchestrator")
 	f.BoolVar(&o.waiting, "waiting", false, "Report that you are waiting on something, such as CI, so your quiet spell is expected; does not wake the orchestrator")
-	f.StringVar(&o.waitingFor, "for", "", "With --waiting (Orchestrator V2): how long the wait should take, such as 30m; you are flagged if still quiet after it")
+	f.StringVar(&o.forValue, "for", "", "With --waiting (Orchestrator V2): how long the wait should take, such as 30m; you are flagged if still quiet after it. With --blocked, --needs-input or --stuck: who it asks, user or orchestrator (default: the project's orchestrator, unless the note addresses the user by name)")
 	f.StringVar(&o.followUp, "follow-up", "", "Close the follow-up the orchestrator set about you, by its id, or confirm its condition")
 	ctx.bindJSON(cmd, &o.json)
 	return cmd
@@ -81,6 +85,13 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	}
 	if count > 1 {
 		return usageError{errors.New("usage: state flags are mutually exclusive")}
+	}
+	// --for is how long a --waiting wait should take, or who a --blocked,
+	// --needs-input or --stuck report asks.
+	if selected == domain.ReportWaiting {
+		o.waitingFor = o.forValue
+	} else {
+		o.forAudience = o.forValue
 	}
 
 	outputs := make([]domain.ReportOutput, 0, len(o.artifacts)+len(o.prsCreated)+len(o.prsReviewed))
@@ -104,13 +115,19 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	if selected != "" && strings.TrimSpace(o.note) == "" {
 		return usageError{errors.New("usage: --note is required for structured state reports")}
 	}
+	if o.forAudience != "" && !selected.Blocking() {
+		return usageError{errors.New("usage: --for goes with --waiting (how long) or with --blocked, --needs-input or --stuck (who it asks)")}
+	}
+	if o.forAudience != "" && o.forAudience != "user" && o.forAudience != "orchestrator" {
+		return usageError{errors.New("usage: with --blocked, --needs-input or --stuck, --for takes user or orchestrator")}
+	}
+	if selected == domain.ReportNeedsInput && !strings.Contains(o.note, "?") {
+		return usageError{errors.New("usage: --needs-input asks a question: put it in --note with its question mark; report progress with --checkpoint, or finished work with --done")}
+	}
 	if strings.TrimSpace(o.followUp) != "" && selected == "" {
 		return usageError{errors.New("usage: --follow-up requires a state flag and --note, such as --done --note \"CI passed\"")}
 	}
 	if strings.TrimSpace(o.waitingFor) != "" {
-		if selected != domain.ReportWaiting {
-			return usageError{errors.New("usage: --for goes only with --waiting")}
-		}
 		d, err := time.ParseDuration(strings.TrimSpace(o.waitingFor))
 		if err != nil || d < domain.MinReportWaitingFor || d > domain.MaxReportWaitingFor {
 			return usageError{errors.New("usage: --for takes a duration from 1m to 24h, such as 30m or 2h")}
@@ -150,7 +167,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs, FollowUpID: strings.TrimSpace(o.followUp), WaitingFor: strings.TrimSpace(o.waitingFor)}, &response); err != nil || !o.json {
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs, FollowUpID: strings.TrimSpace(o.followUp), WaitingFor: strings.TrimSpace(o.waitingFor), For: o.forAudience}, &response); err != nil || !o.json {
 		return err
 	}
 	return writeJSON(c.deps.Out, response)

@@ -302,6 +302,14 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 	if !deps.enabled(ctx) {
 		return true, nil
 	}
+	// The move takes over from the resume scheduled as the prompt failed: a
+	// move that fails schedules it again, and one a person cancels leaves it off.
+	if source.UsageLimit.AutoResume {
+		if err := s.SetTurnAutoResume(ctx, h.sessionID, source.ID, false); err != nil {
+			return s.giveUpAfter(h, err)
+		}
+		source.UsageLimit.AutoResume = false
+	}
 	transition, err := deps.mover.StartAccountTransition(ctx, h.sessionID, target, domain.SessionInterfaceTransitionDrain)
 	if err != nil {
 		return s.stayOnAccount(ctx, h, source, "could not start the move: "+err.Error())
@@ -489,8 +497,8 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
-	prompt, err := s.store.RetryPrompt(ctx, source.ConversationID, source.ID)
-	if limit := source.UsageLimit; err == nil && prompt.Origin == domain.MessageOriginHuman && limit != nil && !limit.AutoResume {
+	var err error
+	if limit := source.UsageLimit; limit != nil && !limit.AutoResume {
 		if limit.ResetsAt == nil {
 			err = s.resolveTurnUsageLimitReset(ctx, source, h.sourceAccount)
 		}

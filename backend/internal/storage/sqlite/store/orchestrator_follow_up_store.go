@@ -503,7 +503,7 @@ func watchedFromStored(pr domain.PullRequest, hasChecks bool, comments []domain.
 		out.Needs.Merge = prwatch.MergeBehind
 	}
 	for _, c := range comments {
-		if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+		if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File) {
 			out.Needs.OpenComments = true
 		}
 	}

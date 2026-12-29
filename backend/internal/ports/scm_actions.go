@@ -104,6 +104,40 @@ type SCMReviewRequester interface {
 	RequestReview(ctx context.Context, request SCMReviewRequest) error
 }
 
+// SCMReviewThreadsByID re-reads review threads by id, with the fields
+// FetchReviewThreads returns. It reaches the stored threads a windowed read no
+// longer covers on a PR with many threads; a thread that no longer exists is
+// left out.
+type SCMReviewThreadsByID interface {
+	FetchReviewThreadsByID(ctx context.Context, ref SCMPRRef, ids []string) ([]SCMReviewThreadObservation, error)
+}
+
+// SCMBranchChecks reads a branch's recent history, a commit's checks and the
+// tests a failed check run names, so AO can tell a failure a PR inherits from
+// its base branch from one the PR causes. Optional: without it every failure
+// is the PR's.
+type SCMBranchChecks interface {
+	// FetchBranchHistory lists branch's head and its first parents, newest
+	// first, at most depth commits.
+	FetchBranchHistory(ctx context.Context, repo SCMRepo, branch string, depth int) ([]string, error)
+	FetchCommitChecks(ctx context.Context, repo SCMRepo, sha string) (SCMBranchCheckSet, error)
+	FetchCheckRunFailures(ctx context.Context, repo SCMRepo, runID string) ([]string, error)
+}
+
+// SCMBranchCheckSet is the latest run of each check on one commit.
+type SCMBranchCheckSet struct {
+	HeadSHA string
+	Checks  []SCMBranchCheck
+}
+
+// SCMBranchCheck is one check's latest run on a commit.
+type SCMBranchCheck struct {
+	Name   string
+	RunID  string
+	Failed bool
+	Passed bool
+}
+
 // SCMReviewResolveRequest asks the provider to resolve one review thread.
 type SCMReviewResolveRequest struct {
 	PR       SCMPRRef
