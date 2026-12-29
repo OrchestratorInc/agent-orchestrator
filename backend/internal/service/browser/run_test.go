@@ -134,6 +134,11 @@ func TestRunActionValidationTargetAndProtocolGuards(t *testing.T) {
 		t.Fatalf("missing code err = %v, want INVALID_ARGUMENT", err)
 	}
 
+	// Source over the limit fails here too: direct HTTP calls skip the tool's own check.
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"code": strings.Repeat("x", maxRunCodeBytes+1)}); apiErrorCode(err) != "INVALID_ARGUMENT" {
+		t.Fatalf("oversized code err = %v, want INVALID_ARGUMENT", err)
+	}
+
 	// Whitespace-only title is omitted; invalid or oversized title fails validation.
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{
 		"code":  "1",

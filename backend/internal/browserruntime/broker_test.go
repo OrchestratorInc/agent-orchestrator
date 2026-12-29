@@ -365,6 +365,7 @@ func TestBrokerWriteObservesContext(t *testing.T) {
 		_ = server.Close()
 		_ = client.Close()
 	}()
+	broker.conn = client
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	started := time.Now()
@@ -1170,6 +1171,7 @@ func TestBrokerCancelWriteNonePreservesOtherSessions(t *testing.T) {
 
 		cmd1Delivered := make(chan struct{})
 		cmd2Delivered := make(chan string, 1)
+		cancelDelivered := make(chan string, 1)
 		var mu sync.Mutex
 		closed := false
 		var writes int
@@ -1186,6 +1188,8 @@ func TestBrokerCancelWriteNonePreservesOtherSessions(t *testing.T) {
 						case "session-2":
 							cmd2Delivered <- msg.RequestID
 						}
+					} else if err == nil && msg.Type == "cancel" {
+						cancelDelivered <- msg.RequestID
 					}
 					return len(p), nil
 				},
@@ -1216,12 +1220,25 @@ func TestBrokerCancelWriteNonePreservesOtherSessions(t *testing.T) {
 		}()
 		req2ID := <-cmd2Delivered
 
-		// Hold writeGate across the 1s cancel write timeout so writeFrame returns
-		// (writeNone, context.DeadlineExceeded).
+		// Hold writeGate past the second Execute waits for the cancel frame: the
+		// caller returns, and the frame goes out once the gate opens.
 		<-broker.writeGate
 		cmd1Cancel()
 		err := <-exec1ErrCh
+		select {
+		case id := <-cancelDelivered:
+			t.Fatalf("cancel for %s was written while another write held the gate", id)
+		default:
+		}
 		broker.writeGate <- struct{}{}
+		select {
+		case id := <-cancelDelivered:
+			if id == req2ID {
+				t.Fatal("session-2's command was canceled")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("cancel frame was dropped after the gate opened")
+		}
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Execute error = %v, want context.Canceled", err)
 		}
@@ -1336,5 +1353,97 @@ func TestBrokerDetachDuringPartialWriteDoesNotDeadlock(t *testing.T) {
 	}
 	if !<-detached {
 		t.Fatal("Detach = false")
+	}
+}
+
+func TestBrokerCancelSessionStopsCommandWaitingForReconnect(t *testing.T) {
+	broker := New(slog.Default())
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "1"})
+		stopped <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for broker.CancelSession("session-1") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("CancelSession never found the waiting command")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Execute error = %v, want context.Canceled", err)
+	}
+
+	// The desktop connects next: its first command is another session's.
+	enc, dec := serveTestRuntime(t, broker)
+	other := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "session-2", "tabs", nil)
+		other <- err
+	}()
+	answerNext(t, enc, dec, "session-2")
+	if err := <-other; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrokerRefusesOnlyTheOversizedCommand(t *testing.T) {
+	broker := New(slog.Default())
+	enc, dec := serveTestRuntime(t, broker)
+	inFlight := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "session-2", "tabs", nil)
+		inFlight <- err
+	}()
+	var other wireMessage
+	if err := dec.Decode(&other); err != nil {
+		t.Fatal(err)
+	}
+
+	// Under the 512 KiB source limit, but JSON writes each "<" as six bytes.
+	code := strings.Repeat("<", 400<<10)
+	_, err := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": code})
+	var refused CommandError
+	if !errors.As(err, &refused) || refused.Code != "BROWSER_COMMAND_TOO_LARGE" {
+		t.Fatalf("Execute error = %v, want BROWSER_COMMAND_TOO_LARGE", err)
+	}
+
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: other.RequestID, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-inFlight; err != nil {
+		t.Fatalf("session-2's command failed: %v", err)
+	}
+	if !broker.Status().Connected {
+		t.Fatal("the shared connection was dropped")
+	}
+}
+
+// serveTestRuntime connects a desktop to broker and completes its hello.
+func serveTestRuntime(t *testing.T, broker *Broker) (*json.Encoder, *json.Decoder) {
+	t.Helper()
+	server, client := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		_ = client.Close()
+	})
+	go broker.ServeConn(ctx, server)
+	enc, dec := json.NewEncoder(client), json.NewDecoder(client)
+	handshake(t, enc, dec, "")
+	return enc, dec
+}
+
+func answerNext(t *testing.T, enc *json.Encoder, dec *json.Decoder, want domain.SessionID) {
+	t.Helper()
+	var command wireMessage
+	if err := dec.Decode(&command); err != nil {
+		t.Fatal(err)
+	}
+	if command.Type != "command" || command.SessionID != want {
+		t.Fatalf("desktop got %s for %s, want a command for %s", command.Type, command.SessionID, want)
+	}
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: command.RequestID, OK: true}); err != nil {
+		t.Fatal(err)
 	}
 }

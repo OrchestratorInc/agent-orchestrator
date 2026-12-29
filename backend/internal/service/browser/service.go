@@ -21,6 +21,7 @@ const (
 	minRunTimeoutMS  = 1
 	maxRunTimeoutMS  = 120_000
 	maxRunTitleChars = 200
+	maxRunCodeBytes  = 512 << 10
 	scriptsOffArg    = "_scriptsOff"
 )
 
@@ -379,6 +380,9 @@ func validateAndStampRunArgs(session domain.Session, args map[string]interface{}
 			return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a string", nil)
 		}
 		code = s
+	}
+	if len(code) > maxRunCodeBytes {
+		return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be at most 512 KiB", nil)
 	}
 	if !reset && strings.TrimSpace(code) == "" {
 		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true", nil)

@@ -45,6 +45,10 @@ const (
 	helloReplyTimeout     = time.Second
 	runtimeReconnectGrace = 2 * time.Second
 	maxRuntimeFrameBytes  = 8 << 20
+	// maxCommandBytes is the desktop's own limit for one command
+	// (MAX_COMMAND_BYTES in browser-runtime-link.ts): it drops the connection
+	// every session shares on a longer one.
+	maxCommandBytes = 1 << 20
 )
 
 // ReadRuntimeToken reads the one-line token handoff used by the desktop app.
@@ -81,6 +85,13 @@ var ErrUnresponsive = errors.New("browser runtime is unresponsive")
 // ErrProtocolUpgradeRequired indicates that the connected desktop runtime speaks
 // an older wire protocol without the requested action ("run" needs v4).
 var ErrProtocolUpgradeRequired = errors.New("browser runtime protocol upgrade required")
+
+// errCommandTooLarge refuses one command the desktop would drop the shared
+// connection over.
+var errCommandTooLarge = CommandError{
+	Code:    "BROWSER_COMMAND_TOO_LARGE",
+	Message: "The command is larger than the 1 MiB the browser accepts. Send a shorter script or less text at once",
+}
 
 // livenessConfig tunes the broker heartbeat. A runtime whose desktop process
 // wedged (busy event loop, system sleep, wedged network stack) keeps its
@@ -322,27 +333,34 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 	cmdCtx, cmdCancel := context.WithCancel(ctx)
 	defer cmdCancel()
 
+	// Registered before the wait, so CancelSession also stops a command that is
+	// still waiting for the desktop to reconnect.
+	cmd := &pendingCommand{ch: resultCh, sessionID: sessionID, action: action, ctx: cmdCtx, cancel: cmdCancel}
+	b.mu.Lock()
+	b.pending[requestID] = cmd
+	b.mu.Unlock()
+	defer b.removePending(requestID)
+
 	var conn net.Conn
+	var connDone <-chan struct{}
 	for {
 		var err error
-		conn, err = b.waitForConnection(ctx)
+		conn, err = b.waitForConnection(cmdCtx)
 		if err != nil {
 			return Result{}, err
 		}
 		b.mu.Lock()
+		if b.pending[requestID] != cmd { // CancelSession took it as the desktop connected.
+			b.mu.Unlock()
+			return Result{}, context.Canceled
+		}
 		if b.conn == conn {
 			if action == "run" && b.protocolVersion < ProtocolVersion {
 				b.mu.Unlock()
 				return Result{}, ErrProtocolUpgradeRequired
 			}
-			b.pending[requestID] = &pendingCommand{
-				ch:        resultCh,
-				conn:      conn,
-				sessionID: sessionID,
-				action:    action,
-				ctx:       cmdCtx,
-				cancel:    cmdCancel,
-			}
+			cmd.conn = conn
+			connDone = b.connDone
 			b.mu.Unlock()
 			break
 		}
@@ -368,6 +386,9 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 			cancelErr = cmdCtx.Err()
 		}
 		b.removePending(requestID)
+		if errors.Is(err, errCommandTooLarge) {
+			return Result{}, errCommandTooLarge
+		}
 		if ctx.Err() == nil {
 			// A connection detached mid-write already answered this command.
 			select {
@@ -403,21 +424,44 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 			return Result{RequestID: requestID, Value: result.value}, nil
 		default:
 		}
-		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		// Only disconnect if writeFrame corrupted stream framing (writePartial,
-		// which writeFrame already tears down). A writeNone failure (such as
-		// writeGate contention or a zero-byte write failure) must not drop the
-		// shared desktop socket and fail other sessions' in-flight commands;
-		// genuinely dead connections are cleaned up by serveConn / runLiveness.
-		outcome, err := b.writeFrame(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
-		cancel()
-		if err != nil {
-			b.log.Warn("browser runtime cancel frame failed", "requestId", requestID, "err", err)
-			if outcome == writePartial {
-				b.disconnect(conn, errors.Errorf("write browser cancel: %w", err))
-			}
+		// The caller waits a second at most; on a busy connection the frame
+		// still goes out once its turn comes.
+		sent := make(chan struct{})
+		go func() {
+			defer close(sent)
+			b.sendCancel(conn, connDone, requestID)
+		}()
+		select {
+		case <-sent:
+		case <-time.After(time.Second):
 		}
 		return Result{}, cmdCtx.Err()
+	}
+}
+
+// sendCancel tells the desktop to stop requestID, waiting for its turn to write
+// until conn goes away. The desktop ignores it for a command that has finished.
+func (b *Broker) sendCancel(conn net.Conn, connDone <-chan struct{}, requestID string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-connDone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	// Only disconnect if writeFrame corrupted stream framing (writePartial,
+	// which writeFrame already tears down). A writeNone failure (such as a
+	// zero-byte write failure) must not drop the shared desktop socket and fail
+	// other sessions' in-flight commands; genuinely dead connections are cleaned
+	// up by serveConn / runLiveness.
+	outcome, err := b.writeFrame(ctx, conn, wireMessage{Type: "cancel", RequestID: requestID})
+	if err != nil {
+		b.log.Warn("browser runtime cancel frame failed", "requestId", requestID, "err", err)
+		if outcome == writePartial {
+			b.disconnect(conn, errors.Errorf("write browser cancel: %w", err))
+		}
 	}
 }
 
@@ -758,13 +802,12 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage)
 	}
 	defer func() { b.writeGate <- struct{}{} }()
 	b.mu.Lock()
+	if b.conn != conn && (msg.Type == "command" || msg.Type == "cancel") {
+		b.mu.Unlock()
+		return writeNone, ErrUnavailable
+	}
 	if msg.Type == "command" {
-		_, queued := b.pending[msg.RequestID]
-		if b.conn != conn {
-			b.mu.Unlock()
-			return writeNone, ErrUnavailable
-		}
-		if !queued { // CancelSession took it before it was sent.
+		if _, queued := b.pending[msg.RequestID]; !queued { // CancelSession took it before it was sent.
 			b.mu.Unlock()
 			return writeNone, context.Canceled
 		}
@@ -792,6 +835,9 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage)
 	frame, err := json.Marshal(msg)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
 		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
+	}
+	if err == nil && msg.Type == "command" && len(frame) > maxCommandBytes {
+		err = errCommandTooLarge
 	}
 	totalWritten := 0
 	if err == nil {
@@ -1016,10 +1062,17 @@ func (b *Broker) removePending(requestID string) {
 	}
 }
 
+// takePendingLocked takes the commands sent to a connection. The ones still
+// waiting for a connection stay.
 func (b *Broker) takePendingLocked() map[string]*pendingCommand {
-	pending := b.pending
-	b.pending = make(map[string]*pendingCommand)
-	return pending
+	taken := make(map[string]*pendingCommand)
+	for requestID, cmd := range b.pending {
+		if cmd.conn != nil {
+			taken[requestID] = cmd
+			delete(b.pending, requestID)
+		}
+	}
+	return taken
 }
 
 func failPending(pending map[string]*pendingCommand, err error) {
