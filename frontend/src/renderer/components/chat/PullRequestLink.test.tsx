@@ -5,11 +5,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
 import { ChatPROwners, useChatPROwners, preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { remoteProjectsQueryKey, remoteSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { queryClient } from "../../lib/query-client";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, connected } = vi.hoisted(() => ({ getMock: vi.fn(), connected: { hosts: [] as string[] } }));
+vi.mock("../../hooks/useHostConnection", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useHostConnection")>(),
+	useConnectedHosts: () => connected.hosts,
+}));
 vi.mock("../../lib/api-client", async (importOriginal) => ({
 	...await importOriginal<typeof import("../../lib/api-client")>(),
 	apiClient: { GET: getMock },
@@ -20,6 +25,7 @@ const PR = "https://github.com/acme/api/pull/12";
 afterEach(() => {
 	queryClient.clear();
 	getMock.mockReset();
+	connected.hosts = [];
 });
 
 function seed(url: string, preview: Partial<PullRequestPreview>) {
@@ -173,7 +179,7 @@ describe("pull request links in chat", () => {
 		await user.unhover(link);
 		await user.hover(screen.getByRole("link", { name: "#12, merged" }));
 		expect(await screen.findByTestId("pr-preview-card")).toHaveTextContent("Merged");
-		expect(getMock).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/pr", { params: { path: { sessionId: "worker" } } });
+		expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([["/api/v1/sessions/{sessionId}/pr", { params: { path: { sessionId: "worker" } } }]]);
 	});
 
 	it("keeps a merge confirmed in the sidebar while a session read is in flight", async () => {
@@ -236,6 +242,26 @@ describe("pull request links in chat", () => {
 		seed(PR, { state: "closed" });
 		render(<Chat sessions={[{ ...worker, hostId: "host" }, { ...worker, cloud: { orgId: "other" } }, { ...worker, prs: [{ ...fact, number: 13 }] }]} />, { wrapper: Wrapper });
 		expect(screen.getByRole("link", { name: "#12, closed" })).toBeInTheDocument();
+	});
+
+	it("lists the sessions on the PR from other projects, machines and Cloud, once each", async () => {
+		seed(PR, {});
+		queryClient.setQueryData(["workspaces"], [
+			{ id: "project", name: "api", path: "/api", sessions: [worker, { ...worker, id: "archived", title: "Archived task", isTerminated: true, status: "terminated" }] },
+			{ id: "elsewhere", name: "web", path: "/web", sessions: [
+				{ ...worker, id: "cloud-worker", workspaceId: "elsewhere", title: "Cloud task", cloud: { orgId: "org" } },
+				{ ...worker, id: "unrelated", title: "Unrelated task", prs: [{ ...fact, url: "https://github.com/acme/api/pull/13", number: 13 }] },
+			] },
+		]);
+		connected.hosts = ["studio"];
+		queryClient.setQueryData(remoteProjectsQueryKey("studio"), [{ id: "remote-project", name: "api", path: "/api" }]);
+		queryClient.setQueryData(remoteSessionsQueryKey("studio"), [{ id: "worker", projectId: "remote-project", displayName: "Studio task", harness: "codex", status: "working", updatedAt, prs: [fact] }]);
+		getMock.mockResolvedValue({ data: { prs: [summary] } });
+		render(<Chat sessions={[worker]} />, { wrapper: Wrapper });
+		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, open" }));
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		const rows = within(card).getAllByRole("button").map((row) => row.getAttribute("aria-label"));
+		expect(rows).toEqual([expect.stringContaining("Agent task"), expect.stringContaining("Cloud task"), expect.stringContaining("Studio task")]);
 	});
 
 	it("ignores a late standalone preload once the workspace supplies a merge", async () => {
