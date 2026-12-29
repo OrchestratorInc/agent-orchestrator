@@ -9,6 +9,7 @@ import type { ChromeApi } from "../browser-extension/chrome-api";
 import { TrustedInput } from "../browser-extension/trusted-input";
 import { AgentBrowserRuntime } from "./agent-browser-runtime";
 import { isBrowserEngineAvailable } from "./browser-host/repl-sessions";
+import { applyBrowserIdentity } from "./browser-identity";
 import { createBrowserViewHost } from "./browser-view-host";
 import type { BrowserTabsState } from "./browser-view-host";
 
@@ -205,6 +206,14 @@ async function run(): Promise<void> {
 		if (request.url === "/repl-limits") {
 			response.writeHead(200, { "content-type": "text/plain" });
 			response.end(`cookie:${request.headers.cookie ?? "none"}`);
+			return;
+		}
+		if (request.url === "/repl-fetch-redirect") {
+			response.writeHead(302, { location: "/repl-fetch" }).end();
+			return;
+		}
+		if (request.url === "/repl-fetch") {
+			response.end(`origin:${request.headers.origin ?? "none"} site:${request.headers["sec-fetch-site"] ?? "none sent"}`);
 			return;
 		}
 		if (request.url === "/repl-shop") {
@@ -1395,6 +1404,29 @@ async function run(): Promise<void> {
 				`);
 				assert.equal(fetchRes.output.trim(), "200 cookie:sid=local\n200 cookie:none", JSON.stringify(fetchRes));
 				process.stdout.write("REPL fetch() reaches 127.0.0.1 and sends no cookies to a non-local host passed\n");
+
+				// The daemon refuses these headers (TestDaemonRefusesBrowserScriptFetch).
+				applyBrowserIdentity(limitsContents.session, { chromeVersion: process.versions.chrome, platform: process.platform, languages: "en-US", daemonOrigins: () => ["http://localhost:5173"] });
+				const controlRes = await runLimits(`
+					for (const url of ["127.0.0.1:${address.port}/repl-fetch-redirect", ...["127.0.0.1", "127.1", "2130706433", "localhost"].map((host) => host + ":${address.port}/repl-fetch")]) {
+						const response = await fetch("http://" + url, { headers: { Origin: "app://renderer", "Sec-Fetch-Site": "" } });
+						console.log(await response.text());
+					}
+					const opened = await openTab();
+					await opened.setExtraHTTPHeaders({ Origin: "app://renderer", "Sec-Fetch-Site": "same-origin" });
+					await opened.goto("http://127.0.0.1:${address.port}/repl-fetch-redirect");
+					console.log(await opened.evaluate(() => document.body.innerText));
+					await opened.setExtraHTTPHeaders({});
+					let origin;
+					await opened.route("**/repl-fetch", (route) => route.continue({ headers: { origin } }));
+					for (origin of ["app://renderer", "http://localhost:5173"]) {
+						await opened.goto("http://127.0.0.1:${address.port}/repl-fetch");
+						console.log(await opened.evaluate(() => document.body.innerText));
+					}
+					await closeTab(opened);
+				`);
+				assert.equal(controlRes.output.replace(/\[system\].*/g, "").trim(), Array(8).fill("origin:none site:none").join("\n"), JSON.stringify(controlRes));
+				process.stdout.write("REPL fetch() and page loads cannot pass for the ao CLI or the app passed\n");
 				await clickHost.execute("repl-e2e-limits", "__destroy-session");
 
 				// A person's click on their own front tab, during a turn's first script.

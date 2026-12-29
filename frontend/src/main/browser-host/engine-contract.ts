@@ -201,6 +201,8 @@ export type BrowserReplSessionOptions = {
 	targetProvider: AgentBrowserTargetProvider;
 	secretGuard?: SecretGuard;
 	imageResizer?: ReplImageResizer;
+	/** Sends a script's `fetch()`; the engine's default is this process's own. */
+	fetchImpl?: typeof fetch;
 	maxImages?: number;
 	maxImageBytes?: number;
 	maxTotalImageBytes?: number;

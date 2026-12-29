@@ -25,6 +25,7 @@ import {
   sanitizeBrowserTitle,
 } from "../../shared/browser-sanitize";
 import { ensureDebugger } from "./network-capture";
+import { scriptFetch } from "./script-fetch";
 import {
   agentEntry,
   browserError,
@@ -524,6 +525,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         ? { secretGuard: createCredentialSecretGuard(options.credentialFiller, currentSession) }
         : {}),
       imageResizer: createNativeImageResizer(),
+      fetchImpl: scriptFetch,
       maxTotalImageBytes: MAX_REPL_TOTAL_IMAGE_BYTES,
       maxTimeoutMs: MAX_REPL_TIMEOUT_MS,
       onViewportOverrideChange: (targetId, size) => {

@@ -1785,6 +1785,10 @@ async function createWindowInternal(): Promise<void> {
 				chromeVersion: process.versions.chrome,
 				platform: process.platform,
 				languages: acceptLanguages(app.getLocale(), app.getPreferredSystemLanguages()),
+				daemonOrigins: () => [
+					...[process.env.AO_ALLOWED_ORIGINS, cachedShellEnv?.AO_ALLOWED_ORIGINS].flatMap((origins) => origins?.split(",") ?? []),
+					...(isDev ? [new URL(rendererUrl()).origin] : []),
+				],
 			}),
 		routeBrowserPartition: (partition, hostId) => routeLoopback(session.fromPartition(partition), hostId),
 		clipboard: { writeImage: writeClipboardImage },
