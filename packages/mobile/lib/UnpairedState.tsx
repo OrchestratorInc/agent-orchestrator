@@ -1,3 +1,4 @@
+import { useRefreshActions } from "./useRefreshActions";
 import { useRouter } from "expo-router";
 
 import { unconfiguredView } from "./configLoading";
@@ -23,15 +24,16 @@ import { Button, EmptyState } from "./ui";
 export function UnpairedState() {
 	const router = useRouter();
 	const { selectedHostName, loading, reloadConfig, configResolved } = useApp();
+	const { retry, retrying } = useRefreshActions(reloadConfig, { scope: selectedHostName ?? "" });
 	if (selectedHostName) {
-		const connecting = loading || !configResolved;
+		const connecting = loading || !configResolved || retrying;
 		return (
 			<EmptyState
 				icon="server"
 				pulse={connecting}
 				title={connecting ? `Connecting to ${selectedHostName}` : `${selectedHostName} is unavailable`}
 				message={connecting ? "Checking saved addresses…" : "This machine is paired but cannot be reached right now."}
-				action={connecting ? undefined : <Button title="Retry connection" icon="refresh-cw" onPress={() => { void reloadConfig(); }} />}
+				action={connecting ? undefined : <Button title="Retry connection" icon="refresh-cw" onPress={retry} />}
 			/>
 		);
 	}

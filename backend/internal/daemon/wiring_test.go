@@ -1160,6 +1160,9 @@ func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.Clau
 func (*fakeSessionLifecycle) SetClaudeHistory(string, func(context.Context) bool, func(map[string]string, string, string)) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
+
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }
@@ -1179,9 +1182,16 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 	return f.restoreErr
 }
 
-func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
+func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error   { return nil }
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error    { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) StopOrchestratorsForQuit(context.Context) error { return nil }
+func (*fakeSessionLifecycle) ActiveWorkerIDs(context.Context) ([]domain.SessionID, error) {
+	return nil, nil
+}
+func (*fakeSessionLifecycle) ForceStopWorkersForShutdown(context.Context, string, func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error) {
+	return nil, nil
+}
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}
@@ -1300,8 +1310,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	isolateForgeCLIs(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)

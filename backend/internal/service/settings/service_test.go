@@ -40,6 +40,9 @@ func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.T
 	return nil
 }
 
+func (*hibernationSettingsStore) SetBrowserScripts(context.Context, bool, time.Time) error {
+	return nil
+}
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil
 }

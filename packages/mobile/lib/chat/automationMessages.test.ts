@@ -212,6 +212,8 @@ describe("worker reports", () => {
 		expect(humanVisibleText(human.text)).toBe("can u check what review agents could be stopped");
 		expect(piggybackedUpdates(human)).toHaveLength(2);
 		expect(workerUpdatesOf(human)).toEqual([]);
+		// A person's message relayed from another chat is not from that chat's agent.
+		expect(workerUpdatesOf(message("@QA ready?", { origin: "automation", clientMessageId: "orchestrator-mention:1", senderSessionId: "w-7", senderDisplayName: "Mia · Release plan" }))).toEqual([]);
 		expect(humanVisibleText("no reports")).toBe("no reports");
 	});
 

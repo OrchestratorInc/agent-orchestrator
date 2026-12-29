@@ -9,10 +9,9 @@ import { hostedProjectKey, type HostedProjectRow } from "./hostedRows";
 import { orchestratorStatus, type OrchestratorProjectRow } from "./orchestratorView";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
+import { font, duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
-import { useExperiment } from "./experiments/store";
 import { Dot } from "./ui";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
@@ -23,8 +22,9 @@ import { QuestionMark } from "./orchestrator/QuestionMark";
 import { UnreadCount } from "./orchestrator/UnreadCount";
 import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
 import { useLatestMessage } from "./orchestrator/useLatestMessages";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
 import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
+import { useOrchestratorV2 } from "./orchestrator/v2Setting";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -104,7 +104,7 @@ type Drag = {
 };
 
 /**
- * Experiment: every project's orchestrator as a row of squares above the
+ * Orchestrator V2: every project's orchestrator as a row of squares above the
  * Workers board. A square opens (or starts) that orchestrator through the same
  * launcher the Projects page uses; its corner dot is the orchestrator's state.
  * The square shows the repository owner's picture, as desktop's sidebar does
@@ -112,7 +112,7 @@ type Drag = {
  * without one or while it first loads.
  */
 /**
- * Experiment: every project's orchestrator as a row of squares above the
+ * Orchestrator V2: every project's orchestrator as a row of squares above the
  * Workers board. A square opens (or starts) that orchestrator through the same
  * launcher the Projects page uses; its corner dot is the orchestrator's state.
  * The square shows the repository owner's picture, as desktop's sidebar does
@@ -158,7 +158,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
 	}, [nameOf, rows]);
-	const v2 = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const v2 = useOrchestratorV2();
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -735,7 +735,7 @@ const makeStyles = (t: Theme) =>
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
-		monogram: { fontFamily: "Geist_600SemiBold", fontSize: type.callout.fontSize, fontWeight: "600" },
+		monogram: { fontFamily: font.semibold, fontSize: type.callout.fontSize, fontWeight: "600" },
 		cloudMark: { position: "absolute", bottom: -5, right: -5 },
 		dotSlot: {
 			position: "absolute",

@@ -1,8 +1,10 @@
+import { InlineBanner } from "../../lib/InlineBanner";
+import { LoadingState } from "../../lib/LoadingState";
 import { Image as ExpoImage } from "expo-image";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, ActivityIndicator, FlatList, Image, Keyboard, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { AccessibilityInfo, FlatList, Image, Keyboard, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { ArtifactTextTooLargeError } from "../../lib/api";
@@ -44,7 +46,7 @@ import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { ToastHost } from "../../lib/Toast";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { toolbarIcon } from "../../lib/toolbarIcon";
-import { font, fontScaleCap, iconSize, radius, space, type } from "../../lib/tokens";
+import { font, fontScaleCap, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { localPageFile, useLocalArtifactPage } from "../../lib/artifactPageFolder";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
@@ -100,7 +102,6 @@ function ArtifactViewerContent() {
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
 	const machine = !backend && !cloud ? appMachine : "ok";
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { artifacts, loading } = useSessionArtifacts(hostMatches ? sessionId : "", backend);
 	// A listed file's modified time, so a document's regenerated image is not served from cache.
@@ -262,7 +263,7 @@ function ArtifactViewerContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="The artifact loads once the app reconnects." /></View>;
-	if (!backend || (!artifacts && loading)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!backend || (!artifacts && loading)) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	if (!artifact || !pages) {
 		// A file the session does not list (a worker report's link): media, a PDF,
 		// an image or a binary file gets its own viewer; anything else opens as
@@ -542,7 +543,6 @@ function PagerTitle({ title, position, actions }: { title: string; position: str
 
 const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, active, versionOf, onAsk }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; active: boolean; versionOf: (path: string) => string | undefined; onAsk: (quote?: string) => void }) {
 	const styles = useThemedStyles(makeStyles);
-	const t = useTheme();
 	// Only the page on screen opens a comment. Checked when asked, not passed as
 	// a new handler, so a long document is not drawn again each time it moves
 	// on or off screen.
@@ -559,7 +559,7 @@ const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, 
 	// when it checks for a verified connection, not when the page mounted; this
 	// page then builds the stream again from the verified connection.
 	const playable = useVerifiedFor(backend, active && (kind === "video" || kind === "audio") ? "play" : null);
-	if (!verified) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!verified) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	const source = backend.webSource(sessionId, artifact.path);
 	if (!source) return <Unavailable title="This artifact can't be opened" message="Its path isn't one the phone can request." />;
 	const file = { sessionId, path: artifact.path };
@@ -629,7 +629,6 @@ function useOpenOnMachineHint(cloud: boolean): string {
  * Cloud's), the file opens as a page, as before.
  */
 function UnlistedSized({ backend, sessionId, artifact, versionOf }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; versionOf: (path: string) => string | undefined }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const key = `${sessionId}|${artifact.path}|${artifact.updatedAt}`;
 	const [size, setSize] = useState<{ key: string; bytes?: number }>();
@@ -644,7 +643,7 @@ function UnlistedSized({ backend, sessionId, artifact, versionOf }: { backend: A
 			.catch(() => { if (!controller.signal.aborted) setSize({ key }); });
 		return () => controller.abort();
 	}, [artifact.path, backend, key, sessionId]);
-	if (size?.key !== key) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (size?.key !== key) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	if (size.bytes === undefined) {
 		const source = backend.webSource(sessionId, artifact.path);
 		return source ? <ArtifactWeb backend={backend} file={{ sessionId, path: artifact.path }} version="" /> : <Unavailable title="This artifact can't be opened" message="Its path isn't one the phone can request." />;
@@ -659,7 +658,6 @@ function UnlistedSized({ backend, sessionId, artifact, versionOf }: { backend: A
  * cannot read a file's start (Cloud) opens it as a page.
  */
 function LargeArtifact({ backend, sessionId, artifact }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const key = `${sessionId}|${artifact.path}|${artifact.updatedAt}`;
 	const [probe, setProbe] = useState<{ key: string; binary: boolean }>();
@@ -675,7 +673,7 @@ function LargeArtifact({ backend, sessionId, artifact }: { backend: ArtifactsBac
 			.catch(() => { if (!controller.signal.aborted) setProbe({ key, binary: false }); });
 		return () => controller.abort();
 	}, [artifact.path, backend, key, sessionId]);
-	if (probe?.key !== key) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (probe?.key !== key) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	if (probe.binary) return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 	return <ArtifactWeb backend={backend} file={{ sessionId, path: artifact.path }} version={artifact.updatedAt} />;
 }
@@ -699,7 +697,6 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	/** A listed file's modified time, so a page whose image the agent rewrote is built again. */
 	versionOf?: (path: string) => string | undefined;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const web = useRef<WebView>(null);
 	const [error, setError] = useState<string>();
@@ -715,6 +712,8 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	const [attempt, setAttempt] = useState(0);
 	// Bound to this file: a link to another file reuses this view, and a Retry
 	// still waiting must not reload (and scroll back up) that file's page.
+	const [waiting, setWaiting] = useState<Promise<void>>();
+	useEffect(() => setWaiting(undefined), [backend, file.sessionId, file.path]);
 	const retryAfterVerified = useRetryAfterVerified(backend, `${file.sessionId}\n${file.path}`);
 	// A machine's page is drawn from a folder on the phone, with the files it
 	// links copied beside it (artifactPageFolder.ts). Cloud's loads from its
@@ -749,7 +748,7 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	const renewed = useRef(false);
 	useEffect(() => { renewed.current = false; }, [version]);
 	// Building the page failed: it still opens from its URL.
-	if (!source || !verified || (local && !kept.page && !kept.failed)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!source || !verified || (local && !kept.page && !kept.failed)) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	return (
 		<View style={styles.screen}>
 			<WebView
@@ -783,7 +782,7 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 				// then left through the strip. iOS hands the gesture over natively.
 				nestedScrollEnabled
 				startInLoadingState
-				renderLoading={() => <View style={styles.webLoading}><ActivityIndicator color={t.accent} /></View>}
+				renderLoading={() => <View style={styles.webLoading}><LoadingState label="Loading artifact" /></View>}
 				onLoadStart={() => setError(undefined)}
 				onLoadEnd={() => {
 					loaded.current = true;
@@ -799,7 +798,7 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 						backend.renew();
 						return;
 					}
-					setError(status === 404 ? (backend.cloud ? "This file is no longer in the session's artifacts." : "The worker no longer has this file.") : backend.cloud ? "This artifact didn't load. Retry." : "This artifact didn't load. Retry, or check it on that machine.");
+					setError(status === 404 ? (backend.cloud ? "This file is no longer in the session's artifacts." : "The worker no longer has this file.") : backend.cloud ? "This artifact didn't load." : "This artifact didn't load. Check it on that machine.");
 				}}
 				onError={(event) => setError(event.nativeEvent.description || "This artifact didn't load.")}
 				// The page's own process stopped (most often out of memory): say so,
@@ -808,19 +807,30 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 				onContentProcessDidTerminate={() => setError("This page stopped. It may be too large for the phone.")}
 			/>
 			{error ? (
-				<View accessibilityRole="alert" style={styles.webError}>
-					<Feather name="alert-triangle" size={iconSize.sm} color={t.red} />
-					<Text style={styles.webErrorText}>{error}</Text>
-					<Pressable onPress={() => {
-						renewed.current = false;
-						// Not a reload of the address on screen: once verified, the page is
-						// built again from the address the machine answered on. The error
-						// and its Retry stay up until then, since nothing reloads before.
-						retryAfterVerified(() => {
-							setError(undefined);
-							setAttempt((n) => n + 1);
-						});
-					}}><Text style={styles.retryText}>Retry</Text></Pressable>
+				<View style={styles.webError}>
+					<InlineBanner
+						accessibilityRole="alert"
+						tone="danger"
+						icon="fileText"
+						title="Couldn't open this page"
+						body={error}
+						action="Retry"
+						progress={waiting ? "Reopening page…" : undefined}
+						onPress={waiting ? undefined : () => {
+							renewed.current = false;
+							// Not a reload of the address on screen: once verified, the page is
+							// built again from the address the machine answered on. The error
+							// and its Retry stay up until then, since nothing reloads before.
+							const pending = retryAfterVerified(() => {
+								setError(undefined);
+								setAttempt((n) => n + 1);
+							});
+							if (pending) {
+								setWaiting(pending);
+								void pending.finally(() => setWaiting((current) => current === pending ? undefined : current));
+							}
+						}}
+					/>
 				</View>
 			) : null}
 		</View>
@@ -848,7 +858,6 @@ const MAX_CACHED_IMAGE_BYTES = 25 * 1024 * 1024;
  */
 function ArtifactImage({ backend, sessionId, artifact, source }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource }) {
 	const styles = useThemedStyles(makeStyles);
-	const t = useTheme();
 	const [failed, setFailed] = useState(false);
 	const entry = useMemo(() => artifactCacheEntry(backend.key, sessionId, artifact.path, artifact.updatedAt), [artifact.path, artifact.updatedAt, backend.key, sessionId]);
 	// Only a listed size is trusted: an unlisted file says 0 (unknown), and could be
@@ -892,7 +901,7 @@ function ArtifactImage({ backend, sessionId, artifact, source }: { backend: Arti
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [shownUri, source.uri]);
 	if (failed) return <Unavailable title="This image didn't load" message="The phone may not support its format. Open it on the machine instead." />;
-	if (!shownUri) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!shownUri) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	return (
 		<ScrollView style={styles.screen} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.imageContent} maximumZoomScale={4} minimumZoomScale={1} centerContent>
 			<Image
@@ -930,7 +939,6 @@ type TextKind = "markdown" | "text" | "table" | "diagram";
 
 function ArtifactText({ backend, sessionId, artifact, kind, versionOf, onAsk }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; kind: TextKind; versionOf: (path: string) => string | undefined; onAsk: (quote: string) => void }) {
 	const glassInset = useGlassBarInset();
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// Re-read whenever the poll reports a newer version of the file.
 	const key = `${sessionId}|${artifact.path}|${artifact.updatedAt}`;
@@ -958,8 +966,8 @@ function ArtifactText({ backend, sessionId, artifact, kind, versionOf, onAsk }: 
 		if (backend.webSource(sessionId, artifact.path)) return <LargeArtifact backend={backend} sessionId={sessionId} artifact={artifact} />;
 	}
 	if (text === undefined) {
-		if (state?.key === key && state.error) return <Unavailable title="Couldn't load the artifact" message={state.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
-		return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+		if (state?.key === key && state.error) return <Unavailable title="Couldn't load the artifact" message={state.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setState(null); setAttempt((n) => n + 1); }} />} />;
+		return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	}
 	if (looksBinary(text)) return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 	// A long file shows its start: a text view is laid out whole, on Android on the UI thread.
@@ -1027,16 +1035,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	web: { flex: 1, backgroundColor: t.bgBase },
 	paper: { backgroundColor: "#ffffff" },
 	webLoading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
-	webError: { position: "absolute", left: 12, right: 12, bottom: 16, minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: 12, borderCurve: "continuous", borderWidth: 1, borderColor: t.tintRed, backgroundColor: t.bgElevated, paddingHorizontal: space.md, paddingVertical: space.sm },
-	webErrorText: { fontFamily: "Geist_400Regular", flex: 1, color: t.textSecondary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	retryText: { fontFamily: "Geist_600SemiBold", color: t.accent, fontSize: type.caption1.fontSize, fontWeight: "600" },
+	webError: { position: "absolute", left: space.xs, right: space.xs, bottom: space.lg },
 	imageContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: space.lg },
 	image: { width: "100%" },
 	document: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	code: { padding: space.lg, paddingBottom: space.xxxl },
 	codeText: { fontFamily: t.fontMono, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	truncated: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.tintAmber },
-	truncatedText: { fontFamily: "Geist_400Regular", color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	truncatedText: { fontFamily: font.regular, color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	notice: { position: "absolute", top: space.md, alignSelf: "center", backgroundColor: t.bgElevated, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, paddingHorizontal: space.lg, paddingVertical: space.sm },
 	noticeText: { fontFamily: font.medium, fontSize: type.footnote.fontSize, color: t.textPrimary },
 });

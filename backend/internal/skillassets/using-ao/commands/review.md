@@ -90,6 +90,10 @@ ao review submit [worker-session-id] [flags]
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
 
+Omit `--body-json` for an approval without a body. If you pass an empty or
+whitespace-only path to `--body-json`, the command exits with code 2 before
+submitting any review.
+
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
 seconds. Validation errors return immediately. If the daemon remains unavailable,

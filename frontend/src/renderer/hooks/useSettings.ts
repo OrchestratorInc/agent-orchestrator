@@ -56,6 +56,8 @@ export interface Settings {
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** Agents can run scripts in the Browser panel. Absent where the switch would do nothing. */
+	browserScripts?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
 	backgroundCi?: boolean;
@@ -125,6 +127,7 @@ export function settingsQueryOptions(hostId?: string) {
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				browserScripts: data?.browserScripts ?? undefined,
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
@@ -346,12 +349,11 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
-export function useUpdateSkillSharing() {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+			const { data, error } = await apiClient.PATCH(path, {
 				body: { enabled },
 			});
 			if (error) throw error;
@@ -367,6 +369,12 @@ export function useUpdateSkillSharing() {
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
 }
+
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export const useUpdateSkillSharing = () => useSettingSwitch("/api/v1/settings/skill-sharing");
+
+/** Switches agents' browser scripts, from the next browser command. */
+export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/browser-scripts");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */
