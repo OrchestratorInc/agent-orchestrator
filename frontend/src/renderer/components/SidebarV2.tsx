@@ -27,7 +27,7 @@ import {
 	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { Archive, CalendarClock, ChevronDown, Copy, FolderPlus, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, WandSparkles, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, FolderPlus, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, WandSparkles, ArrowLeft, MessagesSquare, Globe, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -38,13 +38,15 @@ import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type Workspac
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
+import { spawnOrchestrator } from "../lib/spawn-orchestrator";
+import { captureRendererException } from "../lib/telemetry";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
-import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { canLeaveSharedProject, useLeaveShareSupported } from "../lib/leave-share";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
@@ -151,8 +153,9 @@ import { ResizeHandle } from "./ResizeHandle";
 import { DropOutline, FolderDraftRow, FolderHomeContext, FolderScopeContext, keepFocusWhileNamingFolder, ProjectFolderDrag, SessionRowMenuItems, SidebarFolderRow, type FolderSignal } from "./SidebarProjectFolders";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { observeWorkingRow, SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
+import { ReplyBadge } from "./OrchestratorReplyIcon";
 import { BotMascot } from "./bots/BotMascot";
 import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
@@ -741,6 +744,17 @@ export const SidebarV2 = memo(function SidebarV2({
 	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
+	// The projectless workspace holds the global orchestrator's session, so the
+	// Orchestrators rail can pin the All projects row above the listed projects.
+	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
+		const scratchpads = ownScratchpadWorkspaces(workspaces);
+		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
+		if (scratchpads.length === 1 && local) return local;
+		return {
+			...(local ?? { id: STANDALONE_WORKSPACE_ID, name: t("standalone.workspaceName"), kind: STANDALONE_PROJECT_KIND, path: "" }),
+			sessions: scratchpads.flatMap((workspace) => workspace.sessions),
+		};
+	}, [t, workspaces]);
 	const localAvatars = useProjectAvatars(projectWorkspaces);
 	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
 	const projectAvatars = useMemo(() => new Map([...localAvatars, ...remoteAvatars]), [localAvatars, remoteAvatars]);
@@ -1326,7 +1340,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
 					<SidebarGroupContent
-						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
+						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[auto] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						<SidebarProjectFlow
 							existingProjectPaths={existingProjectPaths}
@@ -1348,6 +1362,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenEntry={openListEntry}
 								onRemoveProject={removeOrchestratorProject}
 								activeSessionId={selection.activeSessionId}
+								standaloneWorkspace={standaloneWorkspace}
 								onOpenSettings={openOrchestratorSettings}
 								pinned={orchestratorLayout.pinned}
 								places={orchestratorLayout.places}
@@ -1778,6 +1793,101 @@ function LazyMenuEntries({ build }: { build: () => MenuEntry[] }) {
 	return <MenuEntries entries={build()} />;
 }
 
+/**
+ * The global orchestrator's row, pinned above the per-project list: one
+ * projectless orchestrator that coordinates work across every project.
+ * Clicking ensures it exists (the spawn is idempotent) and opens it.
+ */
+function GlobalOrchestratorRow({
+	detailed,
+	active,
+	busy,
+	session,
+	onOpen,
+}: {
+	detailed: boolean;
+	active: boolean;
+	/** The open request itself; the session's own activity never disables the row. */
+	busy: boolean;
+	/** The global orchestrator session, when one exists, for its activity and unread presence. */
+	session?: WorkspaceSession;
+	onOpen: () => void;
+}) {
+	const { t } = useTranslation();
+	const label = t("shell.globalOrchestrator");
+	const indicator = session ? getSessionRowIndicator(session) : null;
+	const working = indicator === "working" || indicator === "fixing_ci";
+	const lastMessage = useBotLastMessage(session?.id, session?.hostId, session?.cloud?.orgId, session?.cloud?.orchestratorV2).data;
+	// Having the global chat open reads it, including anything that lands while
+	// it is open; a preview's assistant replies are the same unread source as
+	// project orchestrator rows, falling back to the session timestamp.
+	useMarkBotChatRead(active ? session : undefined, lastMessage?.assistantMessageTimes);
+	const readKey = session ? sessionReadKey(session) : "";
+	const readUntil = useSessionReadStore((state) => (session ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
+	const updatedAt = session ? Date.parse(session.updatedAt) : Number.NaN;
+	const sessionUnread = Boolean(session && Number.isFinite(updatedAt) && updatedAt > readUntil);
+	const unreadCount = session
+		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread).count
+		: 0;
+	const unread = unreadCount > 0;
+	const activityText = indicator
+		? t(indicator === "attention" ? attentionLabelKey(session?.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
+		: null;
+	const statusLabel = [activityText, unread ? t("shell.orchestratorNewReply") : null].filter(Boolean).join(" · ");
+	const accessibleLabel = statusLabel ? `${label} · ${statusLabel}` : label;
+	return (
+		<div className={cn("group/orch-global relative flex items-center", detailed ? "h-12" : "h-8")} data-global-orchestrator-row="">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						aria-label={accessibleLabel}
+						aria-busy={busy || undefined}
+						className={cn(
+							NAV_ROW_HIGHLIGHT_HOST_CLASS,
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+							detailed && DETAILED_ROW_REACH_CLASS,
+							detailed ? "pl-2.5" : "pl-1.5",
+						)}
+						data-telemetry-id="sidebar.global_orchestrator"
+						disabled={busy}
+						onClick={onOpen}
+						type="button"
+					>
+						<NavRowHighlight active={active} />
+						<span aria-hidden="true" className={cn("relative z-1 grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+							{busy || working ? (
+								<LoaderCircle className="size-icon-md animate-spin" />
+							) : indicator === "input" || indicator === "attention" || indicator === "ready" || indicator === "review" || indicator === "merged" ? (
+								<SessionMarkerIcon marker={indicator} />
+							) : (
+								<Globe className="size-icon-md" />
+							)}
+						</span>
+						<span className="relative z-1 flex min-w-0 flex-1 flex-col">
+							<span className="truncate">{label}</span>
+							{detailed ? <span className="truncate text-caption text-passive">{activityText ?? t("shell.globalOrchestratorHint")}</span> : null}
+						</span>
+						{unread ? (
+							<span className="relative z-1 shrink-0">
+								<ReplyBadge reply="unread" surface="sidebar" />
+							</span>
+						) : null}
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="right">{t("shell.globalOrchestratorHint")}</TooltipContent>
+			</Tooltip>
+		</div>
+	);
+}
+
+/**
+ * The Orchestrators list at the top of the sidebar: the project orchestrators
+ * the person is working with, so a few of many projects stay one click away.
+ * It starts with the recently used ones; "+" picks a project, which opens its
+ * orchestrator (starting one when it has none) and adds it here. Removing a row
+ * only takes it off the list. The list is kept in this app only.
+ */
 function OrchestratorsSection({
 	expandedBots,
 	toggleWorkers,
@@ -1788,6 +1898,7 @@ function OrchestratorsSection({
 	places,
 	remoteHosts,
 	remoteProjects,
+	standaloneWorkspace,
 	selection,
 	activeSessionId,
 	onOpenSettings,
@@ -1802,6 +1913,8 @@ function OrchestratorsSection({
 	remoteHosts: readonly RemoteHost[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
+	/** This computer's projectless sessions, kept out of the project lists: the global orchestrator lives here. */
+	standaloneWorkspace?: WorkspaceSummary;
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
 	activeSessionId?: string;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
@@ -2006,6 +2119,49 @@ function OrchestratorsSection({
 		);
 	};
 	const rowsClass = cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5");
+	// The global orchestrator is projectless, so it rides in the standalone
+	// workspace's sessions; its row is active while its page is open.
+	const globalOrchestrator = useMemo(
+		() => (standaloneWorkspace ? newestActiveOrchestrator(standaloneWorkspace.sessions) : undefined),
+		[standaloneWorkspace],
+	);
+	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [globalSpawning, setGlobalSpawning] = useState(false);
+	// The open request owns navigation only while the route it started from
+	// is still showing and this section is still mounted (the same check
+	// useProjectOrchestratorAction applies): picking another session
+	// meanwhile must not be overridden when the ensure lands.
+	const routeKey = useRouterState({ select: (state) => state.location.pathname + state.location.searchStr });
+	const routeRef = useRef(routeKey);
+	routeRef.current = routeKey;
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+	const openGlobalOrchestrator = useCallback(async () => {
+		if (globalSpawning) return;
+		const startRoute = routeRef.current;
+		setGlobalSpawning(true);
+		try {
+			const sessionId = await spawnOrchestrator("", "sidebar");
+			await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+			if (mountedRef.current && routeRef.current === startRoute) {
+				void navigate(sessionNavigateTarget(undefined, sessionId));
+			}
+		} catch (err) {
+			console.error("Failed to spawn global orchestrator:", err);
+			showGlobalToast(t("shell.globalOrchestrator"), err instanceof Error ? err.message : t("shell.couldNotSpawn"), "error");
+			void captureRendererException(err, { source: "orchestrator-open", operation: "open_global_orchestrator", surface: "sidebar" });
+		} finally {
+			setGlobalSpawning(false);
+		}
+	}, [globalSpawning, navigate, queryClient, showGlobalToast, t]);
+
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<DndContext
@@ -2051,6 +2207,13 @@ function OrchestratorsSection({
 					wrapperClassName="flex flex-col grow"
 				>
 					<div className={rowsClass}>
+						<GlobalOrchestratorRow
+							active={Boolean(globalOrchestrator && globalOrchestrator.id === activeSessionId)}
+							busy={globalSpawning}
+							detailed={detailed}
+							onOpen={() => void openGlobalOrchestrator()}
+							session={globalOrchestrator}
+						/>
 						{pinned.length ? (
 							<OrchestratorPlaceGroup
 								consumeDragClick={dragClickGuard.consumeClick}

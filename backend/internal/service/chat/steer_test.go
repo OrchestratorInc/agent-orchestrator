@@ -1185,6 +1185,8 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InterruptTurnWithCleanup: %v", err)
 	}
+	// The turn is marked running when the drain claims it, which happens before
+	// the provider is sent the message: wait for both before reading what it got.
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning &&
 			len(provider.sentTexts()) >= 2
