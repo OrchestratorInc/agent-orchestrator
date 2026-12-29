@@ -909,6 +909,7 @@ export function WorkspaceReviewPane({
 		/>
 	) : null;
 
+	const readError = firstError ?? groupError;
 	const fallbackFiles = files.filter((file) => file.binary || !metadataByPath.has(file.path));
 	// Keep non-text rows in Pierre's measured scroll content, including reviews
 	// with no text items. Its ResizeObserver tracks late image loads and collapse.
@@ -924,6 +925,8 @@ export function WorkspaceReviewPane({
 				const whitespaceOnly = unavailable && ignoreWhitespace && !firstError && !groupError;
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
+				// The one notice above already says the read failed and offers Retry.
+				const bodyShown = !collapsed && !(unavailable && firstError);
 				return (
 					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
 						{/* Sticks like the text cards' headers (Pierre's stickyHeaders), with the
@@ -931,12 +934,12 @@ export function WorkspaceReviewPane({
 						<div className="sticky top-0 z-10 bg-[var(--solid-bg-primary,var(--color-bg-primary))]">
 						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
-								aria-expanded={!collapsed}
-								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
+								aria-expanded={bodyShown}
+								aria-label={t(bodyShown ? "files.collapseFile" : "files.expandFile", { file: file.path })}
 								className="flex h-full min-w-0 flex-1 items-center gap-2 text-control focus-visible:underline"
 								onClick={() => toggleCollapsed(file)}
 							>
-								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
+								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", bodyShown && "rotate-90")} />
 								<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 								<span className="truncate" title={file.path}>{file.path}</span>
 							</Pressable>
@@ -969,7 +972,7 @@ export function WorkspaceReviewPane({
 							</div>
 						</div>
 						</div>
-						{!collapsed ? (
+						{bodyShown ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
 								{image ? (
 									<ImageDiffView path={file.path} sessionId={sessionId} hostId={hostId} split={split} status={file.status} version={workspaceVersion ?? ""} />
@@ -1014,8 +1017,12 @@ export function WorkspaceReviewPane({
 			) : (
 				<>
 			{summaryHost ? createPortal(summary, summaryHost) : summary}
-			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
-			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
+			{readError ? (
+				<div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pl-3 pr-1 text-caption text-muted-foreground" data-file-panel-message="" role="alert">
+					<p className="min-w-0 flex-1">{readError.message}</p>
+					<RetryButton onClick={retryAll} />
+				</div>
+			) : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
 			{files.length === 0 && !loading && !firstError && !groupError ? (
 				<EmptyMessage
