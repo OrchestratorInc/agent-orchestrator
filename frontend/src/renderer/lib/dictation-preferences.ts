@@ -41,7 +41,6 @@ export function setDictationStreaming(enabled: boolean) {
 	write(keys.streaming, enabled ? "on" : "off");
 }
 
-/** Whether the final transcript is cleaned up and laid out (see shared/dictation-format). Default on. */
 export function dictationSmartFormattingEnabled(): boolean {
 	return read(keys.smartFormatting) !== "off";
 }

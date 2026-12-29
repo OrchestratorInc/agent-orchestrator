@@ -1651,7 +1651,6 @@ const EditorBridge = forwardRef<
 						if (words.includes("\n")) selection.insertRawText(words);
 						else selection.insertText(words);
 					} else if (text && anchor) {
-						// A formatted dictation has lines; each break is its own node, as when typed.
 						let last: LexicalNode = anchor;
 						text.split("\n").forEach((line, index) => {
 							if (index > 0) last = last.insertAfter($createLineBreakNode());
