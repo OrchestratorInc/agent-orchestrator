@@ -77,6 +77,7 @@ type Service struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	onInterrupt            func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
 	notify                 func(context.Context, ports.NotificationIntent) error
 	resolveNotification    func(context.Context, ports.NotificationResolution) error
@@ -388,6 +389,10 @@ type Options struct {
 	// session's pull request (`gh pr merge`, `git push`), so the SCM observer
 	// can re-read it early. Nil leaves it to the regular poll.
 	PRChanged func(domain.SessionID)
+	// OnInterrupt is called when a confirmed Stop cancels an active session
+	// turn (never on stale/rejected Stop clicks), allowing daemon-owned
+	// per-session work such as in-flight browser commands to cancel immediately.
+	OnInterrupt func(domain.SessionID)
 	// PRCreated is told the pull requests a finished agent command opened
 	// (`gh pr create`, `glab mr create`), so they are attached to the session
 	// without the agent claiming them. It must not block. Nil leaves them to
@@ -452,6 +457,7 @@ func New(opts Options) *Service {
 		onAccountChanged:       opts.OnAccountChanged,
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
+		onInterrupt:            opts.OnInterrupt,
 		prCreated:              opts.PRCreated,
 		notify:                 opts.Notify,
 		resolveNotification:    opts.ResolveNotification,
@@ -1547,7 +1553,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
 	controller := newController(
-		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.saveSteeredPick, s.reader)
+		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onInterrupt, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.saveSteeredPick, s.reader)
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}

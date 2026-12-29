@@ -850,7 +850,7 @@ func (q *Queries) ListWorkerPRsWithoutWatch(ctx context.Context) ([]ListWorkerPR
 }
 
 const listWorkerTrackedPRs = `-- name: ListWorkerTrackedPRs :many
-SELECT pr.url, pr.session_id, pr.number, pr.pr_state, pr.review_decision, pr.ci_state, pr.mergeability, pr.updated_at, pr.provider, pr.host, pr.repo, pr.source_branch, pr.target_branch, pr.head_sha, pr.title, pr.additions, pr.deletions, pr.changed_files, pr.author, pr.base_sha, pr.merge_commit_sha, pr.is_draft, pr.is_merged, pr.is_closed, pr.provider_state, pr.provider_mergeable, pr.provider_merge_state_status, pr.html_url, pr.created_at_provider, pr.updated_at_provider, pr.merged_at_provider, pr.closed_at_provider, pr.metadata_hash, pr.ci_hash, pr.review_hash, pr.observed_at, pr.ci_observed_at, pr.review_observed_at, pr.last_nudge_signature, pr.state_changed_at, pr.auto_inject_ci, pr.provider_id, pr.author_avatar_url, pr.review_partial, pr.head_from_fork, pr.head_is_default_branch, pr.merge_queue_required, pr.merge_queue_entry, s.id AS worker_id, s.activity_state,
+SELECT pr.url, pr.session_id, pr.number, pr.pr_state, pr.review_decision, pr.ci_state, pr.mergeability, pr.updated_at, pr.provider, pr.host, pr.repo, pr.source_branch, pr.target_branch, pr.head_sha, pr.title, pr.additions, pr.deletions, pr.changed_files, pr.author, pr.base_sha, pr.merge_commit_sha, pr.is_draft, pr.is_merged, pr.is_closed, pr.provider_state, pr.provider_mergeable, pr.provider_merge_state_status, pr.html_url, pr.created_at_provider, pr.updated_at_provider, pr.merged_at_provider, pr.closed_at_provider, pr.metadata_hash, pr.ci_hash, pr.review_hash, pr.observed_at, pr.ci_observed_at, pr.review_observed_at, pr.last_nudge_signature, pr.state_changed_at, pr.auto_inject_ci, pr.provider_id, pr.author_avatar_url, pr.review_partial, pr.head_from_fork, pr.head_is_default_branch, pr.merge_queue_required, pr.merge_queue_entry, s.id AS worker_id, s.project_id, s.activity_state,
     CAST(s.auto_inject_ci OR s.auto_inject_review AS BOOLEAN) AS handled
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
@@ -867,6 +867,7 @@ ORDER BY pr.url
 type ListWorkerTrackedPRsRow struct {
 	PR            PR
 	WorkerID      domain.SessionID
+	ProjectID     *domain.ProjectID
 	ActivityState domain.ActivityState
 	Handled       bool
 }
@@ -931,6 +932,7 @@ func (q *Queries) ListWorkerTrackedPRs(ctx context.Context) ([]ListWorkerTracked
 			&i.PR.MergeQueueRequired,
 			&i.PR.MergeQueueEntry,
 			&i.WorkerID,
+			&i.ProjectID,
 			&i.ActivityState,
 			&i.Handled,
 		); err != nil {

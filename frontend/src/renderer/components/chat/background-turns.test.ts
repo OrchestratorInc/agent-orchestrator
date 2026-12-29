@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
-import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, shownWakeItems } from "./background-turns";
+import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { daemonTurnIds, drawnText, shownWakeItems, turnFacts, userAwaits } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -102,6 +102,81 @@ describe("a wake the user's message joined", () => {
 	it("keeps the wake hidden when an agent's message joined it", () => {
 		const agent = { ...steer, detail: { ...steer.detail, senderSessionId: "proj-7" } };
 		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);
+	});
+});
+
+describe("a reply of only an ellipsis", () => {
+	const say = (turnId: string, text: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({ ...lead(turnId), id: `${turnId}-${text}`, sequence: 4, role: "assistant", origin: "provider", text, ...extra });
+	const steer: ConversationActivity = {
+		kind: "activity", id: "ask", turnId: "wake", sequence: 3, revision: 0, activityKind: "system", status: "completed",
+		summary: "Status?", createdAt: "2026-12-20T00:00:02Z", detail: { event: "steer", origin: "human", text: "Status?" },
+	};
+	const shown = (items: Parameters<typeof shownWakeItems>[0], state = "completed") =>
+		shownWakeItems(items, state === "running" ? undefined : { state }, daemonTurnIds({ items: [...items], turns: [] })).map((item) => item.id);
+
+	it("is told from text that only holds one, and from a stream that may still become one", () => {
+		for (const text of ["...", "…", " …\n", "**…**", "....", "……", "[now] …", "…\n\n..."]) expect(isPlaceholderText(text)).toBe(true);
+		for (const text of ["", ".", "..", "…and it passed.", "Wait...", "?", "[…](https://x.dev)", "...\n\nMerged.", "`...`", "- ...", "    ..."]) expect(isPlaceholderText(text)).toBe(false);
+		expect(isPlaceholderText("..", true)).toBe(true);
+		expect(isPlaceholderText("...and", true)).toBe(false);
+	});
+
+	it("never shows in a turn AO or GitHub opened, and stays the answer in one the user wrote", () => {
+		const feedback = lead("ci", { senderLabel: "GitHub", text: "CI passed on o/r#7" });
+		expect(shown([feedback, say("ci", "…")])).toEqual(["ci-lead"]);
+		expect(shown([say("ci", "..", { streaming: true })], "running")).toEqual([]);
+		expect(shown([feedback, say("ci", "Merging it…")])).toEqual(["ci-lead", "ci-Merging it…"]);
+		const typed = [lead("you", { origin: "human", text: "Reply with only an ellipsis." }), say("you", "…")];
+		expect(shownWakeItems(typed, { state: "completed" }, new Set())).toBe(typed);
+		const facts = (state: "running" | "completed") => turnFacts([{ id: "you", state, hasHumanPrompt: true, requestedAt: "2026-12-20T00:00:00Z" }]);
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, facts("completed"))).toEqual(typed.slice(1));
+		expect(shownWakeItems(typed, undefined, new Set(), false, facts("running"))).toEqual(typed.slice(0, 1));
+		const automation = (userPrompted?: boolean) => turnFacts([{ id: "you", state: "completed", hasEventPrompt: true, userPrompted, requestedAt: "2026-12-20T00:00:00Z" }]);
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, automation(true))).toEqual(typed.slice(1));
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, automation())).toEqual([]);
+	});
+
+	it("does not answer the user's message that joined a wake, which keeps its working row until a real reply", () => {
+		const wake = [lead("wake"), say("wake", "Two PRs are up.", { sequence: 2 }), steer, say("wake", "…")];
+		expect(userAwaits(wake, true)).toBe(true);
+		expect(shown(wake, "running")).toEqual(["wake-lead", "ask"]);
+		expect(shown(wake)).toEqual(["wake-lead", "wake-Two PRs are up.", "ask"]);
+		const answered = [...wake, say("wake", "All green.", { sequence: 5 })];
+		expect(userAwaits(answered, true)).toBe(false);
+		expect(shown(answered)).toEqual(["wake-lead", "ask", "wake-All green."]);
+	});
+
+	it("is dropped from a tell recorded before AO left it out, unless the tell says more", () => {
+		const told = (text: string, detail?: string): ConversationActivity => ({ ...steer, id: "told", sequence: 9, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } } });
+		expect(shown([lead("wake"), told("…")])).toEqual([]);
+		expect(shown([lead("wake"), told("…", "Nightly is green.")])).toEqual(["told"]);
+		expect(drawnText(told("…", "Nightly is green."))).toBe("Nightly is green.");
+		expect(drawnText(told("...", "[ask] Merge it?"))).toBe("Merge it?");
+		expect(shown([lead("wake"), told("…", "[silent] Nothing new.")])).toEqual([]);
+		expect(shown([lead("wake"), told("…", "[silent](https://x.dev) is live.")])).toEqual(["told"]);
+		const digest = (...items: string[]): ConversationActivity => ({ ...steer, id: "digest", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items } } });
+		expect(shown([lead("wake"), digest("…", "...")])).toEqual([]);
+		expect(drawnText(digest("…", "Audit is clean.", "..."))).toBe("Audit is clean.");
+		const wake = [lead("wake"), say("wake", "Two PRs are up.", { sequence: 2 }), steer, told("…")];
+		expect(userAwaits(wake, true)).toBe(true);
+		expect(shown(wake)).toEqual(["wake-lead", "wake-Two PRs are up.", "ask"]);
+	});
+
+	it("gives way to the reply that follows it in a turn the user wrote", () => {
+		const ask = lead("you", { origin: "human", text: "Which database?" });
+		const dots = (text: string, extra: Partial<ConversationMessage> = {}) => say("you", text, { id: "dots", ...extra });
+		const reply = say("you", "Use Postgres.", { id: "reply", sequence: 6 });
+		for (const text of ["…", "...", "[now] …"]) expect(shown([ask, dots(text), reply])).toEqual(["you-lead", "reply"]);
+		expect(shown([ask, dots("…", { streaming: true })], "running")).toEqual(["you-lead"]);
+		expect(shown([ask, dots("…"), say("you", "[silent] Nothing new.", { sequence: 6 })])).toEqual(["you-lead", "dots"]);
+		expect(shown([ask, reply, say("you", "…", { id: "dots", sequence: 8 })])).toEqual(["you-lead", "reply", "dots"]);
+	});
+
+	it("is cut from the start of a reply only where it stands alone", () => {
+		expect(withoutWakeTag("…\n\nUse Postgres.")).toBe("Use Postgres.");
+		expect(withoutWakeTag("...\n\n[now] …\n\nUse Postgres.")).toBe("Use Postgres.");
+		expect(opensWithHiddenTag("…\n\n[silent] Nothing new.")).toBe(true);
+		for (const text of ["    ...\n\nspreads it.", "…and it passed.", "... 🎉", "…\nand then", "```\n...\n\nx\n```", "`...`\n\nspreads it.", "Use Postgres.\n\n…", "…\n\n"]) expect(withoutWakeTag(text)).toBe(text);
 	});
 });
 

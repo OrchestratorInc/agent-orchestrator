@@ -203,6 +203,7 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	BrowserScripts                    bool
 	BackgroundCI                      bool
 }
 

@@ -75,7 +75,7 @@ const hookState = vi.hoisted(() => ({
 	activeTabId: "t1",
 	tabNotice: "",
 	agentBrowserActive: false,
-	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished" } | null,
+	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished"; tabId?: string } | null,
 	profileState: { viewId: "42:sess-1", profileId: null as string | null, temporary: true },
 	previewUrl: undefined as string | undefined,
 	navState: {
@@ -426,6 +426,30 @@ describe("BrowserPanel", () => {
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByRole("search")).not.toBeInTheDocument();
 		expect(hookState.stopFindInPage).toHaveBeenCalledTimes(2);
+	});
+
+	it("closes desktop Find when switching to an agent tab", () => {
+		const local = { id: "t1", url: "http://localhost:3000/", title: "Local", active: true };
+		const agent = { id: "a1", url: "https://example.test/", title: "Agent page", active: false, remote: { tabId: "R1" } };
+		hookState.tabs = [local, agent];
+		hookState.findOpenRequest = 1;
+		const panel = () => (
+			<TooltipProvider>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />
+			</TooltipProvider>
+		);
+		const view = render(panel());
+		expect(screen.getByRole("search")).toBeInTheDocument();
+
+		hookState.activeTabId = agent.id;
+		hookState.tabs = [{ ...local, active: false }, { ...agent, active: true }];
+		view.rerender(panel());
+		expect(screen.queryByRole("search")).not.toBeInTheDocument();
+
+		hookState.activeTabId = local.id;
+		hookState.tabs = [local, agent];
+		view.rerender(panel());
+		expect(screen.queryByRole("search")).not.toBeInTheDocument();
 	});
 
 	it("supports consecutive address-bar navigations after refocusing", async () => {
@@ -2297,5 +2321,21 @@ describe("BrowserPanel", () => {
 		} finally {
 			Object.defineProperty(window, "ao", { configurable: true, value: ao });
 		}
+	});
+
+	it("rings only the tab the agent is working in, until it stops", () => {
+		hookState.tabs = [
+			{ id: "t1", url: "https://one.example.test/", title: "Tab One", active: true },
+			{ id: "t2", url: "https://two.example.test/", title: "Tab Two", active: false },
+		];
+		hookState.agentBrowserActivity = { active: true, action: "run", tabId: "t2" };
+		const panel = () => <BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />;
+		const { container, rerender } = render(panel());
+		const ringed = () => [...container.querySelectorAll(".browser-panel__tab-agent-ring")].map((ring) => ring.closest("[data-browser-tab-id]")?.getAttribute("data-browser-tab-id"));
+		expect(ringed()).toEqual(["t2"]);
+
+		hookState.agentBrowserActivity = { active: false, action: "run", tabId: "t2" };
+		rerender(<TooltipProvider>{panel()}</TooltipProvider>);
+		expect(ringed()).toEqual([]);
 	});
 });

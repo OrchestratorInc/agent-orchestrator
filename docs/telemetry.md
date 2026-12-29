@@ -534,10 +534,16 @@ Orchestrator.inc sends structured events in a few broad categories:
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
   yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
-  `v2`, and `source`) when you change it in Settings. `source` is `settings`
-  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
-  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
-  on and answering Not now. Never a project, session, or path
+  `v2`, and `source`) when you change it. `source` is `settings` for the switch
+  in Settings, `intro_offer` for turning V2 on from the one-time offer, and
+  `intro_not_now` (`from` and `to` both `v1`) for closing that pop-up without
+  turning V2 on. `ao.orchestrators.v2_intro_action`, and on the phone
+  `mobile.app.orchestrator_v2_intro_action`, count what people do with the Try
+  Orchestrator V2 pop-up: `action` is `shown`, `turn_on` or `not_now` for a
+  click on that button, or `dismissed` for closing it any other way, and
+  `opened_from` is `offer` (the one-time offer) or `settings` (the switch).
+  `turn_on` is the click, sent even if saving then fails, so a retry sends it
+  again. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -2049,11 +2055,11 @@ so `step_index` is an order, not a dense funnel:
 - `dependencies` shows only when git or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened while
-  the first project is being added, only while the GitHub CLI needs
-  installing or signing in. Your tools is always shown, so it is never
-  passed over as `already_done`. The clone dialog
-  outside onboarding sends nothing.
+- `github_auth` counts a view when Your tools offers GitHub sign-in, even
+  when the authentication check failed and only manual sign-in is available.
+  The clone dialog also counts this step during first-project setup when
+  GitHub CLI needs installing or signing in. Outside onboarding the clone
+  dialog sends nothing. Your tools is never passed over as `already_done`.
 - `import_chats` is not reachable today.
 
 Every step is identified by `step` and its position in the flow,
@@ -2982,6 +2988,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
 | (new) | `ao.orchestrators.mode_changed` |
+| (new) | `ao.orchestrators.v2_intro_action`, `mobile.app.orchestrator_v2_intro_action` |
 
 
 ## Questions or corrections
