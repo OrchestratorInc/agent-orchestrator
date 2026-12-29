@@ -351,10 +351,10 @@ func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, 
 }
 
 // BrowserScriptsEnabled reports whether agents may run scripts in the Browser
-// panel. A read failure counts as on, the default.
+// panel. A failed read counts as off, so it never undoes a person's off.
 func (s *Service) BrowserScriptsEnabled(ctx context.Context) bool {
 	snapshot, err := s.store.GetAppSettings(ctx)
-	return err != nil || snapshot.BrowserScripts
+	return err == nil && snapshot.BrowserScripts
 }
 
 // SetBrowserScripts switches browser scripts. It takes effect at the next
