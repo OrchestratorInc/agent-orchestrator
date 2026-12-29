@@ -65,6 +65,24 @@ describe("useCloudAccountSwitchReset", () => {
 		expect(queryClient.getQueryData(["cloud-script-steps", "org-1", "session-1"])).toBeUndefined();
 	});
 
+	it.each(["user-b", null])("drops direct session reads on account change to %s, including pending reads", async (userId) => {
+		const session = { orgId: "org-1", projectId: "project-1", id: "worker" };
+		const key = ["cloud-session", "https://cloud.example.test", session.orgId, session.id];
+		const { rerender } = render({ userId: "user-a" });
+		queryClient.setQueryData(key, session);
+		rerender({ userId: "user-a", ready: true, onLocalPage: false });
+		expect(queryClient.getQueryState(key)?.status).toBe("success");
+		let finish!: () => void;
+		const pending = queryClient.prefetchQuery({
+			queryKey: key,
+			queryFn: () => new Promise<typeof session>((resolve) => { finish = () => resolve(session); }),
+		});
+		rerender({ userId, ready: true, onLocalPage: false });
+		finish();
+		await pending;
+		expect(queryClient.getQueryState(key)).toBeUndefined();
+	});
+
 	it("keeps a local page when another account signs in", async () => {
 		await refusedSpawn(queryClient, "project-1");
 		const { rerender, leavePage } = render({ userId: "user-a", onLocalPage: true });

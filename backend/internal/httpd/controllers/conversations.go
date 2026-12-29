@@ -99,6 +99,13 @@ type turnAutoResumeService interface {
 	SetTurnAutoResume(context.Context, domain.SessionID, string, bool) error
 }
 
+type usageLimitResumeService interface {
+	UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
+	ResumeUsageLimitedTurn(context.Context, domain.SessionID, chatsvc.UsageLimitResume) (domain.ConversationTurn, error)
+	ResumeWithPicks(context.Context, domain.SessionID, domain.ProviderSwitchRequest, []string) (domain.ProviderSwitchResult, bool, error)
+	ResumeOnAgent(context.Context, domain.SessionID, domain.ProviderSwitchRequest) (chatsvc.ProviderSwitchSendResult, error)
+}
+
 type switchAndContinueService interface {
 	SwitchAndContinue(context.Context, domain.SessionID, chatsvc.SwitchAndContinueRequest) (chatsvc.SwitchAndContinueResult, error)
 }
@@ -195,6 +202,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/edit", c.editMessage)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/retry", c.retryTurn)
 	r.Patch("/sessions/{sessionId}/conversation/turns/{turnId}/auto-resume", c.setTurnAutoResume)
+	r.Post("/sessions/{sessionId}/conversation/usage-limit/resume", c.resumeUsageLimit)
 	r.Post("/sessions/{sessionId}/conversation/branches/{branchId}/activate", c.activateBranch)
 	r.Put("/sessions/{sessionId}/conversation/title", c.setTitle)
 	r.Post("/sessions/{sessionId}/conversation/mcp/reload", c.reloadMCPServers)
@@ -465,6 +473,46 @@ func (c *ConversationsController) retryTurn(w http.ResponseWriter, r *http.Reque
 		ProviderTurnID: turn.ProviderTurnID,
 		State:          turn.State,
 	})
+}
+
+func (c *ConversationsController) resumeUsageLimit(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(usageLimitResumeService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/conversation/usage-limit/resume")
+		return
+	}
+	var req ResumeUsageLimitRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_BODY", "request body is not valid JSON", nil)
+		return
+	}
+	turn, err := svc.ResumeUsageLimitedTurn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
+		chatsvc.UsageLimitResume{TurnID: req.TurnID, AccountID: req.AccountID, Harness: domain.AgentHarness(req.Harness)})
+	if err != nil {
+		writeUsageLimitResumeError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, RetryTurnResponse{
+		TurnID: turn.ID, ProviderTurnID: turn.ProviderTurnID, State: turn.State,
+	})
+}
+
+func writeUsageLimitResumeError(w http.ResponseWriter, r *http.Request, err error) {
+	var refusal *domain.ProviderSwitchError
+	switch {
+	case errors.As(err, &refusal):
+		writeProviderSwitchError(w, r, err)
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", chatsvc.ErrNoUsageLimitedTurn.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeQueued):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_QUEUED", chatsvc.ErrResumeQueued.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeStopped):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_STOPPED", chatsvc.ErrResumeStopped.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeMoved):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_MOVED", chatsvc.ErrResumeMoved.Error(), nil)
+	default:
+		writeConversationRetryError(w, r, err)
+	}
 }
 
 func (c *ConversationsController) setTurnAutoResume(w http.ResponseWriter, r *http.Request) {
@@ -2041,22 +2089,29 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		if through > 0 && activity.Sequence <= through {
 			continue
 		}
-		out.Activities = append(out.Activities, ConversationActivityResponse{
-			Kind:           "activity",
-			ID:             activity.ID,
-			TurnID:         activity.TurnID,
-			Sequence:       activity.Sequence,
-			Revision:       activity.Revision,
-			ActivityKind:   string(activity.Kind),
-			Status:         string(activity.Status),
-			Summary:        activity.Summary,
-			Detail:         activityDetailPayload(activity),
-			RequestID:      activity.RequestID,
-			ProviderItemID: activity.ProviderItemID,
-			CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
-		})
+		out.Activities = append(out.Activities, conversationActivityResponse(activity))
+	}
+	for _, question := range s.OpenQuestions {
+		out.OpenQuestions = append(out.OpenQuestions, conversationActivityResponse(question))
 	}
 	return out
+}
+
+func conversationActivityResponse(activity domain.ConversationActivity) ConversationActivityResponse {
+	return ConversationActivityResponse{
+		Kind:           "activity",
+		ID:             activity.ID,
+		TurnID:         activity.TurnID,
+		Sequence:       activity.Sequence,
+		Revision:       activity.Revision,
+		ActivityKind:   string(activity.Kind),
+		Status:         string(activity.Status),
+		Summary:        activity.Summary,
+		Detail:         activityDetailPayload(activity),
+		RequestID:      activity.RequestID,
+		ProviderItemID: activity.ProviderItemID,
+		CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
+	}
 }
 
 func usageLimitPayload(limit *domain.ConversationUsageLimit) *ConversationUsageLimitResponse {

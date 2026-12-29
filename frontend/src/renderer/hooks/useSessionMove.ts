@@ -17,12 +17,13 @@ import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/clou
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { gitRefusalText, ofRepository } from "../lib/cloud-move-state";
-import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { artifactUploader } from "../lib/move-artifacts";
+import { midTurn } from "../lib/move-runner";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
 import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
@@ -301,8 +302,8 @@ export function useSessionMove(session: WorkspaceSession) {
 					? t("move.cloudNeedsUpdate")
 					: finishing
 						? undefined
-						: !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(harness)
-							? t("move.cloudAgentUnsupported", { agent: harness })
+						: !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(harness) || !cloudAgentOffered(harness, offering.chatHarnesses)
+							? t("move.cloudAgentUnsupported", { agent: agentLabel(harness) })
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
 								: previewError
@@ -354,7 +355,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			const copying = copiesArtifacts && artifacts?.files !== 0 && !saved;
 			setSteps([...(projectId ? [] : ["project" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && copying ? ["artifacts" as const, item] : [item]))]);
 		}
-		facts.turn ||= session.activity?.state === "active" || session.activity?.state === "blocked";
+		facts.turn ||= midTurn(session);
 		withdrawCancelReport({ kind: "cancel", host: session.hostId, sessionId: session.id });
 		setArtifactsProgress(undefined);
 		setError(undefined);

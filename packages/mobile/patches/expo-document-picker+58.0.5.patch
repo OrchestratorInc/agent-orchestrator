@@ -1,0 +1,119 @@
+diff --git a/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt b/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
+--- a/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
++++ b/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
+@@ -1,6 +1,7 @@
+ package expo.modules.documentpicker
+
+ import android.app.Activity
++import kotlinx.coroutines.launch
+ import android.content.Context
+ import android.content.Intent
+ import android.net.Uri
+@@ -22,11 +23,13 @@
+ class DocumentPickerModule : Module() {
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+-  private var pendingPromise: Promise? = null
++  @Volatile private var pendingPromise: Promise? = null
++  private var localSelectionToken: String? = null
+   private var copyToCacheDirectory = true
+
+   override fun definition() = ModuleDefinition {
+     Name("ExpoDocumentPicker")
++    Events("onLocalSelection")
+
+     AsyncFunction("getDocumentAsync") { options: DocumentPickerOptions, promise: Promise ->
+       if (pendingPromise != null) {
+@@ -37,6 +40,7 @@
+         throw DocumentPickerOptionsEmptyListException()
+       }
+
++      localSelectionToken = options.localSelectionToken
+       pendingPromise = promise
+       copyToCacheDirectory = options.copyToCacheDirectory
+       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+@@ -59,6 +63,28 @@
+
+       val promise = pendingPromise!!
+
++      val token = localSelectionToken
++      localSelectionToken = null
++      if (token != null && resultCode == Activity.RESULT_OK && intent != null) {
++        appContext.backgroundCoroutineScope.launch {
++          try {
++            val clip = intent.clipData
++            val count = minOf(clip?.itemCount ?: 1, 8)
++            val files = (0 until count).map { index ->
++              val uri = if (clip == null) intent.data else clip.getItemAt(index).uri
++              val type = runCatching { uri?.let { context.contentResolver.getType(it) } }.getOrNull()
++              mapOf("uri" to uri?.toString(), "mimeType" to type)
++            }
++            sendEvent("onLocalSelection", mapOf("token" to token, "files" to files))
++            if (clip != null) handleMultipleSelection(intent) else handleSingleSelection(intent)
++          } catch (e: Exception) {
++            promise.reject(e.toCodedException())
++          } finally {
++            pendingPromise = null
++          }
++        }
++        return@OnActivityResult
++      }
+       if (resultCode == Activity.RESULT_OK) {
+         try {
+           if (intent?.clipData != null) {
+diff --git a/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerOptions.kt b/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerOptions.kt
+--- a/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerOptions.kt
++++ b/node_modules/expo-document-picker/android/src/main/java/expo/modules/documentpicker/DocumentPickerOptions.kt
+@@ -13,5 +13,8 @@
+   val type: List<String>,
+
+   @Field
+-  val multiple: Boolean
++  val multiple: Boolean,
++
++  @Field
++  val localSelectionToken: String? = null
+ ) : Record
+diff --git a/node_modules/expo-document-picker/ios/DocumentPickerModule.swift b/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
+--- a/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
++++ b/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
+@@ -13,6 +13,7 @@
+
+   public func definition() -> ModuleDefinition {
+     Name("ExpoDocumentPicker")
++    Events("onLocalSelection")
+
+     AsyncFunction("getDocumentAsync") { (options: DocumentPickerOptions, promise: Promise) in
+       if pickingContext != nil {
+@@ -47,6 +48,20 @@
+     }
+     pickingContext = nil
+
++    if let token = options.localSelectionToken {
++      let files = urls.prefix(8).map { url in
++        ["uri": url.absoluteString, "mimeType": getMimeType(from: url.pathExtension) ?? ""]
++      }
++      sendEvent("onLocalSelection", ["token": token, "files": files])
++      DispatchQueue.global(qos: .userInitiated).async {
++        self.finishSelection(urls, options: options, promise: promise)
++      }
++    } else {
++      finishSelection(urls, options: options, promise: promise)
++    }
++  }
++
++  private func finishSelection(_ urls: [URL], options: DocumentPickerOptions, promise: Promise) {
+     do {
+       if options.multiple {
+         let assets = try urls.map {
+diff --git a/node_modules/expo-document-picker/ios/DocumentPickerOptions.swift b/node_modules/expo-document-picker/ios/DocumentPickerOptions.swift
+--- a/node_modules/expo-document-picker/ios/DocumentPickerOptions.swift
++++ b/node_modules/expo-document-picker/ios/DocumentPickerOptions.swift
+@@ -10,4 +10,7 @@
+
+   @Field
+   var multiple: Bool
++
++  @Field
++  var localSelectionToken: String? = nil
+ }

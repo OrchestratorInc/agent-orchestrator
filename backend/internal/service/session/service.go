@@ -48,6 +48,7 @@ type Store interface {
 	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
 	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
 	RemoveSessionArtifact(ctx context.Context, id domain.SessionID, path string) error
+	MarkSessionArtifactSaved(ctx context.Context, id domain.SessionID, saved domain.SessionArtifactRegistration, savedAt time.Time) error
 	RenameSession(ctx context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
@@ -154,6 +155,7 @@ type taskAgentStarter interface {
 // agentAccountCommander keeps account moves optional for focused service fakes.
 type agentAccountCommander interface {
 	StartAccountTransition(context.Context, domain.SessionID, string, domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error)
+	StartAccountTransitionToResume(context.Context, domain.SessionID, string) (domain.SessionInterfaceTransition, error)
 }
 
 // RollbackOutcome reports what happened in a rollback: either the seed row was
@@ -242,6 +244,7 @@ type terminalTitleSource interface {
 // session operations to the internal sessionmanager.Manager and owns read-model
 // assembly, including user-facing display status derivation.
 type Service struct {
+	backgroundCI     func(context.Context) bool
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
@@ -1609,12 +1612,17 @@ func importResumeAPIError(err error) *apierr.Error {
 
 // StartAccountTransition moves the session's agent to another provider account
 // through the durable controller handoff. stopTurn cancels a turn in progress;
-// otherwise the move waits for it to finish.
-func (s *Service) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn bool) (domain.SessionInterfaceTransition, error) {
+// otherwise the move waits for it to finish. resume keeps queued messages behind
+// the usage-limited request the caller resumes after the move.
+func (s *Service) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn, resume bool) (domain.SessionInterfaceTransition, error) {
 	manager, ok := s.manager.(agentAccountCommander)
 	if !ok {
 		return domain.SessionInterfaceTransition{}, apierr.Conflict(
 			"AGENT_ACCOUNT_UNSUPPORTED", "This build cannot move a session to another account", nil)
+	}
+	if resume {
+		transition, err := manager.StartAccountTransitionToResume(ctx, id, accountID)
+		return transition, toAPIError(err)
 	}
 	policy := domain.SessionInterfaceTransitionDrain
 	if stopTurn {
@@ -1758,6 +1766,7 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 // production implementation is *artifactversions.Capturer.
 type artifactDeleter interface {
 	DeleteSession(ctx context.Context, id domain.SessionID) error
+	DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) (kept []string, err error)
 }
 
 // artifactTracker lists a session's artifact files from its artifact rows and
@@ -1765,6 +1774,7 @@ type artifactDeleter interface {
 // implementation is *artifactversions.Capturer.
 type artifactTracker interface {
 	Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error)
+	Scan(ctx context.Context, sess domain.SessionRecord) error
 }
 
 // listArtifacts lists rec's artifact files, with each one's identity when a
@@ -1783,29 +1793,37 @@ func (s *Service) listArtifacts(ctx context.Context, rec domain.SessionRecord, r
 // DeleteArtifacts deletes a terminated session's artifact files, version
 // history included, and its artifact rows, then reconciles its OutputType. The
 // directory itself is kept, so a restored session starts with an empty one.
+// Given ids, the artifact ID of each file the archive dialog counted by its
+// path, it deletes only those files and keeps the others, or deletes nothing
+// when one of them changed since. It returns the IDs of those it kept because
+// another file was registered at their path during the delete.
 // Only the user's archive choice calls this; kill, cleanup and the reaper
 // never delete artifacts.
-func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) error {
+func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return toAPIError(err)
+		return nil, toAPIError(err)
 	}
 	if !ok {
-		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		return nil, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	if !rec.IsTerminated {
-		return apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
+		return nil, apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
 	}
 	if s.artifactDeleter == nil {
-		return errors.Errorf("delete artifacts %s: no artifact deleter", id)
+		return nil, errors.Errorf("delete artifacts %s: no artifact deleter", id)
 	}
 	// The deleter only touches <dataDir>/artifacts/<id>. A row whose files live
 	// elsewhere (written under another data dir) is refused rather than
 	// reported deleted while its files stay where the UI reads them.
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
-		return errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
+		return nil, errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
-	err = s.artifactDeleter.DeleteSession(ctx, id)
+	if len(ids) > 0 {
+		kept, err = s.artifactDeleter.DeleteFiles(ctx, rec, ids)
+	} else {
+		err = s.artifactDeleter.DeleteSession(ctx, id)
+	}
 	// Reconcile even after a failure: the files may already be gone while the
 	// artifact rows were not dropped, and OutputType must follow what is on disk.
 	if s.outputTypeReconciler != nil {
@@ -1813,7 +1831,7 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) erro
 			s.logger.Warn("reconcile output type after deleting artifacts", "session", id, "err", reconcileErr)
 		}
 	}
-	return err
+	return kept, err
 }
 
 // sessionDeleteCommander is optional so focused fakes keep implementing the
@@ -1849,7 +1867,11 @@ type archivedSessionLister interface {
 // DeleteExpired permanently deletes the archived sessions whose worktree is
 // released and that were archived more than days ago. Their artifacts are
 // kept, the way DeleteKeepingArtifacts keeps them: artifacts are deleted only
-// when the person deletes them. The store leaves out sessions with shared history, which the delete
+// when the person deletes them. A session left with only files the lists leave
+// out, such as a .git directory, stays archived: the delete would take them,
+// and nothing would show them once it is gone. So does one with files an
+// interrupted archive set aside, whose saved versions the delete would take
+// before the files are recovered. The store leaves out sessions with shared history, which the delete
 // always refuses. A session the delete refuses for now (an operation running)
 // or that is already gone is left for a later pass.
 func (s *Service) DeleteExpired(ctx context.Context, days int) error {
@@ -1870,7 +1892,13 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		if sess.ArchivedAt.After(cutoff) {
 			continue
 		}
-		err := s.DeleteKeepingArtifacts(ctx, sess.ID, false)
+		held, err := s.heldFromExpiry(ctx, sess.ID)
+		if held {
+			continue
+		}
+		if err == nil {
+			err = s.DeleteKeepingArtifacts(ctx, sess.ID, false)
+		}
 		var apiErr *apierr.Error
 		if err == nil || errors.As(err, &apiErr) && (apiErr.Kind == apierr.KindConflict || apiErr.Kind == apierr.KindNotFound) {
 			continue
@@ -1878,6 +1906,17 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		errs = append(errs, errors.Errorf("delete expired session %s: %w", sess.ID, err))
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) heldFromExpiry(ctx context.Context, id domain.SessionID) (bool, error) {
+	if pending, err := sessionartifacts.HasPendingFiles(s.dataDir, id); err != nil || pending {
+		return pending, err
+	}
+	dir := sessionartifacts.Dir(s.dataDir, id)
+	if listed, err := sessionartifacts.HasFiles(ctx, dir); err != nil || listed {
+		return false, err
+	}
+	return sessionartifacts.HasUnlistedFiles(ctx, dir)
 }
 
 // deleteArtifactDir removes a deleted session's artifact directory. Failures
@@ -2346,11 +2385,11 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
-	subagents := s.subagentActivity(ctx)
+	overlay := s.activityOverlay(ctx, filtered)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), subagents)
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), overlay)
 		if err != nil {
 			return nil, err
 		}
@@ -2471,7 +2510,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, overlay map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2519,12 +2558,13 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}
 	runs = canonicalizeCurrentHeadReviewRuns(prs, runs)
 	prs = clearStaleChangesRequested(deduplicatePRFacts(prs), runs)
-	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup, subagents), nil
+	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup, overlay), nil
 }
 
-func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) domain.Session {
+func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, overlay map[domain.SessionID]domain.ActivityState) domain.Session {
 	workerIdle := rec.Activity.State == domain.ActivityIdle
-	rec = withSubagentActivity(rec, subagents)
+	recorded := rec
+	rec = withActivityOverlay(rec, overlay)
 	onlySubagentsActive := workerIdle && rec.Activity.State == domain.ActivityActive
 	// Both derivations read the clock once, from the same instant: they share
 	// the no-signal rule, and two reads could put them either side of its grace
@@ -2539,7 +2579,7 @@ func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, r
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
 	}); ok {
-		readiness = recovery.SessionStatusReadiness(rec)
+		readiness = recovery.SessionStatusReadiness(recorded)
 	}
 	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
 	if s.statusObserver != nil {
@@ -2656,6 +2696,10 @@ func mapSessionError(err error) error {
 		// steer-or-send gives, so clients can offer a resume instead of a 500.
 		return apierr.Conflict("CHAT_CONTROLLER_NOT_READY",
 			"the agent controller for this session is not running", nil)
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn), errors.Is(err, sessionmanager.ErrResumeTurnChanged):
+		return apierr.Conflict("CHAT_USAGE_LIMIT_NOT_HELD", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrNotChatMode):
+		return apierr.Conflict("SESSION_MODE_MISMATCH", "Only a Chat session can resume a usage-limited request", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMovedToHost):
 		return apierr.Conflict("SESSION_MOVED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTransferPending):
@@ -2699,8 +2743,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
-	case errors.Is(err, ports.ErrWalledUnsupported):
-		return apierr.Conflict("WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
+	case errors.Is(err, ports.ErrCloudSandboxRemoved):
+		return apierr.Conflict("CLOUD_SANDBOX_REMOVED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
 		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
@@ -3003,7 +3047,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.subagentActivity(ctx))
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.activityOverlay(ctx, []domain.SessionRecord{rec}))
 	if err != nil {
 		return domain.Session{}, err
 	}
@@ -3016,27 +3060,36 @@ type liveSubagentLister interface {
 	ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error)
 }
 
-// subagentActivity maps each session with working subagents to active, or to
-// the state of one that needs the user.
-func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
-	lister, ok := s.store.(liveSubagentLister)
-	if !ok {
-		return nil
-	}
-	rows, err := lister.ListLiveSubagents(ctx)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("list live subagents", "err", err)
-		}
-		return nil
-	}
+// activityOverlay maps sessions to the state shown over their recorded one:
+// waiting for a chat with an open approval or question, whatever its agent does
+// meanwhile, and otherwise the state of its working subagents. Message delivery,
+// nudges and notifications read the recorded state.
+func (s *Service) activityOverlay(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.ActivityState {
+	rows := s.liveSubagents(ctx)
 	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
+	ids := make([]domain.SessionID, 0, len(rows))
 	for _, row := range rows {
 		parents[row.ID] = row.ParentSessionID
+		ids = append(ids, row.ID)
 	}
+	var own []domain.SessionID
+	for _, rec := range records {
+		if !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && canAwaitUser(rec.Activity.State) {
+			own = append(own, rec.ID)
+		}
+	}
+	awaiting := s.sessionsAwaitingUser(ctx, append(ids, own...))
 	out := make(map[domain.SessionID]domain.ActivityState)
+	for _, id := range own {
+		if awaiting[id] {
+			out[id] = domain.ActivityWaitingInput
+		}
+	}
 	for _, row := range rows {
 		state := row.Activity
+		if awaiting[row.ID] && canAwaitUser(state) {
+			state = domain.ActivityWaitingInput
+		}
 		switch provision := row.ProvisionState.WithDefault(); {
 		case provision.IsProvisioning():
 			state = domain.ActivityActive
@@ -3052,15 +3105,53 @@ func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]dom
 	return out
 }
 
-// withSubagentActivity shows a chat as working, or as needing the user, while
-// its subagents are.
-func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
-	state := subagents[rec.ID]
+func (s *Service) liveSubagents(ctx context.Context) []domain.LiveSubagent {
+	lister, ok := s.store.(liveSubagentLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list live subagents", "err", err)
+		}
+		return nil
+	}
+	return rows
+}
+
+// canAwaitUser reports a recorded state that an open approval or question overrides.
+func canAwaitUser(state domain.ActivityState) bool {
+	return state == domain.ActivityActive || state == domain.ActivityIdle
+}
+
+func withActivityOverlay(rec domain.SessionRecord, overlay map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
+	state := overlay[rec.ID]
 	if !rec.IsTerminated && state != "" && (rec.Activity.State == domain.ActivityIdle ||
 		(rec.Activity.State == domain.ActivityActive && state.NeedsInput())) {
 		rec.Activity.State = state
 	}
 	return rec
+}
+
+// awaitingUserLister is the optional store read behind activityOverlay.
+type awaitingUserLister interface {
+	ListSessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
+}
+
+func (s *Service) sessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]bool {
+	lister, ok := s.store.(awaitingUserLister)
+	if !ok || len(ids) == 0 {
+		return nil
+	}
+	awaiting, err := lister.ListSessionsAwaitingUser(ctx, ids)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list sessions awaiting the user", "err", err)
+		}
+		return nil
+	}
+	return awaiting
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
