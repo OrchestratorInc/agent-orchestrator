@@ -37,3 +37,22 @@ describe("session people store", () => {
 		act(() => renderer!.unmount());
 	});
 });
+
+it("ignores a participant batch that finishes after account cleanup", async () => {
+	const batch = Promise.withResolvers<{ sessions: { sessionId: string; participants: CloudSessionParticipant[] }[] }>();
+	const read = readSessionPeople({ listSessionParticipants: vi.fn().mockReturnValue(batch.promise) }, new Map([["org", ["a"]]]));
+	clearSessionPeople();
+	setSessionPeople(["a"], new Map([["a", [{ ...ann, name: "Other" }]]]));
+	batch.resolve({ sessions: [{ sessionId: "a", participants: [ann] }] });
+	await read;
+	let name: string | undefined;
+	function Row() {
+		name = useSessionPeople("a")?.[0]?.name;
+		return null;
+	}
+	let row: ReactTestRenderer;
+	act(() => { row = create(<Row />); });
+	act(() => row.unmount());
+	clearSessionPeople();
+	expect(name).toBe("Other");
+});

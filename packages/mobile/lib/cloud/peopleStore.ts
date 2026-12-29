@@ -11,6 +11,7 @@ import type { CloudSessionParticipant } from "./types";
 // own people change. Reading it never marks this person present anywhere.
 
 type Listener = () => void;
+let generation = 0;
 let people = new Map<string, readonly CloudSessionParticipant[]>();
 /** The reader's control-plane user id: their circle reads "(you)", and their own work never shows as someone else's. */
 let viewer: string | undefined;
@@ -48,6 +49,7 @@ export function setSessionPeople(read: readonly string[], next: ReadonlyMap<stri
 }
 
 export function clearSessionPeople(): void {
+	generation++;
 	viewer = undefined;
 	const ids = [...people.keys()];
 	people = new Map();
@@ -74,6 +76,7 @@ export function useSessionPeople(sessionId: string | undefined): readonly CloudS
 
 /** Reads who is in these sessions, a request per organization and hundred sessions; a failed batch keeps what it had. */
 export async function readSessionPeople(client: Pick<CloudClient, "listSessionParticipants">, byOrg: ReadonlyMap<string, readonly string[]>): Promise<void> {
+	const own = generation;
 	await Promise.all([...byOrg].flatMap(([orgId, ids]) => {
 		const sorted = [...new Set(ids)].sort();
 		const batches: string[][] = [];
@@ -81,6 +84,7 @@ export async function readSessionPeople(client: Pick<CloudClient, "listSessionPa
 		return batches.map(async (batch) => {
 			try {
 				const { sessions } = await client.listSessionParticipants(orgId, batch);
+				if (own !== generation) return;
 				setSessionPeople(batch, new Map(sessions.map((entry) => [entry.sessionId, entry.participants])));
 			} catch {
 				// Circles are a convenience: a failed read keeps the last ones.

@@ -2,12 +2,14 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("./CloudProvider", () => ({}));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
 
 import { forgetShareRecords, recordShare, shareRecordsGeneration } from "../artifactShareLinks";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { clearCloudArtifactAccess, cloudArtifactAccess, cloudArtifactsBackend, useCloudArtifactAccess } from "./artifacts";
 import type { CloudClient } from "./client";
+import { cloudRenderUrl } from "./renderAccess";
 import { CloudError } from "./errors";
 
 const BASE = "https://cloud.example";
@@ -225,4 +227,20 @@ describe("a cloud session's artifacts backend", () => {
 		expect(failure).not.toHaveProperty("status");
 		expect((failure as Error).message).toBeTruthy();
 	});
+});
+
+it("drops late render access without displacing the next account's request", async () => {
+	const first = Promise.withResolvers<{ url: string; expiresAt: string }>();
+	const second = Promise.withResolvers<{ url: string; expiresAt: string }>();
+	const cloud = client({ createRenderAccess: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise) });
+	const target = { orgId: "org", sessionId: "s1", renderId: "r" };
+	const previous = cloudRenderUrl(cloud, target);
+	forgetCloudAccountCaches();
+	const current = cloudRenderUrl(cloud, target);
+	first.resolve({ url: "/previous", expiresAt: inMinutes(10) });
+	await expect(previous).rejects.toThrow();
+	expect(cloudRenderUrl(cloud, target)).toBe(current);
+	second.resolve({ url: "/current", expiresAt: inMinutes(10) });
+	expect(await current).toBe(BASE + "/current");
+	expect(await cloudRenderUrl(cloud, target)).toBe(BASE + "/current");
 });

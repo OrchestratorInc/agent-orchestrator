@@ -16,6 +16,7 @@ import { forgetOnCloudAccountChange } from "./accountCaches";
 const BATCH = 6;
 const REUSE_MS = 60_000;
 const MAX_ENTRIES = 256;
+let accountGeneration = 0;
 const retained = new Map<string, { expiresAt: number; summaries: SessionPRSummary[] }>();
 
 function cacheKey(client: CloudClient, orgId: string, sessionId: string, stamp = ""): string {
@@ -41,6 +42,7 @@ function retain(key: string, summaries: SessionPRSummary[]) {
 
 /** Forget what was retained; for tests and sign-out. */
 export function clearCloudPRSummaries() {
+	accountGeneration++;
 	retained.clear();
 }
 forgetOnCloudAccountChange(clearCloudPRSummaries);
@@ -61,7 +63,8 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 	const sessionOrgs = useCloudSessionOrgs(useMemo(() => sessionIds, [sessionOrgsKey]));
 	const orgsKey = JSON.stringify([...sessionOrgs]);
 	const orgFor = useCallback((sessionId: string) => sessionOrgs.get(sessionId) ?? orgId, [orgId, sessionOrgs]);
-	const cache = useRef<Record<string, SessionPRSummary[]>>({});
+	const account = accountGeneration;
+	const cache = useMemo<Record<string, SessionPRSummary[]>>(() => ({}), [account]);
 	const inFlight = useRef(new Set<string>());
 	const [, bump] = useState(0);
 	const [generation, setGeneration] = useState(0);
@@ -77,11 +80,11 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 		fetchedGeneration.current = generation;
 		const targets = (JSON.parse(ids) as [string, string][]).filter(([sessionId, stamp]) => {
 			const key = cacheKey(client, orgFor(sessionId)!, sessionId, stamp);
-			if (!force && cache.current[key] === undefined) {
+			if (!force && cache[key] === undefined) {
 				const kept = retainedSummaries(key);
-				if (kept) cache.current[key] = kept;
+				if (kept) cache[key] = kept;
 			}
-			return !inFlight.current.has(key) && (force || cache.current[key] === undefined);
+			return !inFlight.current.has(key) && (force || cache[key] === undefined);
 		});
 		if (targets.length === 0) return;
 		const keys = targets.map(([sessionId, stamp]) => cacheKey(client, orgFor(sessionId)!, sessionId, stamp));
@@ -89,7 +92,7 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 		let cancelled = false;
 		void (async () => {
 			for (let index = 0; index < targets.length; index += BATCH) {
-				if (cancelled) return;
+				if (cancelled || account !== accountGeneration) return;
 				const chunk = targets.slice(index, index + BATCH);
 				const results = await Promise.all(chunk.map(async ([sessionId]) => {
 					try {
@@ -99,14 +102,14 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 						return null;
 					}
 				}));
-				if (cancelled) return;
+				if (cancelled || account !== accountGeneration) return;
 				results.forEach((summaries, offset) => {
 					const key = keys[index + offset]!;
 					// A failed refresh keeps what is on screen rather than thinning the cards.
 					if (summaries) {
-						cache.current[key] = summaries;
+						cache[key] = summaries;
 						retain(key, summaries);
-					} else cache.current[key] ??= [];
+					} else cache[key] ??= [];
 					inFlight.current.delete(key);
 				});
 				bump((count) => count + 1);
@@ -117,14 +120,15 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 			for (const key of keys) inFlight.current.delete(key);
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- orgFor changes with orgsKey
-	}, [client, generation, ids, orgId, orgsKey]);
+	}, [account, cache, client, generation, ids, orgId, orgsKey]);
 
 	const reload = useCallback(() => setGeneration((count) => count + 1), []);
 	const summaryFor = useCallback((sessionId: string, number: number) => {
+		if (account !== accountGeneration) return undefined;
 		const sessionOrg = orgId ? orgFor(sessionId) : undefined;
 		if (!sessionOrg) return undefined;
 		const key = cacheKey(client, sessionOrg, sessionId, stamps.current.get(sessionId));
-		return (cache.current[key] ?? retainedSummaries(key))?.find((pr) => pr.number === number);
-	}, [client, orgFor, orgId]);
+		return (cache[key] ?? retainedSummaries(key))?.find((pr) => pr.number === number);
+	}, [account, cache, client, orgFor, orgId]);
 	return { summaryFor, reload };
 }
