@@ -1,7 +1,7 @@
 ---
 title: 快速开始
 description: 在桌面应用中向编程代理询问本地仓库的内容，并核对回答。
-translatedFrom: 8a0153793c8b
+translatedFrom: 839cdcc4ca3d
 ---
 
 先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。完成本练习无需创建拉取请求。
@@ -30,8 +30,8 @@ translatedFrom: 8a0153793c8b
 
 - **New project** — 如果询问运行位置，选择 **On this computer**。点击 **Open a local folder**，选择仓库根目录。如果出现 **Create and start**，请点击该按钮。要先克隆远程仓库，可选 **Import a repo**。
 - **New orchestrator** — 使用已配置 `origin` 的仓库。如果询问运行位置，选择 **On this computer**。按照界面上显示的选项操作。
-  - 如果看到 **Create orchestrator**，请确认名称，点击 **Create orchestrator**，再选择 **Open a local folder**。
-  - 如果看到 **Start from scratch**，请选择该选项，完成名称和目标设置，再选择 **Add a local folder**。
+  - 在 **v0.16.3** 中，选择 **Start from scratch**，点击 **Continue**。确认名称和目标，再次点击 **Continue**，然后选择 **Add a local folder**。
+  - 如果旧版显示 **Create orchestrator**，请确认名称，点击 **Create orchestrator**，再选择 **Open a local folder**。
 
 在 **New orchestrator** 中，推荐的仓库可能已被勾选。请取消勾选其他所有仓库，只保留目标仓库，按提示选择就绪的代理并点击 **Continue**。
 
@@ -139,7 +139,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-在 Windows x64 上，请使用[桌面应用自带的 `ao.exe`](/installation#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](/installation#install-the-cli-only)。[CLI 操作步骤](/agent-setup#start-here)在 `ao task start` 中加上 `--worker`，与 **New task** 一样直接交给一个 worker。省略 `--worker` 时，任务会发给项目编排器。两种方式都可以用 `--wait` 确认启动。
+在 Windows（x64 或 arm64）上，请使用[桌面应用自带的 `ao.exe`](/installation#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](/installation#install-the-cli-only)。[CLI 操作步骤](/agent-setup#start-here)在 `ao task start` 中加上 `--worker`，与 **New task** 一样直接交给一个 worker。省略 `--worker` 时，任务会发给项目编排器。两种方式都可以用 `--wait` 确认启动。
 
 如果已在应用中发送提示词，请查看现有会话，列表中也会包含编排器。
 

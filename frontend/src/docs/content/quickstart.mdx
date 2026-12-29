@@ -28,8 +28,8 @@ Otherwise, use the dialog that opens after setup or click `+` in the sidebar. Fo
 
 - **New project** — Choose **On this computer** if asked, then **Open a local folder** and select the repository root. Click **Create and start** if prompted. **Import a repo** clones a remote repository first.
 - **New orchestrator** — Use a repository with `origin`. Choose **On this computer** when asked. Follow the controls you see.
-  - **Create orchestrator** — Confirm the name, click **Create orchestrator**, then **Open a local folder**.
-  - **Start from scratch** — Continue through the name and objective screen, then choose **Add a local folder**.
+  - **v0.16.3** — Choose **Start from scratch** and click **Continue**. Check the name and objective, click **Continue** again, then choose **Add a local folder**.
+  - If an older version shows **Create orchestrator**, confirm the name, click **Create orchestrator**, then choose **Open a local folder**.
 
 In **New orchestrator**, a suggested repository may already be checked. Keep only the intended repository selected, choose a ready agent if asked and click **Continue**.
 
@@ -129,7 +129,7 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-On Windows x64, use the [desktop app’s bundled `ao.exe`](/installation#where-the-ao-command-is). On macOS and Linux, you can also [install the CLI only](/installation#install-the-cli-only). For a new task, the [CLI walkthrough](/agent-setup#start-here) uses `ao task start` with `--worker` to match **New task**. Without `--worker`, the project’s orchestrator receives the brief. The `--wait` flag confirms startup on either route.
+On Windows x64 and arm64, use the [desktop app’s bundled `ao.exe`](/installation#where-the-ao-command-is). On macOS and Linux, you can also [install the CLI only](/installation#install-the-cli-only). For a new task, the [CLI walkthrough](/agent-setup#start-here) uses `ao task start` with `--worker` to match **New task**. Without `--worker`, the project’s orchestrator receives the brief. The `--wait` flag confirms startup on either route.
 
 If you already sent the prompt in the app, inspect the existing sessions, including orchestrators.
 

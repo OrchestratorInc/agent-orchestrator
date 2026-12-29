@@ -1,7 +1,7 @@
 ---
 title: クイックスタート
 description: デスクトップアプリでローカルリポジトリについてエージェントに質問し、回答を確認します。
-translatedFrom: 8a0153793c8b
+translatedFrom: 839cdcc4ca3d
 ---
 
 まず[デスクトップアプリをインストール](/installation)し、[コーディングエージェントにサインイン](/installation#install-and-sign-in-to-an-external-agent)します。プルリクエストを作成せずに完了できます。
@@ -30,8 +30,8 @@ translatedFrom: 8a0153793c8b
 
 - **New project** の場合は、場所を聞かれたら **On this computer** を選び、**Open a local folder** でリポジトリのルートを選択します。表示された場合は **Create and start** を押します。**Import a repo** ではリモートリポジトリを先にクローンします。
 - **New orchestrator** の場合は、`origin` のあるリポジトリを使います。場所を聞かれたら **On this computer** を選び、表示された項目に従います。
-  - **Create orchestrator** が表示されたら、名前を確認して **Create orchestrator** を押し、**Open a local folder** を選びます。
-  - **Start from scratch** が表示されたら、それを選んで名前と目標の画面を進め、**Add a local folder** を選びます。
+  - **v0.16.3** では **Start from scratch** を選んで **Continue** を押します。名前と目標を確認し、もう一度 **Continue** を押して **Add a local folder** を選びます。
+  - 以前のバージョンで **Create orchestrator** が表示されたら、名前を確認して **Create orchestrator** を押し、**Open a local folder** を選びます。
 
 **New orchestrator** では候補がすでに選択されている場合があります。目的のリポジトリ以外のチェックをすべて外し、必要に応じて準備済みのエージェントを選んで **Continue** を押します。
 
@@ -139,7 +139,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-Windows x64 では[デスクトップアプリに同梱の `ao.exe`](/installation#where-the-ao-command-is) を使います。macOS と Linux では [CLI だけをインストール](/installation#install-the-cli-only)することもできます。[CLI の手順](/agent-setup#start-here)では **New task** と同じように `ao task start` に `--worker` を付けてワーカーに直接依頼します。`--worker` を省略するとプロジェクトのオーケストレーターに届きます。どちらも `--wait` で開始を確認できます。
+Windows（x64 / arm64）では[デスクトップアプリに同梱の `ao.exe`](/installation#where-the-ao-command-is) を使います。macOS と Linux では [CLI だけをインストール](/installation#install-the-cli-only)することもできます。[CLI の手順](/agent-setup#start-here)では **New task** と同じように `ao task start` に `--worker` を付けてワーカーに直接依頼します。`--worker` を省略するとプロジェクトのオーケストレーターに届きます。どちらも `--wait` で開始を確認できます。
 
 アプリですでに送信した場合は、オーケストレーターを含む既存のセッションを確認します。
 
