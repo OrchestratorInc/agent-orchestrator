@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -789,7 +789,7 @@ function FormField({
 	if (options.length > 0) {
 		return (
 			<fieldset
-				className="min-w-0"
+				className="group/answers min-w-0"
 				disabled={disabled}
 				aria-required={required || undefined}
 				aria-invalid={invalid || undefined}
@@ -811,7 +811,7 @@ function FormField({
 							? Array.isArray(value) && value.includes(option.value)
 							: value === option.value;
 						return (
-							<label
+							<AnswerLabel
 								key={option.value}
 								className={cn(
 									"relative flex min-w-0 items-start gap-3 rounded-(--radius-control) px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
@@ -827,22 +827,25 @@ function FormField({
 									onChange={() =>
 										onChange(multi ? toggleValue(Array.isArray(value) ? value : [], option.value) : option.value)
 									}
-									// Lets the pointer through to the label, so its text can be selected and a click still picks it.
-									className="pointer-events-none absolute inset-0 m-0 size-full opacity-0"
+									// Invisible but laid over the row, so a pointer beside the text lands on the real radio.
+									// It steps aside while the text is pressed, so a highlight can run past the text's end.
+									className="group-has-[[data-answer-text]:active]/answers:pointer-events-none absolute inset-0 m-0 size-full opacity-0"
 								/>
 								<span className="mt-0.5">
 									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
 								</span>
-								<span className="min-w-0 flex-1" onClick={pickUnlessSelecting}>
-									<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
-									{option.description ? (
-										<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
-											{option.description}
-										</span>
-									) : null}
+								<span className="min-w-0 flex-1">
+									<span data-answer-text="" className="relative block w-fit max-w-full">
+										<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
+										{option.description ? (
+											<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
+												{option.description}
+											</span>
+										) : null}
+									</span>
 								</span>
-								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} /> : null}
-							</label>
+								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} className="select-none" /> : null}
+							</AnswerLabel>
 						);
 					})}
 				</div>
@@ -858,7 +861,7 @@ function FormField({
 	if (property.type === "boolean") {
 		return (
 			<>
-				<label
+				<AnswerLabel
 					className={cn(
 						"flex min-h-10 min-w-0 items-center gap-2.5 rounded-(--radius-control) py-2 transition-colors hover:bg-interactive-hover",
 						rows ? "mx-2 px-2" : "px-3",
@@ -875,7 +878,7 @@ function FormField({
 						onChange={(event) => onChange(event.target.checked)}
 						className="size-3 shrink-0 accent-[var(--logo-accent)]"
 					/>
-					<span className="min-w-0 flex-1" onClick={pickUnlessSelecting}>
+					<span className="min-w-0 flex-1">
 						<span className="block text-xs leading-relaxed text-foreground">{label}</span>
 						{description ? (
 							<span className="mt-0.5 block text-caption leading-relaxed text-muted-foreground">
@@ -883,7 +886,7 @@ function FormField({
 							</span>
 						) : null}
 					</span>
-				</label>
+				</AnswerLabel>
 				{invalid ? (
 					<p id={errorId} role="alert" className={cn("px-3 text-xs text-destructive", rows ? "pb-1" : "pt-1")}>
 						This field is required.
@@ -1021,13 +1024,29 @@ function FormField({
 	);
 }
 
-function pickUnlessSelecting(event: MouseEvent<HTMLElement>) {
-	// Chromium drops a label click once a slip of the pointer selects a letter, so pick here.
-	event.preventDefault();
-	if (String(window.getSelection()).trim().length > 2) return;
-	const control = event.currentTarget.closest("label")?.control;
-	control?.focus();
-	control?.click();
+/** A label whose text can be highlighted without picking its control. */
+function AnswerLabel({ className, children }: { className: string; children: ReactNode }) {
+	const pressed = useRef({ x: 0, y: 0 });
+	return (
+		<label
+			className={className}
+			onMouseDown={(event) => {
+				pressed.current = { x: event.clientX, y: event.clientY };
+			}}
+			onClick={(event) => {
+				if (event.target instanceof HTMLInputElement) return;
+				// Chromium drops a label click once a slip of the pointer selects a letter, so pick here.
+				event.preventDefault();
+				const moved = Math.hypot(event.clientX - pressed.current.x, event.clientY - pressed.current.y);
+				if (moved > 4 && window.getSelection()?.isCollapsed === false) return;
+				const control = event.currentTarget.control;
+				control?.focus();
+				control?.click();
+			}}
+		>
+			{children}
+		</label>
+	);
 }
 
 function ChoiceMark({ kind, checked }: { kind: "radio" | "checkbox"; checked: boolean }) {
