@@ -1,7 +1,18 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComputerRequest } from "../../../shared/cloud/computer-requests";
 
+const visible = vi.hoisted(() => {
+	const listeners = new Set<() => void>();
+	const flags = { focused: true, foreground: true };
+	return {
+		subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		read: (flag: keyof typeof flags) => flags[flag],
+		set: (flag: keyof typeof flags, value: boolean) => { flags[flag] = value; listeners.forEach((listener) => listener()); },
+	};
+});
+const useVisible = (flag: "focused" | "foreground") => useSyncExternalStore(visible.subscribe, () => visible.read(flag));
 const fixtures = vi.hoisted(() => ({
 	list: vi.fn(), read: vi.fn(), answer: vi.fn(), link: vi.fn(), open: vi.fn(async () => true), push: vi.fn(), back: vi.fn(),
 }));
@@ -9,8 +20,8 @@ vi.mock("react-native", () => ({
 	Alert: { alert: vi.fn() }, Linking: { openURL: fixtures.open }, ScrollView: "ScrollView", StyleSheet: { create: (styles: object) => styles }, Text: "Text", View: "View",
 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
-vi.mock("expo-router", () => ({ useIsFocused: () => true, useRouter: () => ({ push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn() }) }));
-vi.mock("../useForeground", () => ({ useForeground: () => true }));
+vi.mock("expo-router", () => ({ useIsFocused: () => useVisible("focused"), useRouter: () => ({ push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn() }) }));
+vi.mock("../useForeground", () => ({ useForeground: () => useVisible("foreground") }));
 vi.mock("../ui", () => ({ Button: "Button", SheetHeader: "SheetHeader", SHEET_SCROLL_CONTENT: {} }));
 vi.mock("../InlineBanner", () => ({ InlineBanner: "InlineBanner" }));
 vi.mock("../LoadingState", () => ({ LoadingState: "LoadingState" }));
@@ -79,6 +90,17 @@ it("signs a headless machine in first, and never opens a link that isn't for its
 	await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
 	expect(titles()).toContain("Allow once");
 	expect(words(root)).not.toContain("WXYZ-7788");
+});
+
+it.each(["focused", "foreground"] as const)("stops asking while the page isn't %s, and asks again after", async (flag) => {
+	fixtures.list.mockReset().mockResolvedValue({ requests: [task] });
+	await render(<ComputerRequestBanner />);
+	expect(fixtures.list).toHaveBeenCalledTimes(1);
+	await act(async () => visible.set(flag, false));
+	await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+	expect(fixtures.list).toHaveBeenCalledTimes(1);
+	await act(async () => visible.set(flag, true));
+	expect(fixtures.list).toHaveBeenCalledTimes(2);
 });
 
 it("shows a session only its own tasks, and leaves an older Cloud alone", async () => {
