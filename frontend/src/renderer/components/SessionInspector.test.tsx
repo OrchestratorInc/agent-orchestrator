@@ -9644,6 +9644,11 @@ describe("SessionInspector modular sidebar", () => {
     }
     const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
     const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
+    let listed: SessionPRSummary[] = [];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+      ? Promise.resolve({ data: { prs: listed, linkedPrs: [] } })
+      : path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path));
 
     const first = show();
     act(() => openPR(key, row.url));
@@ -9659,11 +9664,6 @@ describe("SessionInspector modular sidebar", () => {
     // A PR newer than the list this page last read is looked up, not swapped for Files.
     useUiStore.setState({ inspectorSessions: {} });
     const late = { ...prSummary(15, "open"), url: "https://github.com/acme/repo/pull/15" };
-    let listed: SessionPRSummary[] = [];
-    const respond = commonGetsResponder();
-    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/pr"
-      ? Promise.resolve({ data: { prs: listed, linkedPrs: [] } })
-      : respond(path));
     const second = renderWithQuery(<Host />, undefined, (client) => {
       client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
       seedPRSummaries(client, []);
