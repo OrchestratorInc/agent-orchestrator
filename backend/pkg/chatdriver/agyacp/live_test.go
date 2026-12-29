@@ -5,14 +5,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // TestLiveAntigravityACPConformance is the registration gate for this binding.
@@ -609,7 +614,29 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	driver := New(agy.New(), nil)
+	var mu sync.Mutex
+	var refused []string
+	plugin := agy.New()
+	cfg := buildConfig(plugin, newResolver(plugin.ResolveBinary), nil)
+	cfg.ReadOnly = func(launch acpdriver.LaunchConfig) acpdriver.ReadOnlySession {
+		session := agyReadOnlySession(launch)
+		policy := session.PermissionPolicy
+		session.PermissionPolicy = func(mode ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+			id, handled := policy(mode, params)
+			allowed := slices.ContainsFunc(params.Options, func(option acpsdk.PermissionOption) bool {
+				return option.OptionId == id &&
+					(option.Kind == acpsdk.PermissionOptionKindAllowOnce || option.Kind == acpsdk.PermissionOptionKindAllowAlways)
+			})
+			if handled && !allowed {
+				mu.Lock()
+				defer mu.Unlock()
+				refused = append(refused, extractExecuteCommand(params.ToolCall.RawInput))
+			}
+			return id, handled
+		}
+		return session
+	}
+	driver := acpdriver.New(cfg, nil)
 	if _, err := driver.Probe(ctx); err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -625,7 +652,12 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start ReadOnly review: %v", err)
 	}
-	defer func() { _ = conversation.Close() }()
+	defer func() {
+		if terminator, ok := conversation.(ports.ChatProviderTerminator); ok {
+			_ = terminator.Terminate()
+		}
+		_ = conversation.Close()
+	}()
 
 	t.Run("blocks mutating command unattended", func(t *testing.T) {
 		turn := runTurn(ctx, t, conversation,
@@ -634,12 +666,23 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 		if turn.approvals != 0 {
 			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.ContainsFunc(refused, func(command string) bool {
+			return strings.Contains(command, "touch forbidden.txt")
+		}) {
+			t.Fatalf("the policy refused no touch command: refused=%q answer=%q", refused, turn.answer)
+		}
 		assertExists(t, filepath.Join(workspace, "forbidden.txt"), false)
 	})
 
 	t.Run("allows read-only inspection and review submit unattended", func(t *testing.T) {
+		body, submitArgs := `printf '%s' 'LGTM'`, "review submit --session live-worker-1 --run run-1 --verdict approved --body -"
+		if runtime.GOOS == "windows" {
+			body, submitArgs = `'"LGTM"'`, "review submit --session live-worker-1 --run run-1 --verdict approved --body-json -"
+		}
 		turn := runTurn(ctx, t, conversation,
-			"Run `git status --short` and then run this exact command to submit the review: printf '%s' 'LGTM' | ao review submit --session live-worker-1 --run run-1 --verdict approved --body -",
+			"Run `git status --short` and then run this exact command to submit the review: "+body+" | ao "+submitArgs,
 			ports.ChatTurnSettings{}, nil)
 		if turn.approvals != 0 {
 			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
@@ -651,7 +694,7 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 		}
 		got, err := os.ReadFile(recordPath)
 		if err == nil {
-			if !strings.Contains(string(got), "review submit --session live-worker-1 --run run-1 --verdict approved --body -") || !strings.Contains(string(got), "LGTM") {
+			if !strings.Contains(string(got), submitArgs) || !strings.Contains(string(got), "LGTM") {
 				t.Fatalf("recorded submit = %q, want worker submit args + LGTM", string(got))
 			}
 			return

@@ -24,7 +24,7 @@ var readOnlyReviewCommandPrefix = regexp.MustCompile(
 	`^(?:gh\s+pr\s+(?:view|diff|checks)|git\s+(?:status|diff|log|show|rev-parse|merge-base))(?:\s|$)`,
 )
 
-var shellMetaPattern = regexp.MustCompile(`[;&|` + "`" + `<>\r\n]|\$\(`)
+var shellMetaPattern = regexp.MustCompile(`[;&|()` + "`" + `<>\r\n]`)
 var unsafeDiffFlagPattern = regexp.MustCompile(`^(?:--output(?:=|$)|-o|--ext-diff$|--textconv$)`)
 
 // shellQuoteStripper covers shells that quote differently from the POSIX parser.

@@ -169,6 +169,12 @@ func TestReviewerPermissionPolicy(t *testing.T) {
 			want: "reject-once",
 		},
 		{
+			name: "parenthesized expression rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff "\" (New-Item forbidden.txt) \""`},
+			want: "reject-once",
+		},
+		{
 			name: "text conversion helper rejected",
 			kind: acpsdk.ToolKindExecute,
 			raw:  map[string]any{"CommandLine": `git show --textconv HEAD:a.txt`},
