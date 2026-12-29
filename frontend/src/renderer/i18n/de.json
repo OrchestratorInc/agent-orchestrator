@@ -4008,6 +4008,7 @@
 	"settings.harness.perplexityConnecting": "Verbindung wird hergestellt…",
 	"settings.harness.perplexityConnectHint": "Du bist angemeldet, aber dieser Computer ist nicht mit Perplexity verbunden. Sitzungen benötigen diese Verbindung.",
 	"settings.harness.perplexityConnectHintRemote": "Du bist angemeldet, aber {{host}} ist nicht mit Perplexity verbunden. Sitzungen benötigen diese Verbindung.",
+	"settings.harness.perplexityFolderMissingHint": "Der für diese Verbindung gespeicherte Ordner existiert nicht mehr, daher kann Perplexity sie nicht starten. Wenn erneutes Verbinden nicht hilft, melde dich ab, melde dich wieder an und stelle dann die Verbindung her.",
 	"settings.harness.perplexityConnectTitle": "Diesen Computer mit Perplexity verbinden?",
 	"settings.harness.perplexityConnectTitleRemote": "{{host}} mit Perplexity verbinden?",
 	"settings.harness.perplexityConnectAccess": "Dein Perplexity-Konto kann dann auf diesem Computer Befehle ausführen sowie Dateien lesen und ändern, auch aus im Web gestarteten Sitzungen.",

@@ -2798,6 +2798,7 @@
 	"settings.harness.perplexityConnecting": "Подключение…",
 	"settings.harness.perplexityConnectHint": "Вы вошли в аккаунт, но этот компьютер не подключён к Perplexity. Для работы сессий нужно это подключение.",
 	"settings.harness.perplexityConnectHintRemote": "Вы вошли в аккаунт, но {{host}} не подключён к Perplexity. Для работы сессий нужно это подключение.",
+	"settings.harness.perplexityFolderMissingHint": "Папка, сохранённая для этого подключения, больше не существует, поэтому Perplexity не может его запустить. Если повторное подключение не помогает, выйдите из аккаунта, войдите снова и подключитесь.",
 	"settings.harness.perplexityConnectTitle": "Подключить этот компьютер к Perplexity?",
 	"settings.harness.perplexityConnectTitleRemote": "Подключить {{host}} к Perplexity?",
 	"settings.harness.perplexityConnectAccess": "Ваш аккаунт Perplexity сможет выполнять команды, читать и изменять файлы на этом компьютере, в том числе из сессий, запущенных в вебе.",

@@ -4008,6 +4008,7 @@
 	"settings.harness.perplexityConnecting": "接続中…",
 	"settings.harness.perplexityConnectHint": "ログイン済みですが、このコンピューターは Perplexity に接続されていません。セッションにはこの接続が必要です。",
 	"settings.harness.perplexityConnectHintRemote": "ログイン済みですが、{{host}} は Perplexity に接続されていません。セッションにはこの接続が必要です。",
+	"settings.harness.perplexityFolderMissingHint": "この接続用に保存されたフォルダーが存在しないため、Perplexity は接続を開始できません。再接続しても解決しない場合は、ログアウトしてログインし直してから接続してください。",
 	"settings.harness.perplexityConnectTitle": "このコンピューターを Perplexity に接続しますか？",
 	"settings.harness.perplexityConnectTitleRemote": "{{host}} を Perplexity に接続しますか？",
 	"settings.harness.perplexityConnectAccess": "Perplexity アカウントは、ウェブで開始したセッションからも含め、このコンピューターでコマンドを実行し、ファイルを読み取り、変更できるようになります。",

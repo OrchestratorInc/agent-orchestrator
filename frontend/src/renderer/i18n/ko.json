@@ -4008,6 +4008,7 @@
 	"settings.harness.perplexityConnecting": "연결 중…",
 	"settings.harness.perplexityConnectHint": "로그인되어 있지만 이 컴퓨터가 Perplexity에 연결되어 있지 않습니다. 세션에는 이 연결이 필요합니다.",
 	"settings.harness.perplexityConnectHintRemote": "로그인되어 있지만 {{host}}이(가) Perplexity에 연결되어 있지 않습니다. 세션에는 이 연결이 필요합니다.",
+	"settings.harness.perplexityFolderMissingHint": "이 연결에 저장된 폴더가 더 이상 없어 Perplexity가 연결을 시작할 수 없습니다. 다시 연결해도 해결되지 않으면 로그아웃하고 로그인한 다음 연결하세요.",
 	"settings.harness.perplexityConnectTitle": "이 컴퓨터를 Perplexity에 연결할까요?",
 	"settings.harness.perplexityConnectTitleRemote": "{{host}}을(를) Perplexity에 연결할까요?",
 	"settings.harness.perplexityConnectAccess": "웹에서 시작한 세션을 포함하여 Perplexity 계정이 이 컴퓨터에서 명령을 실행하고 파일을 읽거나 변경할 수 있게 됩니다.",

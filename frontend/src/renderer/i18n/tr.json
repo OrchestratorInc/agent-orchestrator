@@ -2713,6 +2713,7 @@
 	"settings.harness.perplexityConnecting": "Bağlanıyor…",
 	"settings.harness.perplexityConnectHint": "Oturum açtınız, ancak bu bilgisayar Perplexity'ye bağlı değil. Oturumların çalışması için bu bağlantı gerekir.",
 	"settings.harness.perplexityConnectHintRemote": "Oturum açtınız, ancak {{host}} Perplexity'ye bağlı değil. Oturumların çalışması için bu bağlantı gerekir.",
+	"settings.harness.perplexityFolderMissingHint": "Bu bağlantı için kaydedilen klasör artık yok, bu yüzden Perplexity bağlantıyı başlatamıyor. Yeniden bağlanmak işe yaramazsa oturumu kapatın, oturum açın ve ardından bağlanın.",
 	"settings.harness.perplexityConnectTitle": "Bu bilgisayar Perplexity'ye bağlansın mı?",
 	"settings.harness.perplexityConnectTitleRemote": "{{host}} Perplexity'ye bağlansın mı?",
 	"settings.harness.perplexityConnectAccess": "Perplexity hesabınız, web'de başlatılan oturumlar dahil, bu bilgisayarda komut çalıştırabilir, dosyaları okuyabilir ve değiştirebilir.",

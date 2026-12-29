@@ -4107,6 +4107,7 @@
 	"settings.harness.perplexityConnecting": "Conectando…",
 	"settings.harness.perplexityConnectHint": "Você fez login, mas este computador não está conectado ao Perplexity. As sessões precisam dessa conexão.",
 	"settings.harness.perplexityConnectHintRemote": "Você fez login, mas {{host}} não está conectado ao Perplexity. As sessões precisam dessa conexão.",
+	"settings.harness.perplexityFolderMissingHint": "A pasta salva para esta conexão não existe mais, então o Perplexity não consegue iniciá-la. Se conectar novamente não funcionar, saia da conta, faça login e conecte.",
 	"settings.harness.perplexityConnectTitle": "Conectar este computador ao Perplexity?",
 	"settings.harness.perplexityConnectTitleRemote": "Conectar {{host}} ao Perplexity?",
 	"settings.harness.perplexityConnectAccess": "Sua conta do Perplexity poderá executar comandos e ler ou alterar arquivos neste computador, inclusive em sessões iniciadas na web.",
