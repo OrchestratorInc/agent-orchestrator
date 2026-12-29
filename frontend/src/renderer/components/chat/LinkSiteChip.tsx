@@ -32,7 +32,7 @@ export function linkSiteLabel(url: string): string {
 export function githubIssueLabel(url: string): string | undefined {
 	try {
 		const parsed = new URL(url);
-		if (parsed.protocol !== "https:" || parsed.host !== "github.com" || parsed.search || parsed.username) return undefined;
+		if (parsed.protocol !== "https:" || parsed.host !== "github.com" || parsed.username) return undefined;
 		const match = /^\/[\w.-]+\/([\w.-]+)\/issues\/(\d+)\/?$/.exec(parsed.pathname);
 		return match ? `${match[1]}#${match[2]}` : undefined;
 	} catch {
@@ -51,6 +51,11 @@ export function githubCommitLabel(url: string): string | undefined {
 	}
 }
 
+/** A GitHub issue's or commit's own label, for the links that are chips in every chat. */
+export function githubLinkLabel(url: string): string | undefined {
+	return githubIssueLabel(url) ?? githubCommitLabel(url);
+}
+
 /** The pill a link is drawn as; `relative` holds the address under a shortened label. */
 export const LINK_CHIP_CLASS = cn(PULL_REQUEST_CHIP_CLASS, "relative max-w-full");
 
@@ -60,7 +65,7 @@ export const LINK_CHIP_CLASS = cn(PULL_REQUEST_CHIP_CLASS, "relative max-w-full"
  * `untrusted` address gets a globe: even a cached icon can be requested from its site.
  */
 export function LinkSiteChipContent({ url, untrusted, children }: { url: string; untrusted?: boolean; children?: ReactNode }) {
-	const github = githubIssueLabel(url) ?? githubCommitLabel(url);
+	const github = githubLinkLabel(url);
 	const label = github ?? linkSiteLabel(url);
 	return (
 		<>

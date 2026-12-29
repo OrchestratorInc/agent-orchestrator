@@ -99,12 +99,13 @@ describe("inline links", () => {
 		expect(worded).toHaveAttribute("title", "https://evil.example/docs");
 	});
 
-	it("leaves web links underlined outside a bot's chat", () => {
+	it("leaves web links underlined outside a bot's chat, except a GitHub issue", () => {
 		const { container } = render(<ChatMarkdown text={REPLY} />, false);
 		const links = screen.getAllByRole("link");
 		expect(links).toHaveLength(5);
-		for (const link of links) expect(link).toHaveClass("text-markdown-link");
-		expect(container.querySelector("[data-link-chip]")).toBeNull();
+		expect([...container.querySelectorAll("[data-link-chip]")]).toEqual([links[1]]);
+		expect(links[1]!.querySelector("[data-chip-label]")).toHaveTextContent(/^electron#41322$/);
+		for (const link of links.filter((_, index) => index !== 1)) expect(link).toHaveClass("text-markdown-link");
 		expect(links[0]).toHaveTextContent("https://www.anthropic.com/legal/commercial-terms");
 	});
 

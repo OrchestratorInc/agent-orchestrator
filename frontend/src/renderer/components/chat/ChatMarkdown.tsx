@@ -112,7 +112,7 @@ import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { CommandRunOutput, RunCommandButton, useCommandSourceId } from "./CommandRuns";
 import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
-import { githubCommitLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
+import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
 import { BubbleReplies } from "./BubbleReplies";
 import { LinkedSession } from "./LinkedSession";
 import { PlaceChipContent } from "./PlaceChip";
@@ -888,7 +888,7 @@ function LinkedPlaceChipContent({ href, bare, children }: { href: string; bare: 
 	);
 }
 
-/** Longer link words wrap as an underlined link; a chip's single line would cut them off. */
+/** Outside a bot's chat, longer link words wrap as an underlined link; a chip's single line would cut them off. */
 const LINK_CHIP_MAX_WORDS_LENGTH = 40;
 
 /** Whether a link's text is just its address (`https://a.com/x`, `a.com/x/`), not words of its own. */
@@ -1010,11 +1010,12 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// A session a person named in their own message keeps the chip it had in the composer.
 	const sentSessionChip = userMessage && route && isSessionLink(route) && !className && !linksImage(node) && text?.trim() ? text.trim() : undefined;
 	const words = writtenWords ?? text ?? (node ? hastText(node) : undefined);
-	const fitsChip = words === undefined || words.trim().length <= LINK_CHIP_MAX_WORDS_LENGTH;
+	// A bot's chat cuts them off instead, so every link there is a chip.
+	const fitsChip = bubbles || words === undefined || words.trim().length <= LINK_CHIP_MAX_WORDS_LENGTH;
 	const chippable = Boolean(href && !className && !chip && !sentSessionChip && !hasImage(node));
-	const commit = Boolean(href && githubCommitLabel(href));
-	// Outside a bot's chat, a web link other than a pull request or a commit stays an underlined link.
-	const webChip = chippable && !sessionLink && isWebLink(href!) && (Boolean(pullRequest) || (linkPreviews && (bubbles || commit)));
+	const githubLink = Boolean(href && githubLinkLabel(href));
+	// Outside a bot's chat, a web link other than a GitHub pull request, issue or commit stays an underlined link.
+	const webChip = chippable && !sessionLink && isWebLink(href!) && (Boolean(pullRequest) || (linkPreviews && (bubbles || githubLink)));
 	const site = webChip && text !== undefined && (isBareLinkText(href!, text) || addressText);
 	const worded = webChip && !site && fitsChip;
 	const bareSession = text !== undefined && text.trim() === href;
@@ -1112,7 +1113,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				<ArtifactChipContent {...artifact} label={bareArtifact && words?.trim() !== artifact.name ? artifact.name : undefined}>{children}</ArtifactChipContent>
 			) : worded ? (
 				<>
-					{pullRequest || commit ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={href!} />}
+					{pullRequest || githubLink ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={href!} />}
 					<span data-link-words="" className="min-w-0 truncate">
 						<InsideMarkdownLink.Provider value>
 							<InsideChip.Provider value>{children}</InsideChip.Provider>

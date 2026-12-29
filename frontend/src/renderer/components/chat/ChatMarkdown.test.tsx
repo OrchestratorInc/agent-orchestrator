@@ -975,13 +975,17 @@ describe("ChatMarkdown", () => {
 	});
 
 	it.each([
-		["[**bold** and `a > b`](https://example.com/x)", true],
-		["[**the full migration guide** for context isolation and `sandboxed` preloads](https://example.com/x)", false],
-	])("draws a formatted link the same while streaming as once settled: %s", (text, chip) => {
+		["[**bold** and `a > b`](https://example.com/x)", true, false],
+		["[**the full migration guide** for context isolation and `sandboxed` preloads](https://example.com/x)", true, false],
+		["[**bold** and `a > b`](ao://sessions/project/worker-1)", true, true],
+		["[**the worker** that is fixing the broken links in the `CLI` guide](ao://sessions/project/worker-1)", true, false],
+	])("draws a formatted link the same while streaming as once settled: %s", (text, botChip, chip) => {
 		for (const streaming of [true, false]) {
-			const view = renderWithQueries(<BubbleReplies.Provider value><ChatMarkdown streaming={streaming} text={text} /></BubbleReplies.Provider>);
-			expect(screen.getByRole("link").hasAttribute("data-link-chip")).toBe(chip);
-			view.unmount();
+			for (const bubbles of [true, false]) {
+				const view = renderWithQueries(<BubbleReplies.Provider value={bubbles}><ChatMarkdown streaming={streaming} text={text} /></BubbleReplies.Provider>);
+				expect(screen.getByRole("link").hasAttribute("data-link-chip")).toBe(bubbles ? botChip : chip);
+				view.unmount();
+			}
 		}
 	});
 
