@@ -69,7 +69,18 @@ export function SessionFileWorkspace({
 	const scrollKey = `${hostId ?? "local"}:${sessionId}:${JSON.stringify(source)}:${path}`;
 	const handleDirtyChange = useCallback((dirty: boolean) => onDirtyChange?.(identity, dirty), [onDirtyChange, identity]);
 	const handleSaveReady = useCallback((save: SaveFileEdit | null) => onSaveReady?.(identity, save), [onSaveReady, identity]);
-	const handleLineConsumed = useCallback((requestKey: number) => onInitialLineConsumed?.(identity, requestKey), [onInitialLineConsumed, identity]);
+	const handleLineConsumed = useCallback(
+		(requestKey: number) => {
+			pendingScrollRestoreRef.current = null;
+			if (restoreFrameRef.current !== null) {
+				cancelAnimationFrame(restoreFrameRef.current);
+				restoreFrameRef.current = null;
+			}
+			if (scrollRef.current) rememberFileScrollPosition(scrollKey, scrollRef.current.scrollTop);
+			onInitialLineConsumed?.(identity, requestKey);
+		},
+		[onInitialLineConsumed, identity, scrollKey],
+	);
 	const restoreScrollPosition = useCallback(
 		(finish = false) => {
 			const scroll = scrollRef.current;
