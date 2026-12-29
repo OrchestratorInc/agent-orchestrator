@@ -91,7 +91,7 @@ func (c *conversation) endProvider() error {
 	c.keepStop(keepCtx)
 	cancel()
 	// Before the connection goes: losing it withdraws the open requests.
-	c.closeOpenRequests()
+	c.closeOpenRequests(nil)
 	if c.proc.terminate != nil {
 		return c.proc.terminate()
 	}
@@ -105,10 +105,16 @@ func endedByStop(live *persistenthost.ACPState) bool {
 }
 
 // closeOpenRequests closes what the ended work still asked; an open request blocks a provider restart.
-func (c *conversation) closeOpenRequests() {
+// A Stop that is no longer current leaves the next turn's requests open; nil always closes.
+func (c *conversation) closeOpenRequests(stop *interruptAttempt) {
 	c.closeRequestsMu.Lock()
 	defer c.closeRequestsMu.Unlock()
 	c.mu.Lock()
+	if stop != nil && c.interrupt != stop {
+		c.mu.Unlock()
+		return
+	}
+	c.requestRound++
 	approvals, inputs := c.pending, c.pendingInputs
 	c.pending, c.pendingInputs = make(map[string]*parkedPermission), make(map[string]*parkedInput)
 	c.mu.Unlock()
@@ -130,17 +136,22 @@ func (c *conversation) closeOpenRequests() {
 	}
 }
 
-func (c *conversation) stopBegan() bool {
+// withdrawn reports whether a Stop has begun since a request of that round was opened.
+func (c *conversation) withdrawn(round int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.stopping
+	return c.withdrawnLocked(round)
+}
+
+func (c *conversation) withdrawnLocked(round int) bool {
+	return c.stopping || round != c.requestRound
 }
 
 // answerPermission refuses instead once a Stop has begun, even for a decision made just before it.
 func (c *conversation) answerPermission(request *parkedPermission, selected string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopping {
+	if c.withdrawnLocked(request.round) {
 		selected = ""
 	}
 	request.result <- selected
@@ -149,7 +160,7 @@ func (c *conversation) answerPermission(request *parkedPermission, selected stri
 func (c *conversation) answerInput(request *parkedInput, response ports.ChatInputResponse) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopping {
+	if c.withdrawnLocked(request.round) {
 		response = ports.ChatInputResponse{Action: ports.ChatInputActionCancel}
 	}
 	request.result <- response

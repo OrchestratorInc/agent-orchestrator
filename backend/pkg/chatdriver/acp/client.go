@@ -514,6 +514,7 @@ func (c *conversation) requestApproval(
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
 		return "", nil
 	}
+	request.round = c.requestRound
 	accepted, hasAccepted := c.accepted[requestID]
 	if hasAccepted && accepted.Kind == persistentInteractionApproval {
 		delete(c.accepted, requestID)
@@ -659,7 +660,7 @@ func (c *conversation) requestInputWithMode(
 	}
 	accepted, hasAccepted := c.accepted[requestID]
 	turnID := c.activeTurn
-	parked.turnID = turnID
+	parked.turnID, parked.round = turnID, c.requestRound
 	if hasAccepted && accepted.Kind == persistentInteractionInput {
 		delete(c.accepted, requestID)
 	} else if c.stopping || c.turnInterruptedLocked(turnID) {
@@ -764,7 +765,7 @@ func (c *conversation) ResolveInput(
 		c.mu.Lock()
 		// A question whose turn was stopped or has since ended is not put back:
 		// nothing would close it, since questions have no deadline.
-		stopped := !c.closed && (c.turnInterruptedLocked(request.turnID) ||
+		stopped := !c.closed && (request.round != c.requestRound || c.turnInterruptedLocked(request.turnID) ||
 			(request.turnID != "" && request.turnID != c.activeTurn))
 		if !c.closed && !stopped {
 			c.pendingInputs[requestID] = request
@@ -783,7 +784,7 @@ func (c *conversation) ResolveInput(
 	}
 	command.EventID = eventID
 
-	if c.stopBegan() {
+	if c.withdrawn(request.round) {
 		cancelled := ports.ChatInputResponse{Action: ports.ChatInputActionCancel}
 		command.Input = &cancelled
 		c.emit(persistentInteractionEvent(command))

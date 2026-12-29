@@ -69,12 +69,14 @@ type interruptAttempt struct {
 }
 
 type parkedPermission struct {
+	round   int
 	options map[string]json.RawMessage
 	result  chan string
 	ready   chan struct{}
 }
 
 type parkedInput struct {
+	round     int
 	request   ports.ChatInputRequest
 	turnID    string
 	result    chan ports.ChatInputResponse
@@ -183,7 +185,10 @@ type conversation struct {
 	// replacedStop is the stopped turn of the host this conversation replaced.
 	replacedStop string
 	// closeRequestsMu lets a turn settle only after the requests a Stop closes.
+	// Closing them starts a new requestRound, so an answer to one of them that is
+	// still being recorded is refused even once the turn has settled. Guarded by mu.
 	closeRequestsMu sync.Mutex
+	requestRound    int
 	keepsStop       bool
 	keepStopMu      sync.Mutex
 	// optionGate holds option changes while a Stop reopens the session. Nil when
@@ -1611,7 +1616,7 @@ func (c *conversation) finishPrompt(
 			}
 			stopErr = c.endProvider()
 		} else {
-			c.closeOpenRequests()
+			c.closeOpenRequests(nil)
 		}
 	}
 	// The children's last steps and reports belong to this turn: file them
@@ -2465,7 +2470,7 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 			return errors.Errorf("ACP session/cancel: %w", err)
 		}
 		if endsWork {
-			c.closeOpenRequests()
+			c.closeOpenRequests(prior)
 		}
 		return nil
 	}
@@ -2504,7 +2509,7 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	// leaves answering them to the client), so close them here: otherwise
 	// Stop leaves the turn waiting on a question nobody can answer.
 	if stopWork {
-		c.closeOpenRequests()
+		c.closeOpenRequests(attempt)
 	} else {
 		c.cancelTurnInputs(active)
 	}
@@ -2583,7 +2588,7 @@ func (c *conversation) ResolveRequest(
 	if err != nil {
 		c.mu.Lock()
 		// Stop has closed the open approvals already and could not see this one.
-		stopped := !c.closed && c.interrupt != nil && c.interrupt.stopWork && c.turnInterruptedLocked(c.activeTurn)
+		stopped := !c.closed && request.round != c.requestRound
 		if !c.closed && !stopped {
 			c.pending[requestID] = request
 		}
@@ -2597,7 +2602,7 @@ func (c *conversation) ResolveRequest(
 	command.EventID = eventID
 
 	event := persistentInteractionEvent(command)
-	if c.stopBegan() {
+	if c.withdrawn(request.round) {
 		event.Detail = nil
 		c.emit(event)
 		c.answerPermission(request, "")

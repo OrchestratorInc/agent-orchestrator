@@ -587,18 +587,18 @@ func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
 }
 
 func TestStopWithdrawsOpenApprovalsBeforeItsPromptReturns(t *testing.T) {
-	t.Run("the decision is recorded", func(t *testing.T) { testStopWithdrawsOpenApprovals(t, nil) })
-	t.Run("recording the decision fails", func(t *testing.T) {
-		testStopWithdrawsOpenApprovals(t, errors.New("host is gone"))
-	})
+	for name, recordErr := range map[string]error{"answers are recorded": nil, "recording answers fails": errors.New("host is gone")} {
+		t.Run(name, func(t *testing.T) { testStopWithdrawsOpenRequests(t, recordErr, false) })
+		t.Run(name+" after the turn settled", func(t *testing.T) { testStopWithdrawsOpenRequests(t, recordErr, true) })
+	}
 }
 
-func testStopWithdrawsOpenApprovals(t *testing.T, recordErr error) {
+func testStopWithdrawsOpenRequests(t *testing.T, recordErr error, afterSettling bool) {
 	t.Helper()
-	recording, record := make(chan struct{}), make(chan struct{})
+	recording, record := make(chan struct{}, 2), make(chan struct{})
 	agent := &fakeAgent{extension: func(method string, _ json.RawMessage) (any, error) {
 		if method == persistenthost.ACPInteractionCommandMethod {
-			close(recording)
+			recording <- struct{}{}
 			<-record
 			if recordErr != nil {
 				return nil, recordErr
@@ -627,8 +627,22 @@ func testStopWithdrawsOpenApprovals(t *testing.T, recordErr error) {
 	}
 	open, openAllowed := ask("open")
 	deciding, decidingAllowed := ask("deciding")
-	decided := make(chan error, 1)
+	answered := make(chan ports.ChatInputResponse, 1)
+	go func() {
+		response, _ := conv.RequestInput(context.Background(), ports.ChatInputRequest{Mode: ports.ChatInputModeURL, Message: "open this?"})
+		answered <- response
+	}()
+	asked := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventInputRequested })
+	answering := asked[len(asked)-1].RequestID
+	conv.mu.Lock()
+	conv.pendingInputs[answering].turnID = "" // As one asked between turns.
+	conv.mu.Unlock()
+	decided := make(chan error, 2)
 	go func() { decided <- allow(deciding) }()
+	go func() {
+		decided <- conv.ResolveInput(context.Background(), answering, ports.ChatInputResponse{Action: ports.ChatInputActionAccept})
+	}()
+	<-recording
 	<-recording
 
 	conv.mu.Lock()
@@ -643,12 +657,23 @@ func testStopWithdrawsOpenApprovals(t *testing.T, recordErr error) {
 	if <-openAllowed {
 		t.Fatal("an approval opened before Stop still allowed its tool")
 	}
-	close(record)
-	if err := <-decided; err == nil || (recordErr == nil && !errors.Is(err, ports.ErrChatRequestNotPending)) {
-		t.Fatalf("decision overtaken by Stop = %v, want it reported as not used", err)
+	finishRecording := func() {
+		t.Helper()
+		close(record)
+		for range 2 {
+			if err := <-decided; err == nil || (recordErr == nil && !errors.Is(err, ports.ErrChatRequestNotPending)) {
+				t.Fatalf("answer overtaken by Stop = %v, want it reported as not used", err)
+			}
+		}
+		if <-decidingAllowed {
+			t.Fatal("a decision still being recorded when Stop began allowed its tool")
+		}
+		if response := <-answered; response.Action != ports.ChatInputActionCancel {
+			t.Fatalf("an answer still being recorded when Stop began reached the agent: %+v", response)
+		}
 	}
-	if <-decidingAllowed {
-		t.Fatal("a decision still being recorded when Stop began allowed its tool")
+	if !afterSettling {
+		finishRecording()
 	}
 	edit := func() bool {
 		t.Helper()
@@ -667,16 +692,31 @@ func testStopWithdrawsOpenApprovals(t *testing.T, recordErr error) {
 		t.Fatal("a late edit was allowed between the reopen and the end of the turn")
 	}
 	endPrompt()
-	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
-	collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.ControllerState == ports.ChatControllerReady })
+	events := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.ControllerState == ports.ChatControllerReady })
 	if !edit() {
 		t.Fatal("Accept Edits still refused edits after the stopped turn settled")
 	}
-	for _, id := range []string{open, deciding} {
-		if !slices.ContainsFunc(settled, func(event ports.ChatEvent) bool {
-			return event.Kind == ports.ChatEventApprovalResolved && event.RequestID == id && len(event.Detail) == 0
+	round := conv.requestRound
+	conv.closeOpenRequests(&interruptAttempt{turnID: turnID})
+	if conv.requestRound != round {
+		t.Fatal("a Stop that already ended closed requests opened after it")
+	}
+	if afterSettling {
+		finishRecording()
+		resolved := 0
+		events = append(events, collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool {
+			if event.Kind == ports.ChatEventApprovalResolved || event.Kind == ports.ChatEventInputResolved {
+				resolved++
+			}
+			return resolved == 2
+		})...)
+	}
+	for _, id := range []string{open, deciding, answering} {
+		if !slices.ContainsFunc(events, func(event ports.ChatEvent) bool {
+			return (event.Kind == ports.ChatEventApprovalResolved || event.Kind == ports.ChatEventInputResolved) &&
+				event.RequestID == id && !strings.Contains(string(event.Detail), "allow") && !strings.Contains(string(event.Detail), "accept")
 		}) {
-			t.Fatalf("approval %s was not withdrawn by Stop", id)
+			t.Fatalf("request %s was not withdrawn by Stop", id)
 		}
 	}
 }
