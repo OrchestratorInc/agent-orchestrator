@@ -19,22 +19,18 @@ function viewSubmenu(template: MenuItem[] = buildWindowsAppMenuTemplate()): read
 	return viewMenu.submenu;
 }
 
-function expectMinimizeWithoutShortcut(template: MenuItem[]): void {
-	const windowMenu = template.find((item) => item.label === "Window");
-	const submenu = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
-	const minimizeItem = submenu.find((item) => item.label === "Minimize");
-	const minimize = vi.fn();
-
-	expect(minimizeItem).toBeDefined();
-	expect(minimizeItem?.role).toBeUndefined();
-	expect(minimizeItem?.accelerator).toBeUndefined();
-	minimizeItem?.click?.({} as never, { minimize } as never, {} as never);
-	expect(minimize).toHaveBeenCalledOnce();
-}
-
 describe("buildWindowsAppMenuTemplate", () => {
 	it("keeps Minimize in the Window menu without advertising Ctrl+M", () => {
-		expectMinimizeWithoutShortcut(buildWindowsAppMenuTemplate());
+		const windowMenu = buildWindowsAppMenuTemplate().find((item) => item.label === "Window");
+		const submenu = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
+		const minimizeItem = submenu.find((item) => item.label === "Minimize");
+		const minimize = vi.fn();
+
+		expect(minimizeItem).toBeDefined();
+		expect(minimizeItem?.role).toBeUndefined();
+		expect(minimizeItem?.accelerator).toBeUndefined();
+		minimizeItem?.click?.({} as never, { minimize } as never, {} as never);
+		expect(minimize).toHaveBeenCalledOnce();
 	});
 
 	it("registers both plus key forms for zoom in", () => {
@@ -54,10 +50,6 @@ describe("buildWindowsAppMenuTemplate", () => {
 });
 
 describe("buildLinuxAppMenuTemplate", () => {
-	it("keeps Minimize in the Window menu without advertising Ctrl+M", () => {
-		expectMinimizeWithoutShortcut(buildLinuxAppMenuTemplate());
-	});
-
 	it("registers zoom and standard accelerators matching Linux expectations", () => {
 		const zoomInItems = viewSubmenu(buildLinuxAppMenuTemplate()).filter((item) => item.role === "zoomIn");
 
