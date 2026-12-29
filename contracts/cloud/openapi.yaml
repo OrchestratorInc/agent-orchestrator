@@ -2596,6 +2596,10 @@ paths:
         (openSessionSignIn) and chose to save. Every session the caller starts
         in the project begins with them on its Cloud Desktop, except sessions
         an issue, a webhook, an automation or a service key starts, and forks.
+        That includes the workers of the caller's own orchestrator, whose tasks
+        the orchestrator writes: such a worker gets them only when the caller
+        started every orchestrator above it, none of those is an exception
+        itself, and nobody else has taken part in it or in any of them.
         Only the caller's own are listed, and nothing of a sign-in itself is
         ever returned. The other sign-in operations are offered with
         saved-sign-ins in the organization's features (Offering.features) and
@@ -7385,11 +7389,15 @@ paths:
         The sign-ins of a session with a Cloud Desktop, oldest first: those its
         agent asked the person who started the session to make, and those that
         person saved earlier, which the session started with. Only that person
-        gets them; anyone else in the session gets an empty list, and so does
-        everyone where nobody may sign in for the agent (a session an issue, a
-        webhook, an automation or a service key started, a fork, or one
-        somebody else has taken part in). SessionLiveState.signInsVersion says
-        when to read it again. While a sign-in is on the session's machine,
+        gets them; anyone else in the session gets an empty list. A session
+        where nobody may sign in for the agent has none: one an issue, a
+        webhook, an automation or a service key started, a fork, or a worker of
+        such an orchestrator (listSavedSignIns says when a worker counts as the
+        person's). Once somebody else takes part in the session, or in an
+        orchestrator above it, no new sign-in is asked for or made, and the
+        person still gets the earlier ones, with state ended and endedReason
+        somebody_else. SessionLiveState.signInsVersion says when to read it
+        again. While a sign-in is on the session's machine,
         only that person can open its desktop (403 SIGN_INS_ON_DESKTOP), and
         anyone else's step in the session first takes the sign-ins off, which
         can answer 409 SIGN_INS_LEAVING: try again in a moment.
@@ -15844,9 +15852,9 @@ components:
           type: string
           description: >-
             Why AO took it off the agent's desktop. somebody_else: another
-            person took part in the session. reviewer: a reviewer agent
-            started on the machine. removed: the person deleted the saved
-            copy. expired: its 30 days are over. signed_out: it did not work
+            person took part in the session or in an orchestrator above it.
+            reviewer: a reviewer agent started on the machine. removed: the
+            person deleted the saved copy. expired: its 30 days are over. signed_out: it did not work
             any more. new_machine: it was for this session only, and the
             session got a new machine.
         replacesSaved:
