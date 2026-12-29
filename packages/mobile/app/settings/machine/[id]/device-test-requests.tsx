@@ -5,6 +5,7 @@ import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
 import { haptics } from "../../../../lib/haptics";
 import { hostIdFromMachineRoute } from "../../../../lib/machineRoute";
+import { textSelectionColors } from "../../../../lib/textSelection";
 import { SettingsButtonRow, SettingsForm, SettingsPickerRow, SettingsSection, SettingsValueRow } from "../../../../lib/SettingsForm";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
@@ -162,6 +163,7 @@ export default function DeviceTestRequestsScreen() {
 						<View style={styles.inputRow}>
 							<TextInput
 								style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
+								{...textSelectionColors(t)}
 								placeholder={deviceOptions.length > 0 ? "Or enter device ID manually" : "Device ID (e.g. emulator-5554)"}
 								placeholderTextColor={t.textSecondary}
 								value={manualDeviceId}
