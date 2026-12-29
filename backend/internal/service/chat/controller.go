@@ -2374,7 +2374,7 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		}
 		c.approvalRev++
 		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
-			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
+			setter.SetApprovalMode(domain.AgentPermissionMode(c.harness, settings.ApprovalMode), c.approvalRev)
 		}
 	}
 	c.mu.Unlock()
@@ -2392,6 +2392,11 @@ func (c *Controller) currentLimit(ctx context.Context) modeLimit {
 		return func(ports.PermissionMode) ports.PermissionMode { return ports.PermissionModeAsk }
 	}
 	return limit
+}
+
+// launchMode is mode within the session's limit, as this controller's agent takes it.
+func (c *Controller) launchMode(ctx context.Context, mode ports.PermissionMode) ports.PermissionMode {
+	return domain.AgentPermissionMode(c.harness, c.currentLimit(ctx)(mode))
 }
 
 // turnSettings converts the stored choices into what a driver takes per turn.

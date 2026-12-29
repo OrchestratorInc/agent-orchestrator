@@ -678,6 +678,24 @@ func TestReadOnlyCodexTurnIgnoresALooserSavedMode(t *testing.T) {
 	t.Fatal("the turn was never sent")
 }
 
+func TestRefusedRaiseLeavesTheRunningCodexTurnAlone(t *testing.T) {
+	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerSession, ID: "readonly-1"})
+	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
+	turn, err := f.svc.Send(ctx, f.id, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SwitchAndContinue(ctx, f.id, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID, IdempotencyKey: "raise", PermissionMode: domain.PermissionModeAuto,
+	}); !errors.Is(err, chatsvc.ErrOnlyPersonRaisesMode) {
+		t.Fatalf("an agent raising the mode: %v, want refusal", err)
+	}
+	conversation := f.opened[len(f.opened)-1]
+	if got := conversation.interrupts.Load(); got != 0 {
+		t.Fatalf("the refused switch interrupted the turn %d times", got)
+	}
+}
+
 func TestOnlyAPersonRaisesReadOnlyCodexInTerminal(t *testing.T) {
 	ctx := context.Background()
 	f := newReadOnlyCodexFixture(t, domain.SessionModeTUI)

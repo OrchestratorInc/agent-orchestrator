@@ -538,7 +538,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if settings.ApprovalMode != "" {
 		cfg.Permissions = settings.ApprovalMode
 	}
-	cfg.Permissions = source.currentLimit(ctx)(cfg.Permissions)
+	cfg.Permissions = source.launchMode(ctx, cfg.Permissions)
 	if resolver, ok := source.conv.(ports.ChatNativeTurnID); ok {
 		nativeAnchor = resolver.NativeTurnID(nativeAnchor)
 	}
@@ -2781,7 +2781,7 @@ func (s *Service) sideLaunchConfig(ctx context.Context, side domain.SideConversa
 	if err != nil {
 		return StartConfig{}, nil, err
 	}
-	frozen.Permissions = limitMode(frozen.Permissions)
+	frozen.Permissions = domain.AgentPermissionMode(side.Harness, limitMode(frozen.Permissions))
 	driver, err := s.drivers.Driver(side.Harness)
 	hostID := side.ProviderHostID
 	if hostID == "" {

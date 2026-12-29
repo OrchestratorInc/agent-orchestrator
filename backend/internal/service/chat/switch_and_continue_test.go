@@ -3,15 +3,20 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -606,5 +611,73 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 		if opt.ID == "mode" && opt.Current.Select != "auto" {
 			t.Fatalf("mode config option = %q, want auto", opt.Current.Select)
 		}
+	}
+}
+
+type raiseFailingSessions struct {
+	*sqlite.Store
+	fail bool
+}
+
+func (s *raiseFailingSessions) SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error {
+	if s.fail {
+		return errors.New("raise write failed")
+	}
+	return s.Store.SetSessionRaisedPermissions(ctx, id, mode)
+}
+
+func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
+	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerUser})
+	sessions := &raiseFailingSessions{Store: openStore(t), fail: true}
+	rec, err := sessions.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Metadata:  domain.SessionMetadata{Permissions: domain.PermissionModeAsk},
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := newSwitchContinueFakeConversation()
+	conv.options = append(conv.options, ports.ChatConfigOption{
+		ID: "mode", Category: "mode", Name: "Mode", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "default"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default", Name: "Default"}, {Value: "acceptEdits", Name: "Accept edits"}},
+	})
+	svc := chatsvc.New(chatsvc.Options{
+		Store: sessions.Store, Sessions: sessions, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+	})
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: rec.ID, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeDefault,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), rec.ID) })
+	providerMode := func() string {
+		options, _ := conv.ListConfigOptions(ctx)
+		return options[len(options)-1].Current.Select
+	}
+	before := ctrl.Settings()
+
+	pick := ports.ChatConfigOptionValue{Select: "acceptEdits"}
+	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); err == nil {
+		t.Fatal("a pick that was not saved must fail")
+	}
+	if got := ctrl.Settings(); got != before || providerMode() != "default" {
+		t.Fatalf("after a failed pick: settings = %+v, provider mode = %q; want %+v and default", got, providerMode(), before)
+	}
+
+	sessions.fail = false
+	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := sessions.GetSession(ctx, rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Metadata.RaisedPermissions != domain.PermissionModeAcceptEdits || providerMode() != "acceptEdits" {
+		t.Fatalf("saved raise = %q, provider mode = %q; want accept edits for both", saved.Metadata.RaisedPermissions, providerMode())
 	}
 }

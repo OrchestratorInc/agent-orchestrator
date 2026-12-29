@@ -3566,6 +3566,26 @@ func (s *Service) setConfigOptionLocked(
 	modePicked := false
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
+	var previousMode string
+	if configID == "mode" && !aoAutoApprove && record.Metadata.Permissions == domain.PermissionModeAsk {
+		if options, err = configurer.ListConfigOptions(ctx); err != nil {
+			return nil, err
+		}
+		for _, option := range options {
+			if option.ID == configID {
+				previousMode = option.Current.Select
+			}
+		}
+	}
+	undoModePick := func(cause error) error {
+		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+		defer cancel()
+		if previousMode != "" {
+			_, undoErr := configurer.SetConfigOption(undoCtx, configID, ports.ChatConfigOptionValue{Select: previousMode})
+			cause = errors.Join(cause, undoErr)
+		}
+		return errors.Join(cause, controller.SetSettings(undoCtx, previous))
+	}
 	if aoAutoApprove {
 		options, err = configurer.ListConfigOptions(ctx)
 	} else {
@@ -3609,17 +3629,22 @@ func (s *Service) setConfigOptionLocked(
 	}
 	if settings != previous {
 		if err := controller.SetSettings(ctx, settings); err != nil {
+			if modePicked {
+				return nil, undoModePick(err)
+			}
 			return nil, err
 		}
+	}
+	if modePicked {
+		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
+			return nil, undoModePick(err)
+		}
+	}
+	if settings != previous {
 		// The config-options route is how provider-owned pickers (e.g. Claude
 		// Code's model menu) change the model; it must persist the pick the same
 		// way the turn-settings route does.
 		s.persistPickedSelection(id, previous, settings)
-	}
-	if modePicked {
-		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
-			return nil, err
-		}
 	}
 	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
 	if !storedSettingsChanged(previous, settings) {
@@ -4091,6 +4116,20 @@ func (s *Service) permissionLimit(ctx context.Context, id domain.SessionID, harn
 	}, true, nil
 }
 
+func (s *Service) refuseAgentRaise(ctx context.Context, controller *Controller, mode ports.PermissionMode) error {
+	if pickedByPerson(ctx) {
+		return nil
+	}
+	limitMode, _, err := s.permissionLimit(ctx, controller.sessionID, controller.harness)
+	if err != nil {
+		return err
+	}
+	if limitMode(mode) != mode {
+		return ErrOnlyPersonRaisesMode
+	}
+	return nil
+}
+
 // recordPickedMode saves a mode a person picked as the limit of a session that started in ask mode.
 func (s *Service) recordPickedMode(ctx context.Context, controller *Controller, mode ports.PermissionMode) error {
 	if !pickedByPerson(ctx) || s.sessions == nil {
@@ -4172,13 +4211,9 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 		}
 	}
 	modePicked := owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode
-	if modePicked && !pickedByPerson(ctx) {
-		limitMode, _, err := s.permissionLimit(ctx, controller.sessionID, controller.harness)
-		if err != nil {
+	if modePicked {
+		if err := s.refuseAgentRaise(ctx, controller, settings.ApprovalMode); err != nil {
 			return domain.ConversationSettings{}, err
-		}
-		if limitMode(settings.ApprovalMode) != settings.ApprovalMode {
-			return domain.ConversationSettings{}, ErrOnlyPersonRaisesMode
 		}
 	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
@@ -4186,7 +4221,9 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	}
 	if modePicked {
 		if err := s.recordPickedMode(ctx, controller, settings.ApprovalMode); err != nil {
-			return domain.ConversationSettings{}, errors.Join(err, controller.SetSettings(ctx, previous))
+			undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+			defer cancel()
+			return domain.ConversationSettings{}, errors.Join(err, controller.SetSettings(undoCtx, previous))
 		}
 	}
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.

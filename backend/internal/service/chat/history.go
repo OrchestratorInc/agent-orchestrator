@@ -1047,7 +1047,7 @@ func (s *Service) branchLaunchConfig(
 	// controller rebuilt after a restart does (#6759).
 	launch := cloneStartConfig(cfg)
 	applyConversationSettings(&launch, s.releasedSettings(ctx, source))
-	launch.Permissions = source.currentLimit(ctx)(launch.Permissions)
+	launch.Permissions = source.launchMode(ctx, launch.Permissions)
 	return launch, driver, nil
 }
 
@@ -1101,7 +1101,7 @@ func (s *Service) restoreClosedSourceController(
 		FreshIfMissing: s.branchUnanswered(recoveryCtx, id, conversation.ID, branch),
 		DataDir:        cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cmp.Or(conversation.Settings.Model, cfg.Model), Effort: conversation.Settings.ReasoningEffort,
-		Permissions:           source.currentLimit(recoveryCtx)(cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions)),
+		Permissions:           source.launchMode(recoveryCtx, cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions)),
 		NoFileEdits:           cfg.NoFileEdits,
 		SystemPrompt:          withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,

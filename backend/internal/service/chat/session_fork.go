@@ -64,7 +64,7 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 	anyTurn := forksOlderTurns(rec.Harness)
 	plan := sessionForkPlan{
 		driver: driver, sourceProviderID: providerID, sourceWorkspace: rec.Metadata.WorkspacePath,
-		model: rec.Metadata.Model, effort: rec.Metadata.Effort, permissions: rec.Metadata.Permissions,
+		model: rec.Metadata.Model, effort: rec.Metadata.Effort, permissions: domain.AgentPermissionMode(rec.Harness, rec.Metadata.Permissions),
 	}
 	contextMode := domain.ForkContextNativeCurrent
 	if mode == forkIntoHost && rec.Harness == domain.HarnessCodex {

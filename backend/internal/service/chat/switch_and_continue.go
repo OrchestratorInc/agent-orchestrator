@@ -512,6 +512,9 @@ func (s *Service) validateSameAgentSwitch(
 		if fixed {
 			return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
 		}
+		if err := s.refuseAgentRaise(ctx, controller, next.ApprovalMode); err != nil {
+			return domain.ConversationSettings{}, err
+		}
 	}
 	if next.AutoCompactWindow != previous.AutoCompactWindow {
 		if problem := domain.AutoCompactWindowProblem(controller.harness, next.AutoCompactWindow); problem != "" {
