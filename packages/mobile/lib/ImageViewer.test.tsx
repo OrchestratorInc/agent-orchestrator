@@ -77,12 +77,9 @@ afterEach(async () => {
 });
 
 describe("ImageViewer", () => {
-	it("hands Android an array source, the only form that carries the auth header", async () => {
+	it("loads the photo with its auth headers and keeps no copy, so an edited file shows", async () => {
 		await act(async () => { renderer = create(<ImageViewer visible name="a.png" source={source} onClose={vi.fn()} />); });
-		expect(renderer!.root.findByType("Image" as never).props.source).toEqual([source]);
-		fixtures.platform.OS = "ios";
-		await act(async () => renderer!.update(<ImageViewer visible name="b.png" source={source} onClose={vi.fn()} />));
-		expect(renderer!.root.findByType("Image" as never).props.source).toEqual(source);
+		expect(renderer!.root.findByType("ExpoImage" as never).props).toMatchObject({ source, cachePolicy: "none" });
 	});
 
 	it("closes from the system's close control, Back and the accessibility escape", async () => {

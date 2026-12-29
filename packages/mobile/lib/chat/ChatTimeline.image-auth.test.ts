@@ -29,6 +29,7 @@ Module._load = function(name, parent, main) {
  }
  if (parent?.filename === timelineFile || parent?.filename === viewerFile) {
   if (name === "../ImageViewer") return imageViewer;
+  if (name === "expo-image") return { Image: "ExpoImage" };
   if (name === "react-native") return {
    Image: AndroidImage, Platform: { OS: "android" }, StyleSheet: styles,
    View: "View", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text",
@@ -71,13 +72,13 @@ let renderer;
 React.act(() => { renderer = Renderer.create(React.createElement(timeline.TestAttachment, { name: "attachment-test.png", source, thumbnail: attachmentHelpers.attachmentThumbnailSource(source), tileSize: 160 })); });
 const thumbnail = renderer.root.findByType("NativeImage").props;
 React.act(() => renderer.root.findByProps({ accessibilityLabel: "Open attachment-test.png" }).props.onPress());
-const viewer = renderer.root.findAllByType("NativeImage")[1].props;
-console.log(JSON.stringify([thumbnail, viewer].map(props => ({ headers: props.headers, uri: props.source[0].uri }))));
+const viewer = renderer.root.findByType("ExpoImage").props;
+console.log(JSON.stringify([{ headers: thumbnail.headers, uri: thumbnail.source[0].uri }, { headers: viewer.source.headers, uri: viewer.source.uri, cachePolicy: viewer.cachePolicy }]));
 React.act(() => renderer.unmount());
 `], { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 	const expected = {
 		headers: { Authorization: "Bearer qa-test", "X-AO-Expected-Host-ID": "qa-host-a" },
 		uri: "http://qa:58928/api/v1/sessions/standalone-2/preview/files/.ao/attachments/attachment-test.png",
 	};
-	expect(JSON.parse(output)).toEqual([{ ...expected, uri: `${expected.uri}?thumb=1024` }, expected]);
+	expect(JSON.parse(output)).toEqual([{ ...expected, uri: `${expected.uri}?thumb=1024` }, { ...expected, cachePolicy: "none" }]);
 });

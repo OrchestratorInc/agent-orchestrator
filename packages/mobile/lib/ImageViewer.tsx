@@ -1,6 +1,6 @@
 import { Image as ExpoImage } from "expo-image";
 import { useEffect, useState, type ReactNode } from "react";
-import { Image, Modal, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
+import { Modal, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -34,12 +34,14 @@ const EDGE_RESISTANCE = 0.3;
  */
 export function ImageViewer({ visible, name, source, onClose }: { visible: boolean; name: string; source: ImageViewerSource; onClose(): void }) {
 	const { width, height } = useWindowDimensions();
-	// RN Android forwards HTTP headers only for array sources.
-	const imageSource = Platform.OS === "android" ? [source] : source;
+	const reduceMotion = useReducedMotion();
 	return (
 		<ViewerModal visible={visible} onClose={onClose}>
 			<ZoomablePages count={1} onClose={onClose} renderPage={() => (
-				<Image accessibilityLabel={name} accessibilityIgnoresInvertColors source={imageSource} resizeMode="contain" style={{ width, height }} />
+				<View accessible accessibilityRole="image" accessibilityLabel={name} style={{ width, height }}>
+					{/* RN's Image downloads a large photo twice; no cache, so an edited file shows. */}
+					<ExpoImage accessibilityIgnoresInvertColors autoplay={!reduceMotion} source={source} cachePolicy="none" contentFit="contain" style={sharpPicture(width, height)} />
+				</View>
 			)} />
 		</ViewerModal>
 	);
@@ -55,9 +57,7 @@ export type GalleryImage = { uri: string; name: string; /** Names it on screen, 
 export function ImageGallery({ images, index, onClose }: { images: readonly GalleryImage[]; index: number | undefined; onClose(): void }) {
 	const { width, height } = useWindowDimensions();
 	const reduceMotion = useReducedMotion();
-	// expo-image decodes to its view's size. Drawn at twice the screen and scaled
-	// back, the image stays sharp when zoomed, within the size Android can draw.
-	const picture = { position: "absolute", width: width * 2, height: height * 2, left: -width / 2, top: -height / 2, transform: [{ scale: 0.5 }] } as const;
+	const picture = sharpPicture(width, height);
 	return (
 		<ViewerModal visible={index !== undefined} onClose={onClose}>
 			<ZoomablePages
@@ -76,6 +76,12 @@ export function ImageGallery({ images, index, onClose }: { images: readonly Gall
 			/>
 		</ViewerModal>
 	);
+}
+
+// expo-image decodes to its view's size. Drawn at twice the screen and scaled
+// back, the image stays sharp when zoomed, within the size Android can draw.
+function sharpPicture(width: number, height: number) {
+	return { position: "absolute", width: width * 2, height: height * 2, left: -width / 2, top: -height / 2, transform: [{ scale: 0.5 }] } as const;
 }
 
 function ViewerModal({ visible, onClose, children }: { visible: boolean; onClose(): void; children: ReactNode }) {
