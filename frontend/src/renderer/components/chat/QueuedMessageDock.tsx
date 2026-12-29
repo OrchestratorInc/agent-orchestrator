@@ -70,14 +70,17 @@ export type QueuedAttachmentSource = { sessionId: string; apiBaseUrl: string | n
  * One attached image as a small thumbnail that opens at full size. A message
  * just sent draws from the composer's copy; otherwise the daemon serves it.
  */
-function QueuedImageThumbnail({ path, name, source }: { path: string; name: string; source: { sessionId: string; apiBaseUrl: string } }) {
+function QueuedImageThumbnail({ path, src, fallbackSrc, name }: { path?: string; src: string; fallbackSrc?: string; name: string }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const local = useSentAttachmentPreview(path);
-	const [failedUrl, setFailedUrl] = useState<string>();
-	const url = local.url ?? attachmentURL(source.apiBaseUrl, source.sessionId, path);
-	// A file that cannot be read shows its name, not a broken image.
-	if (url === failedUrl) return <span className="max-w-32 truncate text-xs text-muted-foreground" title={name}>{name}</span>;
+	const [failed, setFailed] = useState<readonly string[]>([]);
+	const url = local.url ?? [src, fallbackSrc].find((candidate) => candidate && !failed.includes(candidate));
+	if (!url) {
+		return path
+			? <span className="max-w-32 truncate text-xs text-muted-foreground" title={name}>{name}</span>
+			: <QueuedImagePlaceholder name={name} />;
+	}
 	return (
 		<>
 			<Pressable
@@ -91,7 +94,7 @@ function QueuedImageThumbnail({ path, name, source }: { path: string; name: stri
 					loading="lazy"
 					src={url}
 					alt=""
-					onError={local.onError ?? (() => setFailedUrl(url))}
+					onError={local.onError ?? (() => setFailed((current) => [...current, url]))}
 					className="block size-full object-cover"
 				/>
 			</Pressable>
@@ -100,7 +103,7 @@ function QueuedImageThumbnail({ path, name, source }: { path: string; name: stri
 	);
 }
 
-/** An image sent inline: the daemon keeps no file or bytes the dock can read. */
+/** An image sent inline that the daemon cannot serve here (a remote host offline, or not yet queued). */
 function QueuedImagePlaceholder({ name }: { name: string }) {
 	return (
 		<span
@@ -114,14 +117,14 @@ function QueuedImagePlaceholder({ name }: { name: string }) {
 	);
 }
 
-function inlineImageBlocks(content: ConversationContentSummary[] | undefined, stagedImages: number): ConversationContentSummary[] {
-	let unmatched = stagedImages;
-	return (content ?? []).filter((item) => {
-		if (item.type !== "image") return false;
-		if (unmatched === 0) return true;
-		unmatched -= 1;
-		return false;
-	});
+/** Positions in content of its image blocks: the first ones match the staged images, in order. */
+function contentImageIndexes(content: ConversationContentSummary[] | undefined): number[] {
+	return (content ?? []).flatMap((item, index) => (item.type === "image" ? [index] : []));
+}
+
+function queuedImageURL(source: { sessionId: string; apiBaseUrl: string }, turnId: string, index: number, revision: number): string {
+	const route = `/api/v1/sessions/${encodeURIComponent(source.sessionId)}/conversation/turns/${encodeURIComponent(turnId)}/queue/images/${index}?revision=${revision}`;
+	return source.apiBaseUrl ? `${source.apiBaseUrl.replace(/\/+$/, "")}${route}` : route;
 }
 
 /** Keep queue drags inside the scroll list, matching sidebar session rows. */
@@ -232,15 +235,20 @@ function QueuedMessageRowContent({
 	const fileNames = [...files.map((file) => file.name), ...cloudFiles.map((file) => file.fileName)];
 	const typed = labelInlineImages(body, images, imageLabel);
 	// Without a way to read the files (a remote host offline), images read as their names.
-	const imageSource = images.length > 0 && attachmentSource && attachmentSource.apiBaseUrl !== null
+	const readableSource = attachmentSource && attachmentSource.apiBaseUrl !== null
 		? { sessionId: attachmentSource.sessionId, apiBaseUrl: attachmentSource.apiBaseUrl }
 		: undefined;
-	const inlineImageNames = annotations ? [] : inlineImageBlocks(message.content, images.length).map((_, index) => imageLabel(images.length + index + 1));
-	const attachmentNames = [...images.map(imageName), ...inlineImageNames, ...fileNames];
+	const imageSource = images.length > 0 ? readableSource : undefined;
+	const imageBlocks = annotations ? [] : contentImageIndexes(message.content);
+	const inlineImages = imageBlocks.slice(images.length)
+		.map((contentIndex, position) => ({ contentIndex, name: imageLabel(images.length + position + 1) }));
+	// A row still being sent has no daemon turn to read its images from.
+	const inlineSource = turnId.startsWith("local:") ? undefined : readableSource;
+	const attachmentNames = [...images.map(imageName), ...inlineImages.map(({ name }) => name), ...fileNames];
 	const namedInRow = imageSource ? fileNames : [...images.map(imageName), ...fileNames];
 	const shownImages = imageSource ? images.slice(0, ROW_IMAGE_LIMIT) : [];
-	const shownInlineImages = inlineImageNames.slice(0, Math.max(0, ROW_IMAGE_LIMIT - shownImages.length));
-	const hiddenImageCount = (imageSource ? images.length : 0) + inlineImageNames.length - shownImages.length - shownInlineImages.length;
+	const shownInlineImages = inlineImages.slice(0, Math.max(0, ROW_IMAGE_LIMIT - shownImages.length));
+	const hiddenImageCount = (imageSource ? images.length : 0) + inlineImages.length - shownImages.length - shownInlineImages.length;
 	const showReferences = !typed.trim() && references.length > 0;
 	// Several excerpts show the first, with a count kept clear of its truncation.
 	const referenceCount = showReferences && references.length > 1
@@ -276,16 +284,27 @@ function QueuedMessageRowContent({
 			<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
 				{shownImages.length + shownInlineImages.length > 0 ? (
 					<span className="flex shrink-0 items-center gap-1" data-testid="queued-message-images">
-						{imageSource ? shownImages.map((path) => (
-							<QueuedImageThumbnail key={path} path={path} name={imageName(path)} source={imageSource} />
-						)) : null}
-						{shownInlineImages.map((name) => <QueuedImagePlaceholder key={name} name={name} />)}
+						{imageSource ? shownImages.map((path, position) => {
+							const inlineCopy = imageBlocks[position];
+							return (
+								<QueuedImageThumbnail
+									key={path}
+									path={path}
+									name={imageName(path)}
+									src={attachmentURL(imageSource.apiBaseUrl, imageSource.sessionId, path)}
+									fallbackSrc={inlineSource && inlineCopy !== undefined ? queuedImageURL(inlineSource, turnId, inlineCopy, message.revision) : undefined}
+								/>
+							);
+						}) : null}
+						{shownInlineImages.map(({ contentIndex, name }) => inlineSource
+							? <QueuedImageThumbnail key={contentIndex} name={name} src={queuedImageURL(inlineSource, turnId, contentIndex, message.revision)} />
+							: <QueuedImagePlaceholder key={contentIndex} name={name} />)}
 						{hiddenImageCount > 0 ? (
 							<span className="text-xs tabular-nums text-muted-foreground" title={attachmentNames.join(", ")}>+{hiddenImageCount}</span>
 						) : null}
 					</span>
 				) : null}
-				{text.trim() || attachments.length + inlineImageNames.length === 0 ? (
+				{text.trim() || attachments.length + inlineImages.length === 0 ? (
 					<p
 						className="queue-dock-row-text min-w-0 truncate text-xs leading-relaxed text-foreground"
 						title={tooltip}

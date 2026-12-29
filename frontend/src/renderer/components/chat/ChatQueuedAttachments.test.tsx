@@ -99,21 +99,38 @@ describe("queued message attachments", () => {
 	});
 
 	it.each([
-		["with text", "inspect this", [{ type: "image", mimeType: "image/png" }], ["Image 1"]],
-		["without text", "", [{ type: "image", mimeType: "image/png" }, { type: "image", mimeType: "image/jpeg" }], ["Image 1", "Image 2"]],
-	])("marks images sent inline in the queue row %s", (_, text, content, labels) => {
+		["with text", "inspect this", [{ type: "image", mimeType: "image/png" }], [0]],
+		["without text", "", [{ type: "resource_link", uri: "file:///notes.md", name: "notes.md" }, { type: "image", mimeType: "image/png" }, { type: "image", mimeType: "image/jpeg" }], [1, 2]],
+	])("draws images sent inline from the queued turn %s", (_, text, content, indexes) => {
 		setup(text, content);
 		const row = screen.getByTestId("queued-message-q1");
-		expect(within(row).getAllByRole("img").map((image) => image.getAttribute("aria-label"))).toEqual(labels);
+		const sources = indexes.map((_, position) =>
+			within(row).getByRole("button", { name: `Open image: Image ${position + 1}` }).querySelector("img")?.getAttribute("src"));
+		expect(sources).toEqual(indexes.map((index) =>
+			expect.stringContaining(`/sessions/${encodeURIComponent(chatFixture.sessionId)}/conversation/turns/q1/queue/images/${index}?revision=0`)));
 		expect(within(row).getByRole("button", { name: "Edit queued message" })).toBeInTheDocument();
 		expect(within(row).getByRole("button", { name: "Delete queued message" })).toBeInTheDocument();
 	});
 
-	it("draws a staged image once when it was also sent inline", () => {
+	it("marks an inline image the daemon cannot serve", () => {
+		setup("inspect this", [{ type: "image", mimeType: "image/png" }]);
+		const row = screen.getByTestId("queued-message-q1");
+		fireEvent.error(within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")!);
+		expect(within(row).getByRole("img", { name: "Image 1" })).toBeInTheDocument();
+		expect(within(row).queryByRole("button", { name: "Open image: Image 1" })).not.toBeInTheDocument();
+	});
+
+	it("draws a staged image once when it was also sent inline, reading the inline copy if its file fails", () => {
 		setup(suffix, [{ type: "image", mimeType: "image/png" }]);
 		const row = screen.getByTestId("queued-message-q1");
-		expect(within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")).not.toBeNull();
-		expect(within(row).queryByRole("img", { name: "Image 2" })).not.toBeInTheDocument();
+		const image = () => within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")!;
+		expect(image().getAttribute("src")).toContain("/preview/files/.ao/attachments/attachment-shot.png");
+		expect(within(row).queryByRole("button", { name: "Open image: Image 2" })).not.toBeInTheDocument();
+		fireEvent.error(image());
+		expect(image().getAttribute("src")).toContain("/conversation/turns/q1/queue/images/0?revision=0");
+		fireEvent.error(image());
+		expect(within(row).queryByRole("button", { name: "Open image: Image 1" })).not.toBeInTheDocument();
+		expect(row).toHaveTextContent("Image 1");
 	});
 
 	it("keeps a reused delivery key locked for recovery", async () => {

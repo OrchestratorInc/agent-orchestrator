@@ -16591,6 +16591,68 @@ paths:
       summary: Rewrite one queued message before it dispatches
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/images/{index}:
+    get:
+      operationId: getQueuedSessionConversationImage
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: AO conversation turn identifier, from the snapshot's turns array.
+        in: path
+        name: turnId
+        required: true
+        schema:
+          description: AO conversation turn identifier, from the snapshot's turns
+            array.
+          type: string
+      - description: Position of the image in the queued message's content array.
+        in: path
+        name: index
+        required: true
+        schema:
+          description: Position of the image in the queued message's content array.
+          minimum: 0
+          type: integer
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Serve an image a person's queued message carries, only while that turn
+        is queued
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry:
     post:
       operationId: retrySessionConversationTurn

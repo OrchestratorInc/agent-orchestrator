@@ -1,7 +1,9 @@
 package controllers
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -15,6 +17,13 @@ import (
 const cancelQueuedTurnPath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel"
 const editQueuedTurnPath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/edit"
 const reorderQueuedTurnsPath = "/api/v1/sessions/{sessionId}/conversation/queue/reorder"
+const queuedTurnImagePath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/images/{index}"
+
+type queuedImageService interface {
+	QueuedTurnImage(ctx context.Context, id domain.SessionID, turnID string, index int) ([]byte, error)
+}
+
+var queuedImageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/bmp": true}
 
 // ReorderQueuedConversationTurnsRequest rewrites the durable queue order.
 type ReorderQueuedConversationTurnsRequest struct {
@@ -91,6 +100,46 @@ func (c *ConversationsController) reorderQueuedTurns(w http.ResponseWriter, r *h
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) queuedTurnImage(w http.ResponseWriter, r *http.Request) {
+	images, ok := c.Svc.(queuedImageService)
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", queuedTurnImagePath)
+		return
+	}
+	index, err := strconv.Atoi(chi.URLParam(r, "index"))
+	if err != nil || index < 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"CHAT_QUEUED_IMAGE_INDEX_INVALID", "image index must be a non-negative integer", nil)
+		return
+	}
+	data, err := images.QueuedTurnImage(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), chi.URLParam(r, "turnId"), index)
+	switch {
+	case errors.Is(err, domain.ErrQueuedTurnNotAvailable):
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
+			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)
+		return
+	case errors.Is(err, chatsvc.ErrQueuedImageNotFound):
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
+			"CHAT_QUEUED_IMAGE_NOT_FOUND", "that queued message has no image there", nil)
+		return
+	case err != nil:
+		writeConversationError(w, r, err)
+		return
+	}
+	contentType := http.DetectContentType(data)
+	if !queuedImageTypes[contentType] {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
+			"CHAT_QUEUED_IMAGE_NOT_FOUND", "that queued message has no image there", nil)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	_, _ = w.Write(data)
 }
 
 func writeQueuedTurnMutationError(w http.ResponseWriter, r *http.Request, err error) {

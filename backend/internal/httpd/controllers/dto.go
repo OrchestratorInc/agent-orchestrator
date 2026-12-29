@@ -5326,6 +5326,11 @@ type ConversationTurnIDParam struct {
 	TurnID string `path:"turnId" description:"AO conversation turn identifier, from the snapshot's turns array."`
 }
 
+// ConversationContentIndexParam is a position in a message's public content summary.
+type ConversationContentIndexParam struct {
+	Index int `path:"index" minimum:"0" description:"Position of the image in the queued message's content array."`
+}
+
 // PublishRenderRequest is a self-contained HTML page an agent shows inline in
 // its chat thread.
 type PublishRenderRequest struct {

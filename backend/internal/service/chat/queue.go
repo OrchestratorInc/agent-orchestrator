@@ -92,6 +92,50 @@ func (s *Service) EditQueuedTurn(
 	return controller.EditQueuedTurn(ctx, turnID, edit)
 }
 
+// ErrQueuedImageNotFound means the queued prompt has no image at that content index.
+var ErrQueuedImageNotFound = errors.New("queued message image not found")
+
+// QueuedTurnImage returns an image a person's queued prompt carries, by its
+// index in the message's public content summary, while the turn is queued.
+func (s *Service) QueuedTurnImage(ctx context.Context, id domain.SessionID, turnID string, index int) ([]byte, error) {
+	if _, err := s.requireChatSession(ctx, id); err != nil {
+		return nil, err
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	message, err := s.store.QueuedTurnMessage(ctx, conversation.ID, turnID)
+	if err != nil {
+		return nil, err
+	}
+	if message.Role != domain.MessageRoleUser || message.Origin != domain.MessageOriginHuman || message.DeliveryContentJSON == "" {
+		return nil, ErrQueuedImageNotFound
+	}
+	var content []ports.ChatContent
+	if err := json.Unmarshal([]byte(message.DeliveryContentJSON), &content); err != nil {
+		return nil, ErrQueuedImageNotFound
+	}
+	position := 0
+	for _, block := range content {
+		if block.Type == "text" || ports.IsInternalReplayContent(block) {
+			continue
+		}
+		if position == index {
+			if block.Type != "image" {
+				return nil, ErrQueuedImageNotFound
+			}
+			data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(block.Data))
+			if err != nil || len(data) == 0 {
+				return nil, ErrQueuedImageNotFound
+			}
+			return data, nil
+		}
+		position++
+	}
+	return nil, ErrQueuedImageNotFound
+}
+
 // ReorderQueuedTurns rewrites the durable queue order for undispatched turns.
 func (s *Service) ReorderQueuedTurns(
 	ctx context.Context,

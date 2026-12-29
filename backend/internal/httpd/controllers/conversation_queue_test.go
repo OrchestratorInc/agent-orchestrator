@@ -255,3 +255,55 @@ func TestReorderQueuedTurnsRouteRejectsUnavailableTurn(t *testing.T) {
 		t.Fatalf("status = %d, want %d", status, http.StatusConflict)
 	}
 }
+
+type queuedImageStub struct {
+	*fakeConversationService
+	data []byte
+	err  error
+}
+
+func (s *queuedImageStub) QueuedTurnImage(_ context.Context, session domain.SessionID, turnID string, index int) ([]byte, error) {
+	if session != "p1-1" || turnID != "turn-queued" || index != 1 {
+		return nil, chatsvc.ErrQueuedImageNotFound
+	}
+	return s.data, s.err
+}
+
+func TestQueuedTurnImageRoute(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	for _, tc := range []struct {
+		name, path, wantType string
+		stub                 *queuedImageStub
+		wantStatus           int
+	}{
+		{name: "image", path: "turn-queued/queue/images/1", stub: &queuedImageStub{data: png}, wantStatus: http.StatusOK, wantType: "image/png"},
+		{name: "other index", path: "turn-queued/queue/images/0", stub: &queuedImageStub{data: png}, wantStatus: http.StatusNotFound},
+		{name: "bad index", path: "turn-queued/queue/images/-1", stub: &queuedImageStub{data: png}, wantStatus: http.StatusBadRequest},
+		{name: "not an image", path: "turn-queued/queue/images/1", stub: &queuedImageStub{data: []byte("<html><script>")}, wantStatus: http.StatusNotFound},
+		{name: "no longer queued", path: "turn-queued/queue/images/1", stub: &queuedImageStub{err: domain.ErrQueuedTurnNotAvailable}, wantStatus: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.stub.fakeConversationService = &fakeConversationService{}
+			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{
+				Sessions: newFakeSessionService(), Conversations: tc.stub,
+			}, httpd.ControlDeps{}))
+			t.Cleanup(srv.Close)
+			resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation/turns/" + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tc.wantStatus, body)
+			}
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+			if resp.Header.Get("Content-Type") != tc.wantType || resp.Header.Get("Cache-Control") != "no-store" ||
+				resp.Header.Get("X-Content-Type-Options") != "nosniff" || string(body) != string(png) {
+				t.Fatalf("headers %v body %q", resp.Header, body)
+			}
+		})
+	}
+}
