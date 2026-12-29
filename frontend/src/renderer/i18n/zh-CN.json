@@ -5653,7 +5653,6 @@
 	"usage.limits.emptyBody": "在 设置 → 智能体 中登录 Codex、Claude Code、AGY、OpenCode 或 Grok，即可查看订阅限额。",
 	"usage.limits.openSettings": "打开智能体设置",
 	"usage.limits.refreshFailed": "无法刷新限额",
-	"usage.limits.cursorUnavailable": "Cursor 不向其他应用提供套餐限额。可在 <dashboard>cursor.com/dashboard</dashboard> 查看，或在 Cursor CLI 中使用 /usage 查看。",
 	"usage.cloudLimits.title": "Cloud 账户",
 	"usage.cloudLimits.stale": "可能已过时",
 	"usage.cloudLimits.noReading": "暂无读数。将在此账户的下一次 Cloud 会话后显示。",
