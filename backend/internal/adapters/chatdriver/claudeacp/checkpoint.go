@@ -229,8 +229,11 @@ func claudeTranscriptNotice(text string) bool {
 }
 
 func claudeAgentNotice(text string, meta map[string]any) bool {
-	return claudeRemoteControlNotice(text) || claudeMCPServerStatusNotice(meta)
+	return claudeRemoteControlNotice(text) || claudeMCPServerStatusNotice(meta) || strings.TrimSpace(text) == claudeNoResponse
 }
+
+// claudeNoResponse is the reply Claude Code writes itself after a stopped turn, and replays as the agent's.
+const claudeNoResponse = "No response requested."
 
 // claudeRemoteControlNotice reports the notice claude-agent-acp sends each time
 // it starts Remote Control for a resumed query, as a blockquoted reply chunk.

@@ -278,6 +278,16 @@ func TestClaudeAgentNotice(t *testing.T) {
 			text: "\n\n> **Remote Control connected:** https://claude.ai/code/session_01\n\n",
 			want: true,
 		},
+		{
+			name: "reply Claude Code writes after a stopped turn",
+			text: "No response requested.",
+			want: true,
+		},
+		{
+			name: "the same words in a reply kept",
+			text: "No response requested. I left the branch as it was.",
+			want: false,
+		},
 	} {
 		if got := claudeAgentNotice(tc.text, tc.meta); got != tc.want {
 			t.Errorf("%s: claudeAgentNotice() = %v, want %v", tc.name, got, tc.want)

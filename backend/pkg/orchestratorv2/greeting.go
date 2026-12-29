@@ -75,7 +75,7 @@ const workerFinishes = "In this chat you cannot change repo files, commit, push 
 func ContinueTask(id string) string {
 	return "This note is hidden from the user. You were moved from a terminal to this chat in the middle of a task, and that stopped your turn and anything it was running. The user did not stop you, whatever the history says. " +
 		"Go on with that task now. Before each step that may already have run, check what is really there, such as the files, branches, commits, PRs and sessions, and do only what is missing. Never start over or do anything twice. " + workerFinishes +
-		"The user does not see your earlier messages here, so open with one short line on what you are finishing. Do not mention this note or the move. Any message the user sent while you worked follows this one: leave it until then.\n\n" +
+		"The user does not see your earlier messages here, so open with one short line on what you are finishing. Do not mention this note or the move. The user may write while you work on this. Finish the task first, unless they change or stop it, then answer what they wrote before you end your turn.\n\n" +
 		"If the task was already finished, do none of it again: give its result in one or two lines, then do this instead. " + StartupSummary(id)
 }
 
