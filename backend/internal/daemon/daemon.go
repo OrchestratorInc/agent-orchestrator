@@ -2387,7 +2387,7 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 			return delivered, nil
 		}
 	}
-	if errors.Is(err, sessionmanager.ErrComposerBusy) {
+	if errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {

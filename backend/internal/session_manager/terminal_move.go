@@ -98,12 +98,12 @@ func (m *Manager) stopTerminalWork(ctx context.Context, rec domain.SessionRecord
 		}
 		return queued, m.prepareSourceHandoff(ctx, rec, domain.SessionInterfaceTransitionInterrupt, lastInputAt)
 	}
-	before, _ := m.composerDraft(ctx, rec, lastInputAt)
+	before, _ := m.readComposer(ctx, rec, lastInputAt, probeStop)
 	if err := m.prepareSourceHandoff(ctx, rec, domain.SessionInterfaceTransitionInterrupt, lastInputAt); err != nil {
 		return nil, err
 	}
 	// Other agents, such as Codex, put the messages that waited back in the message box, ahead of what was there.
-	after, _ := m.composerDraft(ctx, rec, time.Time{})
+	after, _ := m.readComposer(ctx, rec, time.Time{}, probeStop)
 	if text, ok := strings.CutSuffix(after, before); ok && strings.TrimSpace(text) != "" {
 		return []ports.QueuedTerminalMessage{{ID: m.newLaunchID(), Text: strings.TrimSpace(text)}}, nil
 	}

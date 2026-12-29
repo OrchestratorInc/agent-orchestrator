@@ -280,7 +280,7 @@ func replacedOrchestrator(rec domain.SessionRecord, recs []domain.SessionRecord)
 func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain.SessionRecord) {
 	if !m.chatOnlyOrchestrator(ctx, rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI ||
 		rec.IsTerminated || rec.HibernatedAt != nil || rec.Activity.State == domain.ActivityExited || rec.ProvisionState.IsProvisioning() ||
-		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)) {
+		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.probeComposer(ctx, rec, m.lastTerminalInputAt(rec), probeStop) != nil {
 		return
 	}
 	recs, err := m.store.ListSessions(ctx, rec.ProjectID)

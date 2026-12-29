@@ -7484,9 +7484,9 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 		return ErrInterruptUnsupported
 	}
 	if rec.Activity.State == domain.ActivityActive {
-		busy, releaseInput := m.composerBusyCheck()(ctx, rec)
-		if busy {
-			return ErrComposerBusy
+		releaseInput, err := m.checkComposer(ctx, rec, probeStop)
+		if err != nil {
+			return err
 		}
 		if releaseInput != nil {
 			defer releaseInput()
@@ -7645,24 +7645,15 @@ func (m *Manager) sendWithConfirmationStop(
 	} else if internalReportDelivery {
 		evidence.coordinationID = coordinationID
 	}
-	// A non-empty send must not land in a composer that holds an unsent human
-	// draft (#5711), whether it is an ao send or a worker report: a refused report
-	// is deferred and retried by report.Coordinator (ErrOrchestratorBusy), so
-	// draft protection does not lose it. Only an empty message is left unchecked —
-	// it is the deliberate Enter that submits an existing draft. The check runs
-	// under the guard's held input lease, immediately before the write.
-	var composerBusy func(context.Context, domain.SessionRecord) (bool, func())
-	if strings.TrimSpace(message) != "" {
-		composerBusy = m.composerBusyCheck()
-	}
 	// A checkpoint naming this id before the write belongs to an earlier send
 	// of the same envelope, so it cannot show that this one was taken up.
 	repeated := false
-	if check := composerBusy; check != nil {
-		composerBusy = func(checkCtx context.Context, rec domain.SessionRecord) (bool, func()) {
-			repeated = semanticMessageAccepted(rec, evidence.coordinationID)
-			return check(checkCtx, rec)
+	composerBusy := func(checkCtx context.Context, rec domain.SessionRecord) (func(), error) {
+		if strings.TrimSpace(message) == "" {
+			return nil, m.probeComposer(checkCtx, rec, time.Time{}, probeEnter)
 		}
+		repeated = semanticMessageAccepted(rec, evidence.coordinationID)
+		return m.checkComposer(checkCtx, rec, probeDelivery)
 	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
@@ -7952,13 +7943,16 @@ func (e deliveryEvidence) accepted(rec domain.SessionRecord) bool {
 func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard.Guard, id domain.SessionID, evidence deliveryEvidence, inputBaseline time.Time, stop confirmationStopCheck) (bool, error) {
 	return m.confirmActiveWithNudge(ctx, id, evidence, stop, func(nudgeCtx context.Context) (sessionguard.Outcome, error) {
 		accepted := false
-		outcome, err := guard.DeliverWithComposerCheck(nudgeCtx, id, "", func(_ context.Context, rec domain.SessionRecord) (bool, func()) {
+		outcome, err := guard.DeliverWithComposerCheck(nudgeCtx, id, "", func(checkCtx context.Context, rec domain.SessionRecord) (func(), error) {
 			lastInputAt, release := m.fenceTerminalInput(rec)
 			if release == nil {
 				lastInputAt = m.lastTerminalInputAt(rec)
 			}
 			accepted = evidence.accepted(rec)
-			return lastInputAt.After(inputBaseline), release
+			if lastInputAt.After(inputBaseline) {
+				return release, ErrComposerBusy
+			}
+			return release, m.probeComposer(checkCtx, rec, time.Time{}, probeEnter)
 		}, nil)
 		if err == nil && outcome == sessionguard.SuppressedComposerBusy {
 			if accepted {
