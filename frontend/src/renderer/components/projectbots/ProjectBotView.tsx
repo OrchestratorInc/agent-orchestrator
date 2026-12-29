@@ -25,6 +25,7 @@ import { earlierTerminalOrchestrator, isOrchestratorSession, isProjectBotWorkspa
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { useLeaveMissingPlace } from "../../hooks/useLeaveMissingPlace";
 import { onRestoredPlace } from "../../lib/recent-places";
+import { useSavedRowState } from "../../lib/sidebar-snapshot";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
@@ -218,8 +219,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
-	const gone = hostUnsaved || (!loading && !workspace && !offline);
-	const leaving = useLeaveMissingPlace(gone || (offline && !workspace), projectId, hostId, searching);
+	const savedRow = useSavedRowState("project", projectId, hostId);
+	const awaitingRow = !workspace && savedRow === "pending";
+	const rowError = workspace || (savedRow !== "unreachable" && savedRow !== "unread") ? undefined : t(savedRow === "unreachable" && !hostId ? "cloudError.unreachable" : "shell.couldNotLoadOrchestrators");
+	const gone = hostUnsaved || (!loading && !workspace && !offline && !awaitingRow && !rowError);
+	const leaving = useLeaveMissingPlace(gone || (!workspace && (offline || savedRow === "unreachable")), projectId, hostId, searching || (awaitingRow && !loading));
 	useEffect(() => {
 		if (gone && !leaving) void navigate({ to: "/" });
 	}, [gone, leaving, navigate]);
@@ -232,7 +236,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
 	if (hostUnsaved || leaving) return null;
-	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
+	if (!workspace) return offline ? reconnecting : rowError ? <BotNotice alert>{rowError}</BotNotice> : loading || awaitingRow ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates
 		// V2, lists its projects without a bot.

@@ -24,6 +24,8 @@ import { conversationQueryKey } from "../hooks/useConversation";
 import type { BrowserTabsState } from "../../main/browser-view-host";
 import type { ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
+import { restoreRecentPlaces, trackRecentPlaces } from "../lib/recent-places";
+import { publishSavedRows, type SidebarSnapshot } from "../lib/sidebar-snapshot";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
@@ -998,6 +1000,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
 		isLoading: workspaceQueryState.isLoading,
+		isSuccess: workspaceQueryState.data !== undefined,
 	}),
 	useWorkspaceSession: (sessionId: string, hostId?: string, localLookupEnabled?: boolean) => {
 		workspaceSessionLookup(sessionId, hostId, localLookupEnabled);
@@ -1964,6 +1967,45 @@ describe("SessionView", () => {
 		workspaceQueryState.data = [];
 		render(<SessionView projectId="shared-project" sessionId="was-shared" />);
 		expect(screen.getByText("This session is no longer shared with you. Pick another from the sidebar.")).toBeInTheDocument();
+	});
+
+	it("waits for the source of a saved sidebar row, then leaves for Home with a toast once the row is gone", () => {
+		workspaceQueryState.data = [];
+		const saved = { workspaces: [{ id: "proj-1", name: "Growth", path: "", kind: "cloud", sessions: [{ id: "deleted" }] }], remoteWorkspaces: [], hosts: [] } as unknown as SidebarSnapshot;
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", saved, none, () => "pending");
+		render(<SessionView projectId="proj-1" sessionId="deleted" />);
+		expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+		expect(navigateMock).not.toHaveBeenCalled();
+		act(() => publishSavedRows("account", saved, none, () => "ready"));
+		expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/", replace: true });
+		expect(useUiStore.getState().globalToast?.title).toMatch(/Session not found/);
+		publishSavedRows(undefined, undefined, none, () => "ready");
+	});
+
+	it("only steps back, without going Home too, when a session reopened from the last run is gone from the saved sidebar", async () => {
+		workspaceQueryState.data = [];
+		const { createHashHistory } = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+		vi.spyOn(aoBridge.recentPlaces, "read").mockReturnValueOnce({ at: 1, places: [{ at: 0, href: "/usage" }, { at: 1, href: "/projects/proj-1/sessions/deleted" }] });
+		window.history.replaceState(null, "", "/");
+		await restoreRecentPlaces();
+		const history = createHashHistory();
+		const stop = trackRecentPlaces(history);
+		useUiStore.setState({ globalToast: null });
+		const saved = { workspaces: [{ id: "proj-1", name: "Growth", path: "", kind: "cloud", sessions: [{ id: "deleted" }] }], remoteWorkspaces: [], hosts: [] } as unknown as SidebarSnapshot;
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", saved, none, () => "pending");
+		render(<SessionView projectId="proj-1" sessionId="deleted" />);
+		expect(history.location.pathname).toBe("/projects/proj-1/sessions/deleted");
+		act(() => publishSavedRows("account", saved, none, () => "ready"));
+		await waitFor(() => expect(history.location.pathname).toBe("/usage"));
+		expect(navigateMock).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToast).toBeNull();
+		publishSavedRows(undefined, undefined, none, () => "ready");
+		stop();
+		history.destroy();
+		window.history.replaceState(null, "", "/");
 	});
 
 	it("still says not found for a missing session that was never shared, or shared with another account", () => {

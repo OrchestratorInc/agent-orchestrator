@@ -15,6 +15,7 @@ import { restoreRecentPlaces } from "./lib/recent-places";
 import { createAppRouter } from "./router";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
+import { useSettingsPolling } from "./hooks/useSettings";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
 import { CloudDefaultInterfaceSync } from "./components/CloudDefaultInterfaceSync";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
@@ -138,6 +139,12 @@ declare module "@tanstack/react-router" {
 	}
 }
 
+/** Outside the shell, so settings are read as soon as the daemon's address is known. */
+function SettingsPolling() {
+	useSettingsPolling();
+	return null;
+}
+
 async function renderApp(): Promise<void> {
 	void useTelemetryPolicyStore.getState().load();
 	// The persisted locale is cosmetic; do not leave a newly opened native
@@ -156,6 +163,7 @@ async function renderApp(): Promise<void> {
 		<I18nextProvider i18n={appI18n}>
 			<TelemetryBoundary>
 				<QueryClientProvider client={queryClient}>
+					<SettingsPolling />
 					<CloudNotificationRuntime />
 					<TelemetryIdentityRuntime />
 					<CloudDefaultInterfaceSync />
