@@ -42,7 +42,7 @@
 
 1. **[下载桌面应用](https://orchestrator.inc/download/)**，选择适用于 macOS、Windows 或 Linux 的版本，安装后打开 Orchestrator。应用会启动本地守护进程，无需使用 `ao` 命令行工具。
 2. **连接编程智能体。** 在初始设置的 **Harnesses** 或 **Settings → Agents** 中安装并登录[支持的智能体](#支持的智能体)，例如 Claude Code 或 Codex。
-3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。
+3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。如果 **New orchestrator** 中没有 **Start from scratch**，请改用 **New project**。如果也没有这个选项，请更新桌面应用。
 
    - **New project** — 选择 **Open a local folder**（**打开本地仓库**），然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
    - **New orchestrator** — 选择 **Start from scratch**，然后点击 **Continue**。确认名称和目标后，再次点击 **Continue**。选择 **Add a local folder**（**添加本地文件夹**），确保只选中了你克隆的仓库，然后点击 **Continue**。

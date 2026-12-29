@@ -42,7 +42,7 @@
 
 1. **[데스크톱 앱을 다운로드하세요.](https://orchestrator.inc/download/)** macOS, Windows 또는 Linux용 앱을 설치하고 Orchestrator를 여세요. 앱이 로컬 데몬을 시작하므로 `ao` CLI를 사용할 필요가 없습니다.
 2. **코딩 에이전트를 연결하세요.** 초기 설정의 **Harnesses** 또는 **Settings → Agents**에서 Claude Code나 Codex 같은 [지원 에이전트](#지원-에이전트)를 설치하고 로그인하세요.
-3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요.
+3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요. **New orchestrator**에 **Start from scratch**가 없으면 **New project**를 사용하세요. 이 옵션도 없으면 데스크톱 앱을 업데이트하세요.
 
    - **New project** — **Open a local folder**(**로컬 저장소 열기**)를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
    - **New orchestrator** — **Start from scratch**를 선택하고 **Continue**를 클릭하세요. 이름과 목표를 확인한 뒤 **Continue**를 다시 클릭하세요. **Add a local folder**(**로컬 폴더 추가**)를 선택하세요. 로컬 복제본만 선택한 상태에서 **Continue**를 클릭하세요.

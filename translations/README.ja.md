@@ -42,7 +42,7 @@
 
 1. **[デスクトップアプリをダウンロード](https://orchestrator.inc/download/)** します。macOS、Windows、Linux 用のいずれかをインストールし、Orchestrator を開きます。アプリがローカルのデーモンを起動するので、`ao` CLI を使う必要はありません。
 2. **コーディングエージェントを接続します。** 初期設定の **Harnesses** または **Settings → Agents** で、Claude Code や Codex などの[対応エージェント](#対応エージェント)をインストールし、サインインします。
-3. **リポジトリを追加します。** 初期設定後に開くダイアログを使うか、**Projects** または **Orchestrators** の横にある **+** をクリックします。**On this computer** が表示されたら選択します。
+3. **リポジトリを追加します。** 初期設定後に開くダイアログを使うか、**Projects** または **Orchestrators** の横にある **+** をクリックします。**On this computer** が表示されたら選択します。**New orchestrator** に **Start from scratch** がない場合は、**New project** があればそちらを使い、なければデスクトップアプリを更新してください。
 
    - **New project** — **Open a local folder**（**ローカルリポジトリを開く**）を選び、クローンしたフォルダーを指定します。必要に応じて **Create and start** をクリックします。
    - **New orchestrator** — **Start from scratch** を選び、**Continue** をクリックします。名前と目標を確認し、もう一度 **Continue** をクリックします。**Add a local folder**（**ローカルフォルダを追加**）を選び、クローンしたフォルダーだけを選択した状態で **Continue** をクリックします。

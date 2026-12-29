@@ -42,7 +42,7 @@ Starte einen lokalen Worker und prüfe seinen ersten Diff. Du brauchst Git ab Ve
 
 1. **[Lade die Desktop-App herunter](https://orchestrator.inc/download/)** (macOS, Windows oder Linux), installiere sie und öffne Orchestrator. Die App startet den lokalen Daemon. Die CLI `ao` brauchst du dafür nicht.
 2. **Verbinde einen Coding-Agenten.** Installiere einen [unterstützten Agenten](#unterstützte-agenten) wie Claude Code oder Codex und melde dich bei ihm an. Das geht bei der Einrichtung unter **Harnesses** oder später unter **Settings → Agents**.
-3. **Füge dein Repository hinzu.** Nutze den Dialog, der sich nach der Einrichtung öffnet, oder klicke auf **+** neben **Projects** oder **Orchestrators**. Wähle **On this computer**, falls die Option erscheint.
+3. **Füge dein Repository hinzu.** Nutze den Dialog, der sich nach der Einrichtung öffnet, oder klicke auf **+** neben **Projects** oder **Orchestrators**. Wähle **On this computer**, falls die Option erscheint. Fehlt bei **New orchestrator** die Option **Start from scratch**, nutze **New project**, falls verfügbar, oder aktualisiere die Desktop-App.
 
    - **New project** — Wähle **Open a local folder** (**Lokales Repository öffnen**) und dann deinen Klon. Klicke auf **Create and start**, wenn du dazu aufgefordert wirst.
    - **New orchestrator** — Wähle **Start from scratch** und klicke auf **Continue**. Prüfe den Namen und das Ziel und klicke erneut auf **Continue**. Wähle **Add a local folder** (**Lokalen Ordner hinzufügen**). Lass nur deinen Klon ausgewählt und klicke auf **Continue**.

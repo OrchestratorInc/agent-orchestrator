@@ -42,7 +42,7 @@ Inicia un worker local y revisa su primer diff. Necesitas Git 2.25 o posterior. 
 
 1. **[Descarga la aplicación de escritorio](https://orchestrator.inc/download/)** para macOS, Windows o Linux, instálala y abre Orchestrator. La aplicación inicia el daemon local, así que no necesitas usar la CLI `ao`.
 2. **Conecta un agente de programación.** Instala un [agente compatible](#agentes-compatibles) como Claude Code o Codex e inicia sesión en él desde **Harnesses** durante la configuración o en **Settings → Agents**.
-3. **Añade tu repositorio.** Usa el cuadro de diálogo que se abre tras la configuración o haz clic en **+** junto a **Projects** u **Orchestrators**. Elige **On this computer** si aparece la opción.
+3. **Añade tu repositorio.** Usa el cuadro de diálogo que se abre tras la configuración o haz clic en **+** junto a **Projects** u **Orchestrators**. Elige **On this computer** si aparece la opción. Si **New orchestrator** no ofrece **Start from scratch**, usa **New project** si está disponible o actualiza la aplicación de escritorio.
 
    - **New project** — Elige **Open a local folder** (**Abrir repositorio local**) y selecciona tu clon. Si se te solicita, haz clic en **Create and start**.
    - **New orchestrator** — Elige **Start from scratch** y haz clic en **Continue**. Revisa el nombre y el objetivo y vuelve a hacer clic en **Continue**. Elige **Add a local folder** (**Añadir una carpeta local**). Deja seleccionado solo tu clon y haz clic en **Continue**.
