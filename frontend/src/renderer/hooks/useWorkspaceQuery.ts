@@ -23,7 +23,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
-import { getEventsConnectionState } from "../lib/events-connection";
+import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
 import { queryClient } from "../lib/query-client";
@@ -372,7 +372,13 @@ class DaemonNotReadyError extends Error {
 	}
 }
 
-async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
+const waitingForStream = new WeakSet<QueryClient>();
+
+export function workspaceReadWaitingForStream(client: QueryClient): boolean {
+	return waitingForStream.has(client);
+}
+
+async function fetchWorkspaces({ client }: { client: QueryClient }): Promise<WorkspaceSummary[]> {
 	// A rename confirmed while this read is out shows over what it returns.
 	const readStartedAt = renameReadStarted();
 	if (usesPreviewWorkspaceData) {
@@ -385,6 +391,21 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	}
 	if (!hasTrustedApiBaseUrl()) {
 		throw new DaemonNotReadyError();
+	}
+
+	if (typeof EventSource !== "undefined" && getEventsConnectionState() !== "connected" && !client.getQueryData(workspaceQueryKey)) {
+		waitingForStream.add(client);
+		await new Promise<void>((resolve) => {
+			const finish = () => {
+				unsubscribe();
+				clearTimeout(timer);
+				resolve();
+			};
+			const unsubscribe = subscribeEventsConnection(finish);
+			const timer = setTimeout(finish, 250);
+		});
+		waitingForStream.delete(client);
+		if (!hasTrustedApiBaseUrl()) throw new DaemonNotReadyError();
 	}
 
 	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
@@ -572,6 +593,36 @@ queryClient.setQueryDefaults(["remote-workspaces"], {
 	},
 });
 
+export async function readLocalSession(sessionId: string) {
+	const readStartedAt = renameReadStarted();
+	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
+		params: { path: { sessionId } },
+	});
+	if (error) throw error;
+	return { session: data?.session, readStartedAt };
+}
+
+export function patchWorkspaceSession(client: QueryClient, session: components["schemas"]["ControllersSessionView"], readStartedAt: number): boolean {
+	const requestedOutput: string | undefined = session.requestedOutput;
+	if (session.kind === "subagent" || requestedOutput === "routine") return true;
+	const state = client.getQueryState<WorkspaceSummary[]>(workspaceQueryKey);
+	if (state?.status !== "success" || state.isInvalidated || !state.data) return false;
+	const workspaceId = session.projectId || STANDALONE_WORKSPACE_ID;
+	const project = state.data.find((workspace) => workspace.id === workspaceId);
+	if (!project && session.projectId) return false;
+	const projects = project ? state.data : [...state.data, standaloneWorkspace([])];
+	const next = projects.map((workspace) => {
+		if (workspace.id !== workspaceId) return workspace;
+		const row = session.projectId ? toWorkspaceSession(session, workspace) : toLocalWorkspaceSession(session, workspace.id, workspace.name);
+		const sessions = workspace.sessions.slice();
+		const index = sessions.findIndex((item) => item.id === session.id);
+		sessions[index < 0 ? sessions.length : index] = withOptimisticSessionTitle(row, readStartedAt);
+		return { ...workspace, sessions };
+	});
+	client.setQueryData(workspaceQueryKey, applyOptimisticSessionKills(next), { updatedAt: state.dataUpdatedAt });
+	return true;
+}
+
 // Shared so route loaders can prefetch via queryClient.ensureQueryData (paired
 // with the router's defaultPreload: "intent") and the hook reads the same cache.
 // No refetchInterval here: every observer that carries one runs its own timer,
@@ -707,8 +758,10 @@ export const workspaceQueryOptions = {
 };
 
 export const workspaceRefetchInterval = (query: Query<WorkspaceSummary[]>) => {
-	if (workspaceStatusesChecking(query.state.data)) return 300;
-	return getEventsConnectionState() === "connected" ? 60_000 : 15_000;
+	const interval = workspaceStatusesChecking(query.state.data) ? 300 : getEventsConnectionState() === "connected" ? 60_000 : 15_000;
+	const lastRead = Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt);
+	if (!lastRead || query.state.fetchStatus !== "idle") return interval;
+	return Math.max(1, interval - Math.max(0, Date.now() - lastRead));
 };
 
 /**
@@ -1637,12 +1690,7 @@ export function directSessionQueryOptions(queryClient: QueryClient, sessionId: s
 		retry: (attempt: number, error: Error) => apiErrorCode(error) === "SESSION_NOT_FOUND" && attempt < 4,
 		retryDelay: 250,
 		queryFn: async () => {
-			const readStartedAt = renameReadStarted();
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
-				params: { path: { sessionId } },
-			});
-			if (error) throw error;
-			const session = data?.session;
+			const { session, readStartedAt } = await readLocalSession(sessionId);
 			if (!session) return undefined;
 			const project = session.projectId
 				? (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.find((workspace) => workspace.id === session.projectId) ??

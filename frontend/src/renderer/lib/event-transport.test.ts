@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
+import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
+import { markSessionArchived, workspaceQueryKey, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import type { WorkspaceSummary } from "../types/workspace";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 
 const {
@@ -13,6 +16,7 @@ const {
 	baseUrlForHostMock,
 	subscribeConnectedHostsMock,
 	unsubscribeConnectedHostsMock,
+	localGetMock,
 	remoteGetMock,
 } = vi.hoisted(() => ({
 	onStatusMock: vi.fn(),
@@ -25,6 +29,7 @@ const {
 	baseUrlForHostMock: vi.fn((_hostId: string): string | undefined => undefined),
 	subscribeConnectedHostsMock: vi.fn(),
 	unsubscribeConnectedHostsMock: vi.fn(),
+	localGetMock: vi.fn(),
 	remoteGetMock: vi.fn(),
 }));
 
@@ -35,10 +40,12 @@ vi.mock("./bridge", () => ({
 }));
 
 vi.mock("./api-client", () => ({
+	apiClient: { GET: localGetMock },
 	apiErrorCode: () => undefined,
 	// Streams keep the daemon base URL here; api-client.test.ts covers the stream host.
 	eventStreamBaseUrl: (baseUrl: string) => baseUrl.replace(/\/+$/, ""),
 	getApiBaseUrl: getApiBaseUrlMock,
+	getApiDaemonStatus: () => ({ state: "stopped" }),
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
 }));
@@ -128,6 +135,7 @@ beforeEach(() => {
 	baseUrlForHostMock.mockReset().mockReturnValue(undefined);
 	subscribeConnectedHostsMock.mockReset().mockReturnValue(unsubscribeConnectedHostsMock);
 	unsubscribeConnectedHostsMock.mockReset();
+	localGetMock.mockReset();
 	remoteGetMock.mockReset().mockResolvedValue({ data: {
 		conversationId: "remote-conversation", sessionId: "same", mode: "chat", controller: "idle",
 		latestSequence: 0, messages: [], activities: [],
@@ -1334,7 +1342,255 @@ describe("id-only session updates", () => {
 		vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["workspaces"]').length;
 	afterEach(() => vi.useRealTimers());
 
-	it("refreshes the workspace at most once per interval for a stream of id-only updates", async () => {
+	it("shares the cold read with stream open and catches up on a reconnect", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		let version = 0;
+		localGetMock.mockImplementation(async (path: string) => path === "/api/v1/projects"
+			? { data: { projects: [{ id: "p", name: "Project" }] } }
+			: { data: { sessions: [{ id: "a", projectId: "p", displayName: String(++version), status: "working", activity: { state: "active" } }] } });
+		const observer = new QueryObserver(client, workspaceQueryOptions);
+		const unsubscribe = observer.subscribe(() => undefined);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const confirmation = client.fetchQuery({ ...workspaceQueryOptions, staleTime: 0 });
+			expect(localGetMock).not.toHaveBeenCalled();
+			cdcSources()[0].onopen?.();
+			await confirmation;
+			await vi.advanceTimersByTimeAsync(500);
+			expect(observer.getCurrentResult().data?.[0].sessions[0].title).toBe("1");
+			cdcSources()[0].onopen?.();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(observer.getCurrentResult().data?.[0].sessions[0].title).toBe("2");
+		} finally {
+			unsubscribe();
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("patches three distinct rows in place, keeps a pending kill and falls back for four", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }, { id: "unchanged" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		const listReadAt = client.getQueryState(workspaceQueryKey)?.dataUpdatedAt;
+		localGetMock.mockImplementation(async (_path, { params: { path: { sessionId: id } } }) => ({
+			data: { session: { id, projectId: "p", status: "working", activity: { state: "active" } } },
+		}));
+		const disconnect = createEventTransport(client).connect();
+		trackOptimisticSessionKill("b");
+		try {
+			for (const id of ["a", "b", "c", "a"]) idOnly(id);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			const rows = client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.[0].sessions;
+			expect(rows).toMatchObject([{ id: "a", status: "working" }, { id: "unchanged" }, { id: "b", status: "terminated" }, { id: "c", status: "working" }]);
+			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(false);
+			expect(client.getQueryState(workspaceQueryKey)?.dataUpdatedAt).toBe(listReadAt);
+			for (const id of ["a", "b", "c", "d"]) idOnly(id);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(true);
+		} finally {
+			clearOptimisticSessionKill("b");
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("keeps hidden detail rows out of the board and preserves list errors until a full retry", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		localGetMock.mockImplementation(async (_path, { params: { path: { sessionId: id } } }) => ({
+			data: { session: { id, projectId: "p", kind: id === "child" ? "subagent" : "worker", requestedOutput: id === "task" ? "routine" : undefined } },
+		}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			idOnly("child");
+			idOnly("task");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(client.getQueryData(workspaceQueryKey)).toEqual(initial);
+			const error = new Error("session list unavailable");
+			await client.prefetchQuery({ queryKey: workspaceQueryKey, queryFn: () => Promise.reject(error), retry: false });
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(5_200);
+			expect(client.getQueryState(workspaceQueryKey)).toMatchObject({ status: "error", error, isInvalidated: true, data: initial });
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("reads the row after a list that predates the event completes", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		let finish!: () => void;
+		const poll = client.fetchQuery({ queryKey: workspaceQueryKey, queryFn: () => new Promise((resolve) => {
+			finish = () => resolve(initial);
+		}) });
+		localGetMock.mockResolvedValue({ data: { session: { id: "a", projectId: "p", displayName: "new" } } });
+		const disconnect = createEventTransport(client).connect();
+		try {
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(localGetMock).not.toHaveBeenCalled();
+			finish();
+			await poll;
+			await vi.advanceTimersByTimeAsync(0);
+			expect(client.getQueryData(workspaceQueryKey)).toMatchObject([{ sessions: [{ id: "a", title: "new" }] }]);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("counts outstanding reads toward the limit across overlapping batches", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		client.setQueryData(workspaceQueryKey, [{ id: "p", sessions: [] }]);
+		localGetMock.mockImplementation(() => new Promise(() => {}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			for (const id of ["a", "b", "c"]) idOnly(id);
+			await vi.advanceTimersByTimeAsync(200);
+			idOnly("d");
+			await vi.advanceTimersByTimeAsync(5_200);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(true);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it.each(["daemon replacement", "failed poll", "status change", "kill rollback"])("discards the delayed row and retries the list after %s", async (reason) => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", sessions: [{ id: "a" }] }];
+		let finish!: () => void;
+		localGetMock.mockImplementation(() => new Promise((resolve) => {
+			finish = () => resolve({ data: { session: { id: "a", projectId: "p", displayName: "obsolete" } } });
+		}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const status = onStatusMock.mock.calls[0][0];
+			status({ state: "ready", port: 3001, pid: 10 });
+			await vi.advanceTimersByTimeAsync(5_100);
+			client.setQueryData(workspaceQueryKey, initial);
+			if (reason === "kill rollback") {
+				trackOptimisticSessionKill("a");
+				client.setQueryData(workspaceQueryKey, [{ id: "p", sessions: [{ id: "a", isTerminated: true }] }]);
+			}
+			const invalidate = vi.spyOn(client, "invalidateQueries");
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(160);
+			if (reason === "daemon replacement") {
+				status({ state: "ready", port: 3001, pid: 11 });
+			} else if (reason === "status change") {
+				sessionRow("a", "waiting_input");
+			} else if (reason === "kill rollback") {
+				clearOptimisticSessionKill("a");
+				client.setQueryData(workspaceQueryKey, initial);
+			} else {
+				await client.prefetchQuery({ queryKey: workspaceQueryKey, queryFn: () => Promise.reject(new Error("poll failed")), retry: false });
+			}
+			finish();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(client.getQueryData(workspaceQueryKey)).toEqual(initial);
+			await vi.advanceTimersByTimeAsync(5_200);
+			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(true);
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: workspaceQueryKey }, { cancelRefetch: false });
+			if (reason === "failed poll") expect(client.getQueryState(workspaceQueryKey)?.status).toBe("error");
+		} finally {
+			clearOptimisticSessionKill("a");
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it.each(["failure", "cancellation", "cancelled fallback"])("retries a list covering a row update after %s", async (reason) => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }, { id: "b" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		const queryFn = vi.fn().mockResolvedValue([{ ...initial[0], sessions: [{ id: "b", isTerminated: true }] }]);
+		if (reason === "failure") queryFn.mockRejectedValueOnce(new Error("list failed"));
+		else queryFn.mockImplementationOnce(() => new Promise(() => {}));
+		const observer = new QueryObserver(client, { queryKey: workspaceQueryKey, queryFn, retry: false, staleTime: Infinity });
+		const unsubscribe = observer.subscribe(() => undefined);
+		let finish!: () => void;
+		localGetMock.mockImplementation(() => new Promise((resolve) => {
+			finish = () => resolve({ data: { session: { id: "a", projectId: "p", displayName: "obsolete" } } });
+		}));
+		if (reason === "cancelled fallback") localGetMock.mockRejectedValueOnce(new Error("row unavailable"));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(160);
+			sessionRow("a", "waiting_input");
+			if (reason === "failure") finish();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(queryFn).toHaveBeenCalledTimes(1);
+			if (reason !== "failure") {
+				await markSessionArchived(client, "b");
+				if (reason === "cancellation") finish();
+				await vi.advanceTimersByTimeAsync(0);
+			}
+			expect(client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.[0].sessions[0]).toEqual({ id: "a" });
+			await vi.advanceTimersByTimeAsync(5_200);
+			expect(queryFn).toHaveBeenCalledTimes(2);
+			expect(observer.getCurrentResult().data).toMatchObject([{ sessions: [{ id: "b", isTerminated: true }] }]);
+		} finally {
+			unsubscribe();
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("limits slow rows to one catch-up and respects newer lists and confirmed archives", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const snapshot = (title: string) => [{ id: "p", name: "Project", sessions: [{ id: "a", title }] }];
+		client.setQueryData(workspaceQueryKey, snapshot("initial"));
+		let finish!: (title: string) => void;
+		localGetMock.mockImplementation(() => new Promise((resolve) => {
+			finish = (displayName) => resolve({ data: { session: { id: "a", projectId: "p", displayName, status: "working", activity: { state: "active" } } } });
+		}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			for (let i = 0; i < 5; i++) {
+				idOnly("a");
+				await vi.advanceTimersByTimeAsync(200);
+			}
+			expect(localGetMock).toHaveBeenCalledTimes(1);
+			finish("first");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(localGetMock).toHaveBeenCalledTimes(2);
+			await client.fetchQuery({ queryKey: workspaceQueryKey, queryFn: () => snapshot("newer") });
+			finish("obsolete");
+			await vi.advanceTimersByTimeAsync(500);
+			expect(client.getQueryData(workspaceQueryKey)).toEqual(snapshot("newer"));
+			expect(localGetMock).toHaveBeenCalledTimes(2);
+
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			await markSessionArchived(client, "a");
+			finish("live before archive");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(client.getQueryData(workspaceQueryKey)).toMatchObject([{ sessions: [{ id: "a", isTerminated: true }] }]);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("throttles the list fallback when the workspace cache is missing", async () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
 		const disconnect = createEventTransport(client).connect();
@@ -1343,7 +1599,6 @@ describe("id-only session updates", () => {
 			for (const sessionId of ["a", "b", "c"]) idOnly(sessionId);
 			await vi.advanceTimersByTimeAsync(100);
 		}
-		// The first update refreshes at once (t=0), then one refresh at 5 s and 10 s.
 		expect(workspaceRefreshes(client)).toBe(3);
 		// While the workspace waits, the editor handoff still refreshes at once.
 		idOnly("d");

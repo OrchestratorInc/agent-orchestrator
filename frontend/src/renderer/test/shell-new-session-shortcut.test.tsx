@@ -1206,7 +1206,14 @@ describe("shell route loader", () => {
 		vi.mocked(refreshDaemonStatus).mockClear();
 	});
 
+	it("leaves the cold workspace read to the shell that opens the event stream", async () => {
+		const fetchQuery = vi.fn();
+		await loader({ context: { queryClient: { fetchQuery, getQueryData: () => undefined, getQueryState: () => undefined } } });
+		expect(fetchQuery).not.toHaveBeenCalled();
+	});
+
 	it("treats a workspace fetch cancelled by a newer refetch as warmed, not a shell error", async () => {
+		setEventsConnectionState("disconnected");
 		const fetchQuery = vi.fn(() => Promise.reject(new CancelledError()));
 		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).resolves.toBeUndefined();
 		expect(fetchQuery).toHaveBeenCalledTimes(1);
@@ -1214,6 +1221,7 @@ describe("shell route loader", () => {
 
 	it("still fails the shell on a real workspace fetch error", async () => {
 		const failure = new Error("daemon down");
+		setEventsConnectionState("disconnected");
 		const fetchQuery = vi.fn(() => Promise.reject(failure));
 		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).rejects.toBe(failure);
 	});

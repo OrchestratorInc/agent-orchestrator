@@ -212,7 +212,9 @@ export const Route = createFileRoute("/_shell")({
 		}
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
 		if (useUiStore.getState().firstRunLaunch) return;
-		const errored = context.queryClient.getQueryState?.(workspaceQueryKey)?.status === "error";
+		const workspaceState = context.queryClient.getQueryState?.(workspaceQueryKey);
+		if (!usesPreviewWorkspaceData && getEventsConnectionState() === "idle" && !workspaceState) return;
+		const errored = workspaceState?.status === "error";
 		if (liveReady && !errored) {
 			const cached = context.queryClient.getQueryData?.(workspaceQueryKey);
 			if (cached !== undefined) return cached;
@@ -563,6 +565,7 @@ function ShellLayout() {
 	}, [daemonIsReady, harnessUpdateDaemonKey]);
 	const [workspaceStartupState, setWorkspaceStartupState] = useState<"loading" | "ready" | "error">("loading");
 	const workspaceStartupBaselineRef = useRef(0);
+	const coldStartDaemon = useRef(workspaceQuery.data === undefined ? getApiDaemonStatus() : undefined);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
@@ -1421,8 +1424,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			};
 		}
 
-		workspaceStartupBaselineRef.current =
-			queryClient.getQueryState(workspaceQueryKey)?.dataUpdatedAt ?? 0;
+		const snapshot = queryClient.getQueryState(workspaceQueryKey);
+		const initial = coldStartDaemon.current;
+		coldStartDaemon.current = undefined;
+		if (initial?.state === "ready" && initial.port === daemonStatus.port && initial.pid === getApiDaemonStatus().pid && snapshot?.status === "success") {
+			setWorkspaceStartupState("ready");
+			return;
+		}
+		workspaceStartupBaselineRef.current = snapshot?.dataUpdatedAt ?? 0;
 		setWorkspaceStartupState("loading");
 		void queryClient
 			.fetchQuery({ ...workspaceQueryOptions, staleTime: 0 })
