@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { SubagentSession } from "../components/chat/subagent-team";
 import { clientForSessionHost } from "../lib/host-clients";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -7,12 +7,9 @@ import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 const NONE: ReadonlyMap<string, SubagentSession> = new Map();
 const hostsWithoutSubagents = new Set<string>();
 
-/** The subagents a session started, by session id, or undefined until they are first read. The workspace list leaves them out. */
-export function useSubagentSessions(
-	parentSessionId: string | undefined,
-	hostId?: string,
-): ReadonlyMap<string, SubagentSession> | undefined {
-	const { data, isError } = useQuery({
+/** Every session that works in a session's folder for it: its subagents and the chats the user opened in tabs. */
+export function subagentSessionsQueryOptions(parentSessionId: string | undefined, hostId?: string) {
+	return queryOptions({
 		queryKey: [...workspaceQueryKeyForHost(hostId), "subagents", parentSessionId],
 		queryFn: async ({ signal }) => {
 			if (hostsWithoutSubagents.has(hostId ?? "")) return [];
@@ -30,5 +27,13 @@ export function useSubagentSessions(
 		},
 		enabled: Boolean(parentSessionId),
 	});
-	return useMemo(() => (data ? new Map(data.map((session) => [session.id, session])) : isError ? NONE : undefined), [data, isError]);
+}
+
+/** The subagents a session started, by session id, or undefined until they are first read. The workspace list leaves them out. */
+export function useSubagentSessions(
+	parentSessionId: string | undefined,
+	hostId?: string,
+): ReadonlyMap<string, SubagentSession> | undefined {
+	const { data, isError } = useQuery(subagentSessionsQueryOptions(parentSessionId, hostId));
+	return useMemo(() => (data ? new Map(data.filter((session) => !session.startedByUser).map((session) => [session.id, session])) : isError ? NONE : undefined), [data, isError]);
 }

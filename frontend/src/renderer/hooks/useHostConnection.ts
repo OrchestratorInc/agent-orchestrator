@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { connectedHost, connectedHosts, subscribeConnectedHosts } from "../lib/host-clients";
-import { LOCAL_HOST, type HostId } from "../lib/hosts";
+import { baseUrlForHost, connectedHost, connectedHosts, subscribeConnectedHosts } from "../lib/host-clients";
+import { cloudHostOrg, LOCAL_HOST, type HostId } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
 
 const NO_HOSTS: HostId[] = [];
@@ -11,7 +11,7 @@ export function useHostConnection(hostId?: HostId) {
 	return {
 		hostId,
 		isRemote: Boolean(hostId && hostId !== LOCAL_HOST),
-		baseUrl: connection?.base,
+		baseUrl: cloudHostOrg(hostId) ? baseUrlForHost(hostId!) : connection?.base,
 		label: connection?.label,
 	};
 }

@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -371,11 +373,18 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 		Text: queued.Text, Content: content, Origin: queued.Origin,
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 		SenderDisplayName: queued.SenderDisplayName,
+		SenderHost:        queued.SenderHost,
+	}
+	edited, err := c.answerEdited(ctx, queued.ClientMessageID)
+	if err != nil {
+		release()
+		return PromoteQueuedTurnResult{}, err
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
+	providerMessage = c.providerImages(excerptDeliveryMessage(providerMessage))
 	sentAt := c.now()
-	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
+	ref, err := steerer.Steer(ctx, target, providerMessage)
 	if err != nil {
 		classified := classify(err)
 		switch {
@@ -403,6 +412,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID}, SentAt: sentAt, Taken: ref.Taken,
+		AnswerEdited: edited,
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -631,6 +641,16 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 				persistContext: "persist no-active-turn refusal",
 			})
 	}
+	// Only provider dispatch can give an unrecorded steer ownership of
+	// staged files. A failed look-up or reservation must leave them releasable.
+	keepFiles := false
+	if msg.UploadedFiles {
+		settle, holdErr := holdMessageAttachments(ctx, c.store, c.log, c.sessionID, []string{msg.Text})
+		if holdErr != nil {
+			return SteerResult{}, holdErr
+		}
+		defer func() { settle(keepFiles) }()
+	}
 	if msg.ClientMessageID != "" {
 		delivery, created, reserveErr := c.store.ReserveSteerDelivery(
 			ctx, c.conversation.ID, msg.ClientMessageID, requestJSON, c.now())
@@ -679,9 +699,11 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 
 	ref, err := steerer.Steer(ctx, turn, providerMessage)
+	keepFiles = true
 	if err != nil {
 		kind, definitive, refused := classifySteerRejection(err)
 		if definitive {
+			keepFiles = false
 			if len(batch) > 0 {
 				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
 					return SteerResult{}, errors.Errorf("%w: release refused batch: %w", ErrSteerDeliveryUncertain, releaseErr)
@@ -920,6 +942,12 @@ func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 	if err != nil {
 		return "", errors.Errorf("encode steer delivery request: %w", err)
 	}
+	if msg.UploadedFiles {
+		// Reservation is not acceptance. Store only the replay identity so
+		// the draft trigger doesn't commit files before provider dispatch.
+		// The steer activity itself retains the message and its previews.
+		return fmt.Sprintf(`{"uploadSHA256":"%x"}`, sha256.Sum256(encoded)), nil
+	}
 	return string(encoded), nil
 }
 
@@ -1039,8 +1067,9 @@ type steerProviderInput struct {
 	SourceTurnIDs []string
 	StoredOnTurn  bool
 	// SentAt is when it went to the provider, which may answer before the steer is recorded.
-	SentAt time.Time
-	Taken  bool
+	SentAt       time.Time
+	Taken        bool
+	AnswerEdited bool
 }
 
 func makeSteerActivity(
@@ -1066,6 +1095,9 @@ func makeSteerActivity(
 	if msg.SenderDisplayName != "" {
 		detail["senderDisplayName"] = msg.SenderDisplayName
 	}
+	if msg.SenderHost.HostID != "" {
+		detail["senderHost"] = msg.SenderHost
+	}
 	if msg.ClientMessageID != "" {
 		detail["clientMessageId"] = msg.ClientMessageID
 	}
@@ -1083,6 +1115,9 @@ func makeSteerActivity(
 		}
 		if providerInputs[0].Taken {
 			detail["taken"] = true
+		}
+		if providerInputs[0].AnswerEdited {
+			detail["answerEdited"] = true
 		}
 	}
 	if len(msg.Content) > 0 {
@@ -1104,6 +1139,19 @@ func makeSteerActivity(
 		// this id is AO's, not the provider's, and the two share a column.
 		ProviderItemID: steerItemID(msg.ClientMessageID),
 	}, nil
+}
+
+// answerEdited reports a question's answer the user edited in the queue: the
+// question still shows the first answer, so the chat keeps this one too.
+func (c *Controller) answerEdited(ctx context.Context, clientMessageID string) (bool, error) {
+	if !strings.HasPrefix(clientMessageID, ports.ChatInputAnswerPrefix) {
+		return false, nil
+	}
+	message, found, err := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, clientMessageID)
+	if err != nil {
+		return false, errors.Errorf("read queued answer %s: %w", clientMessageID, err)
+	}
+	return found && message.Revision > 0, nil
 }
 
 // steerItemID is the dedupe key for a recorded steer, or empty when the caller

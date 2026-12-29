@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { CloudCpError } from "../../lib/cloud-cp";
 import type { UseCoderTemplatesResult } from "../../hooks/useCoderTemplates";
+import { TooltipProvider } from "../ui/tooltip";
 import { CoderSettingsSection } from "./CoderSettingsSection";
 
 // Mutable mock state so each test drives the loaded config and the template list
@@ -46,6 +47,7 @@ function renderSection(queryClient = new QueryClient()) {
 		<QueryClientProvider client={queryClient}>
 			<CoderSettingsSection />
 		</QueryClientProvider>,
+		{ wrapper: TooltipProvider },
 	);
 }
 

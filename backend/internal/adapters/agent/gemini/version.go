@@ -7,11 +7,15 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 var versionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
+
+const minimumVersion = "0.60.0"
 
 func supportedVersion(output string) bool {
 	match := versionPattern.FindStringSubmatch(output)
@@ -36,8 +40,12 @@ func checkVersion(ctx context.Context, binary string) error {
 	if err != nil {
 		return errors.Errorf("gemini: check CLI version: %w", err)
 	}
-	if !supportedVersion(string(output)) {
-		return errors.Errorf("gemini: CLI 0.60.0 or newer is required")
+	installed := versionPattern.FindString(string(output))
+	if installed == "" {
+		return errors.Errorf("gemini: CLI reported no version; %s or newer is required", minimumVersion)
+	}
+	if !supportedVersion(installed) {
+		return errors.WithStack(&ports.AgentVersionUnsupportedError{Harness: domain.HarnessGemini, Installed: installed, Minimum: minimumVersion})
 	}
 	return nil
 }

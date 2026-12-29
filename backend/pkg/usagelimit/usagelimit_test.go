@@ -138,6 +138,8 @@ func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
 			"You've hit your session limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z"},
 		{"Claude in details", `ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"You’ve hit your weekly limit · resets 9pm (Asia/Kolkata)"}}`,
 			"You’ve hit your weekly limit · resets 9pm (Asia/Kolkata)", "2026-10-15T15:30:00Z"},
+		{"Claude with a full context", `ACP prompt: {"code":-32603,"message":"Internal error: Prompt is too long · automatic compaction failed: You've hit your Opus limit · resets 11:50pm (UTC)"}`,
+			"You've hit your Opus limit · resets 11:50pm (UTC)", "2026-10-14T23:50:00Z"},
 		{"Codex", "You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
 			"You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.", ""},
 		{"Codex prefixed", "Codex turn failed: You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
@@ -191,6 +193,8 @@ func TestKind(t *testing.T) {
 		{"Your organization's prepaid balance is insufficient. Contact your administrator to add funds.", "credits"},
 		{"The Claude account has no available quota.", "usage"},
 		{"You've hit your usage limit · resets 12am (Asia/Kolkata)", "usage"},
+		{"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again later.", "usage"},
+		{"Your workspace is out of credits. Add credits to continue.", "credits"},
 	} {
 		if got := Kind(tc.message); got != tc.kind {
 			t.Errorf("Kind(%q) = %q, want %q", tc.message, got, tc.kind)

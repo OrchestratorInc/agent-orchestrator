@@ -15,6 +15,7 @@ import { SettingsSection } from "./SettingsSection";
 const GROUPS = [
 	{ kind: "simulator", title: "settings.storage.simulators" },
 	{ kind: "emulator", title: "settings.storage.emulators" },
+	{ kind: "build", title: "settings.storage.builds" },
 	{ kind: "session", title: "settings.storage.sessions" },
 ] as const;
 const SESSIONS_SHOWN = 5;
@@ -49,7 +50,7 @@ function itemStatus(item: StorageItem, t: TFunction, locale: string): string {
 	return item.ended ? t("settings.storage.ended", { when }) : t("settings.storage.active", { when });
 }
 
-/** Settings › Storage: what simulators, emulators and session packages take on this computer, and deleting them. */
+/** Settings › Storage: what simulators, emulators, saved app builds and session packages take on this computer, and deleting them. */
 export function StorageSection() {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.language;
@@ -100,8 +101,9 @@ export function StorageSection() {
 	const used = items.length > 0 && !storage.measuring ? formatSize(total(items), locale) : "";
 	const groups = GROUPS.map((group) => ({ ...group, rows: items.filter((item) => item.kind === group.kind), unreadable: storage.errors?.[group.kind] }))
 		.filter(({ kind, rows, unreadable }) => rows.length > 0 || unreadable || (kind === "session" && storage.measuring));
-	const askedDevices = asked.filter((item) => item.kind !== "session").length;
-	const askedSessions = asked.length - askedDevices;
+	const askedSessions = asked.filter((item) => item.kind === "session").length;
+	const askedBuilds = asked.filter((item) => item.kind === "build").length;
+	const askedDevices = asked.length - askedSessions - askedBuilds;
 	const askedSize = formatSize(total(asked), locale);
 
 	return (
@@ -148,11 +150,12 @@ export function StorageSection() {
 						{!unreadable && rows.length === 0 ? <p className="settings-content-row text-control text-settings-muted">{t("settings.storage.measuring")}</p> : null}
 						{shown.map((item) => {
 							const key = storageKey(item);
+							const project = (item.kind === "session" || item.kind === "build") && item.detail ? (projects.data?.get(item.detail) ?? item.detail) : undefined;
 							return (
 								<StorageRow
 									key={key}
-									item={item}
-									place={(kind === "session" && item.detail && projects.data?.get(item.detail)) || item.detail}
+									name={item.kind === "build" && project ? project : item.name}
+									place={item.kind === "build" ? item.name : (project ?? item.detail)}
 									size={item.bytes == null ? "–" : formatSize(item.bytes, locale)}
 									status={itemStatus(item, t, locale)}
 									checked={ticked.has(key)}
@@ -200,6 +203,7 @@ export function StorageSection() {
 				title={total(asked) === 0 ? t("settings.storage.confirmUnmeasured") : t("settings.storage.confirm", { size: unmeasured(asked) ? t("settings.storage.atLeast", { size: askedSize }) : askedSize })}
 				description={[
 					askedDevices > 0 ? t("settings.storage.confirmDevices", { count: askedDevices }) : "",
+					askedBuilds > 0 ? t("settings.storage.confirmBuilds", { count: askedBuilds }) : "",
 					askedSessions > 0 ? t("settings.storage.confirmSessions", { count: askedSessions }) : "",
 				].filter(Boolean).join(" ")}
 				confirmLabel={t("settings.storage.delete")}
@@ -214,8 +218,8 @@ export function StorageSection() {
 	);
 }
 
-function StorageRow({ item, place, size, status, checked, deletable, deleting, failure, onTick }: {
-	item: StorageItem;
+function StorageRow({ name, place, size, status, checked, deletable, deleting, failure, onTick }: {
+	name: string;
 	place?: string;
 	size: string;
 	status: string;
@@ -234,7 +238,7 @@ function StorageRow({ item, place, size, status, checked, deletable, deleting, f
 		<label className={cn("settings-row-bar gap-3", deletable && "transition-colors duration-(--duration-fast) hover:bg-(--color-bg-settings-row-hover)")}>
 			{deletable ? <Checkbox checked={checked} onCheckedChange={(on) => onTick(on === true)} /> : <span className="size-4 shrink-0" />}
 			<span className="min-w-0 flex-1">
-				<span className="block truncate text-sm leading-5 text-settings-label">{item.name}</span>
+				<span className="block truncate text-sm leading-5 text-settings-label">{name}</span>
 				<span role={failedNow ? "alert" : undefined} className={cn("mt-0.5 block text-control leading-4", failedNow ? "text-pretty text-error" : "truncate text-settings-muted")}>{detail}</span>
 			</span>
 			<span className="shrink-0 text-control text-settings-muted tabular-nums">{size}</span>

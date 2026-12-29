@@ -10,6 +10,12 @@ an agent mid-turn, use `--steer`.
 A message the user sends to an orchestrator in Orchestrator V2 is the exception:
 it always reaches the running turn, or runs next.
 
+Use `ao send <id> "Check these" --attach screen.png --attach notes.txt`.
+To forward a file from this chat, give its `.ao/attachments/…` path.
+The text is optional with `--attach`. Send up to eight files. Retry the same
+files and text with the same `--client-message-id`. If a terminal still reports
+an unconfirmed send, check that session before sending anything else.
+
 ## Syntax
 
 ```
@@ -59,7 +65,7 @@ the JSON result.
 | `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
 | `--session string` | Session id | Required unless given as the first argument |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
-| `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
+| `--client-message-id string` | Stable handle for safe retries | Generated with `--steer` or `--attach` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
 | `--timeout duration` | With `--wait`, give up after this long and exit 4 | `10m` |
@@ -105,8 +111,9 @@ agent, and `[via ao send]` otherwise.
 
 `ao send --host <machine ID> --session <id> "<text>"` reaches a session on
 another of the user's machines (`ao hosts` lists them). It arrives there as
-`[via <your session> on <this machine>]` and shows in that chat as a message
-from you. Pass the machine's ID, not its name: two machines can share a name.
+`[via <your session> on <this machine>]`, with this machine's ID and your
+session's, so that chat shows it as from your session on this machine. Pass the
+machine's ID, not its name: two machines can share a name.
 To reach that machine's orchestrator, read its session from
 `ao orchestrator ls --host <machine ID>`; `ao session ls` leaves orchestrators
 out without `--all`. The `session_send` tool reaches only this machine.

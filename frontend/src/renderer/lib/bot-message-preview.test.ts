@@ -194,4 +194,19 @@ describe("shownChatMessages", () => {
 		const failed: ConversationItem = { ...answer, id: "a6", sequence: 6, detail: { event: "bot_reply", botReply: { name: "Dee", projectId: "docs", sessionId: "docs-1", status: "failed", text: "Dee didn't answer." } } };
 		expect(read([...chat, answer, failed], true)).toEqual({ text: "The API is ready.", unread: 1 });
 	});
+
+	it("keeps what a running wake said before the user's answer joined it out, and shows what follows", () => {
+		const at = "2026-12-20T00:00:01Z";
+		const base = { turnId: "wake", revision: 0, createdAt: at };
+		const wake: ConversationItem[] = [
+			{ ...base, kind: "message", id: "lead", sequence: 1, role: "user", origin: "automation", text: "Why you woke: worker report", streaming: false },
+			{ ...base, kind: "message", id: "note", sequence: 2, role: "assistant", origin: "provider", text: "Noted privately.", streaming: false },
+			{ ...base, kind: "activity", id: "answer", sequence: 3, activityKind: "system", status: "completed", summary: "Postgres", detail: { event: "steer", origin: "human", text: "Postgres", clientMessageId: "input-answer:q1" } },
+		];
+		const reply: ConversationItem = { ...base, kind: "message", id: "reply", sequence: 4, role: "assistant", origin: "provider", text: "Postgres it is.", streaming: false };
+		const running: ConversationTurn[] = [{ id: "wake", state: "running", requestedAt: at }];
+		const said = (items: ConversationItem[]) => shownChatMessages({ items, turns: running }, true).filter((message) => message.role === "assistant").map((message) => message.text);
+		expect(said(wake)).toEqual([]);
+		expect(said([...wake, reply])).toEqual(["Postgres it is."]);
+	});
 });

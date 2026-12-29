@@ -220,14 +220,11 @@ func (g *Guard) Deliver(ctx context.Context, id domain.SessionID, msg string) (O
 	return g.send(ctx, id, msg, g.refuseDeliver)
 }
 
-// DeliverWithComposerCheck is Deliver plus two optional callbacks, both run
-// while the same input lease is held. composerBusy checks for an unsent human
-// draft in the composer on the just-in-time session read, immediately before
-// the pane write; it returns true ONLY when a draft is positively proven, and
-// every uncertain or unprovable case must return false so delivery is preserved
-// (#5711). A proven draft refuses with SuppressedComposerBusy instead of
-// concatenating the operator's half-typed text with the delivered message.
-// When it returns (false, release) with a non-nil release, the guard holds that
+// ComposerCheck returns a fence release and any refusal found on the current screen.
+type ComposerCheck func(context.Context, domain.SessionRecord) (release func(), err error)
+
+// DeliverWithComposerCheck checks for a draft or decision under the input lease.
+// When it returns a non-nil release, the guard holds that
 // through the pane write and calls it after — Session Manager uses it to fence
 // terminal input across the final draft proof and the write so a human keystroke
 // cannot land between them.
@@ -238,10 +235,24 @@ func (g *Guard) DeliverWithComposerCheck(
 	ctx context.Context,
 	id domain.SessionID,
 	msg string,
-	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
+	composerBusy ComposerCheck,
 	after func(context.Context) error,
 ) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, composerBusy, after)
+	return g.DeliverWithReservation(ctx, id, msg, nil, composerBusy, after)
+}
+
+// DeliverWithReservation runs reserve against the admitted runtime under the
+// same input lease as the composer check and pane write. If the outcome is
+// anything other than Sent, a successful reservation can be cancelled.
+func (g *Guard) DeliverWithReservation(
+	ctx context.Context,
+	id domain.SessionID,
+	msg string,
+	reserve func(context.Context, domain.SessionRecord) error,
+	composerBusy ComposerCheck,
+	after func(context.Context) error,
+) (Outcome, error) {
+	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, reserve, composerBusy, after)
 }
 
 // DeliverUnderMutation applies the same just-in-time session safety checks as
@@ -413,10 +424,10 @@ func (g *Guard) NudgeCoordination(ctx context.Context, id domain.SessionID, msg 
 // available without scraping the terminal. Fail closed: a store error
 // suppresses the write rather than pressing Enter on an unknown state.
 func (g *Guard) send(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool)) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil)
+	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil, nil)
 }
 
-func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
+func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), reserve func(context.Context, domain.SessionRecord) error, composerBusy ComposerCheck, after func(context.Context) error) (Outcome, error) {
 	g.leaseMu.RLock()
 	lease := g.lease
 	g.leaseMu.RUnlock()
@@ -428,7 +439,7 @@ func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg st
 		}
 		defer release()
 	}
-	outcome, err := g.sendAdmitted(ctx, id, msg, refuse, composerBusy)
+	outcome, err := g.sendAdmittedChecked(ctx, id, msg, refuse, reserve, composerBusy)
 	if err == nil && outcome == Sent && after != nil {
 		if afterErr := after(ctx); afterErr != nil {
 			return outcome, afterErr
@@ -439,7 +450,7 @@ func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg st
 
 // sendAdmitted performs the durable safety read and the actual pane write. A
 // caller reaching it through send holds its input lease for this entire span.
-func (g *Guard) sendAdmitted(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy func(context.Context, domain.SessionRecord) (bool, func())) (Outcome, error) {
+func (g *Guard) sendAdmitted(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy ComposerCheck) (Outcome, error) {
 	return g.sendAdmittedChecked(ctx, id, msg, refuse, nil, composerBusy)
 }
 
@@ -447,7 +458,7 @@ func (g *Guard) sendAdmitted(ctx context.Context, id domain.SessionID, msg strin
 // proof (agent switching's handle/generation revalidation) and composerBusy a
 // caller-owned unsent-draft check; either may be nil. Both run after the refuse
 // policy and before the pane write, on the just-read record.
-func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), preWrite func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func())) (Outcome, error) {
+func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), preWrite func(context.Context, domain.SessionRecord) error, composerBusy ComposerCheck) (Outcome, error) {
 	rec, ok, err := g.store.GetSession(ctx, id)
 	if err != nil {
 		return SuppressedUnknown, errors.Errorf("guard %s: read session: %w", id, err)
@@ -497,17 +508,23 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	}
 	// Composer-occupancy check runs last, under the held input lease and on the
 	// just-read record: an unsent human draft here must not be concatenated with
-	// the delivered message (#5711). It refuses only on a positively proven draft.
+	// the delivered message (#5711). A live decision also refuses Enter.
 	// On delivery it may return a release that fences terminal input across the
 	// write; hold it until after the pane write so no keystroke interleaves.
 	if composerBusy != nil {
-		busy, release := composerBusy(ctx, rec)
+		release, checkErr := composerBusy(ctx, rec)
 		if release != nil {
 			defer release()
 		}
-		if busy {
+		if errors.Is(checkErr, ports.ErrTerminalMessageNotReady) {
+			return SuppressedAwaitingUser, nil
+		}
+		if errors.Is(checkErr, ports.ErrComposerBusy) {
 			g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", SuppressedComposerBusy.String(), "state", string(rec.Activity.State))
 			return SuppressedComposerBusy, nil
+		}
+		if checkErr != nil {
+			return SuppressedUnknown, checkErr
 		}
 	}
 	// A cancelled probe reports "no draft" so it fails open, but its caller is
