@@ -1666,7 +1666,7 @@ func TestCaptureFilteringOnDuplicateStart(t *testing.T) {
 	}
 }
 
-func TestSanitizeSummaryStripsRawInstallError(t *testing.T) {
+func TestInstallErrorSummaryIsFixed(t *testing.T) {
 	fp := &fakePlatform{
 		installErr: errors.New("adb: error: failed to install /tmp/build.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"),
 	}
@@ -1690,14 +1690,14 @@ func TestSanitizeSummaryStripsRawInstallError(t *testing.T) {
 		t.Fatal("expected result")
 	}
 	if strings.Contains(result.Result.Summary, "INSTALL_FAILED") {
-		t.Fatalf("summary should not contain raw adb output, got: %q", result.Result.Summary)
+		t.Fatalf("summary must not contain raw adb output, got: %q", result.Result.Summary)
 	}
-	if !strings.Contains(result.Result.Summary, "install failed:") {
-		t.Fatalf("summary should contain install failed prefix, got: %q", result.Result.Summary)
+	if result.Result.Summary != "install failed" {
+		t.Fatalf("summary = %q, want fixed 'install failed'", result.Result.Summary)
 	}
 }
 
-func TestSanitizeSummaryStripsRawTestError(t *testing.T) {
+func TestTestErrorSummaryIsFixed(t *testing.T) {
 	fp := &fakePlatform{
 		runErr: errors.New("INSTRUMENTATION_ABORTED: com.example.test/runner crashed with java.lang.OutOfMemoryError"),
 	}
@@ -1721,29 +1721,93 @@ func TestSanitizeSummaryStripsRawTestError(t *testing.T) {
 		t.Fatal("expected result")
 	}
 	if strings.Contains(result.Result.Summary, "OutOfMemoryError") {
-		t.Fatalf("summary should not contain raw error, got: %q", result.Result.Summary)
+		t.Fatalf("summary must not contain raw error, got: %q", result.Result.Summary)
 	}
-	if !strings.Contains(result.Result.Summary, "test execution failed:") {
-		t.Fatalf("summary should contain test execution failed prefix, got: %q", result.Result.Summary)
+	if result.Result.Summary != "test execution failed" {
+		t.Fatalf("summary = %q, want fixed 'test execution failed'", result.Result.Summary)
 	}
 }
 
-func TestSanitizeSummaryUnit(t *testing.T) {
+func TestRedactErrorStripsQueryParams(t *testing.T) {
 	cases := []struct {
+		name  string
 		input string
 		want  string
 	}{
-		{"Tests completed", "Tests completed"},
-		{"Tests failed", "Tests failed"},
-		{"install failed: adb: Failure [INSTALL_FAILED]", "install failed: see logs for details"},
-		{"test execution failed: INSTRUMENTATION_ABORTED: crash", "test execution failed: see logs for details"},
-		{"malformed xcresult: unexpected EOF", "malformed xcresult: see logs for details"},
-		{"cancelled: approval expired or revoked", "cancelled: approval expired or revoked"},
+		{
+			"transport error with signed URL",
+			`Get "https://artifacts.example.com/builds/app.apk?X-Amz-Credential=AKIA1234&X-Amz-Signature=abc123": dial tcp: connection refused`,
+			`Get "https://artifacts.example.com/builds/app.apk?<redacted>": dial tcp: connection refused`,
+		},
+		{
+			"parse error with query",
+			`parse "https://host/path?secret=s3cr3t": invalid control character in URL`,
+			`parse "https://host/path?<redacted>": invalid control character in URL`,
+		},
+		{
+			"no query string",
+			`connection refused`,
+			`connection refused`,
+		},
 	}
 	for _, tc := range cases {
-		got := sanitizeSummary(tc.input)
-		if got != tc.want {
-			t.Errorf("sanitizeSummary(%q) = %q, want %q", tc.input, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got := redactError(errors.New(tc.input))
+			if got != tc.want {
+				t.Errorf("redactError(%q)\n  got:  %q\n  want: %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildURLTransportErrorRedacted(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("should not reach handler")
+	}))
+	host := testHost(srv.URL)
+	client := srv.Client()
+	srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = host
+	runner.HTTPClient = client
+
+	sentinelQuery := "X-Amz-Credential=SENTINEL_SECRET_KEY&X-Amz-Signature=deadbeef"
+	signedURL := "https://" + host + "/builds/app.apk?" + sentinelQuery
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-000000000090",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		BuildURL:  signedURL,
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error from closed server")
+	}
+	if strings.Contains(err.Error(), "SENTINEL_SECRET_KEY") {
+		t.Fatalf("signed credential leaked in transport error: %s", err.Error())
+	}
+	if strings.Contains(err.Error(), "deadbeef") {
+		t.Fatalf("signed signature leaked in transport error: %s", err.Error())
+	}
+}
+
+func TestValidateBuildURLParseErrorRedacted(t *testing.T) {
+	badURL := "https://artifacts.example.com/builds/app.apk?secret=SENTINEL_VALUE" + string([]byte{0x7f})
+	_, err := validateBuildURL(badURL, "artifacts.example.com")
+	if err != nil && strings.Contains(err.Error(), "SENTINEL_VALUE") {
+		t.Fatalf("query param leaked in parse error: %s", err.Error())
+	}
+
+	_, err = validateBuildURL("://bad?secret=SENTINEL_VALUE", "artifacts.example.com")
+	if err == nil {
+		t.Fatal("expected error from invalid URL")
+	}
+	if strings.Contains(err.Error(), "SENTINEL_VALUE") {
+		t.Fatalf("query param leaked in parse error: %s", err.Error())
 	}
 }

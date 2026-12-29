@@ -53,20 +53,11 @@ func parseCapture(raw string) map[string]bool {
 	return m
 }
 
-func sanitizeSummary(s string) string {
-	for _, prefix := range []string{"install failed:", "test execution failed:", "malformed xcresult:"} {
-		if idx := strings.Index(s, prefix); idx >= 0 {
-			return s[:idx+len(prefix)] + " see logs for details"
-		}
-	}
-	return s
-}
-
 func filterResult(r *Result, capture map[string]bool) *Result {
 	if r == nil {
 		return nil
 	}
-	out := &Result{Passed: r.Passed, Summary: sanitizeSummary(r.Summary)}
+	out := &Result{Passed: r.Passed, Summary: r.Summary}
 	if capture["logs"] {
 		out.Logs = r.Logs
 		if len(out.Logs) > maxLogsBytes {
@@ -218,13 +209,12 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		defer close(rn.done)
 		defer runCancel()
 		if err := p.Install(runCtx, req.DeviceID, artifactPath); err != nil {
-			r := &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
 			rn.mu.Lock()
 			if runCtx.Err() != nil {
 				rn.cancelled.Store(true)
 				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
 			} else {
-				rn.result = filterResult(r, capture)
+				rn.result = filterResult(&Result{Passed: false, Summary: "install failed", Logs: err.Error()}, capture)
 			}
 			rn.mu.Unlock()
 			return
@@ -236,8 +226,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 				rn.cancelled.Store(true)
 				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
 			} else {
-				r := &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
-				rn.result = filterResult(r, capture)
+				rn.result = filterResult(&Result{Passed: false, Summary: "test execution failed", Logs: err.Error()}, capture)
 			}
 		} else {
 			rn.result = filterResult(&result, capture)
@@ -301,7 +290,7 @@ func (r *Runner) PollTest(_ context.Context, requestID string) (Status, error) {
 		result, err := rn.result, rn.err
 		rn.mu.Unlock()
 		if err != nil {
-			return Status{Result: &Result{Passed: false, Summary: sanitizeSummary(err.Error())}}, nil
+			return Status{Result: &Result{Passed: false, Summary: "test execution failed"}}, nil
 		}
 		return Status{Cancelled: rn.cancelled.Load(), Result: result}, nil
 	default:
@@ -388,11 +377,11 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL, nil)
 	if err != nil {
-		return fmt.Errorf("invalid build URL: %w", err)
+		return fmt.Errorf("invalid build URL for %s", redactURL(req.BuildURL))
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("fetching build artifact from %s: %w", redactURL(req.BuildURL), err)
+		return fmt.Errorf("fetching build artifact from %s failed: %s", redactURL(req.BuildURL), redactError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -462,7 +451,7 @@ func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "", fmt.Errorf("invalid build URL: %w", err)
+		return "", fmt.Errorf("invalid build URL: %s", redactError(err))
 	}
 	if u.Scheme != "https" {
 		return "", fmt.Errorf("build URL scheme must be https, got %q", u.Scheme)
@@ -488,6 +477,25 @@ func redactURL(u string) string {
 		return u[:i] + "?<redacted>"
 	}
 	return u
+}
+
+func redactError(err error) string {
+	s := err.Error()
+	var b strings.Builder
+	for {
+		i := strings.Index(s, "?")
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i])
+		b.WriteString("?<redacted>")
+		end := strings.IndexAny(s[i:], " \"'\n\t)")
+		if end < 0 {
+			return b.String()
+		}
+		s = s[i+end:]
+	}
 }
 
 type AndroidPlatform struct {
@@ -534,7 +542,7 @@ func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string
 	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "shell", "am", "instrument", "-w", "-r", testPlan)
 	logs := string(out)
 	if err != nil {
-		return Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err), Logs: logs}, nil
+		return Result{Passed: false, Summary: "test execution failed", Logs: logs + "\n" + err.Error()}, nil
 	}
 	passed := strings.Contains(logs, "OK (") || strings.Contains(logs, "INSTRUMENTATION_CODE: -1")
 	summary := "Tests completed"
@@ -663,7 +671,7 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 
 	var summary xcResultSummary
 	if err := json.Unmarshal(data, &summary); err != nil {
-		return Result{Passed: false, Summary: fmt.Sprintf("malformed xcresult: %v", err)}, nil
+		return Result{Passed: false, Summary: "malformed xcresult", Logs: err.Error()}, nil
 	}
 
 	if len(summary.Actions) == 0 {
