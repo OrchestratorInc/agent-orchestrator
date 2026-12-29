@@ -265,7 +265,11 @@ const graphQLCheckContextLimit = 100
 // checkRunFields is the CheckRun selection every rollup query uses. The
 // workflow database ID and run number/attempt identify reruns of the same job
 // (see latestCheckRuns). Suite IDs keep cancellation evidence within one run.
-const checkRunFields = `name status conclusion completedAt detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
+const checkRunFields = `name isRequired(pullRequestNumber:$number) status conclusion completedAt detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
+
+func fieldsForPR(fields string, number int) string {
+	return strings.Replace(fields, "$number", strconv.Itoa(number), 1)
+}
 
 // prObservationQuery is the GraphQL query (derived from PR #28, credited
 // to @whoisasx) that pulls everything we need in one round trip:
@@ -414,9 +418,9 @@ func cancellationGateLog(log string) bool {
 // ---------------------------------------------------------------------------
 
 // ciSummaryFromGraphQL maps the per-PR status rollup onto domain.CIState.
-// A failure or cancellation is failing unless a newer run of the same workflow,
-// event, and job supersedes it. An empty rollup is CIUnknown. On a paginated
-// rollup, a later page could contain a superseding run for a workflow-keyed
+// A failure or cancellation is failing unless superseded by a newer run.
+// An empty rollup is CIUnknown. On a paginated rollup, a later page
+// could contain a superseding run for a workflow-keyed
 // failure or cancellation, so those verdicts remain unknown until all pages
 // are fetched. Failures without matchable workflow metadata stay actionable.
 // A complete set whose current checks were all skipped is passing: GitHub
@@ -643,9 +647,9 @@ func jobIDForCheck(pr map[string]any, name string) int64 {
 // event, or a newer attempt of the same job within that run, superseded on
 // this commit. statusCheckRollup keeps every workflow run on the SHA (one
 // cancelled when the workflow re-ran, a failed attempt before a green rerun)
-// and GitHub's rollup state counts them. A run without complete workflow
-// metadata (another app, or a token without Actions access) is always kept:
-// it can't be safely matched to its reruns.
+// and GitHub's rollup state counts them. After the new run settles, an
+// unmatched PR cancellation still counts unless confirmed optional.
+// Checks without complete workflow metadata are always kept.
 func latestCheckRuns(in []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(in))
 	for _, i := range githubci.Current(ciChecks(in)) {
@@ -654,16 +658,22 @@ func latestCheckRuns(in []map[string]any) []map[string]any {
 	return out
 }
 
+func checkWorkflowRun(node map[string]any) map[string]any {
+	suite, _ := node["checkSuite"].(map[string]any)
+	run, _ := suite["workflowRun"].(map[string]any)
+	return run
+}
+
 func ciChecks(in []map[string]any) []githubci.Check {
 	out := make([]githubci.Check, 0, len(in))
 	for _, node := range in {
-		suite, _ := node["checkSuite"].(map[string]any)
-		run, _ := suite["workflowRun"].(map[string]any)
+		run := checkWorkflowRun(node)
 		workflow, _ := run["workflow"].(map[string]any)
 		id, event := num(workflow["databaseId"]), str(run["event"])
 		check := githubci.Check{Name: str(node["name"]), Run: num(run["runNumber"]), Attempt: num(run["runAttempt"]),
 			State: checkStatusFromGraphQL(node), Stale: strings.EqualFold(strings.TrimSpace(str(node["conclusion"])), "STALE")}
 		if str(node["__typename"]) == "CheckRun" && id > 0 && check.Run > 0 && check.Attempt > 0 && event != "" && check.Name != "" {
+			check.ProtectCancellation = event == "pull_request" && node["isRequired"] != false
 			check.Workflow = strconv.FormatInt(int64(id), 10) + "\x00" + event
 		}
 		out = append(out, check)

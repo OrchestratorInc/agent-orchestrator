@@ -26,6 +26,8 @@ import (
 
 const scmBatchCheckContextLimit = 100
 
+var errInconsistentCheckHead = errors.New("github scm: inconsistent commit across check pages")
+
 const (
 	// githubReviewThreadPageSize fetches the latest review window cheaply for
 	// the common case while still covering active review feedback.
@@ -393,21 +395,25 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 	for i, ref := range refs {
 		repoData, _ := data[aliases[i]].(map[string]any)
 		pr, _ := repoData["pullRequest"].(map[string]any)
+		var readErr error
 		if pr == nil {
+			readErr = errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number)
+		} else if scmContextsPaginated(pr) {
+			readErr = p.fetchRemainingCheckContexts(ctx, ref, pr)
+			if readErr != nil && !errors.Is(readErr, errInconsistentCheckHead) {
+				return nil, readErr
+			}
+		}
+		if readErr != nil {
 			out[i] = ports.SCMObservation{
 				Fetched:  false,
 				Provider: ref.Repo.Provider,
 				Host:     ref.Repo.Host,
 				Repo:     repoFullName(ref.Repo),
 				PR:       ports.SCMPRObservation{Number: ref.Number, URL: ref.URL},
-				Error:    errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number),
+				Error:    readErr,
 			}
 			continue
-		}
-		if scmContextsPaginated(pr) {
-			if err := p.fetchRemainingCheckContexts(ctx, ref, pr); err != nil {
-				return nil, err
-			}
 		}
 		p.markCancelledGateFailures(ctx, ref.Repo.Owner, ref.Repo.Name, pr)
 		out[i] = scmObservationFromGraphQL(ref, pr)
@@ -592,9 +598,9 @@ func restListPullToSCM(pull restListPull) ports.SCMPRObservation {
 func buildSCMBatchQuery(refs []ports.SCMPRRef) (string, []string) {
 	return buildPRQuery(refs, func(ref ports.SCMPRRef) string {
 		if ref.DetailsUpdatedAt.IsZero() {
-			return scmPRFields() + scmPRDetailsFields()
+			return scmPRFields(ref.Number) + scmPRDetailsFields()
 		}
-		return scmPRFields()
+		return scmPRFields(ref.Number)
 	})
 }
 
@@ -618,7 +624,7 @@ func buildPRQuery(refs []ports.SCMPRRef, fields func(ports.SCMPRRef) string) (st
 }
 
 // scmPRFields are the state, CI and merge fields every poll reads.
-func scmPRFields() string {
+func scmPRFields(number int) string {
 	return strings.ReplaceAll(`
 number id url state isDraft merged closed title additions deletions changedFiles
 mergeable mergeStateStatus reviewDecision headRefName headRefOid baseRefName baseRefOid
@@ -628,7 +634,7 @@ author{ login avatarUrl }
 mergeCommit{ oid }
 commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:CONTEXT_LIMIT){ nodes{
   __typename
-  ... on CheckRun { `+checkRunFields+` }
+  ... on CheckRun { `+fieldsForPR(checkRunFields, number)+` }
   ... on StatusContext { context state targetUrl createdAt }
 } pageInfo{ hasNextPage endCursor } } } } } }
 `, "CONTEXT_LIMIT", strconv.Itoa(scmBatchCheckContextLimit))
@@ -678,6 +684,9 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 		if pagePR == nil {
 			return errors.Errorf("%w: pull request not found in check context response", ErrNotFound)
 		}
+		if head := latestCommitOID(pr); head == "" || latestCommitOID(pagePR) != head {
+			return errors.Errorf("%w for %s#%d", errInconsistentCheckHead, repoFullName(ref.Repo), ref.Number)
+		}
 		pageContexts := statusContexts(pagePR)
 		if pageContexts == nil {
 			return errors.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
@@ -697,9 +706,9 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 func buildCheckContextsQuery(ref ports.SCMPRRef, cursor string) string {
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){
-  commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
+  commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
     __typename
-    ... on CheckRun { `+checkRunFields+` }
+    ... on CheckRun { `+fieldsForPR(checkRunFields, ref.Number)+` }
     ... on StatusContext { context state targetUrl createdAt }
   } pageInfo{ hasNextPage endCursor } } } } } }
 } }
