@@ -159,7 +159,7 @@ func newOrchestratorSuggestObjectiveCommand(ctx *commandContext) *cobra.Command 
 		Use:   "suggest-objective --objective <text> [--pr-watch]",
 		Short: "Ask the user whether to make this your objective",
 		Long: "Ask the user, in a card in your chat, whether to make this your objective. It is saved, with a daily check,\n" +
-			"only if they say yes. For an orchestrator whose project moved to V2 without an objective, once.",
+			"only if they say yes or write their own there. For an orchestrator whose project moved to V2 without an objective, once.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))

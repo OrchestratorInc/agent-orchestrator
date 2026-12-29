@@ -33,8 +33,8 @@ const (
 )
 
 // SuggestObjective shows an orchestrator's suggested objective as a question in its chat and returns at once. The
-// objective is saved here, and only when the user says yes, so the orchestrator cannot give itself one. The answer
-// goes to the orchestrator: after other words it may suggest once more; a no, a skip or a message instead ends it.
+// objective is saved here, and only when the user says yes or writes their own, so the orchestrator cannot give itself
+// one. The answer also goes to the orchestrator; a no, a skip or a message instead saves nothing.
 func (s *Service) SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error {
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil {
@@ -69,14 +69,12 @@ func (s *Service) settleObjective(project domain.ProjectID, objective string, pr
 	return func(ctx context.Context, answers []askuser.Answer) error {
 		// The save and its restart must finish even if the window that answered goes away.
 		ctx = context.WithoutCancel(ctx)
-		switch orchestratorv2.ReadObjectiveAnswer(answers[0].Answers) {
-		case orchestratorv2.ObjectiveAccepted:
-			return s.objectiveSuggestions.AcceptObjectiveSuggestion(ctx, project, objective, prWatch)
-		case orchestratorv2.ObjectiveDeclined:
+		agreed, own := orchestratorv2.AgreedObjective(answers[0].Answers, objective)
+		if agreed == "" {
 			return nil
-		default:
-			return s.objectiveSuggestions.ReturnObjectiveSuggestion(ctx, project)
 		}
+		// PR watch was offered for the suggested objective only.
+		return s.objectiveSuggestions.AcceptObjectiveSuggestion(ctx, project, agreed, prWatch && !own)
 	}
 }
 

@@ -10,7 +10,7 @@ import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
-import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, otherAnswerLabel, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
@@ -30,6 +30,8 @@ type CardQuestion = {
 	multi: boolean;
 	/** The field that takes a "Something else" answer, when the question has one. */
 	other?: string;
+	/** What that field asks for, when the question says so itself. */
+	otherLabel?: string;
 	required: boolean;
 };
 
@@ -56,6 +58,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 			options,
 			multi: question[1].type === "array",
 			other: other?.[0],
+			otherLabel: other && otherAnswerLabel(other[1]),
 			required: required.has(question[0]),
 		});
 	}
@@ -219,6 +222,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 		answer(question!.multi ? withWritten() : withAnswer(question!.other, draft.trim()));
 	}
 
+	const otherLabel = question.otherLabel ?? t("bots.question.somethingElse");
 	const picked = (value: string) => question.multi
 		? Array.isArray(values[question.name]) && (values[question.name] as string[]).includes(value)
 		: values[question.name] === value;
@@ -245,14 +249,14 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 							<input
 								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
-								aria-label={t("bots.question.somethingElse")}
+								aria-label={otherLabel}
 								className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
 								disabled={disabled}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key === "Escape") setDraft(undefined);
 								}}
-								placeholder={t("bots.question.somethingElse")}
+								placeholder={otherLabel}
 								value={draft}
 							/>
 							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
@@ -260,7 +264,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 							</Button>
 						</form>
 					) : (
-						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setDraft("")} />
+						<OptionRow disabled={disabled} label={otherLabel} quiet onPick={() => setDraft("")} />
 					)
 				) : null}
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}

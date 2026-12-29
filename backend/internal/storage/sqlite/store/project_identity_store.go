@@ -362,7 +362,7 @@ func (s *Store) TakeObjectiveSuggestion(ctx context.Context, id string) error {
 	})
 }
 
-// ReturnObjectiveSuggestion lets the orchestrator suggest again: the user asked for other words, or never saw it.
+// ReturnObjectiveSuggestion gives the one suggestion back when the user never saw it.
 func (s *Store) ReturnObjectiveSuggestion(ctx context.Context, id string) error {
 	return s.editObjectiveSuggestion(ctx, id, func(config *domain.ProjectConfig) (bool, error) {
 		if config.Identity.Objective == "" {

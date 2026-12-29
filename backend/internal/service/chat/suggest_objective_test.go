@@ -38,19 +38,19 @@ func (f *fakeSuggestions) AcceptObjectiveSuggestion(_ context.Context, _ domain.
 	return nil
 }
 
-// Only the user's yes saves a suggested objective.
-func TestSuggestedObjectiveIsSavedOnlyOnYes(t *testing.T) {
+// Only the user's yes, or an objective they write themselves, is saved. PR watch comes only with the yes.
+func TestSuggestedObjectiveIsSavedOnlyWhenTheUserAgrees(t *testing.T) {
 	const objective = "Keep PRs moving to merge."
 	for name, tc := range map[string]struct {
 		response  ports.ChatInputResponse
 		saved     string
+		prWatch   bool
 		tellAgent string
-		returned  int
 	}{
-		"yes":         {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Yes, make it your objective"}}, objective, "Yes, make it your objective", 0},
-		"no":          {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "No, just focus on today"}}, "", "No, just focus on today", 0},
-		"other words": {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Only my own PRs"}}, "", "Only my own PRs", 1},
-		"skip":        {ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, "", "", 0},
+		"yes":       {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Yes, make it your objective"}}, objective, true, "Yes, make it your objective"},
+		"no":        {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "No, just focus on today"}}, "", false, "No, just focus on today"},
+		"their own": {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": " Only my own PRs "}}, "Only my own PRs", false, "Only my own PRs"},
+		"skip":      {ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, "", false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -76,7 +76,7 @@ func TestSuggestedObjectiveIsSavedOnlyOnYes(t *testing.T) {
 			if errors.As(err, &told); (told != nil) != (tc.tellAgent != "") || (told != nil && told.Text != tc.tellAgent) {
 				t.Fatalf("agent told %v (%v), want %q", told, err, tc.tellAgent)
 			}
-			if f.saved != tc.saved || f.prWatch != (tc.saved != "") || f.returned != tc.returned {
+			if f.saved != tc.saved || f.prWatch != tc.prWatch || f.returned != 0 {
 				t.Fatalf("suggestions = %+v", f)
 			}
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {

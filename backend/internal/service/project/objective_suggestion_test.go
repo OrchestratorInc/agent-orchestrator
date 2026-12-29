@@ -1,6 +1,7 @@
 package project_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,6 +52,9 @@ func TestConvertedProjectSuggestsOneObjective(t *testing.T) {
 	}
 	if err := f.mgr.TakeObjectiveSuggestion(ctx, "web", "Something else."); err == nil {
 		t.Fatal("suggested twice")
+	}
+	if err := f.mgr.AcceptObjectiveSuggestion(ctx, "web", strings.Repeat("x", 100_000), false); err == nil {
+		t.Fatal("saved an objective that is too long")
 	}
 	if err := f.mgr.AcceptObjectiveSuggestion(ctx, "web", "Keep PRs moving.", true); err != nil {
 		t.Fatal(err)

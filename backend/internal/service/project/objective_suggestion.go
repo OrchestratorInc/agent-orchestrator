@@ -18,18 +18,25 @@ type objectiveSuggestionStore interface {
 
 // TakeObjectiveSuggestion checks an objective an orchestrator wants to suggest and uses up its one suggestion.
 func (m *Service) TakeObjectiveSuggestion(ctx context.Context, id domain.ProjectID, objective string) error {
-	if strings.TrimSpace(objective) == "" {
-		return apierr.Invalid("OBJECTIVE_REQUIRED", "Say what the objective is", nil)
-	}
-	if err := (domain.OrchestratorIdentity{Objective: objective}).Validate(); err != nil {
-		return apierr.Invalid("INVALID_ORCHESTRATOR_IDENTITY", err.Error(), nil)
+	if err := validObjective(objective); err != nil {
+		return err
 	}
 	return m.objectiveSuggestion(func(store objectiveSuggestionStore) error {
 		return store.TakeObjectiveSuggestion(ctx, string(id))
 	})
 }
 
-// ReturnObjectiveSuggestion lets the orchestrator suggest again, in other words.
+func validObjective(objective string) error {
+	if strings.TrimSpace(objective) == "" {
+		return apierr.Invalid("OBJECTIVE_REQUIRED", "Say what the objective is", nil)
+	}
+	if err := (domain.OrchestratorIdentity{Objective: objective}).Validate(); err != nil {
+		return apierr.Invalid("INVALID_ORCHESTRATOR_IDENTITY", err.Error(), nil)
+	}
+	return nil
+}
+
+// ReturnObjectiveSuggestion gives the one suggestion back when its question could not be shown.
 func (m *Service) ReturnObjectiveSuggestion(ctx context.Context, id domain.ProjectID) error {
 	return m.objectiveSuggestion(func(store objectiveSuggestionStore) error {
 		return store.ReturnObjectiveSuggestion(ctx, string(id))
@@ -39,6 +46,9 @@ func (m *Service) ReturnObjectiveSuggestion(ctx context.Context, id domain.Proje
 // AcceptObjectiveSuggestion saves the objective the user agreed to in chat, with its daily check and PR watch. The
 // orchestrator restarts with it once idle.
 func (m *Service) AcceptObjectiveSuggestion(ctx context.Context, id domain.ProjectID, objective string, prWatch bool) error {
+	if err := validObjective(objective); err != nil {
+		return err
+	}
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
 	if err := m.objectiveSuggestion(func(store objectiveSuggestionStore) error {
