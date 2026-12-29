@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
+import { CloudGitHubUpstreamSection } from "./CloudGitHubUpstreamSection";
 import { DataRetentionSection } from "./DataRetentionSection";
 import { CloudSkillsPage } from "./CloudSkillsPage";
 import { CloudSkillsPageContext } from "./CloudSkillsSettings";
@@ -587,6 +588,8 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<DefaultCloudSandboxSection />
+
+			<CloudGitHubUpstreamSection />
 
 			<DataRetentionSection />
 
