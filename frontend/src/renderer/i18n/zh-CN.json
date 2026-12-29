@@ -2803,6 +2803,8 @@
 	"shell.prLine.allMerged": "{{total}} 个 PR 已合并",
 	"shell.prLine.withCount": "{{line}} · {{total}} 个 PR",
 	"shell.activityInput": "需要输入",
+	"shell.folderWaiting_one": "{{count}} 个需要输入",
+	"shell.folderWaiting_other": "{{count}} 个需要输入",
 	"shell.activityReview": "评审",
 	"shell.activityReady": "可合并",
 	"shell.activityMerged": "已合并",

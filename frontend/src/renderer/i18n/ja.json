@@ -2821,6 +2821,8 @@
 	"shell.prLine.allMerged": "{{total}} 件の PR をマージ済み",
 	"shell.prLine.withCount": "{{line}} · PR {{total}} 件",
 	"shell.activityInput": "入力が必要",
+	"shell.folderWaiting_one": "{{count}} 件が入力待ち",
+	"shell.folderWaiting_other": "{{count}} 件が入力待ち",
 	"shell.activityReview": "レビュー",
 	"shell.activityReady": "マージ可能",
 	"shell.activityMerged": "マージ済み",

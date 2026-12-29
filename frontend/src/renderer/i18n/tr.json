@@ -3340,6 +3340,8 @@
 	"shell.prLine.allMerged": "{{total}} PR birleştirildi",
 	"shell.prLine.withCount": "{{line}} · {{total}} PR",
 	"shell.activityInput": "Yanıt bekliyor",
+	"shell.folderWaiting_one": "{{count}} yanıt bekliyor",
+	"shell.folderWaiting_other": "{{count}} yanıt bekliyor",
 	"shell.activityReview": "İnceleme",
 	"shell.activityReady": "Birleştirmeye hazır",
 	"shell.activityMerged": "Birleştirildi",

@@ -3418,6 +3418,8 @@
 	"shell.prLine.allMerged": "{{total}} PRs merged",
 	"shell.prLine.withCount": "{{line}} · {{total}} PRs",
 	"shell.activityInput": "Needs input",
+	"shell.folderWaiting_one": "{{count}} needs input",
+	"shell.folderWaiting_other": "{{count}} need input",
 	"shell.activityReview": "Review",
 	"shell.activityReady": "Ready to merge",
 	"shell.activityMerged": "Merged",
