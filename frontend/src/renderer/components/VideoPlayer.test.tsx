@@ -439,6 +439,39 @@ describe("VideoPlayer", () => {
 		expect(video.currentTime).toBe(0);
 	});
 
+	it("seeks only the settled drag target and leaves no pending seek or preview on a new file", () => {
+		vi.useFakeTimers();
+		const view = render(<VideoPlayer label="clip" src="a.mp4" />);
+		const video = screen.getByLabelText("clip") as HTMLVideoElement;
+		loadMetadata(video, 60);
+		video.currentTime = 60;
+		const slider = screen.getByRole("slider", { name: "Seek" });
+		const bar = slider.closest("[data-video-seek]") as HTMLElement;
+		vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 312, 20));
+		const preview = vi.spyOn(HTMLMediaElement.prototype, "src", "set");
+		fireEvent.pointerMove(slider, { clientX: 200 });
+		fireEvent.pointerDown(slider, { button: 0, clientX: 200 });
+		fireEvent.change(slider, { target: { value: "40" } });
+		fireEvent.change(slider, { target: { value: "0" } });
+		expect(slider).toHaveAttribute("aria-valuetext", "0:00");
+		expect(video.currentTime).toBe(60);
+		fireEvent.pointerUp(window);
+		expect(video.currentTime).toBe(0);
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(preview).not.toHaveBeenCalled();
+		fireEvent.pointerDown(slider, { button: 0, clientX: 100 });
+		fireEvent.change(slider, { target: { value: "20" } });
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(video.currentTime).toBe(20);
+		fireEvent.change(slider, { target: { value: "50" } });
+		view.rerender(<VideoPlayer label="clip" src="b.mp4" />);
+		const replacement = screen.getByLabelText("clip") as HTMLVideoElement;
+		loadMetadata(replacement, 60);
+		fireEvent.pointerUp(window);
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(replacement.currentTime).toBe(0);
+	});
+
 	it("marks a paused video in the middle of the frame, and a stall while playing", () => {
 		vi.useFakeTimers();
 		const video = renderPlayer({ autoPlay: false });

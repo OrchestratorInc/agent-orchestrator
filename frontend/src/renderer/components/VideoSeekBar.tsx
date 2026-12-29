@@ -1,9 +1,10 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { cn } from "../lib/utils";
 import { releaseVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 
 /** The drawn track's inset from either end: half the range input's thumb, so the drawn spot is where the pointer grabs. */
 const TRACK_INSET = 6;
+const POINTER_IDLE_MS = 120;
 /** The frame preview's box: 144 px wide for a landscape file, 96 px tall for a portrait one. */
 const PREVIEW_MAX_WIDTH = 144;
 const PREVIEW_MAX_HEIGHT = 96;
@@ -19,12 +20,9 @@ type Preview = {
 
 /**
  * A video's seek bar: a native range input for keyboard, pointer and screen
- * reader behavior, laid invisibly over a drawn track. Dragging scrubs (the
- * caller coalesces the seeks). Hovering, or dragging, shows where the pointer
- * is: a tick and a lighter fill up to it on the track, and above it that
- * moment's time over a preview of its frame, read from a second, muted copy of
- * the file so the playing video is left alone. All of that is written straight
- * to the DOM: moving the pointer never re-renders the player.
+ * reader behavior, laid invisibly over a drawn track. Show the time at
+ * once, preview a settled hover, and seek when a drag settles or ends.
+ * Chromium can block even a buffered seek behind an earlier range request.
  */
 export function VideoSeekBar({ buffered, className, crossOrigin, disabled, duration, formatTime, label, markers, onSeek, src, trackRef, value, valueText }: {
 	buffered: readonly BufferedRange[];
@@ -55,11 +53,27 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	// The track's place on screen, read once per hover rather than per move.
 	const geometry = useRef<{ left: number; width: number } | null>(null);
 	const dragging = useRef(false);
+	const previewTimer = useRef<number | undefined>(undefined);
+	const [dragValue, setDragValue] = useState<number | null>(null);
+	const pending = useRef<{ time: number; timer: number } | null>(null);
+	const finishSeek = (commit: boolean) => {
+		const next = pending.current;
+		if (!next) return;
+		window.clearTimeout(next.timer);
+		pending.current = null;
+		setDragValue(null);
+		if (commit) onSeek(next.time);
+	};
+	const change = (time: number) => {
+		if (!dragging.current) return onSeek(time);
+		setDragValue(time);
+		window.clearTimeout(pending.current?.timer);
+		pending.current = { time, timer: window.setTimeout(() => finishSeek(true), POINTER_IDLE_MS) };
+	};
 	// Where the pointer last was over the bar, to place the bubble again once the preview knows its size.
 	const lastX = useRef<number | null>(null);
 	// Lets a drag's window listeners go if the bar unmounts before the pointer is released.
 	const stopDrag = useRef<(() => void) | null>(null);
-	useEffect(() => () => stopDrag.current?.(), []);
 	const durationRef = useRef(duration);
 	durationRef.current = duration;
 	const formatRef = useRef(formatTime);
@@ -68,6 +82,11 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 
 	// A new file (or unmounting) lets the preview copy go, decoder and all.
 	useEffect(() => () => {
+		stopDrag.current?.();
+		window.clearTimeout(previewTimer.current);
+		lastX.current = null;
+		geometry.current = null;
+		rootRef.current?.removeAttribute("data-hovering");
 		const state = preview.current;
 		preview.current = null;
 		previewHalfWidth.current = LABEL_HALF_WIDTH;
@@ -88,6 +107,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 			if (state.want !== null && !video.seeking && Math.abs(video.currentTime - state.want) > 0.04) video.currentTime = state.want;
 		};
 		video.addEventListener("loadedmetadata", () => {
+			if (preview.current !== state) return;
 			const canvas = canvasRef.current;
 			if (canvas && video.videoWidth > 0 && video.videoHeight > 0) {
 				const ratio = video.videoWidth / video.videoHeight;
@@ -101,20 +121,24 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				previewHalfWidth.current = Math.max(width / 2, LABEL_HALF_WIDTH);
 			}
 			// Still hovering: the bubble was sized for the label alone, so it is placed again (which also seeks to the hovered moment).
-			if (lastX.current !== null && rootRef.current?.hasAttribute("data-hovering")) showAt(lastX.current);
+			if (lastX.current !== null && state.want !== null) showAt(lastX.current, true);
 			else seekToWanted();
 		});
 		video.addEventListener("seeked", () => {
+			if (preview.current !== state || state.want === null) return;
+			if (Math.abs(video.currentTime - state.want) > 0.04) {
+				seekToWanted();
+				return;
+			}
 			const canvas = canvasRef.current;
 			const context = canvas?.getContext("2d");
 			if (canvas && context && typeof context.drawImage === "function" && video.videoWidth > 0) {
 				context.drawImage(video, 0, 0, canvas.width, canvas.height);
 				rootRef.current?.setAttribute("data-preview-ready", "");
 			}
-			// The pointer moved on while this frame decoded: one more seek, to where it is now.
-			seekToWanted();
 		});
 		video.addEventListener("error", () => {
+			if (preview.current !== state) return;
 			state.failed = true;
 			rootRef.current?.removeAttribute("data-preview-ready");
 		});
@@ -131,7 +155,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 		return geometry.current;
 	};
 
-	const showAt = (clientX: number) => {
+	const showAt = (clientX: number, ready = false) => {
 		const root = rootRef.current;
 		const bubble = bubbleRef.current;
 		const total = durationRef.current;
@@ -149,6 +173,13 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 		const center = Math.min(Math.max(fraction * track.width + TRACK_INSET, half), Math.max(full - half, half));
 		bubble.style.transform = `translateX(${center - half}px)`;
 		bubble.style.width = `${half * 2}px`;
+		window.clearTimeout(previewTimer.current);
+		if (!ready) {
+			if (preview.current) preview.current.want = null;
+			root.removeAttribute("data-preview-ready");
+			if (!dragging.current) previewTimer.current = window.setTimeout(() => showAt(clientX, true), POINTER_IDLE_MS);
+			return;
+		}
 		const state = ensurePreview();
 		if (state.failed) return;
 		state.want = time;
@@ -156,6 +187,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	};
 
 	const hide = () => {
+		window.clearTimeout(previewTimer.current);
 		geometry.current = null;
 		lastX.current = null;
 		rootRef.current?.removeAttribute("data-hovering");
@@ -165,6 +197,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	// A drag can leave the bar: follow the pointer on the window until it is released.
 	const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
 		if (!usable || event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+		stopDrag.current?.();
 		measure();
 		dragging.current = true;
 		rootRef.current?.setAttribute("data-scrubbing", "");
@@ -172,7 +205,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 		const move = (moveEvent: PointerEvent) => {
 			if (dragging.current) showAt(moveEvent.clientX);
 		};
-		const detach = () => {
+		const detach = (commit = false) => {
+			finishSeek(commit);
 			stopDrag.current = null;
 			dragging.current = false;
 			rootRef.current?.removeAttribute("data-scrubbing");
@@ -181,12 +215,11 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 			window.removeEventListener("pointercancel", end);
 		};
 		const end = (endEvent: PointerEvent) => {
-			detach();
+			detach(endEvent.type === "pointerup");
 			const root = rootRef.current;
 			const rect = root?.getBoundingClientRect();
 			if (!rect || endEvent.clientX < rect.left || endEvent.clientX > rect.right || endEvent.clientY < rect.top || endEvent.clientY > rect.bottom) hide();
 		};
-		stopDrag.current?.();
 		stopDrag.current = detach;
 		window.addEventListener("pointermove", move);
 		window.addEventListener("pointerup", end);
@@ -224,21 +257,22 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				)) : null}
 				{/* Up to the pointer: lighter than what has played, so both read at once. */}
 				<div className="absolute inset-y-0 left-0 w-(--seek-hover) rounded-full bg-foreground/25 opacity-0 group-data-[hovering]/seek:opacity-100" />
-				<div className="absolute inset-y-0 left-0 w-(--slider-value) rounded-full bg-foreground" />
+				<div className="absolute inset-y-0 left-0 w-(--slider-value) group-data-[scrubbing]/seek:w-(--seek-hover) rounded-full bg-foreground" />
 				<div className="absolute top-1/2 left-(--seek-hover) h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 group-data-[hovering]/seek:opacity-100" />
-				<div className="absolute top-1/2 left-(--slider-value) size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
+				<div className="absolute top-1/2 left-(--slider-value) group-data-[scrubbing]/seek:left-(--seek-hover) size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
 			</div>
 			<input
 				aria-label={label}
-				aria-valuetext={valueText}
+				aria-valuetext={dragValue === null ? valueText : formatTime(dragValue)}
 				className="absolute inset-0 m-0 w-full appearance-none bg-transparent opacity-0 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none"
 				disabled={!usable}
 				max={usable ? duration : 0}
 				min={0}
-				onChange={(event) => onSeek(Number(event.currentTarget.value))}
+				onChange={(event) => change(Number(event.currentTarget.value))}
+				onKeyDown={() => stopDrag.current?.()}
 				step="any"
 				type="range"
-				value={usable ? Math.min(value, duration) : 0}
+				value={usable ? Math.min(dragValue ?? value, duration) : 0}
 			/>
 			{markers ? <div className="pointer-events-none absolute inset-x-1.5 inset-y-0">{markers}</div> : null}
 			<div
