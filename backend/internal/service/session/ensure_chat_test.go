@@ -1217,6 +1217,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		mode        domain.OrchestratorMode
 		terminal    bool
 		setUp       bool
+		setUpDuring bool
 		ranBefore   bool
 		wantWritten int
 	}{
@@ -1225,6 +1226,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		{name: "first started in a terminal", mode: domain.OrchestratorModeV2, terminal: true, wantWritten: 1},
 		{name: "an earlier orchestrator ran", mode: domain.OrchestratorModeV2, ranBefore: true, wantWritten: 1},
 		{name: "a clean start still owed its greeting", mode: domain.OrchestratorModeV2, setUp: true, wantWritten: 1},
+		{name: "set up while it started", mode: domain.OrchestratorModeV2, setUpDuring: true, wantWritten: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
@@ -1234,6 +1236,9 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 			}
 			store := &orchestratorV2MarkerStore{fakeStore: st}
 			c := &greetingCommander{notes: make(chan [2]string, 4), fakeCommander: &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				if tc.setUpDuring {
+					st.projects["mer"].Config.Identity.SetUp = true
+				}
 				return domain.SessionRecord{ID: "mer-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Mode: cfg.RequestedMode}
 			}}}
 			svc := &Service{manager: c, store: store}
@@ -1256,7 +1261,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 			if len(store.written) != tc.wantWritten {
 				t.Fatalf("written = %+v, want %d", store.written, tc.wantWritten)
 			}
-			if !tc.setUp {
+			if !tc.setUp && !tc.setUpDuring {
 				return
 			}
 			select {
