@@ -25,7 +25,7 @@ def memory(text):
 
 
 def graphics(text, package, pid):
-    sections = re.split(r"(?m)^\s*\*\* Graphics info for pid (\d+) \[([^\]]+)\] \*\*", text)
+    sections = re.split(r"(?m)^\s*\*\* Graphics info for pid (\d+) \[([^\]]+)\](?: \(user \d+\))? \*\*", text)
     for index in range(1, len(sections), 3):
         current, name, body = sections[index:index + 3]
         if current == pid and name == package:
