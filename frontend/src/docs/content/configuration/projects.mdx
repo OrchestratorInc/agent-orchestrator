@@ -41,7 +41,7 @@ ao project rm <project-id>
 | --- | --- |
 | `canonicalRepoURL` | Trusted upstream for numeric PR claims. It does not change where Orchestrator checks out or pushes. |
 | `autoReview` | Default automatic-review setting copied to new worker sessions. |
-| `reviewQuestionOff` | When `true`, Orchestrator V2 does not ask whether to review a ready pull request. **Skip for now** on its review card sets this. |
+| `reviewQuestionOff` | When `true`, Orchestrator V2 does not ask whether to review a ready pull request. **Skip for now** on its review card sets this. It does not ask while `workersRequestReview` is on either. |
 | `workersRequestReview` | When `true`, new workers request an Orchestrator review of their own PR once it is ready, and again after each fix. When unset, workers ask the user or orchestrator before starting one. |
 | `defaultBranch` | Base branch for new Git worktrees. Defaults to `auto`. |
 | `sessionPrefix` | Prefix for generated session identifiers and the orchestrator's branch name. Defaults to the first 12 characters of the project ID. |
