@@ -597,7 +597,7 @@ export function SteeredAutomation({ activity, automation }: { activity: Conversa
 	const { t } = useTranslation();
 	const pending = Boolean(activity.detail?.pending);
 	return (
-		<div className="flex min-w-0 flex-col gap-1" data-testid="steered-automation">
+		<div className="flex min-w-0 flex-col gap-1" data-chat-focus-id={activity.id} data-testid="steered-automation">
 			<AutomationBody automation={automation} createdAt={activity.createdAt} queued={pending} />
 			<span className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
