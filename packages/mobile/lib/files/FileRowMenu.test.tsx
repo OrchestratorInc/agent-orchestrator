@@ -85,12 +85,15 @@ describe("FileRowMenu", () => {
 		vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { callback(); return 0; });
 		vi.stubGlobal("cancelAnimationFrame", () => undefined);
 		const onAction = vi.fn();
-		await act(async () => { renderer = create(<AndroidFileRowMenu {...props(onAction)} />); });
+		const createNodeMock = ({ type }: React.ReactElement) => type === "View"
+			? { measure: (done: (...frame: number[]) => void) => done(0, 0, 390, 60, 20, 300) }
+			: null;
+		await act(async () => { renderer = create(<AndroidFileRowMenu {...props(onAction)} />, { createNodeMock }); });
 		const menus = () => renderer!.root.findAllByType("MenuView" as never);
 		// None under a resting row: each one mounted slows the whole list's scrolling.
 		expect(menus()).toHaveLength(0);
 		const row = renderer!.root.findByType("Pressable" as never);
-		act(() => row.props.onPressIn({ nativeEvent: { pageX: 120, pageY: 330, locationX: 120, locationY: 30 } }));
+		act(() => row.props.onPressIn({ nativeEvent: { pageX: 140, pageY: 330, locationX: 5, locationY: 7 } }));
 		act(() => row.props.onLongPress());
 		expect(fixtures.show).toHaveBeenCalledOnce();
 		expect(fixtures.press).toHaveBeenCalledOnce();
