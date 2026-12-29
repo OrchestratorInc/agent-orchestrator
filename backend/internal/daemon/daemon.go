@@ -1190,7 +1190,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Store: store, NeedsYou: needsYou, Report: reportSvc.FileForSubagent, Notify: notificationWriter.Notify, AskReport: chatSvc.AskReport, Poke: healthLoop.Poke,
 	})
 	notificationWriter.SetQuestionHeld(workerQuestions.Held)
-	healthLoop.AddTickHook(workerQuestions)
+	healthLoop.AddAnyModeTickHook(workerQuestions)
 	unsubscribeQuestions := cdcPipe.Broadcaster.Subscribe(forwardWorkerQuestions(workerQuestions))
 	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) {
 		wakeOutcomes.TurnEnded(ctx, rec)

@@ -2355,6 +2355,48 @@ func (q *Queries) ListProjectPendingInteractions(ctx context.Context, projectID 
 	return items, nil
 }
 
+const listSettledInteractions = `-- name: ListSettledInteractions :many
+SELECT a.created_at, a.updated_at
+FROM conversation_activities a
+JOIN conversations c ON c.id = a.conversation_id
+WHERE c.current_session_id = ?1 AND a.kind IN ('approval', 'user_input') AND a.status <> 'pending'
+  AND a.updated_at >= ?2
+`
+
+type ListSettledInteractionsParams struct {
+	SessionID *domain.SessionID
+	Since     time.Time
+}
+
+type ListSettledInteractionsRow struct {
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// A settled request is only updated when it is settled, or later when its turn is rolled back.
+func (q *Queries) ListSettledInteractions(ctx context.Context, arg ListSettledInteractionsParams) ([]ListSettledInteractionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledInteractions, arg.SessionID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSettledInteractionsRow{}
+	for rows.Next() {
+		var i ListSettledInteractionsRow
+		if err := rows.Scan(&i.CreatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubagentOutcomes = `-- name: ListSubagentOutcomes :many
 SELECT t.id, t.state, t.error_message,
     CAST(COALESCE((

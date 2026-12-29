@@ -124,15 +124,31 @@ func (q *WorkerQuestions) Held(ctx context.Context, id domain.SessionID) bool {
 			return false
 		}
 	}
+	if held {
+		q.setHeld(id, true)
+	}
 	return held
+}
+
+func (q *WorkerQuestions) setHeld(id domain.SessionID, held bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if held {
+		q.held[id] = true
+	} else {
+		delete(q.held, id)
+	}
+}
+
+func (q *WorkerQuestions) isHeld(id domain.SessionID) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.held[id]
 }
 
 // Changed looks at the questions again when a session starts to wait, or one with a held question changes.
 func (q *WorkerQuestions) Changed(id domain.SessionID, state domain.ActivityState) {
-	q.mu.Lock()
-	held := q.held[id]
-	q.mu.Unlock()
-	if held || state.NeedsInput() {
+	if q.isHeld(id) || state.NeedsInput() {
 		q.d.Poke()
 	}
 }
@@ -140,41 +156,47 @@ func (q *WorkerQuestions) Changed(id domain.SessionID, state domain.ActivityStat
 // NextDue is when the next held question becomes the user's.
 func (q *WorkerQuestions) NextDue() time.Time { return q.next }
 
-// HealthTick wakes orchestrators for new questions and hands the user the ones they left.
+// HealthTick wakes V2 orchestrators for new questions and, in either mode, hands the user the ones they left.
 func (q *WorkerQuestions) HealthTick(ctx context.Context, projects []domain.ProjectRecord, sessions []domain.SessionRecord, _ time.Time) error {
 	byProject := map[domain.ProjectID][]domain.SessionRecord{}
 	for _, rec := range sessions {
 		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
 	}
 	q.next = time.Time{}
-	held := map[domain.SessionID]bool{}
+	v2 := q.d.NeedsYou.v2(ctx)
 	var errs []error
 	for _, project := range projects {
-		if err := q.checkProject(ctx, project, byProject[domain.ProjectID(project.ID)], held); err != nil {
+		if err := q.checkProject(ctx, project, byProject[domain.ProjectID(project.ID)], v2); err != nil {
 			errs = append(errs, errors.Errorf("worker questions of %s: %w", project.ID, err))
 		}
 	}
-	q.mu.Lock()
-	q.held = held
-	q.mu.Unlock()
 	return errors.Join(errs...)
 }
 
-func (q *WorkerQuestions) checkProject(ctx context.Context, project domain.ProjectRecord, sessions []domain.SessionRecord, held map[domain.SessionID]bool) error {
-	orchestrator, _ := newestLiveOrchestrator(sessions)
-	workers := slices.DeleteFunc(slices.Clone(sessions), func(rec domain.SessionRecord) bool { return !asksOrchestrator(rec, orchestrator) })
-	if len(workers) == 0 {
-		return nil
-	}
+func (q *WorkerQuestions) checkProject(ctx context.Context, project domain.ProjectRecord, sessions []domain.SessionRecord, v2 bool) error {
 	asks, err := q.d.Store.ListProjectPendingInteractions(ctx, domain.ProjectID(project.ID))
 	if err != nil {
 		return err
 	}
+	if !v2 && len(asks) > 0 {
+		if sessions, err = q.d.Store.ListSessions(ctx, domain.ProjectID(project.ID)); err != nil {
+			return err
+		}
+	}
+	orchestrator, _ := newestLiveOrchestrator(sessions)
 	var errs []error
+	var workers []domain.SessionRecord
+	for _, rec := range sessions {
+		if v2 && asksOrchestrator(rec, orchestrator) {
+			workers = append(workers, rec)
+		} else if rec.Kind == domain.KindWorker {
+			errs = append(errs, q.handOver(ctx, rec, asks))
+		}
+	}
 	blocked := false
 	for _, worker := range workers {
 		open := slices.DeleteFunc(slices.Clone(asks), func(ask domain.OpenInteraction) bool { return ask.SessionID != worker.ID })
-		errs = append(errs, q.checkWorker(ctx, project, orchestrator, worker, open, held))
+		errs = append(errs, q.checkWorker(ctx, project, orchestrator, worker, open))
 		if !project.Config.Paused && len(open) == 0 && worker.Activity.State == domain.ActivityIdle {
 			latest, found, err := q.d.Store.GetLatestReportBySession(ctx, worker.ID)
 			errs = append(errs, err)
@@ -187,14 +209,62 @@ func (q *WorkerQuestions) checkProject(ctx context.Context, project domain.Proje
 	return errors.Join(errs...)
 }
 
-func (q *WorkerQuestions) checkWorker(ctx context.Context, project domain.ProjectRecord, orchestrator, worker domain.SessionRecord, open []domain.OpenInteraction, held map[domain.SessionID]bool) error {
+// handOver tells the user about the questions of a worker whose orchestrator had them and can no longer answer.
+func (q *WorkerQuestions) handOver(ctx context.Context, worker domain.SessionRecord, asks []domain.OpenInteraction) error {
+	left := false
+	for _, ask := range asks {
+		if ask.SessionID != worker.ID || ask.Kind != domain.ActivityKindUserInput {
+			continue
+		}
+		_, reported, err := q.d.Store.GetReport(ctx, questionReportPrefix+ask.ID)
+		if err != nil {
+			return err
+		}
+		if !reported && !q.isHeld(worker.ID) {
+			continue
+		}
+		left = true
+		if err := q.tellUser(ctx, worker, ask); err != nil {
+			return err
+		}
+	}
+	q.setHeld(worker.ID, false)
+	if !left {
+		return nil
+	}
+	return q.dropQuestionReports(ctx, worker.ID)
+}
+
+// tellUser notifies the user of a question, once.
+func (q *WorkerQuestions) tellUser(ctx context.Context, worker domain.SessionRecord, ask domain.OpenInteraction) error {
+	told, err := q.d.Store.NeedsInputNotified(ctx, worker.ID, ask.CreatedAt)
+	if err != nil || told {
+		return err
+	}
+	return q.d.Notify(ctx, ports.NotificationIntent{
+		Type: domain.NotificationNeedsInput, ChatRequestID: ask.RequestID, SessionID: worker.ID, ProjectID: worker.ProjectID, SessionDisplayName: worker.DisplayName,
+	})
+}
+
+// dropQuestionReports keeps questions that are not the orchestrator's any more from waking one.
+func (q *WorkerQuestions) dropQuestionReports(ctx context.Context, id domain.SessionID) error {
+	pending, err := q.d.Store.ListPendingReportsBySession(ctx, id)
+	if err != nil || !slices.ContainsFunc(pending, func(r domain.ReportRecord) bool { return isQuestionReport(r.ID) }) {
+		return err
+	}
+	return q.d.Store.AbandonReportsFrom(ctx, id, domain.ReportNeedsInput)
+}
+
+func (q *WorkerQuestions) checkWorker(ctx context.Context, project domain.ProjectRecord, orchestrator, worker domain.SessionRecord, open []domain.OpenInteraction) error {
+	held := false
 	for _, ask := range open {
 		with, err := q.d.NeedsYou.withOrchestrator(ctx, project, orchestrator, worker, ask)
 		if err != nil {
 			return err
 		}
 		if with {
-			held[worker.ID] = true
+			held = true
+			q.setHeld(worker.ID, true)
 			if due := ask.CreatedAt.Add(WorkerQuestionWait); q.next.IsZero() || due.Before(q.next) {
 				q.next = due
 			}
@@ -203,26 +273,15 @@ func (q *WorkerQuestions) checkWorker(ctx context.Context, project domain.Projec
 			}
 			continue
 		}
-		told, err := q.d.Store.NeedsInputNotified(ctx, worker.ID, ask.CreatedAt)
-		if err != nil {
+		if err := q.tellUser(ctx, worker, ask); err != nil {
 			return err
 		}
-		if !told {
-			if err := q.d.Notify(ctx, ports.NotificationIntent{
-				Type: domain.NotificationNeedsInput, ChatRequestID: ask.RequestID, SessionID: worker.ID, ProjectID: worker.ProjectID, SessionDisplayName: worker.DisplayName,
-			}); err != nil {
-				return err
-			}
-		}
 	}
-	if held[worker.ID] {
+	if held {
 		return nil
 	}
-	pending, err := q.d.Store.ListPendingReportsBySession(ctx, worker.ID)
-	if err != nil || !slices.ContainsFunc(pending, func(r domain.ReportRecord) bool { return isQuestionReport(r.ID) }) {
-		return err
-	}
-	return q.d.Store.AbandonReportsFrom(ctx, worker.ID, domain.ReportNeedsInput)
+	q.setHeld(worker.ID, false)
+	return q.dropQuestionReports(ctx, worker.ID)
 }
 
 // askBlocked asks the user, in the worker's own chat, about each blocked report the orchestrator left.

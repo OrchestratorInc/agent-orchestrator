@@ -141,13 +141,16 @@ func (h *HealthLoop) Poke() {
 	}
 }
 
+// overdueHookWait is the pause before a hook that is already due, so one that keeps failing does not spin.
+const overdueHookWait = time.Second
+
 // NextWait is how long until the next pass: HealthInterval, or sooner when the next follow-up is due, its gather window ends, or a hook is due.
 func (h *HealthLoop) NextWait(ctx context.Context) time.Duration {
 	next, now := HealthInterval, h.now()
-	for _, hook := range h.hooks {
+	for _, hook := range append(slices.Clip(h.hooks), h.anyModeHooks...) {
 		if timed, ok := hook.(interface{ NextDue() time.Time }); ok {
-			if wait := timed.NextDue().Sub(now); wait > 0 {
-				next = min(next, wait)
+			if due := timed.NextDue(); !due.IsZero() {
+				next = min(next, max(due.Sub(now), overdueHookWait))
 			}
 		}
 	}

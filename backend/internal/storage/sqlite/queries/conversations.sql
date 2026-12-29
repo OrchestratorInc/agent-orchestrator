@@ -3017,6 +3017,14 @@ WHERE s.project_id = sqlc.arg(project_id) AND s.is_terminated = 0
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending' AND t.rolled_back_at IS NULL
 ORDER BY a.created_at, a.id;
 
+-- A settled request is only updated when it is settled, or later when its turn is rolled back.
+-- name: ListSettledInteractions :many
+SELECT a.created_at, a.updated_at
+FROM conversation_activities a
+JOIN conversations c ON c.id = a.conversation_id
+WHERE c.current_session_id = sqlc.arg(session_id) AND a.kind IN ('approval', 'user_input') AND a.status <> 'pending'
+  AND a.updated_at >= sqlc.arg(since);
+
 -- name: RequestShown :one
 SELECT EXISTS (SELECT 1 FROM conversation_activities a JOIN conversations c ON c.id = a.conversation_id
 WHERE c.session_id = sqlc.arg(session_id) AND a.request_id = sqlc.arg(request_id)) AS shown;

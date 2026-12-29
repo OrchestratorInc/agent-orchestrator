@@ -22,6 +22,7 @@ type NeedsYouStore interface {
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListProjectPendingInteractions(ctx context.Context, project domain.ProjectID) ([]domain.OpenInteraction, error)
+	ListSettledInteractions(ctx context.Context, id domain.SessionID, since time.Time) ([]domain.SettledInteraction, error)
 	FailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedTurn, error)
 	ListWorkerTurns(ctx context.Context) (map[domain.SessionID]domain.WorkerTurn, error)
 	ListReportsByProject(ctx context.Context, project domain.ProjectID) ([]domain.ReportRecord, error)
@@ -58,8 +59,8 @@ type need struct {
 	prLinks    []string
 	workerLink string
 	workerPRs  []string
-	// others are since when the worker's other items wait that only its link names.
-	others      []time.Time
+	// others are when the worker's other items waited that only its link names. SettledAt is zero while one still waits.
+	others      []domain.SettledInteraction
 	askedAt     int64
 	undismissed bool
 	// handled is set while the orchestrator still works on the news.
@@ -157,12 +158,20 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 			linked[item.SessionID] = append(linked[item.SessionID], item)
 		}
 	}
+	settled := map[domain.SessionID][]domain.SettledInteraction{}
+	for id, items := range linked {
+		if since, ok := oldestNews(items); ok && len(entries) > 0 {
+			if settled[id], err = n.store.ListSettledInteractions(ctx, id, since); err != nil {
+				return nil, chatReading{}, err
+			}
+		}
+	}
 	out := []need{}
 	for _, item := range needs {
-		item.workerPRs = prLinks[item.SessionID]
+		item.workerPRs, item.others = prLinks[item.SessionID], slices.Clone(settled[item.SessionID])
 		for _, other := range linked[item.SessionID] {
 			if other.ID != item.ID {
-				item.others = append(item.others, other.Since)
+				item.others = append(item.others, domain.SettledInteraction{CreatedAt: other.Since})
 			}
 		}
 		if !item.handled && (item.Kind != domain.NeedsYouStuck || !hasOrchestrator || n.overdue(item.Since) || !chat.working(item.source)) {
@@ -588,7 +597,9 @@ func (c chatReading) about(item need, e domain.ChatEntry) bool {
 		return true
 	}
 	if item.workerLink != "" && mentions(e.Links, item.workerLink) && !mentions(e.Links, item.workerPRs...) {
-		return !slices.ContainsFunc(item.others, func(since time.Time) bool { return since.Before(e.CreatedAt) })
+		return !slices.ContainsFunc(item.others, func(other domain.SettledInteraction) bool {
+			return other.CreatedAt.Before(e.CreatedAt) && (other.SettledAt.IsZero() || !other.SettledAt.Before(e.CreatedAt))
+		})
 	}
 	_, joined := c.userFrom[e.TurnID]
 	news := c.sources[e.TurnID]

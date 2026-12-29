@@ -31,6 +31,19 @@ func (s *Store) ListProjectPendingInteractions(ctx context.Context, projectID do
 	return out, nil
 }
 
+// ListSettledInteractions returns when each request of a session's chat that was open at or after since opened and settled.
+func (s *Store) ListSettledInteractions(ctx context.Context, id domain.SessionID, since time.Time) ([]domain.SettledInteraction, error) {
+	rows, err := s.qr.ListSettledInteractions(ctx, gen.ListSettledInteractionsParams{SessionID: &id, Since: since.UTC()})
+	if err != nil {
+		return nil, errors.Errorf("list settled interactions of %s: %w", id, err)
+	}
+	out := make([]domain.SettledInteraction, len(rows))
+	for i, r := range rows {
+		out[i] = domain.SettledInteraction{CreatedAt: r.CreatedAt, SettledAt: r.UpdatedAt}
+	}
+	return out, nil
+}
+
 // ListChatEntries returns the messages of a session's chat since a time, oldest first, with the whole of each turn they are in.
 func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since time.Time) ([]domain.ChatEntry, error) {
 	conversation, err := s.ConversationForSession(ctx, id)

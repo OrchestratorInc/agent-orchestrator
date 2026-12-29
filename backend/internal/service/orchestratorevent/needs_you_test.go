@@ -24,12 +24,13 @@ const workerPRLink = "https://github.com/acme/web/pull/7"
 type needsRig struct {
 	*prRig
 	home string
+	mode domain.OrchestratorMode
 	n    int
 }
 
 func newNeedsRig(t *testing.T) *needsRig {
 	t.Helper()
-	r := &needsRig{prRig: newPRRig(t)}
+	r := &needsRig{prRig: newPRRig(t), mode: domain.OrchestratorModeV2}
 	r.home = r.chat(r.orchestratorID(), domain.ConversationScopeProject)
 	return r
 }
@@ -175,7 +176,7 @@ func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions
 }
 
 func (r *needsRig) needsYou() *NeedsYou {
-	return NewNeedsYou(r.store, func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, func() time.Time { return r.now })
+	return NewNeedsYou(r.store, func(context.Context) domain.OrchestratorMode { return r.mode }, func() time.Time { return r.now })
 }
 
 // waited lets the orchestrator's time to answer its workers' questions pass.
@@ -398,10 +399,14 @@ func TestNeedsYouClearsAQuestion(t *testing.T) {
 	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
 	r.waited()
 	r.wants("a new question", domain.NeedsYouQuestion)
-	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which disk?"})
+	disk := r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which disk?"})
 	r.waited()
 	r.user(r.says(r.user("other"), link+" asks for a zone."))
 	r.wants("a reaction that may be about either", domain.NeedsYouQuestion, domain.NeedsYouQuestion)
+	r.must(r.store.ResolveApproval(r.ctx, chat, disk, `{}`, r.now))
+	r.wants("the other one was answered since", domain.NeedsYouQuestion)
+	r.user(r.says(r.user("other"), link+" still asks for a zone."))
+	r.wants("a reaction to a message about the only one left")
 }
 
 func TestNeedsYouShowsABlockedWorkerOnceNothingHandlesIt(t *testing.T) {
@@ -443,7 +448,7 @@ func newQuestionRig(t *testing.T) *questionRig {
 // restart drops everything the daemon holds in memory.
 func (r *questionRig) restart() {
 	r.alerts = notify.New(notify.Deps{Store: r.store, Clock: func() time.Time { return r.now }})
-	r.h = r.healthLoop(domain.OrchestratorModeV2)
+	r.h = r.healthLoop(r.mode)
 	r.q = NewWorkerQuestions(WorkerQuestionDeps{
 		Store: r.store, NeedsYou: r.needsYou(), Report: r.reports.FileForSubagent, Notify: r.alerts.Notify, Poke: func() {},
 		AskReport: func(ctx context.Context, id domain.SessionID, reportID, text string) error {
@@ -458,7 +463,7 @@ func (r *questionRig) restart() {
 		},
 	})
 	r.alerts.SetQuestionHeld(r.q.Held)
-	r.h.AddTickHook(r.q)
+	r.h.AddAnyModeTickHook(r.q)
 }
 
 // question opens a card in the worker's chat, as the lifecycle and the health loop see it.
@@ -551,6 +556,9 @@ func TestWorkerQuestionGoesToItsOrchestratorFirst(t *testing.T) {
 			t.Fatalf("next pass in %v, want it when the wait ends", wait)
 		}
 		r.now = r.now.Add(20 * time.Second)
+		if wait := r.h.NextWait(r.ctx); wait > time.Second {
+			t.Fatalf("next pass in %v, want it at once: the wait ended during the last one", wait)
+		}
 		r.pass()
 		r.userSees("after 3 minutes", 1, 1)
 		r.wakes("after 3 minutes", 1)
@@ -567,6 +575,30 @@ func TestWorkerQuestionGoesToItsOrchestratorFirst(t *testing.T) {
 		r.now = r.now.Add(time.Hour)
 		r.pass()
 		r.wakes("the question is the user's now", 0)
+	})
+	for name, leave := range map[string]func(*questionRig){
+		"the user switches to V1": func(r *questionRig) { r.mode = domain.OrchestratorModeV1; r.restart() },
+		"the orchestrator exits":  func(r *questionRig) { r.setActivity(r.orchestratorID(), domain.ActivityExited) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newQuestionRig(t)
+			r.question("Which region?")
+			r.userSees("held", 0, 0)
+			leave(r)
+			r.pass()
+			r.userSees("handed over", 1, 1)
+			r.pass()
+			r.userSees("later passes", 1, 1)
+		})
+	}
+	t.Run("the orchestrator exits before it hears of it", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.asks(r.chatID, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?"})
+		r.must(r.alerts.Notify(r.ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: r.worker, ProjectID: "proj"}))
+		r.userSees("held", 0, 0)
+		r.setActivity(r.orchestratorID(), domain.ActivityExited)
+		r.pass()
+		r.userSees("handed over", 1, 1)
 	})
 	t.Run("the user answers first", func(t *testing.T) {
 		r := newQuestionRig(t)

@@ -53,6 +53,12 @@ type OpenInteraction struct {
 	CreatedAt time.Time
 }
 
+// SettledInteraction is when an approval or question that no longer waits opened and settled.
+type SettledInteraction struct {
+	CreatedAt time.Time
+	SettledAt time.Time
+}
+
 // FailedTurn is a session's latest chat turn, when it failed.
 type FailedTurn struct {
 	Error string

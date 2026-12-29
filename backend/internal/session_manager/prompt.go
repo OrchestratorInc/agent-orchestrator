@@ -156,10 +156,11 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		// A task the user started reports even while no orchestrator runs, so
 		// one started later still gets its reports on its next turn.
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
-		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn, cfg.BackgroundCI)))
+		asksOrchestrator := v2Worker && !usersOwn && cfg.Chat
+		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn, asksOrchestrator, cfg.BackgroundCI)))
 		if orchestratorID != "" {
 			coordination := orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)
-			if v2Worker && !usersOwn {
+			if asksOrchestrator {
 				coordination = strings.Replace(coordination, "true blockers, cross-session coordination, or decisions you cannot resolve locally", "cross-session coordination; ask questions as Worker Reports says", 1)
 			}
 			sections = append(sections, words(coordination))
@@ -529,6 +530,8 @@ type workerScope struct {
 	v2Reports bool
 	// usersOwn: the user started this V2 worker, so its reports reach the orchestrator on its next turn without waking it.
 	usersOwn bool
+	// asksOrchestrator: the V2 orchestrator sees the questions this worker asks in its chat before the user does.
+	asksOrchestrator bool
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
@@ -547,7 +550,7 @@ type workerScope struct {
 	backgroundCI bool
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, hasParent, isAutomation, v2, v2Reports, usersOwn, backgroundCI bool) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, hasParent, isAutomation, v2, v2Reports, usersOwn, asksOrchestrator, backgroundCI bool) string {
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
@@ -579,7 +582,8 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 		context:     projectContextSection(project),
 		projectID:   project.ID,
 
-		backgroundCI: backgroundCI,
+		backgroundCI:     backgroundCI,
+		asksOrchestrator: asksOrchestrator,
 	})
 }
 
@@ -621,7 +625,7 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 	}
 	if s.reports && s.v2Reports {
 		reports := orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn)
-		if !s.usersOwn {
+		if s.asksOrchestrator {
 			reports = orchestratorv2.WorkerReportsAndQuestions(s.reportsTo)
 		}
 		sections = append(sections, reports)

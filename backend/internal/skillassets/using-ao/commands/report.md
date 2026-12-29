@@ -78,10 +78,11 @@ scheduled for delivery about 15 seconds after no other project worker is still
 working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator.
-Under Orchestrator V2, ask questions with `ask_user`: the orchestrator sees the
-card first and answers what it can, and the user gets the rest in your chat. If
-the orchestrator leaves a `--blocked` report, or does not answer it within 3
-minutes, the user is asked about it in your chat too.
+Under Orchestrator V2, a worker in Chat asks questions with `ask_user`: the
+orchestrator sees the card first and answers what it can, and the user gets the
+rest in your chat. If the orchestrator leaves a `--blocked` report, or does not
+answer it within 3 minutes, the user is asked about it in your chat too. A
+worker in a terminal reports its questions with `--blocked`.
 
 Under Orchestrator V2, `--blocked` (you cannot proceed) and
 `--done` wake the orchestrator after a gather window of up to 20 seconds, so
