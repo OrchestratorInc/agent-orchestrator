@@ -198,11 +198,14 @@ describe("experiments", () => {
 	it("carry over a V2 choice saved by a build with its own V2 setting, once, after an app update", async () => {
 		const phoneWith = (saved: Record<string, string>) => {
 			const storage = new Map(Object.entries(saved));
-			return async () => {
+			return async (unreadable?: string) => {
 				vi.resetModules();
-				vi.stubGlobal("__DEV__", false);
+				vi.stubGlobal("__DEV__", true);
 				vi.doMock("@react-native-async-storage/async-storage", () => ({ default: {
-					getItem: async (key: string) => storage.get(key) ?? null,
+					getItem: async (key: string) => {
+						if (key === unreadable) throw new Error("disk");
+						return storage.get(key) ?? null;
+					},
 					setItem: async (key: string, value: string) => void storage.set(key, value),
 					removeItem: async (key: string) => void storage.delete(key),
 				} }));
@@ -231,5 +234,12 @@ describe("experiments", () => {
 		await store.loadExperiments();
 		store.setExperiment("orchestrator-v2", false);
 		await expect((await launch()).experimentOnWhenLoaded("orchestrator-v2")).resolves.toBe(false);
+
+		const unreadable = phoneWith({ "ao.experiments": own(true, true) });
+		await expect((await unreadable("ao.orchestratorV2")).experimentOnWhenLoaded("orchestrator-v2")).resolves.toBe(true);
+
+		const masterOff = await phoneWith({ "ao.experiments": JSON.stringify({ enabled: false, chosen: { sample: true } }), "ao.orchestratorV2": "1" })();
+		await masterOff.loadExperiments();
+		expect(masterOff.activeExperiments()).toEqual(["orchestrator-v2"]);
 	});
 });

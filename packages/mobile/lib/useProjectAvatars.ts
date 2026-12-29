@@ -27,6 +27,8 @@ const pendingDetails = new Set<string>();
 /** Picture URL -> its file's URI, once on disk. */
 const files = new Map<string, string>();
 const fetchedThisLaunch = new Set<string>();
+/** Picture URL -> how many mounted lists show it. */
+const shown = new Map<string, number>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
@@ -107,7 +109,11 @@ function download(url: string, retryMs: number) {
 		files.set(url, target.uri);
 		notify();
 	})().catch(() => {
-		if (!keptFile(url)) setTimeout(() => download(url, Math.min(retryMs * 2, MAX_RETRY_MS)), retryMs);
+		if (keptFile(url)) return;
+		setTimeout(() => {
+			if (shown.has(url)) download(url, Math.min(retryMs * 2, MAX_RETRY_MS));
+			else fetchedThisLaunch.delete(url);
+		}, retryMs);
 	});
 }
 
@@ -197,7 +203,19 @@ export function useProjectAvatars(projects: readonly HostedProject[], size: numb
 	}
 	const urlsKey = [...urls].sort().join("\n");
 	useEffect(() => {
-		if (urlsKey) urlsKey.split("\n").forEach(fetchPicture);
+		if (!urlsKey) return;
+		const showing = urlsKey.split("\n");
+		for (const url of showing) {
+			shown.set(url, (shown.get(url) ?? 0) + 1);
+			fetchPicture(url);
+		}
+		return () => {
+			for (const url of showing) {
+				const left = (shown.get(url) ?? 1) - 1;
+				if (left > 0) shown.set(url, left);
+				else shown.delete(url);
+			}
+		};
 	}, [urlsKey]);
 	return pictures;
 }

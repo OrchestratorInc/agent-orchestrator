@@ -76,9 +76,9 @@ export function subscribeExperiments(listener: () => void): () => void {
 async function readSaved(): Promise<ExperimentsState> {
 	const saved = parseExperimentsState(await AsyncStorage.getItem(STORAGE_KEY), EXPERIMENT_IDS);
 	if (!EXPERIMENT_IDS.includes(V2_ID)) return saved;
-	const moved = await AsyncStorage.getItem(MOVED_V2_KEY);
+	const moved = await AsyncStorage.getItem(MOVED_V2_KEY).catch(() => null);
 	if (moved === null) return saved;
-	const next = moved === "1" && !(V2_ID in saved.chosen) ? withExperiment(withMasterSwitch(saved, true), V2_ID, true) : saved;
+	const next = moved === "1" && !(V2_ID in saved.chosen) ? { enabled: true, chosen: { ...(saved.enabled ? saved.chosen : {}), [V2_ID]: true } } : saved;
 	try {
 		if (next !== saved) await AsyncStorage.setItem(STORAGE_KEY, serializeExperimentsState(next));
 		await AsyncStorage.removeItem(MOVED_V2_KEY);
