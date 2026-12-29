@@ -45,7 +45,7 @@ Starte einen lokalen Worker und prüfe seinen ersten Diff. Du brauchst Git ab Ve
 3. **Füge dein Repository hinzu.** Nutze den Dialog, der sich nach der Einrichtung öffnet, oder klicke auf **+** neben **Projects** oder **Orchestrators**. Wähle **On this computer**, falls die Option erscheint.
 
    - **New project** — Wähle **Open a local folder** (**Lokales Repository öffnen**) und dann deinen Klon. Klicke auf **Create and start**, wenn du dazu aufgefordert wirst.
-   - **New orchestrator** — Wenn du **Start from scratch** siehst, wähle es aus, gehe nach der Eingabe von Name und Ziel weiter und wähle **Add a local folder**. Andernfalls klicke auf **Create orchestrator** und dann auf **Open a local folder**. Lass nur deinen Klon ausgewählt und klicke auf **Continue**.
+   - **New orchestrator** — Wähle **Start from scratch** und klicke auf **Continue**. Prüfe den Namen und das Ziel und klicke erneut auf **Continue**. Wähle **Add a local folder** (**Lokalen Ordner hinzufügen**). Lass nur deinen Klon ausgewählt und klicke auf **Continue**.
 
    Für **New orchestrator** brauchst du ein Remote namens `origin`. Wenn Orchestrator anbietet, ein GitHub-Repository zu erstellen und deinen Code dorthin zu pushen, wähle **Pick another repo**, damit du nichts veröffentlichst.
 
@@ -85,7 +85,7 @@ Wähle Agent und Modell pro Aufgabe und arbeite dann im strukturierten Chat oder
 
 #### Unterstützte Agenten
 
-Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents). Mit `v0.16.3-rc.1` kommen Freebuff und Perplexity hinzu.
+Die Tabelle zeigt, welche Agenten du als Worker einsetzen kannst. In den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents) erfährst du, welche davon Terminal UI, Chat und Code-Reviews unterstützen.
 
 <table>
   <tr valign="middle">
@@ -162,9 +162,6 @@ Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Age
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
-  </tr>
-  <tr valign="middle">
-    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
   </tr>
 </table>
 

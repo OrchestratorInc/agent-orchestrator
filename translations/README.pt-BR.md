@@ -45,7 +45,7 @@ Inicie um worker local e confira o primeiro diff. Você precisa do Git 2.25 ou s
 3. **Adicione o repositório.** Use a janela que aparece após a configuração ou clique em **+** ao lado de **Projects** ou **Orchestrators**. Escolha **On this computer** se essa opção aparecer.
 
    - **New project** — Escolha **Open a local folder** (**Abrir repositório local**) e selecione seu clone. Clique em **Create and start** se o aplicativo solicitar.
-   - **New orchestrator** — Se aparecer **Start from scratch**, selecione essa opção, avance pela etapa de nome e objetivo e escolha **Add a local folder**. Caso contrário, clique em **Create orchestrator** e depois em **Open a local folder**. Deixe apenas seu clone selecionado e clique em **Continue**.
+   - **New orchestrator** — Selecione **Start from scratch** e clique em **Continue**. Confira o nome e o objetivo e clique em **Continue** novamente. Escolha **Add a local folder** (**Adicionar uma pasta local**). Deixe apenas seu clone selecionado e clique em **Continue**.
 
    **New orchestrator** exige um repositório remoto chamado `origin`. Se o aplicativo sugerir criar um repositório no GitHub e enviar seu código, escolha **Pick another repo** para evitar a publicação.
 
@@ -85,7 +85,7 @@ Escolha o agente e o modelo para cada tarefa e trabalhe pelo Chat estruturado ou
 
 #### Agentes compatíveis
 
-O suporte a Worker, Chat e revisor varia de acordo com o agente; os [guias de configuração dos agentes](https://docs.orchestrator.inc/plugins/agents) trazem a matriz atualizada. A versão `v0.16.3-rc.1` adiciona suporte ao Freebuff e ao Perplexity.
+A tabela lista os agentes que você pode usar como workers. Consulte os [guias de configuração dos agentes](https://docs.orchestrator.inc/plugins/agents) para saber quais oferecem suporte a Terminal UI, Chat e revisão de código.
 
 <table>
   <tr valign="middle">
@@ -162,9 +162,6 @@ O suporte a Worker, Chat e revisor varia de acordo com o agente; os [guias de co
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
-  </tr>
-  <tr valign="middle">
-    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
   </tr>
 </table>
 

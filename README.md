@@ -65,7 +65,7 @@ Pick the agent and model per task, then work in structured chat or the agent's o
 
 #### Supported agents
 
-The table lists the 44 worker agents in the stable release `v0.16.2` plus Freebuff and Perplexity, added in the release candidate `v0.16.3-rc.1`. See the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) for Terminal UI, Chat, and reviewer support by agent.
+The table lists agents you can use as workers. See the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) for each agent’s Terminal UI, Chat, and code review support.
 
 <table>
   <tr valign="middle">
@@ -142,9 +142,6 @@ The table lists the 44 worker agents in the stable release `v0.16.2` plus Freebu
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
-  </tr>
-  <tr valign="middle">
-    <td colspan="3" valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
   </tr>
 </table>
 

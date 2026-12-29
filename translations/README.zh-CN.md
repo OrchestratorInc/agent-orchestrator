@@ -45,7 +45,7 @@
 3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。
 
    - **New project** — 选择 **Open a local folder**（**打开本地仓库**），然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
-   - **New orchestrator** — 如果看到 **Start from scratch**，请选择它，完成名称和目标设置后选择 **Add a local folder**。否则，点击 **Create orchestrator**，再点击 **Open a local folder**。确保只选中了你克隆的仓库，然后点击 **Continue**。
+   - **New orchestrator** — 选择 **Start from scratch**，然后点击 **Continue**。确认名称和目标后，再次点击 **Continue**。选择 **Add a local folder**（**添加本地文件夹**），确保只选中了你克隆的仓库，然后点击 **Continue**。
 
    使用 **New orchestrator** 时，需要配置名为 `origin` 的远程仓库。如果系统提示你创建 GitHub 仓库并推送代码，请选择 **Pick another repo**，以免发布代码。
 
@@ -85,7 +85,7 @@
 
 #### 支持的智能体
 
-各智能体对 Worker、Chat 和评审者的支持情况不同；当前的支持矩阵请查看[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。 `v0.16.3-rc.1` 新增了对 Freebuff 和 Perplexity 的支持。
+下表列出了可用作 Worker 的智能体。各智能体对 Terminal UI、Chat 和代码评审的支持情况请参阅[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。
 
 <table>
   <tr valign="middle">
@@ -162,9 +162,6 @@
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
-  </tr>
-  <tr valign="middle">
-    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
   </tr>
 </table>
 

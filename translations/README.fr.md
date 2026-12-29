@@ -45,7 +45,7 @@ Lancez un worker local et vérifiez son premier diff. Il vous faut Git 2.25 ou u
 3. **Ajoutez votre dépôt.** Utilisez la boîte de dialogue qui s'ouvre après la configuration ou cliquez sur **+** à côté de **Projects** ou de **Orchestrators**. Choisissez **On this computer** si cette option est proposée.
 
    - **New project** — Choisissez **Open a local folder** (**Ouvrir un dépôt local**) et sélectionnez votre clone. Cliquez sur **Create and start** si l'application vous le demande.
-   - **New orchestrator** — Si **Start from scratch** apparaît, sélectionnez cette option, passez l'étape du nom et de l'objectif, puis choisissez **Add a local folder**. Sinon, cliquez sur **Create orchestrator**, puis sur **Open a local folder**. Gardez uniquement votre clone sélectionné et cliquez sur **Continue**.
+   - **New orchestrator** — Sélectionnez **Start from scratch**, puis cliquez sur **Continue**. Vérifiez le nom et l’objectif, puis cliquez à nouveau sur **Continue**. Choisissez **Add a local folder** (**Ajouter un dossier local**). Gardez uniquement votre clone sélectionné et cliquez sur **Continue**.
 
    **New orchestrator** nécessite un dépôt distant nommé `origin`. Si l'application vous propose de créer un dépôt GitHub et d'y pousser votre code, choisissez **Pick another repo** pour éviter de le publier.
 
@@ -85,7 +85,7 @@ Choisissez l'agent et le modèle pour chaque tâche, puis travaillez dans le Cha
 
 #### Agents pris en charge
 
-La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) présentent la matrice à jour. La version `v0.16.3-rc.1` ajoute la prise en charge de Freebuff et de Perplexity.
+Le tableau présente les agents que vous pouvez utiliser comme workers. Consultez les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) pour savoir lesquels prennent en charge Terminal UI, Chat et la revue de code.
 
 <table>
   <tr valign="middle">
@@ -162,9 +162,6 @@ La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
-  </tr>
-  <tr valign="middle">
-    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
   </tr>
 </table>
 

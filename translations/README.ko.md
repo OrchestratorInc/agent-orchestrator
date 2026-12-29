@@ -45,7 +45,7 @@
 3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요.
 
    - **New project** — **Open a local folder**(**로컬 저장소 열기**)를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
-   - **New orchestrator** — **Start from scratch**가 보이면 선택한 뒤 이름과 목표 설정 단계를 거쳐 **Add a local folder**를 선택하세요. 보이지 않으면 **Create orchestrator**를 클릭한 뒤 **Open a local folder**를 클릭하세요. 로컬 복제본만 선택한 상태에서 **Continue**를 클릭하세요.
+   - **New orchestrator** — **Start from scratch**를 선택하고 **Continue**를 클릭하세요. 이름과 목표를 확인한 뒤 **Continue**를 다시 클릭하세요. **Add a local folder**(**로컬 폴더 추가**)를 선택하세요. 로컬 복제본만 선택한 상태에서 **Continue**를 클릭하세요.
 
    **New orchestrator**에는 `origin`이라는 원격 저장소가 필요합니다. GitHub 저장소를 만들고 코드를 푸시하라는 메시지가 표시되면 **Pick another repo**를 선택해 코드가 게시되지 않도록 하세요.
 
@@ -85,7 +85,7 @@
 
 #### 지원 에이전트
 
-워커, Chat, 리뷰어 지원 여부는 에이전트마다 다릅니다. 최신 지원 현황은 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)를 확인하세요. `v0.16.3-rc.1`에서 Freebuff와 Perplexity 지원이 추가되었습니다.
+아래 표는 워커로 사용할 수 있는 에이전트 목록입니다. 에이전트별 Terminal UI, Chat, 코드 리뷰 지원 여부는 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)에서 확인하세요.
 
 <table>
   <tr valign="middle">
@@ -162,9 +162,6 @@
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
-  </tr>
-  <tr valign="middle">
-    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
   </tr>
 </table>
 
