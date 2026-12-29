@@ -860,7 +860,7 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 		<div
 			role="separator"
 			aria-label={label}
-			className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
+			className="@container flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
 		>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
@@ -871,8 +871,8 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 						onTransitionEnd={() => setReveal("open")}
 					>
 						<div className="min-w-0 overflow-hidden">
-							{/* One line while it slides out, so the reveal clips it; a long name wraps once open. */}
-							<span className={cn("block", reveal === "open" ? "text-center wrap-break-word" : "w-max whitespace-nowrap")}>{label}</span>
+							{/* Wrapped at its final width while it slides out, so the chat below never moves. */}
+							<span className={cn("block text-center wrap-break-word", reveal !== "open" && "w-max v2-marker-words")}>{label}</span>
 						</div>
 					</div>
 				) : (

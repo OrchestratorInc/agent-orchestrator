@@ -1314,6 +1314,12 @@ html[data-window-translucent="true"] [data-orchestrators-list] {
 	);
 }
 
+/* The orchestrator's V2 line less its face, gaps and shortest side rules: the
+ * width its words end at, so they wrap that way while they still slide out. */
+.v2-marker-words {
+	max-width: calc(100cqw - var(--size-icon-md) - 3.875rem);
+}
+
 /* Preserve the established tab chrome while preventing flex pressure from
  * erasing the agent icon. This class controls sizing only. */
 .session-tab-icon-floor {
