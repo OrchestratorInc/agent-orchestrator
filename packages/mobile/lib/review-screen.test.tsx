@@ -28,6 +28,7 @@ const fixtures = vi.hoisted(() => ({
 	connected: true,
 }));
 
+vi.mock("./orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorNames: () => (project: { name: string }) => project.name }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);

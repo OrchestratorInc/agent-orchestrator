@@ -124,7 +124,7 @@ import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
 import { ORCHESTRATOR_WORDS, PROJECT_WORDS } from "../orchestrator/words";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { DeliveryNotice } from "./DeliveryNotice";
@@ -199,7 +199,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		},
 		(a, b) => a?.id === b?.id && a?.unread === b?.unread && a?.replyAt === b?.replyAt,
 	);
-	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const nameOf = useOrchestratorNames();
+	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects, (project) => nameOf({ ...project, hostId: currentHostId ?? undefined })));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
 	// With the Orchestrator V2 experiment on, a V2 orchestrator's chat reads as its messages, not its working turns.
 	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
