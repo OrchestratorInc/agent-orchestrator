@@ -71,18 +71,34 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		listen6:           bindIPv6Loopback(cfg, ln, log),
 		shutdownRequested: make(chan struct{}),
 	}
+	streams, endStreams := context.WithCancel(context.Background())
 	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
 		RequestShutdown:      srv.requestShutdown,
 		RequestAgentShutdown: srv.requestAgentShutdown,
 		IPv6Loopback:         srv.listen6 != nil,
 	})
 	srv.http = &http.Server{
-		Handler: loopbackHostGuard(srv.router),
+		Handler: loopbackHostGuard(endStreamsWith(streams, srv.router)),
 		// ReadHeaderTimeout guards against slow-loris even on loopback;
 		// per-request body/handler timeouts are applied per-surface.
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	srv.http.RegisterOnShutdown(endStreams)
 	return srv, nil
+}
+
+// endStreamsWith ends event streams with ctx. They last as long as their client, so Shutdown would wait for its timeout.
+func endStreamsWith(ctx context.Context, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Mcp-Method") == "subscriptions/listen" ||
+			(r.Method == http.MethodGet && r.Header.Get("Accept") == "text/event-stream") {
+			streamCtx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)()
+			r = r.WithContext(streamCtx)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // bindIPv6Loopback also binds [::1] at the primary listener's port. The
@@ -230,6 +246,9 @@ func (s *Server) requestShutdown() {
 		close(s.shutdownRequested)
 	})
 }
+
+// ShutdownRequested closes when the server is told to stop.
+func (s *Server) ShutdownRequested() <-chan struct{} { return s.shutdownRequested }
 
 // RequestShutdown triggers the same clean shutdown as POST /shutdown: it makes
 // Run return so the daemon exits without tearing down sessions. Idempotent.

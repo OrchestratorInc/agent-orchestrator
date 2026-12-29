@@ -3,6 +3,8 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -194,6 +196,91 @@ func TestPersistentCompletionIsAcknowledgedBeforeQueuedTurnDispatch(t *testing.T
 			}
 		})
 	}
+}
+
+func TestDaemonStopKeepsQueuedMessages(t *testing.T) {
+	for _, outcome := range []domain.TurnState{domain.TurnStateCompleted, domain.TurnStateFailed} {
+		t.Run(string(outcome), func(t *testing.T) { testDaemonStopKeepsQueuedMessages(t, outcome) })
+	}
+}
+
+func testDaemonStopKeepsQueuedMessages(t *testing.T, outcome domain.TurnState) {
+	conv := &receiptConversation{
+		terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()},
+		ack:                     func(string) error { return nil },
+	}
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	send := func(text string, want domain.TurnState) {
+		if turn, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: text}); err != nil || turn.State != want {
+			t.Errorf("send %q: %+v, %v", text, turn, err)
+		}
+	}
+	finish := func(turnID, text string, state domain.TurnState) {
+		conv.fakeConversation.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turnID, ProviderEventID: turnID, TurnState: state})
+		for range 200 {
+			if s, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID()); err == nil && turnStateByText(t, s)[text] == state {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Errorf("%q did not end", text)
+	}
+	closing, stopped := make(chan struct{}), make(chan struct{})
+	conv.onClose = func() {
+		close(closing)
+		send("third", domain.TurnStateQueued)
+		finish("provider-turn-2", "second", outcome)
+		send("fourth", domain.TurnStateQueued)
+	}
+	conv.onSend = func(id string) {
+		if id != "provider-turn-2" {
+			return
+		}
+		go func() { h.svc.StopAll(ctx); close(stopped) }()
+		select {
+		case <-closing:
+			t.Error("the chat closed while a queued message was being handed over")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	send("first", domain.TurnStateRunning)
+	send("second", domain.TurnStateQueued)
+	finish("provider-turn-1", "first", domain.TurnStateCompleted)
+	<-stopped
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := turnStateByText(t, snapshot)
+	if got := conv.sentTexts(); len(got) != 2 || states["third"] != domain.TurnStateQueued || states["fourth"] != domain.TurnStateQueued {
+		t.Fatalf("sent %q, states %v", got, states)
+	}
+
+	next := &liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: newFakeConversation()}}
+	next.turnSeq = 2
+	var ids atomic.Int32
+	svc := chatsvc.New(chatsvc.Options{
+		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: fakeDriver{conv: next}},
+		Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("restart-%d", ids.Add(1)) },
+	})
+	t.Cleanup(func() { svc.StopAll(ctx) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: next.ProviderConversationID(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if outcome == domain.TurnStateFailed {
+		time.Sleep(50 * time.Millisecond)
+		if got := next.sentTexts(); len(got) != 0 {
+			t.Fatalf("sent %q behind a failed answer", got)
+		}
+		return
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["third"] == domain.TurnStateRunning
+	})
 }
 
 type failingConfigOptionsNoteStore struct{ chatsvc.Store }

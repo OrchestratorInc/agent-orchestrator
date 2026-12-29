@@ -594,7 +594,7 @@ func (s *Service) closeEndedManualRun(ctx context.Context, run domain.Automation
 		_, err = store.CompleteAutomationRun(ctx, run.ID, now)
 	case session.IsTerminated:
 		_, err = store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
-	case session.Activity.State == domain.ActivityExited:
+	case session.Activity.State == domain.ActivityExited && !chatStarting(session):
 		err = s.failExitedManualRun(ctx, store, run, session, now)
 	}
 	return err

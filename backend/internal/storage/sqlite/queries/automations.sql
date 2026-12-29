@@ -223,6 +223,12 @@ SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,
     error_message = ?, updated_at = ?
 WHERE id = ? AND status = 'spawning';
 
+-- A chat without a turn was never given the prompt, so its run may start again.
+-- name: UnlinkCutOffAutomationSession :execrows
+UPDATE sessions SET automation_run_id = NULL
+WHERE automation_run_id = ? AND session_mode = 'chat'
+  AND NOT EXISTS (SELECT 1 FROM conversation_turns WHERE handled_by_session_id = sessions.id);
+
 -- Preserve stale queued occurrences in history, without replaying obsolete work.
 -- name: SupersedePendingAutomationRuns :exec
 UPDATE automation_runs

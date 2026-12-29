@@ -1,8 +1,11 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -10,6 +13,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 const continuationTextBudget = 8 * 1024
@@ -270,6 +275,116 @@ func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotRead
 	}
 	msg.Content = append(msg.Content, ports.ChatContent{Type: "text", Text: unansweredRequestNote + request, Internal: true})
 	return msg
+}
+
+// lostAnswerNote is the hidden text that tells the agent what the user answered
+// when a stop came before the agent got it.
+const lostAnswerNote = "Orchestrator stopped your last turn right after the user answered your question, so the answer may have been missing or shown as a refusal. "
+
+// restoreCutOffTurn remembers the last turn if it was cut off with an answered
+// question in it. The next message then carries the answers the agent did not get.
+func (c *Controller) restoreCutOffTurn(rows ConversationRows) {
+	for _, turn := range slices.Backward(rows.Turns) {
+		if turn.StartedAt == nil || turn.RolledBackAt != nil {
+			continue
+		}
+		if (turn.State == domain.TurnStateInterrupted || turn.State == domain.TurnStateFailed) && lostAnswers(rows, turn.ID) != nil {
+			c.cutOffTurnID = turn.ID
+		}
+		return
+	}
+}
+
+// withLostAnswers reads the turn again, because the agent's own history has been
+// imported since. A slash command stays as it is: the message after it carries
+// the answers.
+func (c *Controller) withLostAnswers(ctx context.Context, text string) string {
+	if c.cutOffTurnID == "" || strings.HasPrefix(text, "/") {
+		return text
+	}
+	rows, err := c.continuationReader.LoadConversationSnapshot(ctx, c.conversation.ID)
+	if err != nil {
+		c.log.Warn("chat: read answers the agent did not get", "session", c.sessionID, "error", err)
+		return text
+	}
+	answers := lostAnswers(rows, c.cutOffTurnID)
+	if answers == nil {
+		return text
+	}
+	result, _ := askuser.ResultText(askuser.Response{Status: askuser.StatusAnswered, Answers: answers})
+	return reportsvc.AppendNoteToUserMessage(text, lostAnswerNote+result)
+}
+
+// lostAnswers lists the answered questions of a turn whose answer did not reach
+// the agent: the tool call that asked did not complete or, for an agent that
+// reports no such call, nothing followed the answer.
+func lostAnswers(rows ConversationRows, turnID string) []askuser.Answer {
+	var out []askuser.Answer
+	for _, card := range rows.Activities {
+		if card.TurnID != turnID || card.Kind != domain.ActivityKindUserInput || card.Status != domain.ActivityStatusResolved {
+			continue
+		}
+		answers := cardAnswers(card.Detail)
+		if len(answers) == 0 {
+			continue
+		}
+		used := slices.ContainsFunc(rows.Messages, func(message domain.ConversationMessage) bool {
+			return message.TurnID == turnID && message.Role == domain.MessageRoleAssistant && message.CreatedAt.After(card.UpdatedAt)
+		})
+		for _, call := range rows.Activities {
+			if call.TurnID == turnID && call.Kind == domain.ActivityKindMCPTool && call.Sequence < card.Sequence && asksQuestion(call.Detail, answers[0].Question) {
+				used = call.Status == domain.ActivityStatusCompleted
+			}
+		}
+		if !used {
+			out = append(out, answers...)
+		}
+	}
+	return out
+}
+
+func asksQuestion(detail []byte, question string) bool {
+	var call struct{ Input, Arguments askuser.Request }
+	_ = json.Unmarshal(detail, &call)
+	return slices.ContainsFunc(slices.Concat(call.Input.Questions, call.Arguments.Questions), func(asked askuser.Question) bool {
+		return strings.TrimSpace(asked.Question) == strings.TrimSpace(question)
+	})
+}
+
+// cardAnswers reads the questions of a resolved card and what the user gave for
+// each. A skipped question has no answer.
+func cardAnswers(detail []byte) []askuser.Answer {
+	var card struct {
+		Message string `json:"message"`
+		Schema  struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		} `json:"schema"`
+		Content map[string]any `json:"content"`
+	}
+	if json.Unmarshal(detail, &card) != nil {
+		return nil
+	}
+	var out []askuser.Answer
+	for _, id := range slices.Sorted(maps.Keys(card.Schema.Properties)) {
+		question := cmp.Or(card.Schema.Properties[strings.TrimSuffix(id, "_custom")].Description, card.Message)
+		index := slices.IndexFunc(out, func(answer askuser.Answer) bool { return answer.Question == question })
+		if index < 0 {
+			index = len(out)
+			out = append(out, askuser.Answer{Question: question})
+		}
+		items, ok := card.Content[id].([]any)
+		if !ok {
+			items = []any{card.Content[id]}
+		}
+		for _, item := range items {
+			if text, _ := item.(string); strings.TrimSpace(text) != "" {
+				out[index].Answers = append(out[index].Answers, text)
+			}
+		}
+	}
+	return out
 }
 
 func messageAlreadyRecorded(ctx context.Context, store Store, conversationID, clientMessageID string) bool {

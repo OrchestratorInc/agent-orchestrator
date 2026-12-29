@@ -295,6 +295,27 @@ func testACPProcessDetach(t *testing.T, harness domain.AgentHarness, replayFrame
 			t.Fatalf("provider method %s called %d times; calls:\n%s", method, got, calls)
 		}
 	}
+
+	next, err := third.SendTurn(context.Background(), ports.ChatUserMessage{Text: "sent at the stop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := third.(ports.ChatDeferredTurnStarter).StartDeferredTurn(next.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	if err := third.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if calls, err = os.ReadFile(callsPath); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(calls), "session/prompt\n") == 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the prompt started before the detach never reached the provider; calls:\n%s", calls)
 }
 
 // A prompt attempted before the controller acknowledges the previous terminal

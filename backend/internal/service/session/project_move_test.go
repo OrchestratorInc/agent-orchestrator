@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -22,7 +21,7 @@ func liveProject() []domain.Session {
 func (f *moveFixture) moveProject() ProjectMoveStatus {
 	run := &projectMoveRun{status: ProjectMoveStatus{State: "moving"}}
 	in := ProjectMoveRequest{Destination: hostcall.Host{HostID: "host-b", Label: "MacBook B", URL: f.server.URL, Token: "tok"}, ProjectID: "web-b"}
-	runProjectMove(context.Background(), f, f, slog.New(slog.DiscardHandler), &sync.Map{}, "web", in, run)
+	runProjectMove(context.Background(), f, f, slog.New(slog.DiscardHandler), noStop(), "web", in, run)
 	return run.get()
 }
 

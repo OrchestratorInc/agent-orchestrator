@@ -548,6 +548,23 @@ func (s *Store) ReleaseAutomationRun(ctx context.Context, id domain.AutomationRu
 	return rows > 0, nil
 }
 
+// ReleaseCutOffAutomationRun returns a run to pending when the daemon's stop
+// ended its start before the agent was given the prompt.
+func (s *Store) ReleaseCutOffAutomationRun(ctx context.Context, id domain.AutomationRunID, now time.Time) (released bool, err error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "release cut-off automation run "+string(id), func(q *gen.Queries) error {
+		rows, err := q.UnlinkCutOffAutomationSession(ctx, &id)
+		if err != nil || rows == 0 {
+			return err
+		}
+		rows, err = q.ReleaseAutomationRun(ctx, gen.ReleaseAutomationRunParams{UpdatedAt: now, ID: id})
+		released = rows > 0
+		return err
+	})
+	return released, err
+}
+
 func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunParams {
 	return gen.InsertAutomationRunParams{
 		ID:             rec.ID,

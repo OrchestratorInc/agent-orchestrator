@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -60,6 +61,24 @@ type hostMoveRun struct {
 	stopTurn    chan struct{} // closed when a later request ends the turn instead of waiting for it
 	stopping    bool
 	pendingHost hostcall.Host
+}
+
+// hostMoveRuns holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
+type hostMoveRuns struct {
+	sync.Map
+	work       sync.RWMutex // held while a session moves
+	beforeStop context.Context
+	stop       context.CancelFunc
+	quitting   atomic.Bool
+}
+
+// StopHostMoves refuses new moves, sends back each one that has not begun to
+// copy, and waits for the others: one cut off leaves its agent stopped. A quit
+// stops every agent, so it does not start the one of a move that goes back.
+func (s *Service) StopHostMoves(ctx context.Context, quitting bool) error {
+	s.hostMoves.quitting.Store(quitting)
+	s.hostMoves.stop()
+	return lockUntil(ctx, &s.hostMoves.work)
 }
 
 func (r *hostMoveRun) get() HostMoveStatus {
@@ -235,11 +254,13 @@ func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID, trans
 }
 
 func (s *Service) runHostMove(ctx context.Context, id domain.SessionID, in HostMoveRequest, run *hostMoveRun) {
-	runHostMove(ctx, s, s.logger, id, in, run)
+	runHostMove(ctx, s, s.logger, &s.hostMoves, id, in, run)
 }
 
-func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id domain.SessionID, in HostMoveRequest, run *hostMoveRun) {
-	m := hostMover{s: s, id: id, in: in, run: run, client: hostcall.NewClient(http.DefaultClient, 0)}
+var errMoveStopped = apierr.Unavailable("MOVE_STOPPED", "Orchestrator was closing, so the session stays here.")
+
+func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, runs *hostMoveRuns, id domain.SessionID, in HostMoveRequest, run *hostMoveRun) {
+	m := hostMover{s: s, id: id, in: in, runs: runs, run: run, client: hostcall.NewClient(http.DefaultClient, 0)}
 	fail := func(err error) {
 		message, code := err.Error(), apiCode(err)
 		run.set(func(st *HostMoveStatus) {
@@ -274,7 +295,12 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 			run.status.State, run.status.Step = "moving", "prepare"
 			run.mu.Unlock()
 		}
+		if !runs.work.TryRLock() {
+			fail(errMoveStopped)
+			return
+		}
 		err := m.move(ctx)
+		runs.work.RUnlock()
 		// The user started another turn while this one waited: wait for that too.
 		if in.AfterTurn && apiCode(err) == "TRANSFER_AGENT_BUSY" {
 			time.Sleep(turnPoll)
@@ -304,6 +330,7 @@ type hostMover struct {
 	s      moveSource
 	id     domain.SessionID
 	in     HostMoveRequest
+	runs   *hostMoveRuns
 	run    *hostMoveRun
 	client *http.Client
 }
@@ -325,6 +352,8 @@ func (m *hostMover) waitForTurn(ctx context.Context) (bool, error) {
 		select {
 		case <-m.run.cancel:
 			return false, nil
+		case <-m.runs.beforeStop.Done():
+			return false, errMoveStopped
 		case <-m.run.stopTurn:
 			m.in.StopTurn = true
 			return true, nil
@@ -342,14 +371,14 @@ func (m *hostMover) move(ctx context.Context) error {
 		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = true })
 		return err
 	}
-	if err := m.checkDestination(ctx); err != nil {
+	if err := m.checkDestination(m.runs.beforeStop); err != nil {
 		return untouched(err)
 	}
 	sess, err := m.s.Get(ctx, m.id)
 	if err != nil {
 		return untouched(err)
 	}
-	agentName, err := m.checkAgent(ctx, string(sess.Harness))
+	agentName, err := m.checkAgent(m.runs.beforeStop, string(sess.Harness))
 	if err != nil {
 		return untouched(err)
 	}
@@ -366,6 +395,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	var received *receiveResult
 	if earlier {
 		received, err = m.receiveUnlessNotCopied(ctx, t)
+	}
+	if err == nil && received == nil && m.runs.beforeStop.Err() != nil {
+		err = errMoveStopped
 	}
 	if err == nil && received == nil {
 		if t.Archive != nil {
@@ -449,6 +481,9 @@ func (m *hostMover) blockReceive(ctx context.Context, transferID string) error {
 func (m *hostMover) cancelAndResume(ctx context.Context, transferID string, cause error) error {
 	if err := m.s.CancelTransfer(ctx, m.id, transferID); err != nil {
 		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
+	}
+	if m.runs.quitting.Load() {
+		return cause
 	}
 	_, err := m.s.ResumeAgentQuietly(ctx, m.id)
 	running := err == nil || apiCode(err) == "AGENT_NOT_EXITED"

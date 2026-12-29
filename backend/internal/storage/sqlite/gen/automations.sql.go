@@ -1125,6 +1125,21 @@ func (q *Queries) SupersedePendingAutomationRuns(ctx context.Context, now sql.Nu
 	return err
 }
 
+const unlinkCutOffAutomationSession = `-- name: UnlinkCutOffAutomationSession :execrows
+UPDATE sessions SET automation_run_id = NULL
+WHERE automation_run_id = ? AND session_mode = 'chat'
+  AND NOT EXISTS (SELECT 1 FROM conversation_turns WHERE handled_by_session_id = sessions.id)
+`
+
+// A chat without a turn was never given the prompt, so its run may start again.
+func (q *Queries) UnlinkCutOffAutomationSession(ctx context.Context, automationRunID *domain.AutomationRunID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, unlinkCutOffAutomationSession, automationRunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateAutomation = `-- name: UpdateAutomation :execrows
 UPDATE automations
 SET display_name = ?1, prompt = ?2, kind = ?3, harness = ?4, model = ?5, mode = ?6, effort = ?7, rrule_text = ?8,

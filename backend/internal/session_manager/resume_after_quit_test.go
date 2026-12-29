@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -86,6 +87,26 @@ func TestResumeAfterQuitResumesThenAsksToContinueOnce(t *testing.T) {
 
 	if err := m.ResumeAfterQuit(ctx); err != nil || len(messenger.msgs) != 1 {
 		t.Fatalf("a later pass nudged again: err=%v msgs=%q", err, messenger.msgs)
+	}
+}
+
+func TestAnAutomaticStartGivesBackTheMessagesACutOffMoveTook(t *testing.T) {
+	for kind, note := range map[domain.SessionKind]func(*Manager, domain.SessionID) error{
+		domain.KindWorker: (*Manager).noteResumeAfterQuit, domain.KindOrchestrator: (*Manager).noteStartAfterRestart,
+	} {
+		messenger := &fakeMessenger{}
+		m, st, _ := newExitedResumeManagerWith(t, &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}},
+			supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}, messenger)
+		rec := st.sessions["mer-1"]
+		rec.Kind = kind
+		st.sessions["mer-1"] = rec
+		queue := movedQueue{Key: "cut", Messages: []domain.SessionTransferMessage{{Text: "first"}, {Text: "second"}}}
+		if err := errors.Join(m.writeMovedQueue("mer-1", queue), note(m, "mer-1"), m.ResumeAfterQuit(ctx), m.WaitBackgroundWorkers(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		if len(messenger.msgs) != 2 || !strings.Contains(messenger.msgs[0], "first") || !strings.Contains(messenger.msgs[1], "second") {
+			t.Fatalf("%s: the agent got %q, want both messages in order", kind, messenger.msgs)
+		}
 	}
 }
 

@@ -2,6 +2,9 @@ package sessionmanager
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -43,6 +46,34 @@ func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
 				t.Fatal("desktop quit removed a worktree")
 			}
 		})
+	}
+}
+
+func TestPromptTakenIgnoresOlderPromptsOfACopiedHistory(t *testing.T) {
+	m, st, _, _ := newManager()
+	dir := t.TempDir()
+	m.agents = singleAgent{agent: transcriptAgent{dir: dir}}
+	started := time.Date(2026, time.August, 25, 12, 0, 0, 500_000, time.UTC)
+	const instructions = `{"timestamp":"2026-08-25T12:00:00.000Z","type":"response_item","payload":{"role":"user","content":[{"text":"# AGENTS.md\nSay yes"}]}}` + "\n"
+	for line, harness := range map[string]domain.AgentHarness{
+		`{"type":"user","message":{"content":"yes"},"timestamp":"%s"}` + "\n":                                                                       domain.HarnessClaudeCode,
+		`{"timestamp":"%s","type":"event_msg","payload":{"type":"user_message","message":"yes"}}` + "\n":                                            domain.HarnessCodex,
+		`{"timestamp":"%s","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"text":"yes"}]}}}` + "\n": domain.HarnessCodex,
+	} {
+		id := domain.SessionID(harness)
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Kind: domain.KindWorker, Harness: harness, Mode: domain.SessionModeChat,
+			Metadata: domain.SessionMetadata{ProviderConversationID: string(harness)}}
+		history := fmt.Sprintf(line, "2026-08-25T11:00:00.000Z") + instructions
+		prompt := domain.UnfinishedPrompt{SessionID: id, SentAt: started}
+		for _, want := range []bool{false, true} {
+			if err := os.WriteFile(filepath.Join(dir, string(harness)+".jsonl"), []byte(history), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.promptTaken(t.Context(), prompt); got != want {
+				t.Fatalf("%s: prompt taken = %v, want %v with history:\n%s", harness, got, want, history)
+			}
+			history += fmt.Sprintf(line, "2026-08-25T12:00:00.000Z")
+		}
 	}
 }
 
