@@ -99,8 +99,31 @@ describe("failed install summary", () => {
 		const slow = failedInstall("npm", "timeout", "run goose version probe: timed out after 30s");
 		expect(slow.rowError).toBe("settings.harness.installFailure.slowStart");
 		expect(isRetryableFailure(slow.job)).toBe(false);
-		const own = 'The update finished, but it still reports 1.2 (latest is 1.3). The updater said: "timed out after 30s"';
-		expect(failedInstall("npm", "timeout", own).rowError).toBe(own);
+	});
+
+	it.each([
+		["timeout", 'The update finished, but it still reports 1.2 (latest is 1.3). The updater said: "run goose version probe: timed out after 30s"'],
+		["network", "The update finished, but it still reports 1.2 (latest is 1.3)."],
+		["disk_full", "The update command failed, and the version is unchanged at 1.2."],
+	] as const)("keeps the daemon's update outcome over a %s cause", (failureCause, error) => {
+		const details = failedInstall("homebrew", failureCause, error);
+		expect(details.rowError).toBe(error);
+		expect(isFailedUpdate(details.job)).toBe(true);
+	});
+
+	it.each([
+		["official-installer", "network", "Installer download failed after 1 attempt(s). The installer was not run. See diagnostics for details before trying again."],
+		["npm", "permission_denied", "Could not create the install folder."],
+		["npm", "disk_full", "Switched to the new version, but could not finish setting it up."],
+	] as const)("keeps an explained %s failure with a %s cause", (method, failureCause, error) => {
+		const details = failedInstall(method, failureCause, error);
+		expect(details.rowError).toBe(error);
+		expect(isRetryableFailure(details.job)).toBe(false);
+	});
+
+	it("keeps the installation check when a non-npm network cause is only a guess", () => {
+		expect(isRetryableFailure(failedInstall("official-installer", "network").job)).toBe(false);
+		expect(isRetryableFailure(failedInstall("npm", "network").job)).toBe(true);
 	});
 
 	it("names an update only when the job's error proves it was one", () => {

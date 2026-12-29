@@ -4271,7 +4271,7 @@
 	"settings.harness.installMethod": "Installation method",
 	"settings.harness.installFailed": "Installation failed.",
 	"settings.harness.installFailure.network": "Impossible de joindre le registre npm. Vérifiez le réseau ou le proxy de cette machine, puis réessayez.",
-	"settings.harness.installFailure.download": "Le téléchargement a échoué. Vérifiez la connexion internet ou le proxy, puis réessayez.",
+	"settings.harness.installFailure.download": "L’installation ne s’est pas terminée. Il peut s’agir d’un problème de connexion. Vérifiez la connexion internet ou le proxy, puis réessayez.",
 	"settings.harness.installFailure.timeout": "L’opération a pris trop de temps et a été arrêtée. Vérifiez la connexion internet, puis réessayez.",
 	"settings.harness.installFailure.slowStart": "{{agent}} a mis trop de temps à démarrer. Le premier lancement peut être lent. Vérifiez à nouveau l’installation.",
 	"settings.harness.installFailure.diskFull": "Espace disque insuffisant pour l’installation. Libérez de l’espace, puis réessayez.",

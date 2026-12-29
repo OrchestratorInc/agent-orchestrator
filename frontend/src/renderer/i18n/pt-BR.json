@@ -4271,7 +4271,7 @@
 	"settings.harness.installMethod": "Installation method",
 	"settings.harness.installFailed": "Installation failed.",
 	"settings.harness.installFailure.network": "Não foi possível acessar o registro do npm. Verifique a rede ou o proxy desta máquina e tente novamente.",
-	"settings.harness.installFailure.download": "O download falhou. Verifique a conexão com a internet ou o proxy e tente novamente.",
+	"settings.harness.installFailure.download": "A instalação não foi concluída. Pode ser um problema de conexão. Verifique a conexão com a internet ou o proxy e tente novamente.",
 	"settings.harness.installFailure.timeout": "A operação demorou demais e foi interrompida. Verifique a conexão com a internet e tente novamente.",
 	"settings.harness.installFailure.slowStart": "{{agent}} demorou demais para iniciar. A primeira abertura pode ser lenta. Verifique a instalação novamente.",
 	"settings.harness.installFailure.diskFull": "Não há espaço em disco suficiente para instalar. Libere espaço e tente novamente.",

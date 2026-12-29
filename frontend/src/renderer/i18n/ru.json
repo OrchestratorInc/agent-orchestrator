@@ -2659,7 +2659,7 @@
 	"settings.harness.installMethod": "Способ установки",
 	"settings.harness.installFailed": "Ошибка установки.",
 	"settings.harness.installFailure.network": "Не удалось подключиться к реестру npm. Проверьте сеть или прокси на этом компьютере и повторите попытку.",
-	"settings.harness.installFailure.download": "Не удалось выполнить загрузку. Проверьте подключение к интернету или прокси и повторите попытку.",
+	"settings.harness.installFailure.download": "Установка не завершена. Возможно, проблема с подключением. Проверьте подключение к интернету или прокси и повторите попытку.",
 	"settings.harness.installFailure.timeout": "Операция заняла слишком много времени и была остановлена. Проверьте подключение к интернету и повторите попытку.",
 	"settings.harness.installFailure.slowStart": "{{agent}} запускается слишком долго. Первый запуск может быть медленным. Проверьте установку ещё раз.",
 	"settings.harness.installFailure.diskFull": "Недостаточно места на диске для установки. Освободите место и повторите попытку.",

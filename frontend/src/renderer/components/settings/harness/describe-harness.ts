@@ -205,21 +205,33 @@ function operationTimedOut(job: InstallJob | undefined): boolean {
 }
 
 function startCheckTimedOut(job: InstallJob): boolean {
-	return /(version probe:|binary identity check) timed out after /.test(job.error ?? "");
+	return job.failureCause === "timeout" && /^(run \S+ version probe:|\S+ binary identity check) timed out after /.test(job.error ?? "");
+}
+
+function hasUpdateOutcome(job: InstallJob | undefined): boolean {
+	return /^The update (finished, but|command failed, and) /.test(job?.error ?? "");
 }
 
 export function isFailedUpdate(job: InstallJob | undefined): boolean {
-	return job?.status === "failed" && /^(update timed out after |The update finished, but )/.test(job.error ?? "");
+	return job?.status === "failed" && (hasUpdateOutcome(job) || /^update timed out after /.test(job.error ?? ""));
+}
+
+function hasUnexplainedExit(job: InstallJob | undefined): boolean {
+	return /^(exit status \d+|The install command failed\.)$/.test(job?.error?.trim() ?? "");
 }
 
 export function isRetryableFailure(job: InstallJob | undefined): boolean {
-	return job?.status === "failed" && (operationTimedOut(job) || job.failureCause === "network" || job.failureCause === "disk_full");
+	if (job?.status !== "failed") return false;
+	return operationTimedOut(job) || isFailedUpdate(job)
+		|| (hasUnexplainedExit(job) && (job.failureCause === "disk_full" || (job.failureCause === "network" && job.method === "npm")));
 }
 
 function installFailureSummary(agentId: AgentId, job: InstallJob | undefined, t: TFunction): string | undefined {
-	switch (job?.failureCause) {
-		case "timeout": return operationTimedOut(job) ? t("settings.harness.installFailure.timeout")
-			: startCheckTimedOut(job) ? t("settings.harness.installFailure.slowStart", { agent: agentLabel(agentId) }) : undefined;
+	if (!job) return undefined;
+	if (operationTimedOut(job)) return t("settings.harness.installFailure.timeout");
+	if (startCheckTimedOut(job)) return t("settings.harness.installFailure.slowStart", { agent: agentLabel(agentId) });
+	if (!hasUnexplainedExit(job)) return undefined;
+	switch (job.failureCause) {
 		case "network": return t(job.method === "npm" ? "settings.harness.installFailure.network" : "settings.harness.installFailure.download");
 		case "disk_full": return t("settings.harness.installFailure.diskFull");
 		case "permission_denied": return job.method === "npm" ? t("settings.harness.installFailure.permissionDenied") : undefined;
