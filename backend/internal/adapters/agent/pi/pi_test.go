@@ -77,6 +77,22 @@ func TestGetLaunchCommandWorkerWithPromptIsInteractive(t *testing.T) {
 	}
 }
 
+func TestGetLaunchCommandKeepsPromptStartingWithBullet(t *testing.T) {
+	p := &Plugin{resolvedBinary: "pi"}
+	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+		Kind:   domain.KindWorker,
+		Prompt: "- Review the failing tests\n- Fix them",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"pi", "\n- Review the failing tests\n- Fix them"}
+	if !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
+	}
+}
+
 func TestGetLaunchCommandAppendsConfiguredModelBeforePrompt(t *testing.T) {
 	p := &Plugin{resolvedBinary: "pi"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
