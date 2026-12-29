@@ -61,7 +61,7 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, cloudChatHistoryPartial, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, cloudChatHistoryPartial, isRefusal, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
@@ -1850,8 +1850,8 @@ export function CloudSessionChatSurface({
 		// catches what a dropped or not-yet-open stream missed. An open stream
 		// counts from the moment it opens, so an idle chat slows down at once.
 		// A chat with no history yet takes nothing from the stream, so a failed
-		// first read is tried again soon.
-		refetchInterval: (query) => streaming && query.state.data !== undefined ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
+		// first read is tried again soon, unless it was refused.
+		refetchInterval: (query) => streaming && (query.state.data !== undefined || isRefusal(query.state.error)) ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});

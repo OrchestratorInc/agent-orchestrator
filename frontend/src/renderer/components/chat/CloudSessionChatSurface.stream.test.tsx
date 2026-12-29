@@ -7,6 +7,7 @@ import { useCloudScriptRuns } from "../../hooks/useCloudScriptRuns";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionScmSummary } from "../../hooks/useSessionScmSummary";
 import { aoBridge } from "../../lib/bridge";
+import { CloudCpError } from "../../lib/cloud-cp";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./CloudSessionChatSurface";
 
@@ -120,6 +121,24 @@ describe("CloudSessionChatSurface event stream", () => {
 		await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(1));
 		await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
 		expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThanOrEqual(4);
+		view.unmount();
+	});
+
+	it("asks again for a refused first read only every ten seconds while the stream is open", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		cloudMocks.listChatEvents.mockReset().mockRejectedValue(new CloudCpError("no", { status: 403 }));
+		const reads = () => cloudMocks.listChatEvents.mock.calls.filter(([, , query]) => query.limit === 150).length;
+		const view = renderView(
+			<>
+				<CloudSessionChatSurface session={session} />
+				<SessionViewParts />
+			</>,
+		);
+		await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
+		expect(streams).not.toHaveLength(0);
+		const before = reads();
+		await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+		expect(reads() - before).toBeLessThanOrEqual(1);
 		view.unmount();
 	});
 

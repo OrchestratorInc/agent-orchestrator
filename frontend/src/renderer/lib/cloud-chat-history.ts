@@ -24,7 +24,7 @@ export const CHAT_EVENTS_CACHE_MS = 60 * 60_000;
 const CLOUD_CHAT_PAGE_WAITS_MS = [15_000, 30_000, 60_000, 60_000, 135_000];
 /** How soon it first asks again when the newest request fails while earlier ones still run (twice as long each time, up to the first wait above), and how often a closed chat's read looks whether it is open. */
 const CLOUD_CHAT_PAGE_RETRY_MS = 1_000;
-/** The longest wait the control plane can ask for that an older page is held for: a longer one fails it, so the chat does not read as loading all that time. */
+/** The longest an older page is held, in all, while the control plane asks the chat to wait: a longer wait fails it, so the chat does not read as loading all that time. */
 const CLOUD_CHAT_OLDER_WAIT_MAX_MS = 120_000;
 
 type ChatEventsClient = Pick<CloudCpClient, "listChatEvents">;
@@ -123,7 +123,7 @@ type Cooldown = { until: number; error: unknown };
 const cooldowns = new WeakMap<object, Cooldown>();
 
 /** The control plane turned the request down: the same one would only be refused again, except a 401 once the sign-in is renewed. */
-function isRefusal(error: unknown): boolean {
+export function isRefusal(error: unknown): boolean {
 	return error instanceof CloudCpError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status);
 }
 
@@ -278,8 +278,9 @@ export async function loadOlderCloudChatEvents(
 		current?.generation === generation ? { ...current, loadingOlder: false, ...update } : current);
 	settle({ loadingOlder: true });
 	let waited = false;
+	const giveUpAt = Date.now() + CLOUD_CHAT_OLDER_WAIT_MAX_MS;
 	for (let cooldown = cooldownOf(query); cooldown; cooldown = cooldownOf(query)) {
-		if (cooldown.until - Date.now() > CLOUD_CHAT_OLDER_WAIT_MAX_MS) {
+		if (cooldown.until > giveUpAt) {
 			settle(recent ? { recentPending: false, recentUnread: true } : {});
 			throw cooldown.error;
 		}
