@@ -132,7 +132,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 	cmd.AddCommand(&cobra.Command{
 		Use:   "get [request-id]",
 		Short: "Get the status of a device test request",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := deviceSessionID()
 			if err != nil {
@@ -160,7 +160,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 			"collect host-authenticated results when the test completes.\n" +
 			"Idempotent: calling dispatch on an already-running request returns\n" +
 			"the current state without starting the test twice.",
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := deviceSessionID()
 			if err != nil {
@@ -188,7 +188,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 			"completed. If still running, returns the current running state.\n" +
 			"Use after 'dispatch' to collect results for tests that run longer\n" +
 			"than the relay timeout.",
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := deviceSessionID()
 			if err != nil {
@@ -211,7 +211,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 	cmd.AddCommand(&cobra.Command{
 		Use:   "result [request-id]",
 		Short: "Retrieve the host-authenticated results of a completed request",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := deviceSessionID()
 			if err != nil {
