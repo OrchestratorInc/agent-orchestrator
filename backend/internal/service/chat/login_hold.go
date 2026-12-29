@@ -9,8 +9,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// SignedInEvent names the activity signal that returns a chat to idle once its
+// account's sign-in demand has been cleared.
 const SignedInEvent = "chat.account.signed-in"
 
+// ReleaseLoginHold returns a chat that was paused on a sign-in demand to idle
+// once that demand is cleared, as long as nothing else is still waiting on the
+// user and no newer demand has arrived.
 func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, confirmedAt time.Time) error {
 	if s.sessions == nil || s.activity == nil {
 		return nil
