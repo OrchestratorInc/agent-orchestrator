@@ -31,17 +31,17 @@ function sharedName(payload: ResolvedSharePayload, index: number, mimeType: stri
 }
 
 /** What a share puts on the New task page: text for the prompt and files to attach, in the order they were shared. */
-export function sharedTask(payloads: readonly ResolvedSharePayload[], keep: (payload: ResolvedSharePayload, name: string, mimeType: string) => SharedFile): IncomingShare {
+export async function sharedTask(payloads: readonly ResolvedSharePayload[], keep: (payload: ResolvedSharePayload, name: string, mimeType: string) => Promise<SharedFile>): Promise<IncomingShare> {
 	const text: string[] = [];
 	const files: PickedSpawnAttachment[] = [];
-	payloads.forEach((payload, index) => {
+	for (const [index, payload] of payloads.entries()) {
 		if (isText(payload)) {
 			const value = payload.value.trim();
 			if (value && !text.includes(value)) text.push(value);
-			return;
+			continue;
 		}
 		const mimeType = payload.contentMimeType || payload.mimeType || "application/octet-stream";
-		const file = keep(payload, sharedName(payload, index, mimeType), mimeType);
+		const file = await keep(payload, sharedName(payload, index, mimeType), mimeType);
 		files.push({
 			name: file.name,
 			mimeType: file.mimeType,
@@ -49,7 +49,7 @@ export function sharedTask(payloads: readonly ResolvedSharePayload[], keep: (pay
 			...(file.uri ? { previewUri: file.uri } : {}),
 			readData: file.read ?? (() => Promise.reject(new AoError("SHARE_FILE_UNREADABLE", `Could not read ${file.name}.`))),
 		});
-	});
+	}
 	return { text: text.join("\n\n"), files };
 }
 
@@ -75,17 +75,21 @@ export function keptAt(file: { name: string; modificationTime?: number | null })
 	return copied ? Number(copied[1]) : file.modificationTime ?? 0;
 }
 
-function keepSharedFile(folder: () => Directory) {
-	return (payload: ResolvedSharePayload, name: string, mimeType: string): SharedFile => {
+function keepSharedFile(owner: number, folder: () => Directory) {
+	return async (payload: ResolvedSharePayload, name: string, mimeType: string): Promise<SharedFile> => {
+		if (owner !== generation) return { name, mimeType, bytes: 0 };
+		let destination: string | undefined;
 		try {
 			const source = new File(payload.contentUri ?? payload.value);
 			// Providers can misreport the size.
 			const bytes = Math.max(payload.contentSize ?? 0, source.size ?? 0);
 			if (bytes > MAX_FILE_BYTES || bytes === 0) return { name, mimeType, bytes };
 			const kept = new File(folder(), `${Date.now()}-${keptCount++}-${name.replace(/[^\w.-]+/g, "_")}`);
-			source.copySync(kept);
+			destination = kept.uri;
+			await source.copy(kept);
 			return { name, mimeType, bytes: kept.size, uri: kept.uri, read: () => kept.base64() };
 		} catch {
+			if (destination) forgetSharedFiles([{ previewUri: destination }]);
 			return { name, mimeType, bytes: payload.contentSize ?? 1 };
 		}
 	};
@@ -308,7 +312,11 @@ export async function takeIncomingShare(preview?: (images: SharePreview[]) => vo
 			: unresolvedPayloads(allowed);
 		if (owner !== generation) return null;
 		let folder: Directory | undefined;
-		const share = sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
+		const share = await sharedTask(payloads, keepSharedFile(owner, () => (folder ??= keptFolder())));
+		if (owner !== generation) {
+			forgetSharedFiles(share.files);
+			return null;
+		}
 		// Only carry a view across the copy when the native source still matches.
 		payloads.filter((payload) => !isText(payload)).forEach((payload, index) => {
 			const key = keys.get(payload.value)?.shift();

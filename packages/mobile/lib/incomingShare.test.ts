@@ -17,7 +17,7 @@ vi.mock("expo-sharing", () => ({
 	getResolvedSharedPayloadsAsync: sharing.resolve,
 	clearSharedPayloads: sharing.clear,
 }));
-const files = vi.hoisted(() => ({ stored: [] as string[], deleted: [] as string[] }));
+const files = vi.hoisted(() => ({ stored: [] as string[], deleted: [] as string[], copy: vi.fn() }));
 const platform = vi.hoisted(() => ({ OS: "ios" }));
 vi.mock("react-native", () => ({ Platform: platform }));
 vi.mock("expo-application", () => ({ applicationId: "com.example.ao" }));
@@ -31,7 +31,7 @@ vi.mock("expo-file-system", () => {
 		get size() { return this.name === "huge.png" ? 51 * 1024 * 1024 : 3; }
 		get exists() { return !files.deleted.includes(this.uri); }
 		delete() { files.deleted.push(this.uri); }
-		copySync() {}
+		copy(destination: File) { return files.copy(destination.uri); }
 		base64() { return Promise.resolve("AAAA"); }
 	}
 	class Directory {
@@ -52,32 +52,32 @@ const image = (name: string | null, uri = `file:///share/${name}`): ResolvedShar
 const text = (value: string, shareType: "text" | "url" = "text"): ResolvedSharePayload => shareType === "url"
 	? { value, shareType, mimeType: "text/plain", contentUri: value, contentType: "website", contentMimeType: null, originalName: null, contentSize: null }
 	: { value, shareType, mimeType: "text/plain", contentUri: null, contentType: "text", contentMimeType: null, originalName: null, contentSize: null };
-const kept = (_payload: ResolvedSharePayload, name: string, mimeType: string): SharedFile => ({ name, mimeType, bytes: 1200, uri: `file:///kept/${name}`, read: async () => "AAAA" });
+const kept = async (_payload: ResolvedSharePayload, name: string, mimeType: string): Promise<SharedFile> => ({ name, mimeType, bytes: 1200, uri: `file:///kept/${name}`, read: async () => "AAAA" });
 
 describe("sharedTask", () => {
 	it("puts shared text and links in the prompt and attaches the files", async () => {
-		const task = sharedTask([text("Why does this crash?"), image("Screenshot.png"), text("https://example.com/a", "url"), text("Why does this crash?")], kept);
+		const task = await sharedTask([text("Why does this crash?"), image("Screenshot.png"), text("https://example.com/a", "url"), text("Why does this crash?")], kept);
 		expect(task.text).toBe("Why does this crash?\n\nhttps://example.com/a");
 		expect(task.files).toHaveLength(1);
 		expect(task.files[0]).toMatchObject({ name: "Screenshot.png", mimeType: "image/png", bytes: 1200, previewUri: "file:///kept/Screenshot.png" });
 		await expect(task.files[0]?.readData()).resolves.toBe("AAAA");
 	});
 
-	it("names an unnamed file from its type and treats a file link as a file", () => {
-		const task = sharedTask([image(null, "file:///share/x"), { ...text("file:///share/notes.txt", "url"), contentUri: "file:///share/notes.txt", contentMimeType: "text/plain", originalName: "notes.txt" }], kept);
+	it("names an unnamed file from its type and treats a file link as a file", async () => {
+		const task = await sharedTask([image(null, "file:///share/x"), { ...text("file:///share/notes.txt", "url"), contentUri: "file:///share/notes.txt", contentMimeType: "text/plain", originalName: "notes.txt" }], kept);
 		expect(task.text).toBe("");
 		expect(task.files.map((file) => file.name)).toEqual(["shared-1.png", "notes.txt"]);
 	});
 
-	it("attaches a text file Android shared as text, keeping typed text in the prompt", () => {
+	it("attaches a text file Android shared as text, keeping typed text in the prompt", async () => {
 		const csv: ResolvedSharePayload = { value: "content://provider/report.csv", shareType: "text", mimeType: "text/csv", contentUri: "file:///cache/share/report.csv", contentType: "text", contentMimeType: "text/csv", originalName: "report.csv", contentSize: 0 };
-		const task = sharedTask([csv, text("see attached")], kept);
+		const task = await sharedTask([csv, text("see attached")], kept);
 		expect(task.text).toBe("see attached");
 		expect(task.files.map((file) => file.name)).toEqual(["report.csv"]);
 	});
 
 	it("leaves a file it could not keep unreadable rather than dropping it silently", async () => {
-		const task = sharedTask([image("big.mov")], (_payload, name, mimeType) => ({ name, mimeType, bytes: 80 * 1024 * 1024 }));
+		const task = await sharedTask([image("big.mov")], async (_payload, name, mimeType) => ({ name, mimeType, bytes: 80 * 1024 * 1024 }));
 		expect(task.files[0]?.bytes).toBe(80 * 1024 * 1024);
 		await expect(task.files[0]?.readData()).rejects.toThrow("Could not read big.mov.");
 	});
@@ -88,6 +88,7 @@ describe("takeIncomingShare", () => {
 		sharing.payloads = [];
 		sharing.clear.mockClear();
 		sharing.resolve.mockReset();
+		files.copy.mockReset();
 		platform.OS = "ios";
 		sharing.shuffleKeys = false;
 	});
@@ -131,6 +132,29 @@ describe("takeIncomingShare", () => {
 	it("reads nothing when nothing was shared", async () => {
 		await expect(takeIncomingShare()).resolves.toBeNull();
 		expect(sharing.resolve).not.toHaveBeenCalled();
+	});
+
+	it("discards a late copy after account cleanup without opening the next file", async () => {
+		const gate = Promise.withResolvers<void>();
+		sharing.payloads = [image("first.png"), image("second.png")];
+		files.copy.mockReturnValueOnce(gate.promise);
+		const read = takeIncomingShare();
+		expect(sharing.clear).not.toHaveBeenCalled();
+		forgetPendingShares();
+		gate.resolve();
+		await expect(read).resolves.toBeNull();
+		expect(files.copy).toHaveBeenCalledOnce();
+		expect(files.deleted).toContain(files.copy.mock.calls[0][0]);
+		expect(sharing.clear).toHaveBeenCalledOnce();
+	});
+
+	it("removes a partial copy without losing the next shared file", async () => {
+		sharing.payloads = [image("bad.png"), image("good.png")];
+		files.copy.mockImplementationOnce(() => { throw new Error("disk full"); });
+		const share = await takeIncomingShare();
+		expect(files.deleted).toContain(files.copy.mock.calls[0][0]);
+		await expect(share?.files[0]?.readData()).rejects.toThrow("Could not read bad.png.");
+		await expect(share?.files[1]?.readData()).resolves.toBe("AAAA");
 	});
 
 	it("copies the files out and clears the share, so it is taken once", async () => {
