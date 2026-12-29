@@ -2443,7 +2443,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			decision = obs.Review.Decision
 		}
 		updatedAtProvider := obs.PR.UpdatedAtProvider
-		if !forcedFor(forced, s.known) && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) && !o.unresolvedThreadsDue(ctx, pkey, s.known, now) {
+		if !forcedFor(forced, s.known) && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) && !o.unresolvedThreadsDue(ctx, pkey, s.known, now) && !o.reviewWatchDue(ctx, pkey, s.known, now) {
 			continue
 		}
 		// A rate-limited provider gets no calls until its cooldown ends, a forced
@@ -2484,6 +2484,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		obs.Review.Reviews = review.Reviews
 		obs.Review.Threads = review.Threads
 		obs.Review.Partial = review.Partial
+		obs.Review.Own = review.Own
 		obs.ObservedAt = now
 		observations[pkey] = obs
 		subjectsByPR[pkey] = s
@@ -2576,6 +2577,25 @@ func (o *Observer) unresolvedThreadsDue(ctx context.Context, key string, local d
 		}
 	}
 	return false
+}
+
+// reviewWatchDue reports whether a review_addressed watch needs the PR's reviews read, at most once per review interval.
+func (o *Observer) reviewWatchDue(ctx context.Context, key string, pr domain.PullRequest, now time.Time) bool {
+	if last := o.Cache.LastReviewPollAt[key]; !last.IsZero() && now.Sub(last) < o.reviewInterval {
+		return false
+	}
+	subStore, ok := o.store.(subscribedPRSubjectStore)
+	if !ok {
+		return false
+	}
+	subs, err := subStore.ListActivePRSubscriptionsByPR(ctx, pr.URL)
+	if err != nil {
+		o.logger.Debug("scm observer: list active PR subscriptions failed", "pr", pr.URL, "err", err)
+		return false
+	}
+	return slices.ContainsFunc(subs, func(sub domain.PRSubscription) bool {
+		return sub.Status == domain.PRSubscriptionActive && sub.WantsEvent(domain.PREventReviewAddressed) && sub.Baseline.Review.NeedsRead(now)
+	})
 }
 
 func (o *Observer) prepareForPersistence(obs ports.SCMObservation, local domain.PullRequest, opts persistenceOptions, now time.Time) ports.SCMObservation {

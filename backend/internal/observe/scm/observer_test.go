@@ -4863,6 +4863,15 @@ func TestPRSubscriptionsDiscoverTerminatedOwnerAndBoundGracePolls(t *testing.T) 
 		t.Fatal("a read after the grace must end the extra polls")
 	}
 
+	reviewDue := func(b domain.PRReviewBaseline) bool {
+		st.subs[parentURL] = []domain.PRSubscription{{Events: []domain.PRSubscriptionEvent{domain.PREventReviewAddressed}, Status: domain.PRSubscriptionActive, Baseline: domain.PRSubscriptionBaseline{Review: b}}}
+		return obs.reviewWatchDue(context.Background(), key, parentPR, now)
+	}
+	pushed := now.Add(-domain.PRSubscriptionReviewQuiet)
+	if !reviewDue(domain.PRReviewBaseline{HeadAt: pushed, ThreadsAt: pushed}) || reviewDue(domain.PRReviewBaseline{HeadAt: pushed, ThreadsAt: now}) {
+		t.Fatal("a review watch needs one read once the PR is quiet")
+	}
+
 	parentPR.Merged, parentPR.MetadataHash, parentPR.CIHash = true, "m", "c"
 	base.prs["parent"] = []domain.PullRequest{parentPR}
 	ended := map[string]*subject{key: {session: base.sessions[0], repo: testRepo, known: parentPR, hasPR: true}}

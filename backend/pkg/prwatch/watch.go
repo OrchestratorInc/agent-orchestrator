@@ -84,13 +84,18 @@ func ciReported(before Seen, pr WatchedPR) bool {
 	return before.ReportedCI == ciResult(pr)
 }
 
+// RequestedAgain reports a review request that was not open when the PR was last looked at.
+func RequestedAgain(looked bool, before, request string) bool {
+	return looked && request != "" && request != before
+}
+
 // happened says in one sentence that what a watch waits for happened, or returns "". Merged and closed PRs are handled before it.
 func happened(event string, before Seen, pr WatchedPR, threads WatchedThreads, threadsRead bool) string {
 	switch event {
 	case PRWatchReviewRequested:
 		// A request already open when the watch was made is not news; a new one, or one made again after it was
 		// withdrawn, is.
-		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
+		if RequestedAgain(before.Looked, before.ReviewRequest, pr.ReviewRequestID) {
 			return "The user's review is requested."
 		}
 	case PRWatchNewCommits:
@@ -108,22 +113,13 @@ func happened(event string, before Seen, pr WatchedPR, threads WatchedThreads, t
 			return "CI finished and failed."
 		}
 	case PRWatchAddressed:
-		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
+		if RequestedAgain(before.Looked, before.ReviewRequest, pr.ReviewRequestID) {
 			return "The user's review was requested again."
 		}
 		// Only threads seen open since the watch was set can be answered for it: a review without new line comments on
 		// a PR whose earlier threads are answered waits for the next request.
 		if before.SawOpen && threadsRead && !threads.Partial && threads.Mine > 0 && threads.Open() == 0 {
-			var how []string
-			for _, part := range []struct {
-				count int
-				text  string
-			}{{threads.Resolved, "resolved"}, {threads.Replied, "replied to"}, {threads.Outdated, "outdated"}} {
-				if part.count > 0 {
-					how = append(how, fmt.Sprintf("%d %s", part.count, part.text))
-				}
-			}
-			outcome := fmt.Sprintf("Every review comment of the user is answered (%s).", strings.Join(how, ", "))
+			outcome := fmt.Sprintf("Every review comment of the user is answered (%s).", threads.Answers())
 			// GitHub gives no snapshot across pages, so two agreeing reads make a mistake unlikely, not impossible.
 			if threads.Total > ThreadsPerPage {
 				outcome += fmt.Sprintf(" The PR has %d review threads, read in several requests: check that each of the user's comments is still answered before acting.", threads.Total)

@@ -21,6 +21,8 @@ const (
 )
 
 type prSubscriptionStore interface {
+	CreatePRSubscription(ctx context.Context, sub domain.PRSubscription) (domain.PRSubscription, error)
+	ListPRSubscriptionsBySession(ctx context.Context, sessionID domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error)
 	ReservePRSubscription(ctx context.Context, sub domain.PRSubscription) (bool, error)
 	ListPRSubscriptionDelivery(ctx context.Context, deliveryID string) ([]domain.PRSubscription, error)
 	SettlePRSubscriptionDelivery(ctx context.Context, id domain.SessionID, deliveryID string, acceptedAt time.Time) error
@@ -43,6 +45,10 @@ func (m *Manager) collectPRSubscriptionNudges(
 	if !ok || strings.TrimSpace(o.URL) == "" {
 		return nil, nil, nil
 	}
+	now := m.clock().UTC()
+	if err := m.watchOwnReview(ctx, store, ownerID, o, scm, now); err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: set review_addressed watch", "session", ownerID, "pr", o.URL, "err", err)
+	}
 	subs, err := store.ListActivePRSubscriptionsByPR(ctx, o.URL)
 	if err != nil {
 		return nil, nil, errors.Errorf("list active PR subscriptions for %s: %w", o.URL, err)
@@ -51,7 +57,6 @@ func (m *Manager) collectPRSubscriptionNudges(
 		return nil, nil, nil
 	}
 
-	now := m.clock().UTC()
 	var (
 		prRow      domain.PullRequest
 		prFound    bool
@@ -63,7 +68,7 @@ func (m *Manager) collectPRSubscriptionNudges(
 		needReady  bool
 	)
 	for _, sub := range subs {
-		if sub.WantsEvent(domain.PREventApproved) || sub.WantsEvent(domain.PREventChangesRequested) || sub.WantsEvent(domain.PREventReviewComment) {
+		if sub.WantsEvent(domain.PREventApproved) || sub.WantsEvent(domain.PREventChangesRequested) || sub.WantsEvent(domain.PREventReviewComment) || sub.WantsEvent(domain.PREventReviewAddressed) {
 			needReview = true
 		}
 		if sub.WantsEvent(domain.PREventReadyToMerge) {
@@ -138,11 +143,19 @@ func (m *Manager) collectPRSubscriptionNudges(
 		if err != nil {
 			return ownerNudges, otherNudges, err
 		}
-		if !found || rec.IsTerminated {
+		if !found || rec.IsTerminated || (sub.Baseline.Review.Automatic && !reviewsOnly(rec)) {
 			if _, closeErr := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); closeErr != nil {
-				slog.Default().Warn("lifecycle: cancel PR subscription for dead session", "subscription", sub.ID, "session", sub.SessionID, "err", closeErr)
+				slog.Default().Warn("lifecycle: cancel PR subscription its session no longer needs", "subscription", sub.ID, "session", sub.SessionID, "err", closeErr)
 			}
 			continue
+		}
+		if sub.WantsEvent(domain.PREventReviewAddressed) && !o.Merged && !o.Closed {
+			if review := trackReview(sub.Baseline.Review, scm, headSHA, details, now); review != sub.Baseline.Review {
+				sub.Baseline.Review = review
+				if err := store.UpdatePRSubscriptionBaseline(ctx, sub.ID, sub.Baseline); err != nil {
+					slog.Default().Warn("lifecycle: update PR subscription baseline", "subscription", sub.ID, "err", err)
+				}
+			}
 		}
 		// Quitting the app stops an agent without ending its session: the watch fires once the agent is back.
 		if rec.Activity.State == domain.ActivityExited {
@@ -163,7 +176,7 @@ func (m *Manager) collectPRSubscriptionNudges(
 		)
 		if cancelSilently {
 			if _, closeErr := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); closeErr != nil {
-				slog.Default().Warn("lifecycle: cancel PR subscription after merge", "subscription", sub.ID, "err", closeErr)
+				slog.Default().Warn("lifecycle: cancel PR subscription that ended", "subscription", sub.ID, "err", closeErr)
 			}
 			continue
 		}
@@ -242,6 +255,9 @@ func evaluatePRSubscription(
 	now time.Time,
 ) (domain.PRSubscriptionEvent, string, *domain.PRSubscriptionBaseline, bool) {
 	prLabel := prIdentity(o)
+	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && scm.Review.Own.Approved)) {
+		return "", "", nil, true
+	}
 	if o.Merged || o.Closed {
 		if o.Merged && sub.WantsEvent(domain.PREventMerged) {
 			return domain.PREventMerged, prLabel + " was merged.", nil, false
@@ -371,6 +387,10 @@ func evaluatePRSubscription(
 			if o.Mergeability == domain.MergeConflicting {
 				return domain.PREventMergeConflict, prLabel + " has merge conflicts.", nil, false
 			}
+		case domain.PREventReviewAddressed:
+			if summary := reviewAddressed(prLabel, baseline.Review, now); summary != "" {
+				return domain.PREventReviewAddressed, summary, nil, false
+			}
 		case domain.PREventNewCommits:
 			if headSHA != "" && baseline.HeadSHA != "" && headSHA != baseline.HeadSHA {
 				return domain.PREventNewCommits, fmt.Sprintf("New commits were pushed to %s (head is now %s).", prLabel, shortCommitSHA(headSHA)), nil, false
@@ -417,6 +437,10 @@ func formatPRSubscriptionMessage(
 	if note := strings.TrimSpace(sub.Note); note != "" {
 		b.WriteString("\nYour note: ")
 		b.WriteString(domain.SanitizeControlChars(note))
+	}
+	if event == domain.PREventReviewAddressed {
+		b.WriteString("\n")
+		b.WriteString(reviewAgainInstruction)
 	}
 	return b.String()
 }

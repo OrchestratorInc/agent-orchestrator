@@ -121,4 +121,21 @@ func TestPRSubscriptionLifecycleAndHeadDetection(t *testing.T) {
 	if err := st.SettlePRSubscriptionDelivery(ctx, rec.ID, "delivery-1", now); err != nil || status() != domain.PRSubscriptionCanceled {
 		t.Fatalf("a late acknowledgement revived a canceled watch: %s (%v)", status(), err)
 	}
+
+	enabled = true
+	automatic, err := st.CreatePRSubscription(ctx, domain.PRSubscription{ID: "sub_auto", SessionID: rec.ID, PRURL: prURL, PRNumber: 1, CreatedAt: now,
+		Events: []domain.PRSubscriptionEvent{domain.PREventReviewAddressed}, Baseline: domain.PRSubscriptionBaseline{Review: domain.PRReviewBaseline{Automatic: true, HeadAt: now}}})
+	if err != nil || !automatic.Baseline.Review.Automatic || !automatic.Baseline.Review.HeadAt.Equal(now) {
+		t.Fatalf("stored automatic watch = %+v (%v)", automatic, err)
+	}
+	explicit, err := svc.CreatePRSubscription(ctx, rec.ID, CreatePRSubscriptionInput{Events: []domain.PRSubscriptionEvent{domain.PREventReviewAddressed, domain.PREventMerged}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subs, err := svc.ListPRSubscriptions(ctx, rec.ID, false); err != nil || len(subs) != 1 || subs[0].ID != explicit.Subscription.ID {
+		t.Fatalf("an explicit review_addressed watch must replace the automatic one: %+v (%v)", subs, err)
+	}
+	if canceled, err := svc.CancelPRSubscription(ctx, rec.ID, explicit.Subscription.ID); err != nil || canceled.FiredSummary != domain.PRSubscriptionDeclined {
+		t.Fatalf("canceled review watch = %+v (%v)", canceled, err)
+	}
 }

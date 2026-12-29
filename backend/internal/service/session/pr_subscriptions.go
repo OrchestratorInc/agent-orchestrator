@@ -75,7 +75,7 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 
 	events, err := domain.NormalizePRSubscriptionEvents(in.Events)
 	if err != nil {
-		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "At least one valid event is required (ci_passed, ci_failed, ci_finished, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed)", nil)
+		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "At least one valid event is required (ci_passed, ci_failed, ci_finished, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, review_addressed, merged, closed)", nil)
 	}
 	note := strings.TrimSpace(in.Note)
 	if utf8.RuneCountInString(note) > domain.MaxPRSubscriptionNoteChars {
@@ -85,6 +85,9 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 	pr, err := s.resolvePRForSubscription(ctx, subStore, rec, strings.TrimSpace(in.PR))
 	if err != nil {
 		return CreatePRSubscriptionResult{}, err
+	}
+	if pr.Provider == "gitlab" && slices.Contains(events, domain.PREventReviewAddressed) {
+		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "review_addressed works only on GitHub pull requests. Use new_commits or review_comment.", nil)
 	}
 
 	expectedHeadSHA := strings.ToLower(strings.TrimSpace(in.HeadSHA))
@@ -149,6 +152,11 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return CreatePRSubscriptionResult{}, err
 	}
+	if created.WantsEvent(domain.PREventReviewAddressed) {
+		if err := replaceAutomaticReviewWatch(ctx, subStore, created); err != nil {
+			return CreatePRSubscriptionResult{}, err
+		}
+	}
 	return CreatePRSubscriptionResult{
 		Subscription:        created,
 		PROwnerSessionID:    pr.SessionID,
@@ -157,6 +165,23 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 		CurrentMergeability: pr.Mergeability,
 		CurrentHeadSHA:      pr.HeadSHA,
 	}, nil
+}
+
+// replaceAutomaticReviewWatch closes the watch Orchestrator set for the same review, so the session is woken once.
+func replaceAutomaticReviewWatch(ctx context.Context, store prSubscriptionStore, created domain.PRSubscription) error {
+	open, err := store.ListPRSubscriptionsBySession(ctx, created.SessionID, false)
+	if err != nil {
+		return err
+	}
+	for _, sub := range open {
+		if sub.ID == created.ID || sub.PRURL != created.PRURL || !sub.Baseline.Review.Automatic {
+			continue
+		}
+		if _, err := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", created.CreatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListPRSubscriptions returns the session's watches, even while Background CI is off.
@@ -196,7 +221,11 @@ func (s *Service) CancelPRSubscription(ctx context.Context, id domain.SessionID,
 		return sub, nil
 	}
 	now := s.clock().UTC()
-	if _, err := subStore.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); err != nil {
+	summary := ""
+	if sub.WantsEvent(domain.PREventReviewAddressed) {
+		summary = domain.PRSubscriptionDeclined
+	}
+	if _, err := subStore.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", summary, now); err != nil {
 		return domain.PRSubscription{}, err
 	}
 	updated, found, err := subStore.GetPRSubscription(ctx, sub.ID)
@@ -303,6 +332,9 @@ func (s *Service) buildPRSubscriptionBaseline(ctx context.Context, pr domain.Pul
 			}
 		}
 		slices.Sort(baseline.InitialCheckNames)
+	}
+	if slices.Contains(events, domain.PREventReviewAddressed) {
+		baseline.Review.SinceHead = baseline.HeadSHA
 	}
 	if !slices.Contains(events, domain.PREventReviewComment) {
 		return baseline, nil

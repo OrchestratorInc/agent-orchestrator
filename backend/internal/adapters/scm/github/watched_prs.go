@@ -20,7 +20,8 @@ const (
 	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { id context state } } pageInfo{ hasNextPage endCursor }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
-	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated path line comments(last:1){ nodes{ viewerDidAuthor author{ login __typename } replyTo{ viewerDidAuthor author{ login __typename } } } } } }`
+	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated path line comments(last:1){ ` + lastCommentFields + ` } } }`
+	lastCommentFields   = `nodes{ viewerDidAuthor author{ login __typename } replyTo{ viewerDidAuthor author{ login __typename } } }`
 	// maxWatchedContextPages bounds the extra requests one FetchWatchedPRs makes for PRs with more than 100 checks. A PR
 	// whose checks are not all read keeps its CI unknown and is read again on its next look.
 	maxWatchedContextPages = 4
@@ -236,6 +237,11 @@ func watchedCIRun(contexts map[string]any) string {
 }
 
 func watchedThreads(threads map[string]any) ports.WatchedThreads {
+	return ownThreads(threads, "comments")
+}
+
+// ownThreads counts threads whose last comment is under lastKey.
+func ownThreads(threads map[string]any, lastKey string) ports.WatchedThreads {
 	var out ports.WatchedThreads
 	nodes, _ := threads["nodes"].([]any)
 	total, _ := threads["totalCount"].(float64)
@@ -247,7 +253,7 @@ func watchedThreads(threads map[string]any) ports.WatchedThreads {
 	out.Partial = out.Total != out.Read || out.Before != ""
 	for _, raw := range nodes {
 		thread, _ := raw.(map[string]any)
-		comments, _ := thread["comments"].(map[string]any)
+		comments, _ := thread[lastKey].(map[string]any)
 		last, _ := comments["nodes"].([]any)
 		if len(last) == 0 {
 			continue

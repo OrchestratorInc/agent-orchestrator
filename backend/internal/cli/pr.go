@@ -258,6 +258,7 @@ func newPRWatchCommand(ctx *commandContext) *cobra.Command {
 			"  merge_conflict     PR has merge conflicts\n" +
 			"  ready_to_merge     PR is ready to merge (passing CI, mergeable, no unresolved blockers)\n" +
 			"  new_commits        new commits were pushed to the PR\n" +
+			"  review_addressed   the author addressed your review: new commits and an answer to each of your comments, or a new review request, then 5 minutes without a push (GitHub only)\n" +
 			"  merged             PR was merged\n" +
 			"  closed             PR was merged or closed",
 		Example: `  ao pr watch --on ci_passed --note "Report green CI to the user"

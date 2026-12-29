@@ -343,6 +343,22 @@ type SCMReviewObservation struct {
 	// bounded review-thread window instead of a complete PR-lifetime snapshot.
 	// Consumers should treat Threads as a merge/update set in that case.
 	Partial bool
+	// Own is what the account AO acts as left on the PR. Nil unless this read
+	// fetched reviews from a provider that supports it. It is not persisted.
+	Own *SCMOwnReview `json:"-"`
+}
+
+// SCMOwnReview is the account's own part in a PR's review.
+type SCMOwnReview struct {
+	// Standing is the account's latest change request that no approval of its
+	// own replaced or, without one, its latest comment-only review with a body.
+	Standing *SCMReviewSummaryObservation
+	// Approved is true when the account's latest verdict is an approval.
+	Approved bool
+	// RequestID is the open request for the account's review, empty without one.
+	RequestID string
+	// Threads counts the threads the account started.
+	Threads WatchedThreads
 }
 
 // SCMReviewSummaryObservation is one submitted review with its provider summary URL.
