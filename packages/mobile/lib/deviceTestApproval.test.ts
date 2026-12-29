@@ -1,0 +1,227 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import {
+	autoSelectDevices,
+	defaultPerRequest,
+	deviceOptionsFor,
+	resolveDeviceId,
+	updateRequestState,
+	type PerRequestState,
+} from "./deviceTestApproval";
+import type { DeviceTestRequest } from "./deviceTestRequests";
+import type { DeviceSummary } from "./api";
+
+function fakeRequest(overrides?: Partial<DeviceTestRequest>): DeviceTestRequest {
+	return {
+		id: "req-1",
+		sessionId: "sess-1",
+		hostId: "host-1",
+		platform: "android",
+		buildRef: "pr-42",
+		testPlan: "com.test/runner",
+		dataCapture: "summary",
+		status: "pending",
+		expiresAt: "2027-01-01T00:00:00Z",
+		createdAt: "2026-12-29T00:00:00Z",
+		updatedAt: "2026-12-29T00:00:00Z",
+		...overrides,
+	};
+}
+
+function fakeDevice(overrides?: Partial<DeviceSummary>): DeviceSummary {
+	return {
+		id: "emulator-5554",
+		name: "Pixel 8 API 35",
+		platform: "android",
+		state: "booted",
+		...overrides,
+	} as DeviceSummary;
+}
+
+describe("resolveDeviceId", () => {
+	it("prefers selectedDevice over manualDeviceId", () => {
+		expect(resolveDeviceId({ selectedDevice: "d1", manualDeviceId: "d2", selectedDuration: "300" })).toBe("d1");
+	});
+
+	it("falls back to trimmed manualDeviceId", () => {
+		expect(resolveDeviceId({ selectedDevice: "", manualDeviceId: "  d2  ", selectedDuration: "300" })).toBe("d2");
+	});
+
+	it("returns empty when both are empty", () => {
+		expect(resolveDeviceId(defaultPerRequest())).toBe("");
+	});
+});
+
+describe("autoSelectDevices", () => {
+	it("selects matching device per platform for each pending request", () => {
+		const androidReq = fakeRequest({ id: "req-a", platform: "android" });
+		const iosReq = fakeRequest({ id: "req-i", platform: "ios" });
+		const androidDev = fakeDevice({ id: "emulator-5554", platform: "android" });
+		const iosDev = fakeDevice({ id: "UDID-1", platform: "ios", name: "iPhone 15" });
+
+		const result = autoSelectDevices([androidReq, iosReq], [androidDev, iosDev], {});
+		expect(result["req-a"]?.selectedDevice).toBe("emulator-5554");
+		expect(result["req-i"]?.selectedDevice).toBe("UDID-1");
+	});
+
+	it("approves iOS first, then Android — independent selections", () => {
+		const iosReq = fakeRequest({ id: "req-i", platform: "ios" });
+		const androidReq = fakeRequest({ id: "req-a", platform: "android" });
+		const iosDev = fakeDevice({ id: "UDID-1", platform: "ios", name: "iPhone" });
+		const androidDev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const result = autoSelectDevices([iosReq, androidReq], [iosDev, androidDev], {});
+		expect(result["req-i"]?.selectedDevice).toBe("UDID-1");
+		expect(result["req-a"]?.selectedDevice).toBe("emu-5554");
+	});
+
+	it("does not overwrite user's existing device selection", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emulator-5554", platform: "android" });
+		const existing: Record<string, PerRequestState> = {
+			"req-a": { selectedDevice: "user-picked-device", manualDeviceId: "", selectedDuration: "300" },
+		};
+
+		const result = autoSelectDevices([req], [dev], existing);
+		expect(result["req-a"]?.selectedDevice).toBe("user-picked-device");
+	});
+
+	it("skips non-pending requests", () => {
+		const approved = fakeRequest({ id: "req-a", status: "approved" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const result = autoSelectDevices([approved], [dev], {});
+		expect(result["req-a"]).toBeUndefined();
+	});
+
+	it("leaves entry empty when no matching device exists", () => {
+		const iosReq = fakeRequest({ id: "req-i", platform: "ios" });
+		const androidDev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const result = autoSelectDevices([iosReq], [androidDev], {});
+		expect(result["req-i"]?.selectedDevice).toBe("");
+	});
+
+	it("refresh removing a device does not reset manual override", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const existing: Record<string, PerRequestState> = {
+			"req-a": { selectedDevice: "", manualDeviceId: "custom-id", selectedDuration: "300" },
+		};
+
+		const result = autoSelectDevices([req], [], existing);
+		expect(result["req-a"]?.manualDeviceId).toBe("custom-id");
+		expect(result["req-a"]?.selectedDevice).toBe("");
+	});
+});
+
+describe("deviceOptionsFor", () => {
+	it("filters by platform", () => {
+		const devs = [
+			fakeDevice({ id: "emu-5554", platform: "android", name: "Pixel 8" }),
+			fakeDevice({ id: "UDID-1", platform: "ios", name: "iPhone 15" }),
+			fakeDevice({ id: "emu-5556", platform: "android", name: "Pixel 9" }),
+		];
+		const opts = deviceOptionsFor(devs, "android");
+		expect(opts).toHaveLength(2);
+		expect(opts[0].value).toBe("emu-5554");
+		expect(opts[1].value).toBe("emu-5556");
+	});
+
+	it("returns empty when no devices match platform", () => {
+		const devs = [fakeDevice({ id: "emu-5554", platform: "android" })];
+		expect(deviceOptionsFor(devs, "ios")).toHaveLength(0);
+	});
+});
+
+describe("updateRequestState", () => {
+	it("creates new entry if absent", () => {
+		const result = updateRequestState({}, "req-1", { selectedDevice: "d1" });
+		expect(result["req-1"]).toEqual({ selectedDevice: "d1", manualDeviceId: "", selectedDuration: "300" });
+	});
+
+	it("merges into existing entry", () => {
+		const existing: Record<string, PerRequestState> = {
+			"req-1": { selectedDevice: "d1", manualDeviceId: "", selectedDuration: "900" },
+		};
+		const result = updateRequestState(existing, "req-1", { manualDeviceId: "custom" });
+		expect(result["req-1"]).toEqual({ selectedDevice: "d1", manualDeviceId: "custom", selectedDuration: "900" });
+	});
+
+	it("does not modify other entries", () => {
+		const existing: Record<string, PerRequestState> = {
+			"req-a": { selectedDevice: "da", manualDeviceId: "", selectedDuration: "300" },
+			"req-b": { selectedDevice: "db", manualDeviceId: "", selectedDuration: "300" },
+		};
+		const result = updateRequestState(existing, "req-a", { selectedDevice: "da-new" });
+		expect(result["req-b"]?.selectedDevice).toBe("db");
+		expect(result["req-a"]?.selectedDevice).toBe("da-new");
+	});
+});
+
+describe("simultaneous iOS/Android approval scenarios", () => {
+	const androidReq = fakeRequest({ id: "req-a", platform: "android" });
+	const iosReq = fakeRequest({ id: "req-i", platform: "ios" });
+	const androidDev = fakeDevice({ id: "emu-5554", platform: "android", name: "Pixel 8" });
+	const iosDev = fakeDevice({ id: "UDID-1", platform: "ios", name: "iPhone 15" });
+
+	it("approve Android first, then iOS — each keeps its device", () => {
+		let state = autoSelectDevices([androidReq, iosReq], [androidDev, iosDev], {});
+		expect(resolveDeviceId(state["req-a"]!)).toBe("emu-5554");
+		expect(resolveDeviceId(state["req-i"]!)).toBe("UDID-1");
+
+		state = updateRequestState(state, "req-a", { selectedDuration: "1800" });
+		expect(resolveDeviceId(state["req-i"]!)).toBe("UDID-1");
+		expect(state["req-a"]?.selectedDuration).toBe("1800");
+	});
+
+	it("approve iOS first, then Android — each keeps its device", () => {
+		let state = autoSelectDevices([iosReq, androidReq], [iosDev, androidDev], {});
+		expect(resolveDeviceId(state["req-i"]!)).toBe("UDID-1");
+		expect(resolveDeviceId(state["req-a"]!)).toBe("emu-5554");
+
+		state = updateRequestState(state, "req-i", { selectedDuration: "3600" });
+		expect(resolveDeviceId(state["req-a"]!)).toBe("emu-5554");
+		expect(state["req-i"]?.selectedDuration).toBe("3600");
+	});
+
+	it("manual override on one does not affect the other", () => {
+		let state = autoSelectDevices([androidReq, iosReq], [androidDev, iosDev], {});
+		state = updateRequestState(state, "req-a", { manualDeviceId: "custom-android", selectedDevice: "" });
+		expect(resolveDeviceId(state["req-a"]!)).toBe("custom-android");
+		expect(resolveDeviceId(state["req-i"]!)).toBe("UDID-1");
+	});
+});
+
+describe("unavailable host and manual override", () => {
+	it("works with no devices (host unreachable) using manual ID", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		let state = autoSelectDevices([req], [], {});
+		expect(resolveDeviceId(state["req-a"] ?? defaultPerRequest())).toBe("");
+
+		state = updateRequestState(state, "req-a", { manualDeviceId: "emulator-5554" });
+		expect(resolveDeviceId(state["req-a"]!)).toBe("emulator-5554");
+	});
+
+	it("refresh removing a device — user's manual ID survives", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		let state = autoSelectDevices([req], [dev], {});
+		expect(resolveDeviceId(state["req-a"]!)).toBe("emu-5554");
+
+		state = updateRequestState(state, "req-a", { manualDeviceId: "custom", selectedDevice: "" });
+		state = autoSelectDevices([req], [], state);
+		expect(resolveDeviceId(state["req-a"]!)).toBe("custom");
+	});
+
+	it("refresh adding device back does not override manual selection", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+		const existing: Record<string, PerRequestState> = {
+			"req-a": { selectedDevice: "", manualDeviceId: "manual-dev", selectedDuration: "300" },
+		};
+
+		const result = autoSelectDevices([req], [dev], existing);
+		expect(result["req-a"]?.manualDeviceId).toBe("manual-dev");
+	});
+});

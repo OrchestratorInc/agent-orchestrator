@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, StyleSheet, TextInput, View } from "react-native";
 import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
+import { autoSelectDevices, defaultPerRequest, deviceOptionsFor, resolveDeviceId, updateRequestState, type PerRequestState } from "../../../../lib/deviceTestApproval";
 import { haptics } from "../../../../lib/haptics";
 import { hostIdFromMachineRoute } from "../../../../lib/machineRoute";
 import { textSelectionColors } from "../../../../lib/textSelection";
@@ -31,12 +32,16 @@ export default function DeviceTestRequestsScreen() {
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [acting, setActing] = useState<string | null>(null);
-	const [selectedDevice, setSelectedDevice] = useState<string>("");
-	const [selectedDuration, setSelectedDuration] = useState<string>("300");
-	const [manualDeviceId, setManualDeviceId] = useState("");
-	const deviceSetRef = useRef(false);
-	const lastPlatformRef = useRef<string | undefined>(undefined);
+	const [perRequest, setPerRequest] = useState<Record<string, PerRequestState>>({});
 	const refreshSeqRef = useRef(0);
+
+	function getState(reqId: string): PerRequestState {
+		return perRequest[reqId] ?? defaultPerRequest();
+	}
+
+	function updateState(reqId: string, patch: Partial<PerRequestState>) {
+		setPerRequest((prev) => updateRequestState(prev, reqId, patch));
+	}
 
 	const refresh = useCallback(async () => {
 		if (!hostId) {
@@ -61,14 +66,9 @@ export default function DeviceTestRequestsScreen() {
 			try {
 				const status = await getDeviceStatus(cfg);
 				if (seq !== refreshSeqRef.current) return;
-				const deviceList = status.devices ?? [];
-				setDevices(deviceList);
-				if (deviceList.length && !deviceSetRef.current) {
-					setSelectedDevice(deviceList[0].id);
-					deviceSetRef.current = true;
-				}
+				setDevices(status.devices ?? []);
 			} catch {
-				// Host unreachable; owner types the device ID.
+				setDevices([]);
 			}
 		}
 		if (seq !== refreshSeqRef.current) return;
@@ -77,28 +77,10 @@ export default function DeviceTestRequestsScreen() {
 
 	useEffect(() => { void refresh(); }, [refresh]);
 
-	const pendingPlatform = requests?.find((r) => r.status === "pending")?.platform;
-
 	useEffect(() => {
-		if (pendingPlatform && pendingPlatform !== lastPlatformRef.current) {
-			lastPlatformRef.current = pendingPlatform;
-			setSelectedDevice("");
-			setManualDeviceId("");
-			deviceSetRef.current = false;
-			const match = devices.find((d) => d.platform === pendingPlatform);
-			if (match) {
-				setSelectedDevice(match.id);
-				deviceSetRef.current = true;
-			}
-		}
-	}, [pendingPlatform, devices]);
-
-	const deviceOptions = devices
-		.filter((d) => !pendingPlatform || d.platform === pendingPlatform)
-		.map((d) => ({
-			label: `${d.name} (${d.platform})`,
-			value: d.id,
-		}));
+		if (!requests || devices.length === 0) return;
+		setPerRequest((prev) => autoSelectDevices(requests, devices, prev));
+	}, [requests, devices]);
 
 	async function doAction(
 		req: DeviceTestRequest,
@@ -122,8 +104,9 @@ export default function DeviceTestRequestsScreen() {
 	}
 
 	function handleApprove(req: DeviceTestRequest) {
-		const deviceId = selectedDevice || manualDeviceId.trim();
-		const duration = Number(selectedDuration);
+		const state = getState(req.id);
+		const deviceId = resolveDeviceId(state);
+		const duration = Number(state.selectedDuration);
 		if (!deviceId) {
 			Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
 			return;
@@ -150,93 +133,95 @@ export default function DeviceTestRequestsScreen() {
 				/>
 			) : (
 				<SettingsForm>
-					<SettingsSection title="Device &amp; Duration">
-						{deviceOptions.length > 0 && (
-							<SettingsPickerRow
-								icon="device"
-								label="Device"
-								options={deviceOptions}
-								selectedValue={selectedDevice}
-								onValueChange={setSelectedDevice}
-							/>
-						)}
-						<View style={styles.inputRow}>
-							<TextInput
-								style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
-								{...textSelectionColors(t)}
-								placeholder={deviceOptions.length > 0 ? "Or enter device ID manually" : "Device ID (e.g. emulator-5554)"}
-								placeholderTextColor={t.textSecondary}
-								value={manualDeviceId}
-								onChangeText={(text) => { setManualDeviceId(text); if (text.trim()) setSelectedDevice(""); }}
-								autoCapitalize="none"
-								autoCorrect={false}
-							/>
-						</View>
-						<SettingsPickerRow
-							icon="waiting"
-							label="Duration"
-							options={DURATION_OPTIONS as unknown as { label: string; value: string }[]}
-							selectedValue={selectedDuration}
-							onValueChange={setSelectedDuration}
-						/>
-					</SettingsSection>
 					<SettingsButtonRow icon="refresh" label="Refresh" onPress={() => void refresh()} />
-					{requests.map((req) => (
-						<SettingsSection key={req.id} title={`${req.platform.toUpperCase()} \u2014 ${req.status}`}>
-							<SettingsValueRow icon="experimental" label="Test plan" value={req.testPlan} wraps />
-							{req.buildRef ? <SettingsValueRow icon="github" label="Build" value={req.buildRef} /> : null}
-							{req.buildDigest ? <SettingsValueRow icon="checkmark" label="Digest" value={req.buildDigest} wraps /> : null}
-							{req.dataCapture ? <SettingsValueRow icon="fileSize" label="Captures" value={req.dataCapture} wraps /> : null}
-							<SettingsValueRow icon="organization" label="Session" value={req.sessionId.slice(0, 8)} />
-							{req.expiresAt ? <SettingsValueRow icon="waiting" label="Expires" value={new Date(req.expiresAt).toLocaleTimeString()} /> : null}
-							{req.status === "pending" && (
-								<>
-									<SettingsButtonRow
-										icon="checkmark"
-										label="Approve"
-										loading={acting === req.id}
-										onPress={() => handleApprove(req)}
-									/>
-									<SettingsButtonRow
-										icon="cancel"
-										label="Deny"
-										destructive
-										loading={acting === req.id}
-										onPress={() => doAction(req, "deny")}
-									/>
-								</>
-							)}
-							{(req.status === "approved" || req.status === "running") && (
-								<>
-									<SettingsValueRow icon="device" label="Device" value={req.deviceId ?? "\u2014"} />
-									<SettingsButtonRow
-										icon="cancel"
-										label="Revoke"
-										destructive
-										loading={acting === req.id}
-										onPress={() => doAction(req, "revoke")}
-									/>
-								</>
-							)}
-							{req.status === "revoked" && req.cancelState && (
-								<>
-									<SettingsValueRow
-										icon={req.cancelState === "confirmed" ? "checkmark" : "status"}
-										label="Cancel state"
-										value={req.cancelState === "confirmed" ? "Host confirmed stop" : req.cancelState === "stopping" ? "Stopping\u2026" : "Unknown (host may be offline)"}
-									/>
-									{(req.cancelState === "unknown" || req.cancelState === "stopping") && (
+					{requests.map((req) => {
+						const state = getState(req.id);
+						const opts = deviceOptionsFor(devices, req.platform);
+						return (
+							<SettingsSection key={req.id} title={`${req.platform.toUpperCase()} \u2014 ${req.status}`}>
+								<SettingsValueRow icon="experimental" label="Test plan" value={req.testPlan} wraps />
+								{req.buildRef ? <SettingsValueRow icon="github" label="Build" value={req.buildRef} /> : null}
+								{req.buildDigest ? <SettingsValueRow icon="checkmark" label="Digest" value={req.buildDigest} wraps /> : null}
+								{req.dataCapture ? <SettingsValueRow icon="fileSize" label="Captures" value={req.dataCapture} wraps /> : null}
+								<SettingsValueRow icon="organization" label="Session" value={req.sessionId.slice(0, 8)} />
+								{req.expiresAt ? <SettingsValueRow icon="waiting" label="Expires" value={new Date(req.expiresAt).toLocaleTimeString()} /> : null}
+								{req.status === "pending" && (
+									<>
+										{opts.length > 0 && (
+											<SettingsPickerRow
+												icon="device"
+												label="Device"
+												options={opts}
+												selectedValue={state.selectedDevice}
+												onValueChange={(v) => updateState(req.id, { selectedDevice: v, manualDeviceId: "" })}
+											/>
+										)}
+										<View style={styles.inputRow}>
+											<TextInput
+												style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
+												{...textSelectionColors(t)}
+												placeholder={opts.length > 0 ? "Or enter device ID manually" : "Device ID (e.g. emulator-5554)"}
+												placeholderTextColor={t.textSecondary}
+												value={state.manualDeviceId}
+												onChangeText={(text) => updateState(req.id, { manualDeviceId: text, selectedDevice: text.trim() ? "" : state.selectedDevice })}
+												autoCapitalize="none"
+												autoCorrect={false}
+											/>
+										</View>
+										<SettingsPickerRow
+											icon="waiting"
+											label="Duration"
+											options={DURATION_OPTIONS as unknown as { label: string; value: string }[]}
+											selectedValue={state.selectedDuration}
+											onValueChange={(v) => updateState(req.id, { selectedDuration: v })}
+										/>
 										<SettingsButtonRow
-											icon="refresh"
-											label="Retry stop"
+											icon="checkmark"
+											label="Approve"
+											loading={acting === req.id}
+											onPress={() => handleApprove(req)}
+										/>
+										<SettingsButtonRow
+											icon="cancel"
+											label="Deny"
+											destructive
+											loading={acting === req.id}
+											onPress={() => doAction(req, "deny")}
+										/>
+									</>
+								)}
+								{(req.status === "approved" || req.status === "running") && (
+									<>
+										<SettingsValueRow icon="device" label="Device" value={req.deviceId ?? "\u2014"} />
+										<SettingsButtonRow
+											icon="cancel"
+											label="Revoke"
+											destructive
 											loading={acting === req.id}
 											onPress={() => doAction(req, "revoke")}
 										/>
-									)}
-								</>
-							)}
-						</SettingsSection>
-					))}
+									</>
+								)}
+								{req.status === "revoked" && req.cancelState && (
+									<>
+										<SettingsValueRow
+											icon={req.cancelState === "confirmed" ? "checkmark" : "status"}
+											label="Cancel state"
+											value={req.cancelState === "confirmed" ? "Host confirmed stop" : req.cancelState === "stopping" ? "Stopping\u2026" : "Unknown (host may be offline)"}
+										/>
+										{(req.cancelState === "unknown" || req.cancelState === "stopping") && (
+											<SettingsButtonRow
+												icon="refresh"
+												label="Retry stop"
+												loading={acting === req.id}
+												onPress={() => doAction(req, "revoke")}
+											/>
+										)}
+									</>
+								)}
+							</SettingsSection>
+						);
+					})}
 				</SettingsForm>
 			)}
 		</View>

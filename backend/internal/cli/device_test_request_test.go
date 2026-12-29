@@ -5,9 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 type testRequestCapture struct {
@@ -322,5 +325,77 @@ func isAPIError(err error, target *apiResponseError) bool {
 	return false
 }
 
-// Suppress unused import warning for time package.
+func TestDeviceTestRequestHostedCreateListGet(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", testSessionID)
+	cfg := setConfigEnv(t)
+
+	srv, capture := testRequestServer(t, func(method, path, body string) (int, string) {
+		switch {
+		case method == http.MethodPost && strings.HasSuffix(path, "/device-test-requests"):
+			return http.StatusCreated, testRequestJSON(testRequestID, "pending", "ios")
+		case method == http.MethodGet && strings.HasSuffix(path, "/device-test-requests") && !strings.Contains(path, testRequestID):
+			return http.StatusOK, `{"requests":[` + testRequestObj(testRequestID, "pending", "ios") + `]}`
+		case method == http.MethodGet && strings.Contains(path, testRequestID) && !strings.Contains(path, "/result"):
+			return http.StatusOK, testRequestJSON(testRequestID, "approved", "ios")
+		}
+		return http.StatusNotFound, `{"error":{"message":"not found"}}`
+	})
+
+	if err := runfile.Write(cfg.runFile, runfile.Info{
+		PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"device", "test-request", "create",
+		"--target", "host-mac",
+		"--platform", "ios",
+		"--build-ref", "pr-99",
+		"--build-digest", "sha256:def456",
+		"--test-plan", "com.ios.UITests",
+	)
+	if err != nil {
+		t.Fatalf("hosted create: %v", err)
+	}
+	if !strings.Contains(out, testRequestID) {
+		t.Fatalf("hosted create output = %q", out)
+	}
+	if len(capture.requests) < 1 {
+		t.Fatal("expected at least 1 request")
+	}
+	createReq := capture.requests[0]
+	if createReq.method != http.MethodPost {
+		t.Fatalf("expected POST, got %s", createReq.method)
+	}
+	if !strings.Contains(createReq.path, "/sessions/"+testSessionID+"/device-test-requests") {
+		t.Fatalf("hosted create path = %q, want session-scoped device-test-requests", createReq.path)
+	}
+	var createBody map[string]any
+	json.Unmarshal([]byte(createReq.body), &createBody)
+	if createBody["platform"] != "ios" || createBody["hostId"] != "host-mac" {
+		t.Fatalf("hosted create body = %v", createBody)
+	}
+
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"device", "test-request", "list",
+	)
+	if err != nil {
+		t.Fatalf("hosted list: %v", err)
+	}
+	if !strings.Contains(out, testRequestID) {
+		t.Fatalf("hosted list output = %q", out)
+	}
+
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"device", "test-request", "get", testRequestID,
+	)
+	if err != nil {
+		t.Fatalf("hosted get: %v", err)
+	}
+	if !strings.Contains(out, testRequestID) || !strings.Contains(out, "approved") {
+		t.Fatalf("hosted get output = %q", out)
+	}
+}
+
 var _ = time.Now
