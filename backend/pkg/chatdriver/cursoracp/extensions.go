@@ -104,7 +104,7 @@ func handleAskQuestion(
 	}
 	message := strings.TrimSpace(params.Title)
 	if message == "" {
-		message = "Cursor needs input"
+		message = params.Questions[0].Prompt
 	}
 	response, err := bridge.RequestInput(ctx, ports.ChatInputRequest{
 		Mode: ports.ChatInputModeForm, Message: message,

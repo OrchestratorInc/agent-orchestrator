@@ -841,3 +841,110 @@ func TestBlockedReportLeftByTheOrchestratorBecomesAQuestion(t *testing.T) {
 		t.Fatalf("title = %q", items[0].Title)
 	}
 }
+
+// Each form is what that agent's driver stores for its own question tool.
+func TestEveryWayAWorkerAsksShowsARow(t *testing.T) {
+	forms := map[string]struct {
+		detail, title string
+		more          int
+	}{
+		"Claude, one question":   {`{"message":"Which region should it use?","schema":{"properties":{"question_0":{"title":"Region","oneOf":[{"title":"eu"}]},"question_0_custom":{"title":"Other"}}}}`, "Region", 0},
+		"Claude, two questions":  {`{"message":"Please answer.","schema":{"properties":{"question_0":{"title":"Region","description":"Which region should it use?"},"question_1":{"title":"Disk","description":"How big?"}}}}`, "Region", 1},
+		"Codex":                  {`{"message":"Which region should it use?","schema":{"properties":{"disk":{"title":"Disk","description":"How big?"},"region":{"title":"Region","description":"Which region should it use?"},"codex_other_0":{"title":"Region — other","description":"Which region should it use?"}}}}`, "Region", 1},
+		"Antigravity":            {`{"message":"The agent has a question.","schema":{"properties":{"q1":{"title":"Which region should it use?"},"q1_other":{"title":"Other"}}}}`, "Which region should it use?", 0},
+		"Cursor":                 {`{"message":"Which region should it use?","schema":{"properties":{"r-1":{"title":"Which region should it use?"}}}}`, "Which region should it use?", 0},
+		"Qwen, without a header": {`{"message":"Question","schema":{"properties":{"question_0":{"title":"Which region should it use?","description":"Which region should it use?"}}}}`, "Which region should it use?", 0},
+		"an MCP server's form":   {`{"message":"Which region should it use?","schema":{"properties":{"org":{"title":"Organization"}}}}`, "Which region should it use?", 0},
+	}
+	for name, form := range forms {
+		t.Run(name, func(t *testing.T) {
+			ask := domain.OpenInteraction{Summary: "Which region should it use?", Detail: []byte(form.detail)}
+			if title, more := questionTitle(ask.Detail, ask.Summary); title != form.title || more != form.more {
+				t.Errorf("title = %q +%d, want %q +%d", title, more, form.title, form.more)
+			}
+			if body := questionBody(ask); !strings.Contains(body, "Which region should it use?") {
+				t.Errorf("the orchestrator is told %q", body)
+			}
+		})
+	}
+
+	r := newQuestionRig(t)
+	seen := func(when string, want ...domain.NeedsYouKind) {
+		t.Helper()
+		r.wants(when, want...)
+		for _, item := range r.items() {
+			if item.SessionID != r.worker || item.Since.IsZero() {
+				t.Fatalf("%s: %+v", when, item)
+			}
+		}
+	}
+	r.works("mine", &domain.ConversationMessage{Origin: domain.MessageOriginHuman})
+	add := func(id string, kind domain.ActivityKind) {
+		r.must(r.store.UpsertActivity(r.ctx, r.chatID, "", domain.ConversationActivity{
+			ID: id, Kind: kind, Status: domain.ActivityStatusPending, Summary: "Approve Cursor plan: checkout", Detail: []byte(`{}`), RequestID: id, ProviderItemID: id,
+		}, r.now))
+	}
+	add("ao-ask-1", domain.ActivityKindUserInput)
+	seen("ask_user", domain.NeedsYouQuestion)
+	add("native", domain.ActivityKindUserInput)
+	add("plan", domain.ActivityKindApproval)
+	seen("its own question tool and a plan to approve", domain.NeedsYouPermission, domain.NeedsYouQuestion, domain.NeedsYouQuestion)
+	// What the chat service does when the worker's process is gone: those cards close in the chat too.
+	r.must(r.store.FailPendingApprovals(r.ctx, r.chatID, r.now))
+	r.must(r.store.FailPendingInputs(r.ctx, r.chatID, "ao-ask-", r.now))
+	r.restart()
+	seen("reopened after a restart", domain.NeedsYouQuestion)
+	r.must(r.store.ResolveApproval(r.ctx, r.chatID, "ao-ask-1", `{}`, r.now))
+	seen("answered")
+
+	connector := domain.OpenInteraction{SessionID: r.worker, ID: "connector-1", Kind: domain.ActivityKindApproval, Summary: "Linear: read the ticket.", CreatedAt: r.now}
+	n := r.needsYou()
+	n.SetConnectorRequests(func(context.Context) []domain.OpenInteraction { return []domain.OpenInteraction{connector} })
+	items, err := n.List(r.ctx, "proj")
+	r.must(err)
+	if len(items) != 1 || items[0].Kind != domain.NeedsYouPermission || items[0].Title != connector.Summary || items[0].ActivityID != "" {
+		t.Fatalf("a connector it asks for = %+v", items)
+	}
+}
+
+func TestASubagentsRequestShowsAsItsWorkers(t *testing.T) {
+	r := newQuestionRig(t)
+	subagent := func(parent domain.SessionID, byUser bool) string {
+		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: domain.KindSubagent, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+			ParentSessionID: parent, StartedByUser: byUser, CreatedAt: r.now, UpdatedAt: r.now,
+		})
+		r.must(err)
+		return r.chat(rec.ID, domain.ConversationScopeSession)
+	}
+	working, tab, home := subagent(r.worker, false), subagent(r.worker, true), subagent(r.orchestratorID(), false)
+	r.asks(home, domain.ActivityKindApproval)
+	r.wants("the orchestrator's own subagent, which asks it")
+	r.asks(working, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?"})
+	r.wants("a question its parent answers")
+	r.asks(working, domain.ActivityKindApproval)
+	r.asks(tab, domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
+	r.wants("a permission request, and the user's own tab", domain.NeedsYouPermission, domain.NeedsYouQuestion)
+	for _, item := range r.items() {
+		if item.SessionID != r.worker || item.ActivityID != "" {
+			t.Fatalf("item = %+v", item)
+		}
+	}
+}
+
+func TestATerminalWorkersPromptShowsARow(t *testing.T) {
+	r := newNeedsRig(t)
+	add := func(state domain.ActivityState, checkpoint domain.ConversationCheckpointState) {
+		_, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, CreatedAt: r.now, UpdatedAt: r.now,
+			Activity: domain.Activity{State: state, LastActivityAt: r.now}, Metadata: domain.SessionMetadata{ConversationCheckpointState: checkpoint},
+		})
+		r.must(err)
+	}
+	add(domain.ActivityWaitingInput, domain.ConversationCheckpointComplete)
+	r.wants("a finished turn")
+	add(domain.ActivityWaitingInput, domain.ConversationCheckpointPrompt)
+	r.wants("a question in the terminal", domain.NeedsYouQuestion)
+	add(domain.ActivityBlocked, domain.ConversationCheckpointPrompt)
+	r.wants("a permission prompt too", domain.NeedsYouPermission, domain.NeedsYouQuestion)
+}

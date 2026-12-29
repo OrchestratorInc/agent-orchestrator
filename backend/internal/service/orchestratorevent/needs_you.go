@@ -41,6 +41,13 @@ type NeedsYou struct {
 	store NeedsYouStore
 	mode  func(context.Context) domain.OrchestratorMode
 	now   func() time.Time
+	// connectors are the connectors agents ask the user to add, which no chat stores.
+	connectors func(context.Context) []domain.OpenInteraction
+}
+
+// SetConnectorRequests adds the connectors agents ask the user to add. Call it before the first List.
+func (n *NeedsYou) SetConnectorRequests(list func(context.Context) []domain.OpenInteraction) {
+	n.connectors = list
 }
 
 // NewNeedsYou constructs NeedsYou. now defaults to time.Now.
@@ -122,7 +129,7 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 		return nil, chatReading{}, err
 	}
 
-	needs, err := n.asks(ctx, project, orchestrator, workers)
+	needs, err := n.asks(ctx, project, orchestrator, workers, workersSubagents(sessions, workers))
 	if err != nil {
 		return nil, chatReading{}, err
 	}
@@ -230,15 +237,51 @@ func sessionLinkURL(rec domain.SessionRecord) string {
 	return "ao://sessions/" + url.PathEscape(string(rec.ProjectID)) + "/" + url.PathEscape(string(rec.ID))
 }
 
-// asks are the open permission requests and questions of the orchestrator and its workers.
-func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orchestrator domain.SessionRecord, workers map[domain.SessionID]domain.SessionRecord) ([]need, error) {
+// workersSubagents are the live subagents working for a worker, each with that worker.
+func workersSubagents(sessions []domain.SessionRecord, workers map[domain.SessionID]domain.SessionRecord) map[domain.SessionID]subagentOf {
+	byID := map[domain.SessionID]domain.SessionRecord{}
+	for _, rec := range sessions {
+		byID[rec.ID] = rec
+	}
+	out := map[domain.SessionID]subagentOf{}
+	for _, rec := range sessions {
+		if rec.Kind != domain.KindSubagent || rec.IsTerminated {
+			continue
+		}
+		owner := rec
+		for seen := map[domain.SessionID]bool{}; owner.Kind == domain.KindSubagent && !seen[owner.ID]; {
+			seen[owner.ID] = true
+			owner = byID[owner.ParentSessionID]
+		}
+		if worker, ok := workers[owner.ID]; ok {
+			out[rec.ID] = subagentOf{worker: worker, tab: rec.IsTabChat()}
+		}
+	}
+	return out
+}
+
+type subagentOf struct {
+	worker domain.SessionRecord
+	// tab is a chat the user opened beside the worker's, whose questions are theirs. Any other subagent asks its parent.
+	tab bool
+}
+
+// asks are the open permission requests and questions of the orchestrator and its workers. A subagent's show as its worker's.
+func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orchestrator domain.SessionRecord, workers map[domain.SessionID]domain.SessionRecord, subagents map[domain.SessionID]subagentOf) ([]need, error) {
 	open, err := n.store.ListProjectPendingInteractions(ctx, domain.ProjectID(project.ID))
 	if err != nil {
 		return nil, err
 	}
+	if n.connectors != nil {
+		open = append(open, n.connectors(ctx)...)
+	}
 	var out []need
 	for _, ask := range open {
 		rec, ok := workers[ask.SessionID]
+		sub, isSub := subagents[ask.SessionID]
+		if isSub && (sub.tab || ask.Kind == domain.ActivityKindApproval) {
+			rec, ok = sub.worker, true
+		}
 		own := orchestrator.ID != "" && ask.SessionID == orchestrator.ID
 		if own {
 			rec = orchestrator
@@ -252,10 +295,15 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		}
 		item := workerNeed(rec, kind, ask.ID, text, ask.CreatedAt)
 		item.Title, item.More = cmp.Or(title, item.Title), more
-		if item.handled, err = n.withOrchestrator(ctx, project, orchestrator, rec, ask); err != nil {
-			return nil, err
+		item.undismissed = kind == domain.NeedsYouPermission
+		if !isSub {
+			if item.handled, err = n.withOrchestrator(ctx, project, orchestrator, rec, ask); err != nil {
+				return nil, err
+			}
+			if ask.RequestID != "" {
+				item.ActivityID = ask.ID
+			}
 		}
-		item.ActivityID, item.undismissed = ask.ID, kind == domain.NeedsYouPermission
 		if own {
 			item.FromOrchestrator, item.askedAt, item.workerLink = true, ask.Sequence, ""
 		}

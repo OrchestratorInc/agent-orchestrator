@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -362,24 +363,59 @@ func (f questionField) header() string {
 	return f.Title
 }
 
-// questionFields are a question card's questions, without their "Other" fields.
+// questionFields are a question card's questions, each with its text as the description, without their "Other" fields. A form
+// that names its fields another way asks questions when its message is one of them, as Codex's and Cursor's do.
 func questionFields(detail json.RawMessage) []questionField {
 	var form struct {
-		Schema struct {
+		Message string `json:"message"`
+		Schema  struct {
 			Properties map[string]questionField `json:"properties"`
 		} `json:"schema"`
 	}
 	if json.Unmarshal(detail, &form) != nil {
 		return nil
 	}
+	fields := form.Schema.Properties
 	var out []questionField
-	for {
-		field, ok := form.Schema.Properties[fmt.Sprintf("question_%d", len(out))]
-		if !ok {
+	for _, scheme := range []struct {
+		name  string
+		first int
+	}{{"question_%d", 0}, {"q%d", 1}} {
+		for {
+			field, ok := fields[fmt.Sprintf(scheme.name, len(out)+scheme.first)]
+			if !ok {
+				break
+			}
+			if field.Description == "" && scheme.first == 0 && fields["question_1"].Title == "" {
+				field.Description = form.Message
+			}
+			out = append(out, field.asked())
+		}
+		if len(out) > 0 {
 			return out
+		}
+	}
+	message := -1
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if strings.HasPrefix(name, "codex_other_") {
+			continue
+		}
+		field := fields[name].asked()
+		if message < 0 && field.Description == form.Message {
+			message = len(out)
 		}
 		out = append(out, field)
 	}
+	if message < 0 {
+		return nil
+	}
+	first := out[message]
+	return slices.Insert(slices.Delete(out, message, message+1), 0, first)
+}
+
+func (f questionField) asked() questionField {
+	f.Description = cmp.Or(f.Description, f.Title)
+	return f
 }
 
 func questionBody(ask domain.OpenInteraction) string {
