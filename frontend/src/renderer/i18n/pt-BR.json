@@ -5292,6 +5292,7 @@
 	"chat.draft.acceptedMessage": "O conteúdo foi aceito, mas seu rascunho local ainda precisa ser apagado.",
 	"chat.draft.steerNoAnswer": "O agente não respondeu a esta orientação a tempo. Você pode enviá-la novamente.",
 	"chat.draft.steerRefused": "O agente não aceitou esta orientação. Você pode enviá-la novamente.",
+	"chat.question.answered": "Respondido: {{answer}}",
 	"chat.steer.delete": "Excluir mensagem na fila",
 	"chat.steer.deleteFailed": "Não foi possível excluir a mensagem.",
 	"chat.draft.steerWaiting": "Uma orientação anterior que não foi entregue está salva. Envie ou limpe o que está na caixa, ou a mensagem não enviada, para recuperá-la.",

@@ -5144,6 +5144,7 @@
 	"chat.draft.acceptedMessage": "内容は受け付けられましたが、ローカルの下書きをまだ削除する必要があります。",
 	"chat.draft.steerNoAnswer": "エージェントがこの指示に時間内に応答しませんでした。もう一度送信できます。",
 	"chat.draft.steerRefused": "エージェントはこの指示を受け付けませんでした。もう一度送信できます。",
+	"chat.question.answered": "回答: {{answer}}",
 	"chat.steer.delete": "待機中のメッセージを削除",
 	"chat.steer.deleteFailed": "メッセージを削除できませんでした。",
 	"chat.draft.steerWaiting": "届かなかった以前の指示が保存されています。入力欄の内容または未送信のメッセージを送信するか消去すると、元に戻ります。",

@@ -5194,6 +5194,7 @@
 	"chat.draft.acceptedMessage": "Message was accepted, but its local draft still needs to be cleared.",
 	"chat.draft.steerNoAnswer": "The agent didn’t answer this guidance in time. You can send it again.",
 	"chat.draft.steerRefused": "The agent didn’t take this guidance. You can send it again.",
+	"chat.question.answered": "Answered: {{answer}}",
 	"chat.steer.delete": "Delete queued message",
 	"chat.steer.deleteFailed": "The message could not be deleted.",
 	"chat.draft.steerWaiting": "An earlier steer that wasn’t delivered is saved. Send or clear what’s in the box, or the unsent message, to get it back.",

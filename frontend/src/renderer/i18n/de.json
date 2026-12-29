@@ -5144,6 +5144,7 @@
 	"chat.draft.acceptedMessage": "Der Inhalt wurde angenommen, aber der lokale Entwurf muss noch gelöscht werden.",
 	"chat.draft.steerNoAnswer": "Der Agent hat auf diesen Hinweis nicht rechtzeitig geantwortet. Du kannst ihn erneut senden.",
 	"chat.draft.steerRefused": "Der Agent hat diesen Hinweis nicht übernommen. Du kannst ihn erneut senden.",
+	"chat.question.answered": "Beantwortet: {{answer}}",
 	"chat.steer.delete": "Wartende Nachricht löschen",
 	"chat.steer.deleteFailed": "Die Nachricht konnte nicht gelöscht werden.",
 	"chat.draft.steerWaiting": "Ein früherer, nicht zugestellter Hinweis ist gespeichert. Sende oder leere das Eingabefeld oder die nicht gesendete Nachricht, um ihn zurückzubekommen.",

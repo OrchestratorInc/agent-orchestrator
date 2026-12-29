@@ -6417,11 +6417,12 @@ function ResolvedApprovalRow({
 	activity: ConversationActivity;
 	command: string;
 }) {
+	const { t } = useTranslation();
 	const detail = activity.detail;
 	const decision = typeof detail?.decision === "string" ? detail.decision : undefined;
 	const chosen = activity.decisions?.find((option) => option.id === decision);
 	const outcome = chosen && activity.status === "completed" && isAgentQuestion(activity)
-		? { label: `Answered: ${chosen.label}`, success: true }
+		? { label: t("chat.question.answered", { answer: chosen.label }), success: true }
 		: resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, chosen?.kind);
 
 	const Mark = outcome.success ? ShieldCheck : ShieldX;
