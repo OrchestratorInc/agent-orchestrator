@@ -350,6 +350,7 @@ vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined 
 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
+vi.mock("../components/BrowserTurnRuntime", () => ({ BrowserTurnRuntime: () => null }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
@@ -456,6 +457,7 @@ vi.mock("../lib/shell-context", () => ({
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
 vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
+vi.mock("../components/projectbots/OrchestratorV2IntroHost", () => ({ OrchestratorV2IntroHost: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (

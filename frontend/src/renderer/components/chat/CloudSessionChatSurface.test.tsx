@@ -452,6 +452,31 @@ describe("CloudSessionChatSurface", () => {
 			expect(JSON.parse(localStorage.getItem(key)!)).toEqual({});
 		});
 
+		it.each([false, true])("waits for the terminal to reach Chat before a guarded send (recovered=%s)", async (recovered) => {
+			const client = new QueryClient();
+			const move = Promise.withResolvers<void>();
+			const surface = (moving: boolean) => <QueryClientProvider client={client}>
+				<CloudSessionChatSurface session={{ ...cloudSession, kind: "orchestrator" }} arrival={moving ? () => move.promise : undefined} />
+			</QueryClientProvider>;
+			const view = render(surface(true));
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			const pick = { harness: "claude-code", model: claudeModel, effort: "high" };
+			if (!recovered) act(() => chat().agentSwitch.onPendingChange(pick));
+			const receipt = recovered ? { target: { ...pick, transitionId: "original" }, recovered } : undefined;
+			let delivery: Promise<unknown>;
+			await act(async () => { delivery = chat().onSend("Continue", undefined, "message", undefined, undefined, undefined, undefined, undefined, receipt); });
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			expect(chat().snapshot.items).toEqual([]);
+			view.rerender(surface(false));
+			await act(async () => { move.resolve(); await delivery; });
+			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledTimes(recovered ? 0 : 1);
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id, {
+				text: "Continue", model: claudeModel, reasoningEffort: "high",
+				expectedAgentSwitch: { harness: pick.harness, transitionId: recovered ? "original" : transition.id },
+			}, { idempotencyKey: "message" });
+		});
+
 		it("keeps a recovered send tied to its first switch and never starts another one", async () => {
 			renderSurface();
 			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
