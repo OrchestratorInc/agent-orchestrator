@@ -69,11 +69,13 @@ export function BotSettingUp({ bot }: { bot: Pick<BotView, "name" | "color"> }) 
  * One just made in the New orchestrator pop-up keeps its mascot over all of
  * that until its chat has something to read, or its start fails.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
+export function BotChatSurface({ bot, hostId, headerBadge, notice, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	bot: BotView;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
 	headerBadge?: ReactNode;
+	/** A line between the header and the chat. */
+	notice?: ReactNode;
 	/** What shows while the bot has no home session yet (it is starting). */
 	noHome?: ReactNode;
 	/** `noHome` says why the start failed, so no loader covers it. */
@@ -205,6 +207,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							</div>
 						}
 					/>
+					{homeSessionId && !covered ? notice : null}
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						<div className="h-full min-h-0" inert={covered}>
 							{!homeSessionId ? (

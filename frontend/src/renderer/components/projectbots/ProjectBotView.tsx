@@ -1,3 +1,4 @@
+import { X } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,7 +19,7 @@ import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { useShellMaybe } from "../../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
-import { isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { earlierTerminalOrchestrator, isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
@@ -235,6 +236,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button>
 	) : null;
 	const terminalSession = workspace.sessions.find((session) => session.id === terminalId && session.mode !== "chat" && !session.isTerminated);
+	const terminalAsks = ["waiting_input", "blocked"].includes(terminalSession?.activity?.state ?? "");
 	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : terminalBusy ? (
@@ -253,8 +255,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<TerminalNotice alert session={terminalSession} action={<div className="flex gap-2">{terminalSession ? openTerminal : null}{retry}</div>}>{ensure.data?.reason || t("projectBots.chat.failed")}</TerminalNotice>
 	) : working && terminalId && !readinessUnknown ? (
 		<TerminalNotice session={terminalSession} action={<div className="flex gap-2">{openTerminal}{stuck ? retry : null}</div>}>
-			{t(terminalDraft ? "projectBots.chat.terminalDraft" : "projectBots.chat.working", { name: bot.name })}
-			{stuck && !terminalDraft ? <><br />{t("projectBots.chat.workingLong")}</> : null}
+			{t(terminalDraft ? "projectBots.chat.terminalDraft" : terminalAsks ? "projectBots.chat.workingAsks" : "projectBots.chat.working", { name: bot.name })}
+			{stuck && !terminalDraft && !terminalAsks ? <><br />{t("projectBots.chat.workingLong")}</> : null}
 		</TerminalNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
@@ -299,6 +301,8 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	const ops = useProjectBotOps(workspace, target, homeId || undefined, hostLabel);
 	const repos = useProjectRepos(workspace.id, target, !workspace.shared).data;
 	const view = projectBotView(workspace, bot, repos, homeId || undefined);
+	const home = workspace.sessions.find((session) => session.id === homeId);
+	const savedTerminal = home && !workspace.shared ? earlierTerminalOrchestrator(workspace.sessions, home) : undefined;
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface
@@ -311,6 +315,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 						{t("projectBots.cloudBadge")}
 					</span>
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
+				notice={savedTerminal ? <SavedTerminalNotice key={savedTerminal.id} sessionId={savedTerminal.id} /> : null}
 				noHome={noHome}
 				noHomeFailed={noHomeFailed}
 				noHomeSettingUp={noHomeSettingUp}
@@ -340,6 +345,30 @@ function TerminalNotice({ session, alert, action, children }: { session?: Worksp
 			<div className="min-h-0 flex-1">
 				<SplitPaneTerminal createMux={createMux} daemonReady focusRequested={false} session={session} target={WORKER_TARGET} theme={theme} />
 			</div>
+		</div>
+	);
+}
+
+/** The terminal chat this one took over from is kept, but only V1 shows it. */
+function SavedTerminalNotice({ sessionId }: { sessionId: string }) {
+	const { t } = useTranslation();
+	const storageKey = `ao.savedTerminalNotice.${sessionId}`;
+	const [dismissed, setDismissed] = useState(() => window.localStorage.getItem(storageKey) !== null);
+	if (dismissed) return null;
+	return (
+		<div className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-2">
+			<p role="status" className="text-sm text-muted-foreground">{t("projectBots.chat.terminalSaved")}</p>
+			<Button
+				size="icon-sm"
+				variant="quiet"
+				aria-label={t("chat.goal.dismiss")}
+				onClick={() => {
+					window.localStorage.setItem(storageKey, "1");
+					setDismissed(true);
+				}}
+			>
+				<X aria-hidden="true" />
+			</Button>
 		</div>
 	);
 }

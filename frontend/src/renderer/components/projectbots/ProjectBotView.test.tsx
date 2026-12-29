@@ -55,9 +55,10 @@ vi.mock("../bots/bot-ops", async (importOriginal) => ({
 // The page itself is the bots' page; here it shows what it was given.
 vi.mock("../bots/BotChatSurface", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../bots/BotChatSurface")>()),
-	BotChatSurface: ({ bot, noHome }: { bot: { name: string; homeSessionId?: string }; noHome: ReactNode }) => (
+	BotChatSurface: ({ bot, notice, noHome }: { bot: { name: string; homeSessionId?: string }; notice: ReactNode; noHome: ReactNode }) => (
 		<div data-testid="surface">
 			<h1>{bot.name}</h1>
+			{notice}
 			{bot.homeSessionId ? <p>chat {bot.homeSessionId}</p> : noHome}
 		</div>
 	),
@@ -162,6 +163,26 @@ describe("ProjectBotView", () => {
 		show();
 		expect(screen.getByRole("status")).toHaveTextContent("Ops is still working in its terminal.");
 		expect(screen.getByText("terminal ao-1")).toBeInTheDocument();
+		state.workspace = { ...state.workspace, sessions: [{ id: "ao-1", kind: "orchestrator", mode: "tui", activity: { state: "blocked" } }] };
+		show();
+		expect(screen.getAllByRole("status")[1]).toHaveTextContent("Ops is waiting for your answer in its terminal.");
+	});
+
+	it("says the terminal chat it replaced is saved, until dismissed", async () => {
+		const old = { id: "ao-1", kind: "orchestrator", mode: "tui", createdAt: "2026-01-01T00:00:00Z", isTerminated: true };
+		const home = { id: "ao-2", kind: "orchestrator", mode: "chat", createdAt: "2026-01-02T00:00:00Z" };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [home], identity: bot };
+		state.ensure.data = { state: "ready", session: { id: "ao-2" } };
+		const alone = show();
+		expect(screen.queryByText(/Your V1 terminal chat is saved/)).toBeNull();
+		alone.unmount();
+		state.workspace = { ...state.workspace, sessions: [old, home] };
+		const first = show();
+		expect(screen.getByRole("status")).toHaveTextContent("Your V1 terminal chat is saved. To see it, turn off Orchestrator V2 in Settings");
+		await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		first.unmount();
+		show();
+		expect(screen.queryByText(/Your V1 terminal chat is saved/)).toBeNull();
 	});
 
 	it("asks for the terminal's unsent text to be sent or cleared before Chat opens", () => {
