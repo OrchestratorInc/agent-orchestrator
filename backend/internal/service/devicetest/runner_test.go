@@ -3201,13 +3201,13 @@ func TestIOSUITestBundleWithoutTargetAppRejected(t *testing.T) {
 </dict>
 </plist>`)
 	zipContent := makeTestZip(t, map[string][]byte{
-		"Runner.app/Info.plist":    []byte("<plist/>"),
-		"Runner.app/Runner":        []byte("fake"),
-		"Target.app/Info.plist":    []byte("<plist/>"),
-		"Target.app/Target":        []byte("fake"),
+		"Runner.app/Info.plist":     []byte("<plist/>"),
+		"Runner.app/Runner":         []byte("fake"),
+		"Target.app/Info.plist":     []byte("<plist/>"),
+		"Target.app/Target":         []byte("fake"),
 		"UITests.xctest/Info.plist": []byte("<plist/>"),
-		"UITests.xctest/Tests":     []byte("fake"),
-		"App.xctestrun":            plist,
+		"UITests.xctest/Tests":      []byte("fake"),
+		"App.xctestrun":             plist,
 	})
 	digest := digestOf(zipContent)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
@@ -3246,6 +3246,136 @@ func TestIOSUITestBundleWithoutTargetAppRejected(t *testing.T) {
 	}
 }
 
+func TestIOSMalformedUIFieldTypesRejected(t *testing.T) {
+	t.Run("IsUITestBundle as string", func(t *testing.T) {
+		plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>UITests</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.example.Host</string>
+		<key>ProductModuleName</key>
+		<string>UITests</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/UITests.xctest</string>
+		<key>TestHostPath</key>
+		<string>__TESTROOT__/Runner.app</string>
+		<key>IsUITestBundle</key>
+		<string>true</string>
+	</dict>
+</dict>
+</plist>`)
+		zipContent := makeTestZip(t, map[string][]byte{
+			"Runner.app/Info.plist":     []byte("<plist/>"),
+			"Runner.app/Runner":         []byte("fake"),
+			"UITests.xctest/Info.plist": []byte("<plist/>"),
+			"UITests.xctest/Tests":      []byte("fake"),
+			"App.xctestrun":             plist,
+		})
+		digest := digestOf(zipContent)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+		defer srv.Close()
+
+		var installCount, runCount int
+		ios := &IOSPhysicalPlatform{
+			BuildDir: t.TempDir(),
+			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				for _, a := range args {
+					if a == "install" {
+						installCount++
+						return []byte("ok"), nil
+					}
+					if a == "test-without-building" {
+						runCount++
+						return []byte("ok"), nil
+					}
+				}
+				return []byte("ok"), nil
+			},
+		}
+		runner := tlsRunner(srv, nil, ios)
+		_, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: "00000000-0000-0000-0000-00000000b006", Platform: "ios", DeviceID: "UDID-X",
+			BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "UITests",
+		})
+		if err == nil || !strings.Contains(err.Error(), "expected boolean") {
+			t.Fatalf("expected IsUITestBundle type error, got: %v", err)
+		}
+		if installCount != 0 {
+			t.Fatalf("expected zero installs, got %d", installCount)
+		}
+		if runCount != 0 {
+			t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
+		}
+	})
+
+	t.Run("UITargetAppPath as integer", func(t *testing.T) {
+		plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>UITests</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.example.Host</string>
+		<key>ProductModuleName</key>
+		<string>UITests</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/UITests.xctest</string>
+		<key>TestHostPath</key>
+		<string>__TESTROOT__/Runner.app</string>
+		<key>UITargetAppPath</key>
+		<integer>42</integer>
+	</dict>
+</dict>
+</plist>`)
+		zipContent := makeTestZip(t, map[string][]byte{
+			"Runner.app/Info.plist":     []byte("<plist/>"),
+			"Runner.app/Runner":         []byte("fake"),
+			"UITests.xctest/Info.plist": []byte("<plist/>"),
+			"UITests.xctest/Tests":      []byte("fake"),
+			"App.xctestrun":             plist,
+		})
+		digest := digestOf(zipContent)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+		defer srv.Close()
+
+		var installCount, runCount int
+		ios := &IOSPhysicalPlatform{
+			BuildDir: t.TempDir(),
+			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				for _, a := range args {
+					if a == "install" {
+						installCount++
+						return []byte("ok"), nil
+					}
+					if a == "test-without-building" {
+						runCount++
+						return []byte("ok"), nil
+					}
+				}
+				return []byte("ok"), nil
+			},
+		}
+		runner := tlsRunner(srv, nil, ios)
+		_, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: "00000000-0000-0000-0000-00000000b007", Platform: "ios", DeviceID: "UDID-X",
+			BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "UITests",
+		})
+		if err == nil || !strings.Contains(err.Error(), "expected string") {
+			t.Fatalf("expected UITargetAppPath type error, got: %v", err)
+		}
+		if installCount != 0 {
+			t.Fatalf("expected zero installs, got %d", installCount)
+		}
+		if runCount != 0 {
+			t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
+		}
+	})
+}
+
 func TestIOSInvalidResolvedSelectorRejected(t *testing.T) {
 	plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -3265,11 +3395,11 @@ func TestIOSInvalidResolvedSelectorRejected(t *testing.T) {
 </dict>
 </plist>`)
 	zipContent := makeTestZip(t, map[string][]byte{
-		"App.app/Info.plist":       []byte("<plist/>"),
-		"App.app/App":              []byte("fake"),
+		"App.app/Info.plist":        []byte("<plist/>"),
+		"App.app/App":               []byte("fake"),
 		"BadName.xctest/Info.plist": []byte("<plist/>"),
-		"BadName.xctest/Tests":     []byte("fake"),
-		"App.xctestrun":            plist,
+		"BadName.xctest/Tests":      []byte("fake"),
+		"App.xctestrun":             plist,
 	})
 	digest := digestOf(zipContent)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))

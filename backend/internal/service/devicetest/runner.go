@@ -1007,7 +1007,11 @@ func parseFormat1Targets(topDict map[string]interface{}) ([]xctestrunTarget, err
 		if !ok {
 			continue
 		}
-		targets = append(targets, dictToTarget(key, inner))
+		t, err := dictToTarget(key, inner)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, t)
 	}
 	return targets, nil
 }
@@ -1040,24 +1044,64 @@ func parseFormat2Targets(configsRaw interface{}) ([]xctestrunTarget, error) {
 			if name == "" {
 				continue
 			}
-			targets = append(targets, dictToTarget(name, ttDict))
+			t, err := dictToTarget(name, ttDict)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, t)
 		}
 	}
 	return targets, nil
 }
 
-func dictToTarget(name string, d map[string]interface{}) xctestrunTarget {
-	str := func(k string) string { s, _ := d[k].(string); return s }
-	isUI, _ := d["IsUITestBundle"].(bool)
+func dictToTarget(name string, d map[string]interface{}) (xctestrunTarget, error) {
+	str := func(k string) (string, error) {
+		v, ok := d[k]
+		if !ok {
+			return "", nil
+		}
+		s, ok := v.(string)
+		if !ok {
+			return "", fmt.Errorf("target %q field %s: expected string, got %T", name, k, v)
+		}
+		return s, nil
+	}
+	hostBundleID, err := str("TestHostBundleIdentifier")
+	if err != nil {
+		return xctestrunTarget{}, err
+	}
+	moduleName, err := str("ProductModuleName")
+	if err != nil {
+		return xctestrunTarget{}, err
+	}
+	bundlePath, err := str("TestBundlePath")
+	if err != nil {
+		return xctestrunTarget{}, err
+	}
+	hostPath, err := str("TestHostPath")
+	if err != nil {
+		return xctestrunTarget{}, err
+	}
+	uiTargetPath, err := str("UITargetAppPath")
+	if err != nil {
+		return xctestrunTarget{}, err
+	}
+	var isUI bool
+	if v, ok := d["IsUITestBundle"]; ok {
+		isUI, ok = v.(bool)
+		if !ok {
+			return xctestrunTarget{}, fmt.Errorf("target %q field IsUITestBundle: expected boolean, got %T", name, v)
+		}
+	}
 	return xctestrunTarget{
 		Name:                     name,
-		TestHostBundleIdentifier: str("TestHostBundleIdentifier"),
-		ProductModuleName:        str("ProductModuleName"),
-		TestBundlePath:           str("TestBundlePath"),
-		TestHostPath:             str("TestHostPath"),
-		UITargetAppPath:          str("UITargetAppPath"),
+		TestHostBundleIdentifier: hostBundleID,
+		ProductModuleName:        moduleName,
+		TestBundlePath:           bundlePath,
+		TestHostPath:             hostPath,
+		UITargetAppPath:          uiTargetPath,
 		IsUITestBundle:           isUI,
-	}
+	}, nil
 }
 
 func parsePlistTopDict(data []byte) (map[string]interface{}, error) {
