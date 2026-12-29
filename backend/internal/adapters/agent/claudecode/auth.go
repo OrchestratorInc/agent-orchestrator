@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
@@ -223,6 +222,14 @@ type claudeProviderContext struct {
 	found      bool
 }
 
+func claudeResolveOptions(ctx context.Context, workingDir string, env map[string]string) agentcreds.ResolveOptions {
+	return (agentcreds.ResolveOptions{
+		AllowKeychain: true,
+		WorkingDir:    workingDir,
+		CommandEnv:    env,
+	}).WithClaudeSettings(ctx)
+}
+
 // resolveProviderContext is the single discovery path shared by auth checks
 // and model enumeration. Keeping settings, CLI provider hints, and credential
 // lookup together prevents the two callers from validating different launch
@@ -233,11 +240,7 @@ func (p *Plugin) resolveProviderContext(
 	env map[string]string,
 	reportFn func(context.Context, string, string, map[string]string) (claudeAuthReport, bool),
 ) claudeProviderContext {
-	opts := (agentcreds.ResolveOptions{
-		AllowKeychain: true,
-		WorkingDir:    workingDir,
-		CommandEnv:    env,
-	}).WithClaudeSettings(ctx)
+	opts := claudeResolveOptions(ctx, workingDir, env)
 	// `claude auth status` renews an expired stored login on its own, and a
 	// refused renewal wipes the login (#8724). Every Claude Code process that
 	// finds the token expired tries that renewal, and the refresh token is
@@ -609,8 +612,9 @@ var claudeModelProbeTimeout = agentcreds.DefaultTimeout
 
 // ProviderCatalogFingerprint returns the local identity inputs that scope a
 // Claude provider catalog. It includes the provider and the resolved
-// credential identity without exposing the credential itself. A stored login
-// keeps its fingerprint while its access token expires and is renewed.
+// credential identity without exposing the credential itself. A token keeps its
+// fingerprint when it expires. A renewed token gets a new one, because nothing
+// stored locally tells it apart from another account's token.
 //
 // The CLI report and the credential lookup each bound themselves, so a slow
 // `claude auth status` cannot leave the lookup an expired deadline and drop
@@ -625,58 +629,23 @@ func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, 
 	}
 	credential := ""
 	if resolved.found {
-		credential = catalogCredentialFingerprint(resolved, workingDir)
+		credential = resolved.credential.Fingerprint()
 	}
 	return string(resolved.provider) + "\x00" + reported + "\x00" + credential
 }
 
-// catalogCredentialFingerprint names a stored login by its account, because Claude Code replaces the access token every few hours.
-func catalogCredentialFingerprint(resolved claudeProviderContext, workingDir string) string {
-	credential := resolved.credential
-	if !credential.Renewable {
-		return credential.Fingerprint()
-	}
-	_, configPath, err := claudeLaunchConfigPaths(resolved.opts.CommandEnv, workingDir)
-	if err != nil {
-		return credential.Fingerprint()
-	}
-	account := claudeCatalogAccount(configPath)
-	if account == "" {
-		return credential.Fingerprint()
-	}
-	credential.Secret = account + "\x00" + resolved.opts.Env("CLAUDE_SECURESTORAGE_CONFIG_DIR")
-	return credential.Fingerprint()
-}
+// currentLoginMargin keeps CurrentStoredLogin clear of the moment Claude Code renews a token.
+const currentLoginMargin = 10 * time.Minute
 
-var (
-	claudeCatalogAccountsMu sync.Mutex
-	claudeCatalogAccounts   = map[string]string{}
-)
-
-// claudeCatalogAccount returns the account configPath names, or the last one it named while Claude Code leaves the file unreadable.
-func claudeCatalogAccount(configPath string) string {
-	claudeCatalogAccountsMu.Lock()
-	defer claudeCatalogAccountsMu.Unlock()
-	data, err := os.ReadFile(configPath)
-	if os.IsNotExist(err) {
-		delete(claudeCatalogAccounts, configPath)
+// CurrentStoredLogin returns the fingerprint of the stored subscription login
+// while its access token is valid, or "". It only reads the login: it never
+// runs the CLI, which could renew a token near its expiry.
+func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]string) string {
+	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, claudeResolveOptions(ctx, workingDir, env))
+	if !found || !credential.Renewable || !claudeNow().Add(currentLoginMargin).Before(credential.ExpiresAt) {
 		return ""
 	}
-	var config struct {
-		OAuthAccount struct {
-			AccountUUID      string `json:"accountUuid"`
-			OrganizationUUID string `json:"organizationUuid"`
-		} `json:"oauthAccount"`
-	}
-	if err != nil || json.Unmarshal(data, &config) != nil {
-		return claudeCatalogAccounts[configPath]
-	}
-	account := ""
-	if strings.TrimSpace(config.OAuthAccount.AccountUUID) != "" {
-		account = config.OAuthAccount.AccountUUID + "\x00" + config.OAuthAccount.OrganizationUUID
-	}
-	claudeCatalogAccounts[configPath] = account
-	return account
+	return credential.Fingerprint()
 }
 
 // ProviderModels returns the Claude model IDs the configured provider actually

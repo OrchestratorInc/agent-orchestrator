@@ -41,6 +41,9 @@ var (
 	modelCatalogWakeThreshold   = 3 * time.Minute
 	modelCatalogMaxRetries      = 3
 	modelCatalogRetryDelays     = [...]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+	// Claude Code access tokens last about eight hours, so this sees each one while it is valid.
+	claudeLoginCheckInterval = 30 * time.Minute
 )
 
 // catalogNeedsRevalidation uses the machine's calendar date, not an elapsed
@@ -121,6 +124,9 @@ type Service struct {
 	modelCacheMu    sync.Mutex
 	unsavedCatalogs map[string]ports.CachedAgentModelCatalog
 	discoverySlots  chan struct{}
+
+	// observedClaudeLogin is used only by the catalog monitor goroutine.
+	observedClaudeLogin string
 
 	savedDefaultLaunchEnv func(ctx context.Context, harness domain.AgentHarness) (map[string]string, error)
 
@@ -352,6 +358,7 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 	defer ticker.Stop()
 	last := s.now()
 	lastZone, lastOffset := last.Zone()
+	var lastLoginCheck time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -362,9 +369,40 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 			if catalogClockDiscontinuity(last, now, lastZone, lastOffset) {
 				s.prefetchModelCatalogs(ctx, true)
 			}
+			if now.Sub(lastLoginCheck) >= claudeLoginCheckInterval {
+				s.listModelsForRenewedClaudeLogin(ctx)
+				lastLoginCheck = now
+			}
 			last, lastZone, lastOffset = now, zone, offset
 		}
 	}
+}
+
+// listModelsForRenewedClaudeLogin saves the model list under a Claude token
+// that was renewed since the last look. An expired token cannot list models, so
+// a renewal nobody opened a picker for would otherwise leave no usable list.
+func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
+	source, ok := s.discoverer.(interface {
+		CurrentClaudeLogin(context.Context, ports.AgentModelDiscoveryRequest) string
+	})
+	if !ok {
+		return
+	}
+	agentID := string(domain.HarnessClaudeCode)
+	cached, ok, err := s.cachedCatalog(ctx, agentID, "")
+	if err != nil || !ok {
+		return
+	}
+	request, err := s.modelDiscoveryRequest(ctx, agentID, "", "")
+	if err != nil {
+		return
+	}
+	login := source.CurrentClaudeLogin(ctx, request)
+	if login == "" || login == s.observedClaudeLogin {
+		return
+	}
+	s.revalidateChangedInputs(agentID, "", cached.BinaryVersion)
+	s.observedClaudeLogin = login
 }
 
 // Models returns one normalized model catalog, stamped with when this user last

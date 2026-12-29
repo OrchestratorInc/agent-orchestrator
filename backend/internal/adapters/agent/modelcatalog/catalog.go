@@ -324,6 +324,7 @@ type Discoverer struct {
 	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
 	ClaudeModels         ClaudeModelListFunc
 	ClaudeFingerprint    ClaudeFingerprintFunc
+	ClaudeCurrentLogin   ClaudeFingerprintFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -625,6 +626,15 @@ func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentM
 	// read "Opus 5.5", a twin of the plain model) are replaced on the next read.
 	hash := sha256.Sum256([]byte(fingerprint + "\x00" + extra + "\x00alias-context-v1"))
 	return fmt.Sprintf("%x", hash[:8])
+}
+
+// CurrentClaudeLogin returns the fingerprint of a stored Claude login whose
+// access token is valid, or "" when there is none.
+func (d Discoverer) CurrentClaudeLogin(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+	if d.ClaudeCurrentLogin == nil {
+		return ""
+	}
+	return d.ClaudeCurrentLogin(ctx, request)
 }
 
 // Manual returns the manual-entry fallback catalog for an agent.

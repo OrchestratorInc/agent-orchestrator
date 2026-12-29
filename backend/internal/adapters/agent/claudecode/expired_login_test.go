@@ -2,8 +2,8 @@ package claudecode
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -226,8 +226,9 @@ func TestModelDiscoveryClassifiesAMissingListing(t *testing.T) {
 }
 
 // The fingerprint decides whether a saved model list may still be shown: it must
-// survive a login's token expiring and renewing, and never another account.
-func TestProviderCatalogFingerprintFollowsTheAccountNotItsToken(t *testing.T) {
+// survive the token expiring, and never carry over to another account's token,
+// whatever .claude.json says.
+func TestProviderCatalogFingerprintFollowsTheStoredToken(t *testing.T) {
 	now := time.Now()
 	pinClaudeNow(t, now)
 	previous := claudeModelAuthReport
@@ -237,80 +238,82 @@ func TestProviderCatalogFingerprintFollowsTheAccountNotItsToken(t *testing.T) {
 	}
 	t.Cleanup(func() { claudeModelAuthReport = previous })
 
-	fingerprint := func(t *testing.T, dir, storage, account, organization, token string, expiresAt time.Time) string {
-		t.Helper()
-		clearClaudeCredentialEnv(t)
-		t.Setenv("CLAUDE_CONFIG_DIR", dir)
-		t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", storage)
-		config := map[string]any{}
-		if account != "" {
-			config["oauthAccount"] = map[string]any{"accountUuid": account, "organizationUuid": organization}
-		}
-		for name, value := range map[string]any{
-			".claude.json": config,
-			".credentials.json": map[string]any{"claudeAiOauth": map[string]any{
-				"accessToken": token, "refreshToken": "refresh-" + token, "expiresAt": expiresAt.UnixMilli(),
-			}},
-		} {
-			data, err := json.Marshal(value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got := ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir})
-		if strings.Contains(got, token) || (account != "" && strings.Contains(got, account)) {
-			t.Fatalf("fingerprint %q exposes login data", got)
-		}
-		return got
-	}
-
+	const accountA = `{"oauthAccount":{"accountUuid":"account-a"}}`
 	current, expired := now.Add(time.Hour), now.Add(-time.Hour)
 	for _, tc := range []struct {
-		name                         string
-		baseAccount                  string
-		account, organization, token string
-		expiresAt                    time.Time
-		same                         bool
+		name, config, token string
+		expiresAt           time.Time
+		same                bool
 	}{
-		{"token expired", "account-1", "account-1", "org-1", "token-1", expired, true},
-		{"token renewed", "account-1", "account-1", "org-1", "token-2", current, true},
-		{"renewed token expired", "account-1", "account-1", "org-1", "token-2", expired, true},
-		{"another account", "account-1", "account-2", "org-1", "token-2", current, false},
-		{"another account, expired", "account-1", "account-2", "org-1", "token-2", expired, false},
-		{"another organization", "account-1", "account-1", "org-2", "token-2", current, false},
-		{"unnamed login expired", "", "", "", "token-1", expired, true},
-		{"unnamed login replaced", "", "", "", "token-2", current, false},
+		{"token expired", accountA, "token-a", expired, true},
+		{"token expired, config unreadable", `{"oauthAcc`, "token-a", expired, true},
+		{"login replaced, config names the old account", accountA, "token-b", current, false},
+		{"login replaced and expired, config names the old account", accountA, "token-b", expired, false},
+		{"login replaced, config unreadable", `{"oauthAcc`, "token-b", current, false},
+		{"login replaced and expired, config unreadable", `{"oauthAcc`, "token-b", expired, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			base := fingerprint(t, dir, dir, tc.baseAccount, "org-1", "token-1", current)
-			got := fingerprint(t, dir, dir, tc.account, tc.organization, tc.token, tc.expiresAt)
+			dir := storedLoginDir(t)
+			fingerprint := func(config, token string, expiresAt time.Time) string {
+				writeStoredLogin(t, dir, config, token, expiresAt)
+				return ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir})
+			}
+			base := fingerprint(accountA, "token-a", current)
+			got := fingerprint(tc.config, tc.token, tc.expiresAt)
 			if (got == base) != tc.same {
 				t.Fatalf("fingerprint %q -> %q, want same = %v", base, got, tc.same)
 			}
+			if strings.Contains(got, tc.token) {
+				t.Fatalf("fingerprint %q exposes the token", got)
+			}
 		})
 	}
-	t.Run("config briefly unreadable", func(t *testing.T) {
-		dir := t.TempDir()
-		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)
-		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAcc`), 0o600); err != nil {
+}
+
+// The periodic look for a renewed login must not run the CLI, which can renew a
+// token that is about to expire and race the user's sessions for it.
+func TestCurrentStoredLoginReadsOnlyAValidTokenWithoutTheCLI(t *testing.T) {
+	now := time.Now()
+	pinClaudeNow(t, now)
+	previous := claudeAuthCommand
+	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		t.Error("claude auth status ran")
+		return claudeCommandOutput{}, errors.New("unexpected")
+	}
+	t.Cleanup(func() { claudeAuthCommand = previous })
+	dir := storedLoginDir(t)
+	read := func(token string, expiresAt time.Time) string {
+		writeStoredLogin(t, dir, `{}`, token, expiresAt)
+		return CurrentStoredLogin(context.Background(), "", map[string]string{"CLAUDE_CONFIG_DIR": dir})
+	}
+	first, renewed := read("token-1", now.Add(time.Hour)), read("token-2", now.Add(time.Hour))
+	if first == "" || renewed == "" || first == renewed {
+		t.Fatalf("valid tokens = %q, %q; want two distinct fingerprints", first, renewed)
+	}
+	for name, expiresAt := range map[string]time.Time{"expired": now.Add(-time.Hour), "about to expire": now.Add(time.Minute)} {
+		if got := read("token-2", expiresAt); got != "" {
+			t.Fatalf("%s token = %q, want none", name, got)
+		}
+	}
+}
+
+func storedLoginDir(t *testing.T) string {
+	t.Helper()
+	clearClaudeCredentialEnv(t)
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", dir)
+	return dir
+}
+
+func writeStoredLogin(t *testing.T, dir, config, token string, expiresAt time.Time) {
+	t.Helper()
+	for name, content := range map[string]string{
+		".claude.json":      config,
+		".credentials.json": fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":"refresh","expiresAt":%d}}`, token, expiresAt.UnixMilli()),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got := ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir}); got != base {
-			t.Fatalf("fingerprint %q -> %q while the config was unreadable, want it kept", base, got)
-		}
-		if got := fingerprint(t, dir, dir, "account-2", "org-1", "token-2", current); got == base {
-			t.Fatal("another account kept the fingerprint once the config was readable")
-		}
-	})
-	t.Run("another credential store", func(t *testing.T) {
-		dir := t.TempDir()
-		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)
-		if got := fingerprint(t, dir, t.TempDir(), "account-1", "org-1", "token-2", current); got == base {
-			t.Fatal("a login from another credential store kept the fingerprint")
-		}
-	})
+	}
 }
