@@ -4150,6 +4150,18 @@ func (s *Store) UpsertActivity(
 				aoActionStatusSettled(row.Status) {
 				return nil
 			}
+			if activity.Kind == domain.ActivityKindAOAction && !row.TurnID.Valid {
+				if turnID := s.turnIDFor(ctx, conversationID, providerTurnID); turnID.Valid {
+					if err := q.AttachTurnlessActionToTurn(ctx, gen.AttachTurnlessActionToTurnParams{
+						TurnID:         turnID,
+						UpdatedAt:      now,
+						ConversationID: conversationID,
+						ProviderItemID: activity.ProviderItemID,
+					}); err != nil {
+						return errors.Errorf("attach activity %s to its turn: %w", activity.ProviderItemID, err)
+					}
+				}
+			}
 			if settleErr := q.SettleConversationActivity(ctx,
 				gen.SettleConversationActivityParams{
 					Status:         activity.Status,

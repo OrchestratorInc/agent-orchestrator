@@ -292,7 +292,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns, turnPullRequests, type TurnPullRequest } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -8928,6 +8928,7 @@ const TurnGroup = memo(function TurnGroup({
 			<TurnResults
 				diff={showResults ? group.diff : undefined}
 				reportedArtifacts={showResults ? group.artifacts : undefined}
+				pullRequests={group.outcome?.state === "completed" ? group.pullRequests : undefined}
 				items={group.items}
 				onReview={onOpenFiles}
 				onOpenFile={onOpenFile}
@@ -9506,6 +9507,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
+		sameContent(a.pullRequests, b.pullRequests) &&
 		sameContent(a.plan, b.plan) &&
 		sameSubagents(a.subagents, b.subagents) &&
 		a.turnCompactions?.onLiveRow === b.turnCompactions?.onLiveRow &&
@@ -9860,6 +9862,8 @@ type TimelineGroup = {
 	diff?: TurnDiff;
 	/** The session artifacts the turn created or edited, whatever wrote them. */
 	artifacts?: TurnArtifactChange[];
+	/** The pull requests the turn opened or claimed, in whichever part of it. */
+	pullRequests?: TurnPullRequest[];
 	/** The agent's plan for this turn, when it made one. */
 	plan?: ConversationPlan;
 	/** The turn is still running, so its diff and plan can still change. */
@@ -10560,6 +10564,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		// off, are the useful parts.
 		group.diff = turn.diff;
 		group.artifacts = turn.artifacts;
+		group.pullRequests = turnPullRequests(group.items);
 		group.plan = undefined;
 		if (turn.plan?.steps.length) {
 			if (!turn.plan.spansTurns) {
@@ -10657,6 +10662,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 				outcome: undefined,
 				diff: undefined,
 				artifacts: undefined,
+				pullRequests: undefined,
 				plan: undefined,
 				rollbackable: false,
 			}];

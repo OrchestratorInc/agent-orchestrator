@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
 
@@ -450,6 +451,79 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 	}
 	if got := spawn(t, caller.With(context.Background(), "parent"), nil).TurnID; got != "" {
 		t.Fatalf("idle: turn = %q", got)
+	}
+}
+
+// A PR the agent's command opened belongs to that command's turn, although the
+// claim runs in the background with no caller, and whether or not the SCM
+// observer or the agent itself attached the PR first. The agent claiming its
+// own PR adds no row, before or after, and nor does a claim from the desktop.
+// An attached PR that is older than the session, or not confirmed as the
+// signed-in account's, was only named by the output, so it is not shown as
+// created.
+func TestCreatedPRJoinsTheTurnThatOpenedIt(t *testing.T) {
+	const prURL = "https://github.com/acme/repo/pull/7"
+	started := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, author             string
+		attached, older, unshown bool
+		claimedFirst             domain.SessionID
+	}{
+		{name: "not attached", author: "operator"},
+		{name: "attached by branch", author: "operator", attached: true},
+		{name: "claimed by the agent first", author: "operator", attached: true, claimedFirst: "mer-1"},
+		{name: "claimed on the desktop first", author: "operator", attached: true, claimedFirst: "desktop"},
+		{name: "older than the session", author: "operator", attached: true, older: true, unshown: true},
+		{name: "by another account", author: "someone-else", attached: true, unshown: true},
+		{name: "by an unknown author", attached: true, unshown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, st, _ := actionFixture(t)
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/repo"}
+			rec := st.sessions["mer-1"]
+			rec.Kind, rec.Metadata.WorkspacePath, rec.CreatedAt = domain.KindWorker, "/ws/mer-1", started
+			st.sessions["mer-1"] = rec
+			st.runningTurns = map[string][]string{"conv-mer": {"turn-1"}}
+			createdAt := started.Add(time.Hour)
+			if tc.older {
+				createdAt = started.Add(-time.Hour)
+			}
+			if tc.attached {
+				st.prs = map[domain.SessionID][]domain.PullRequest{"mer-1": {{URL: prURL, SessionID: "mer-1", Number: 7, Author: tc.author, CreatedAtProvider: createdAt}}}
+			}
+			obs := ports.SCMObservation{Fetched: true, Provider: "github", Host: "github.com", Repo: "acme/repo", PR: ports.SCMPRObservation{URL: prURL, Number: 7, Author: tc.author, CreatedAtProvider: createdAt}}
+			scm := &branchListSCM{fakeSCM: fakeSCM{obs: obs}, signedIn: &signedIn{identity: ports.SCMIdentity{Login: "operator", Human: true}}}
+			svc := NewWithDeps(Deps{Store: st, PRClaimer: &fakePRClaimer{}, SCM: scm})
+			claim := func(by domain.SessionID) {
+				t.Helper()
+				if _, err := svc.ClaimPR(caller.With(context.Background(), string(by)), "mer-1", prURL, ClaimPROptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.claimedFirst != "" {
+				claim(tc.claimedFirst)
+			}
+			svc.runBackground = func(work func()) {
+				// The turn can end before the claim does.
+				st.runningTurns = nil
+				work()
+			}
+			svc.ClaimCreatedPRs("mer-1", []string{prURL})
+			if tc.unshown {
+				if len(st.activities) != 0 {
+					t.Fatalf("activities = %+v, want none", st.activities)
+				}
+				return
+			}
+			claim("mer-1")
+			if len(st.activities) != 1 {
+				t.Fatalf("activities = %+v, want one", st.activities)
+			}
+			detail := decodeAction(t, st.activities[0])
+			if st.activities[0].TurnID != "turn-1" || detail.Action != actionPullRequestCreated || detail.Href != prURL || detail.PRNumber != 7 {
+				t.Fatalf("turn = %q, detail = %+v", st.activities[0].TurnID, detail)
+			}
+		})
 	}
 }
 

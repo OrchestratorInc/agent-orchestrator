@@ -316,6 +316,9 @@ type Service struct {
 	// createdPRClaims holds the session and URL of each created PR being
 	// claimed in the background, so one PR reported twice is claimed once.
 	createdPRClaims sync.Map
+	// prActionMu keeps a PR's claimed and created records to one chat row: each
+	// checks for the other's row before it writes.
+	prActionMu sync.Mutex
 	// signalCapable reports whether a harness has a hook pipeline that can
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is

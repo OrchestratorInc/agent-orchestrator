@@ -154,7 +154,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, PullRequestCardLink, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
@@ -190,7 +190,8 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
-import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { actionDetailLines, describeConversationActivity, isSpawnFailure, type TurnPullRequest } from "./activity-action";
+import { TurnPullRequestContent } from "./PullRequestLink";
 import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -6303,7 +6304,8 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
 
 /**
  * The end-of-turn results: deliverables the turn created or edited as preview
- * cards, then every other changed file in the changed-files card. An artifact
+ * cards, the pull requests it opened or claimed, then every other changed file
+ * in the changed-files card. An artifact
  * is the thing the reader asked for, not a code change to review, so it never
  * appears in both.
  */
@@ -6311,6 +6313,7 @@ export function TurnResults({
 	children,
 	diff,
 	reportedArtifacts,
+	pullRequests,
 	items,
 	onReview,
 	onOpenFile,
@@ -6321,6 +6324,8 @@ export function TurnResults({
 	diff?: TurnDiff;
 	/** The artifacts the daemon saw the turn create or edit. */
 	reportedArtifacts?: TurnArtifactChange[];
+	/** The pull requests the turn opened or claimed. */
+	pullRequests?: readonly TurnPullRequest[];
 	items?: ConversationItem[];
 	onReview?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
@@ -6344,8 +6349,32 @@ export function TurnResults({
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}
+			{pullRequests?.length ? <TurnPullRequests pullRequests={pullRequests} /> : null}
 			{files && !hideChanges ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
+	);
+}
+
+/** Cards for the pull requests one turn opened or claimed. */
+function TurnPullRequests({ pullRequests }: { pullRequests: readonly TurnPullRequest[] }) {
+	const { t } = useTranslation();
+	const label = t("chat.turnPullRequests", { count: pullRequests.length });
+	return (
+		<section aria-label={label} className="@container flex min-w-0 flex-col gap-2">
+			<span className="text-xs text-muted-foreground">{label}</span>
+			<ul className="grid gap-2.5 @lg:grid-cols-2 @2xl:grid-cols-3">
+				{pullRequests.map((pullRequest) => (
+					<li key={pullRequest.url} className="min-w-0">
+						<PullRequestCardLink
+							href={pullRequest.url}
+							className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-surface px-2.5 py-2 no-underline transition-colors hover:bg-interactive-hover focus-visible:ring-1 focus-visible:ring-ring"
+						>
+							<TurnPullRequestContent pullRequest={pullRequest} />
+						</PullRequestCardLink>
+					</li>
+				))}
+			</ul>
+		</section>
 	);
 }
 

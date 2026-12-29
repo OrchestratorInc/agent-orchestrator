@@ -28,8 +28,8 @@ const (
 	actionSessionRestored      = "session.restored"
 	actionSessionAgentSwitched = "session.agent_switched"
 	actionPullRequestClaimed   = "pull_request.claimed"
-	// actionPullRequestCreated is part of the wire vocabulary. No daemon
-	// boundary creates a pull request today, so nothing emits it.
+	// actionPullRequestCreated is a pull request the session's own command
+	// opened, as ClaimCreatedPRs attaches it.
 	actionPullRequestCreated = "pull_request.created"
 )
 
@@ -59,6 +59,13 @@ type actionDetail struct {
 	PRNumber        int    `json:"prNumber,omitempty"`
 	PRTitle         string `json:"prTitle,omitempty"`
 	Error           string `json:"error,omitempty"`
+
+	// itemID is the row to write when it is not the action's own.
+	itemID string
+}
+
+func actionItemID(action, operationID string) string {
+	return "ao-action:" + action + ":" + operationID
 }
 
 func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, detail actionDetail, status domain.ActivityStatus) {
@@ -89,7 +96,10 @@ func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, d
 	if err != nil {
 		return
 	}
-	providerItemID := "ao-action:" + detail.Action + ":" + detail.OperationID
+	providerItemID := detail.itemID
+	if providerItemID == "" {
+		providerItemID = actionItemID(detail.Action, detail.OperationID)
+	}
 	activity := domain.ConversationActivity{
 		ID:             providerItemID,
 		Kind:           domain.ActivityKindAOAction,
@@ -110,11 +120,39 @@ type runningTurnLister interface {
 // callerTurn names the turn an action belongs to: the audience's one running
 // turn, when the audience itself ran the command (its shell sent the caller
 // header). A click in the desktop, another session's command, or an ambiguous
-// set of running turns leaves the action turn-less, shown on its own.
+// set of running turns leaves the action turn-less, shown on its own. Work the
+// daemon carries on in the background names its turn with withActionTurn.
 func (s *Service) callerTurn(ctx context.Context, audience domain.SessionID, conversationID string) string {
+	if turn, ok := ctx.Value(actionTurnKey{}).(string); ok {
+		return turn
+	}
 	if caller.From(ctx) != string(audience) {
 		return ""
 	}
+	return s.runningTurn(ctx, conversationID)
+}
+
+type actionTurnKey struct{}
+
+func withActionTurn(ctx context.Context, providerTurnID string) context.Context {
+	return context.WithValue(ctx, actionTurnKey{}, providerTurnID)
+}
+
+// sessionRunningTurn is the session's one running turn, or "" when it has no
+// chat, no running turn, or several.
+func (s *Service) sessionRunningTurn(ctx context.Context, id domain.SessionID) string {
+	reader, ok := s.store.(conversationActionWriter)
+	if !ok {
+		return ""
+	}
+	conversation, err := reader.ConversationForSession(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return s.runningTurn(ctx, conversation.ID)
+}
+
+func (s *Service) runningTurn(ctx context.Context, conversationID string) string {
 	lister, ok := s.store.(runningTurnLister)
 	if !ok {
 		return ""
@@ -310,9 +348,55 @@ func (s *Service) recordClaimed(ctx context.Context, id domain.SessionID, pr dom
 	if operationID == "" {
 		return
 	}
+	s.prActionMu.Lock()
+	defer s.prActionMu.Unlock()
+	// The chat already shows this PR as claimed or created: a repeat adds nothing
+	// and must not relabel a created one.
+	if status == domain.ActivityStatusCompleted &&
+		(s.showsAction(ctx, id, actionPullRequestCreated, operationID) || s.showsAction(ctx, id, actionPullRequestClaimed, operationID)) {
+		return
+	}
+	s.recordPullRequest(ctx, id, actionPullRequestClaimed, operationID, "", pr, status, err)
+}
+
+type actionStatusReader interface {
+	ActivityStatusByProviderItem(ctx context.Context, conversationID, providerItemID string) (domain.ActivityStatus, bool, error)
+}
+
+// showsAction reports whether the session's chat already has this action's row.
+func (s *Service) showsAction(ctx context.Context, id domain.SessionID, action, operationID string) bool {
+	conversations, ok := s.store.(conversationActionWriter)
+	if !ok {
+		return false
+	}
+	statuses, ok := s.store.(actionStatusReader)
+	if !ok {
+		return false
+	}
+	conversation, err := conversations.ConversationForSession(ctx, id)
+	if err != nil {
+		return false
+	}
+	_, found, err := statuses.ActivityStatusByProviderItem(ctx, conversation.ID, actionItemID(action, operationID))
+	return err == nil && found
+}
+
+func (s *Service) recordCreated(ctx context.Context, id domain.SessionID, pr domain.PullRequest) {
+	operationID := string(id) + ":" + pr.URL
+	itemID := ""
+	s.prActionMu.Lock()
+	defer s.prActionMu.Unlock()
+	// The agent claimed it before this background claim ran: its row becomes the created one.
+	if s.showsAction(ctx, id, actionPullRequestClaimed, operationID) {
+		itemID = actionItemID(actionPullRequestClaimed, operationID)
+	}
+	s.recordPullRequest(ctx, id, actionPullRequestCreated, operationID, itemID, pr, domain.ActivityStatusCompleted, nil)
+}
+
+func (s *Service) recordPullRequest(ctx context.Context, id domain.SessionID, action, operationID, itemID string, pr domain.PullRequest, status domain.ActivityStatus, err error) {
 	rec := s.lookupActionSession(ctx, id)
 	s.recordAction(ctx, id, actionDetail{
-		Action:          actionPullRequestClaimed,
+		Action:          action,
 		OperationID:     operationID,
 		TargetSessionID: string(id),
 		DisplayName:     rec.DisplayName,
@@ -320,6 +404,7 @@ func (s *Service) recordClaimed(ctx context.Context, id domain.SessionID, pr dom
 		PRNumber:        pr.Number,
 		PRTitle:         pr.Title,
 		Error:           actionErrorText(err),
+		itemID:          itemID,
 	}, status)
 }
 

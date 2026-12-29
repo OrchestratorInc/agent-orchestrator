@@ -58,6 +58,72 @@ func TestUpsertActivityPersistsAOActionOnMigratedStore(t *testing.T) {
 	}
 }
 
+// A pull request claimed from the desktop belongs to no turn until the turn
+// that opened it is known. A turn already set is never moved.
+func TestAOActionJoinsATurnOnce(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	for _, turn := range []string{"a", "b"} {
+		appendBranchPrompt(t, s, session, conversation, "generation-root", turn, "open a PR")
+		if err := s.BindTurnToProvider(ctx, "turn-"+turn, "provider-turn-"+turn, testNow); err != nil {
+			t.Fatalf("BindTurnToProvider: %v", err)
+		}
+	}
+	activity := domain.ConversationActivity{
+		ID: "act-pr", Kind: domain.ActivityKindAOAction, Status: domain.ActivityStatusCompleted,
+		Summary: "Claimed a pull request", Detail: []byte(`{"action":"pull_request.claimed"}`), ProviderItemID: "ao-action:pull_request.claimed:7",
+	}
+	for _, step := range []struct{ providerTurn, want string }{{"", ""}, {"provider-turn-a", "turn-a"}, {"provider-turn-b", "turn-a"}} {
+		if err := s.UpsertActivity(ctx, conversation.ID, step.providerTurn, activity, testNow); err != nil {
+			t.Fatalf("upsert in %q: %v", step.providerTurn, err)
+		}
+		snapshot, err := s.LoadConversationSnapshot(ctx, conversation.ID)
+		if err != nil {
+			t.Fatalf("load snapshot: %v", err)
+		}
+		if len(snapshot.Activities) != 1 || snapshot.Activities[0].TurnID != step.want {
+			t.Fatalf("after %q: activities = %+v, want one in turn %q", step.providerTurn, snapshot.Activities, step.want)
+		}
+	}
+}
+
+// The turn can be on a branch made by editing a message from before the action.
+func TestAOActionMovesToItsTurnsBranch(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	seedBranchTurns(t, s, session, conversation)
+	activity := domain.ConversationActivity{
+		ID: "act-pr", Kind: domain.ActivityKindAOAction, Status: domain.ActivityStatusCompleted,
+		Summary: "Claimed a pull request", Detail: []byte(`{"action":"pull_request.claimed"}`), ProviderItemID: "ao-action:pull_request.claimed:7",
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "", activity, testNow); err != nil {
+		t.Fatalf("upsert outside a turn: %v", err)
+	}
+	child := domain.ConversationBranch{
+		ID: "branch-edit", ConversationID: conversation.ID, SessionID: session.ID,
+		ProviderConversationID: "thread-edit", ParentBranchID: conversation.ActiveBranchID,
+		ForkAfterTurnID: "turn-1", ReplacedTurnID: "turn-2", ForkAfterSequence: 2,
+	}
+	if err := s.CreateConversationBranch(ctx, child, testNow); err != nil {
+		t.Fatalf("CreateConversationBranch: %v", err)
+	}
+	activateTestBranch(t, s, session, conversation, child.ID, child.ProviderConversationID, "generation-edit")
+	appendBranchPrompt(t, s, session, conversation, "generation-edit", "edited", "open a PR")
+	if err := s.BindTurnToProvider(ctx, "turn-edited", "provider-turn-edited", testNow); err != nil {
+		t.Fatalf("BindTurnToProvider: %v", err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-turn-edited", activity, testNow); err != nil {
+		t.Fatalf("upsert in the edited turn: %v", err)
+	}
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("load snapshot: %v", err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].TurnID != "turn-edited" {
+		t.Fatalf("activities = %+v, want the action in the edited turn", snapshot.Activities)
+	}
+}
+
 func TestRollbackKeepsAnAOActionsKey(t *testing.T) {
 	ctx := context.Background()
 	s, session, conversation := seededChatConversation(t)

@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, CircleDashed, X } from "@/components/app-icons";
+import { Check, CircleDashed, GitPullRequest, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
 import { ChatPROwners, usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
@@ -22,6 +22,7 @@ import { SessionStatusDot } from "../SessionRowStatus";
 import { Badge } from "../ui/badge";
 import { HoverCardContent } from "../ui/hover-card";
 import { Pressable } from "../ui/pressable";
+import type { TurnPullRequest } from "./activity-action";
 
 /** owner/name and number of a plain github.com pull request URL. */
 export function parsePullRequestLink(href: string): { repo: string; number: number } | undefined {
@@ -93,6 +94,39 @@ export function PullRequestChipContent({ href, repo, number }: { href: string; r
 			{repo ? <span className="font-normal text-muted-foreground">{repo}</span> : null}
 			<span>#{number}</span>
 			{data ? <span className="sr-only">, {t(`pr.state.${data.state}`)}</span> : null}
+		</>
+	);
+}
+
+/**
+ * What a turn's pull request card says: its state icon, its title, and what the
+ * turn did with it. Reads only what is already cached, as the chip does; until
+ * then it names the PR as the daemon recorded it.
+ */
+export function TurnPullRequestContent({ pullRequest }: { pullRequest: TurnPullRequest }) {
+	const { t } = useTranslation();
+	const { data } = usePullRequestPreview(pullRequest.url, false);
+	const state = data ? chatPrState(data.state) : undefined;
+	const Icon = state?.icon ?? GitPullRequest;
+	const title = data?.title || pullRequest.title;
+	return (
+		<>
+			<Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", state?.className ?? "text-muted-foreground")} />
+			<span className="flex min-w-0 flex-1 flex-col">
+				{title ? <span className="truncate text-xs font-medium leading-4 text-foreground">{title}</span> : null}
+				<span className="flex min-w-0 items-center gap-2 text-caption leading-4 tabular-nums">
+					<span className="min-w-0 flex-1 truncate text-passive">
+						#{pullRequest.number} · {t(`chat.turnPullRequest.${pullRequest.action}`)}
+						{data ? <span className="sr-only">, {t(`pr.state.${data.state}`)}</span> : null}
+					</span>
+					{data && (data.additions > 0 || data.deletions > 0) ? (
+						<span className="shrink-0 font-mono">
+							<span className="text-success">+{data.additions}</span>{" "}
+							<span className="text-destructive">−{data.deletions}</span>
+						</span>
+					) : null}
+				</span>
+			</span>
 		</>
 	);
 }

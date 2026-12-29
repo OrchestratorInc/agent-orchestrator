@@ -173,6 +173,10 @@ func (f *fakeStore) UpsertActivity(_ context.Context, conversationID, providerTu
 				}
 				activity.ID = existing.ID
 				activity.ConversationID = conversationID
+				activity.TurnID = existing.TurnID
+				if activity.TurnID == "" && activity.Kind == domain.ActivityKindAOAction {
+					activity.TurnID = providerTurnID
+				}
 				activity.Sequence = existing.Sequence
 				activity.Revision = existing.Revision + 1
 				activity.UpdatedAt = now

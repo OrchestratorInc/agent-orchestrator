@@ -1987,6 +1987,21 @@ INSERT INTO conversation_activities (
     summary, detail_json, request_id, provider_item_id, created_at, updated_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+-- An action recorded outside any turn can later prove to belong to one. It moves
+-- to that turn's branch, or an edited chat would hide it.
+-- name: AttachTurnlessActionToTurn :exec
+UPDATE conversation_activities
+SET turn_id = sqlc.arg(turn_id),
+    branch_id = (SELECT turn.branch_id FROM conversation_turns AS turn WHERE turn.id = sqlc.arg(turn_id)),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_activities.provider_item_id = sqlc.arg(provider_item_id)
+  AND conversation_activities.provider_item_id <> ''
+  AND conversation_activities.kind = 'ao_action'
+  AND conversation_activities.turn_id IS NULL
+  AND conversation_activities.status <> 'cancelled';
+
 -- name: SettleConversationActivity :exec
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
