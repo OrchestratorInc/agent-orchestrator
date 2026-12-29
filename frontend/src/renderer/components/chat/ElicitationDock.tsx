@@ -199,7 +199,9 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 				<div data-history-question="" className="space-y-1">
 					<DockText text={message} className="font-medium text-foreground" />
 					{schema?.description ? <DockText text={schema.description} /> : null}
-					{activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
+					{activity.detail?.inputMode === "url" && activity.detail.url ? (
+						<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+					) : null}
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}

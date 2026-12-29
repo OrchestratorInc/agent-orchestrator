@@ -163,7 +163,8 @@ import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
-import { LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
+import { BubbleReplies } from "./BubbleReplies";
+import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
@@ -1638,11 +1639,7 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
-/**
- * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
- * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
- */
-export const BubbleReplies = createContext(false);
+export { BubbleReplies };
 
 /** AO Cloud: how a queued message is deleted while it is being steered. */
 export const PendingSteerDelete = createContext<{
@@ -5363,6 +5360,7 @@ const providerErrorWebUrlPattern = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const trailingProviderUrlPunctuation = /[),.;!?}\]]+$/u;
 
 function ProviderErrorLink({ href }: { href: string }) {
+	const bubbles = useContext(BubbleReplies);
 	return (
 		<AppLink
 			href={href}
@@ -5372,14 +5370,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			// A bare address reads as its site's chip, as it does in a reply; the whole
+			// In a bot's chat a bare address reads as its site's chip, as it does in a reply; the whole
 			// address is its tooltip and name, so two pages on one site tell apart.
-			data-link-chip=""
-			className={LINK_CHIP_CLASS}
-			title={href}
-			aria-label={href}
+			{...(bubbles
+				? { "data-link-chip": "", className: LINK_CHIP_CLASS, title: href, "aria-label": href }
+				: { className: "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75" })}
 		>
-			<LinkSiteChipContent url={href} untrusted />
+			{bubbles ? <LinkSiteChipContent url={href} untrusted /> : href}
 		</AppLink>
 	);
 }
@@ -6790,10 +6787,10 @@ function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip
 	);
 }
 
-function StepSiteChipView({ site, url, ...props }: ComponentPropsWithRef<"span"> & { site: string; url?: string }) {
+function StepSiteChipView({ site, ...props }: ComponentPropsWithRef<"span"> & { site: string }) {
 	return (
 		<span {...props} data-step-chip="site" className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[14rem]")} title="">
-			{url ? <LinkSiteIcon url={url} className="size-icon-xs" /> : <Globe aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />}
+			<Globe aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
 			<span className="min-w-0 truncate">{site}</span>
 		</span>
 	);
@@ -6836,7 +6833,7 @@ function StepTarget({ text, title, site, extraCount, icon, parts, tooltip = true
 			</span>
 		);
 	} else if (webHost && text) {
-		content = <StepSiteChipView site={text} url={title} />;
+		content = <StepSiteChipView site={text} />;
 	} else if (hasSite && site) {
 		content = (
 			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">

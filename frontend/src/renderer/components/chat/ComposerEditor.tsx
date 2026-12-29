@@ -68,10 +68,12 @@ import { continuesMentionName, countMentionText, mentionSplitter, mentionText, u
 import { cn } from "../../lib/utils";
 import type { DictationStage } from "./useDictation";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
 import { markComposerTyping } from "./chat-entrance";
-import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
+import { LinkedSessionMark } from "./LinkedSession";
+import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import {
@@ -408,11 +410,23 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 					kind={this.__kind}
 					value={this.__value}
 					label={this.__display}
-					provider={session?.provider}
+					mark={session?.href ? <ComposerSessionMark href={session.href} provider={session.provider} /> : undefined}
 				/>
 			</ComposerChipPreview>
 		);
 	}
+}
+
+function ComposerSessionMark({ href, provider }: { href: string; provider?: string }) {
+	const { sessionHostId, sessionSourceKind } = useContext(ComposerChipSourcesContext);
+	return (
+		<LinkedSessionMark
+			href={href}
+			sourceHostId={sessionHostId}
+			sourceKind={sessionSourceKind}
+			fallback={provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm! shrink-0 self-center" /> : null}
+		/>
+	);
 }
 
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {

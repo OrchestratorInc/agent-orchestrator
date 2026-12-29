@@ -60,7 +60,7 @@ export function LinkSiteChipContent({ url, untrusted, children }: { url: string;
 }
 
 /** A link's site icon: asked for as it renders, a globe for a local page or none. */
-export function LinkSiteIcon({ url, className }: { url: string; className?: string }) {
+export function LinkSiteIcon({ url }: { url: string }) {
 	const cachedState = useCachedLinkFavicons(url);
 	const favicons = cachedState === "failed" ? undefined : cachedState;
 	const loadable = useMemo(() => canLoadLinkFavicon(url), [url]);
@@ -73,7 +73,7 @@ export function LinkSiteIcon({ url, className }: { url: string; className?: stri
 			faviconDarkUrl={favicons?.faviconDarkUrl}
 			pending={cachedState === undefined && loadable}
 			// Centred on the chip's line, as a pull request's mark is (the chip lines up by baseline).
-			className={cn("size-icon-sm shrink-0 self-center", className)}
+			className="size-icon-sm shrink-0 self-center"
 		/>
 	);
 }

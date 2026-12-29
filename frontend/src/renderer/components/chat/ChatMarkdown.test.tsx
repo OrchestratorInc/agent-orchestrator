@@ -32,6 +32,7 @@ import {
 	SETTLED_MARKDOWN_CACHE_MAX_CHARS,
 	UserMarkdown,
 } from "./ChatMarkdown";
+import { BubbleReplies } from "./BubbleReplies";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { TurnResults } from "./ChatTimelineItems";
@@ -47,7 +48,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; name?: string; identity?: object; cloudOrchestratorMode?: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -557,9 +558,7 @@ describe("ChatMarkdown", () => {
 		const link = screen.getByRole("link", { name: "the issue" });
 		expect(link).toHaveAttribute("href", "https://example.com/i/1");
 		expect(link).toHaveAttribute("target", "_blank");
-		// A worded web link is its site's chip, keeping its own words.
-		expect(link).toHaveClass("inline-flex");
-		expect(link.querySelector("[data-link-words]")).toHaveTextContent("the issue");
+		expect(link).toHaveClass("text-markdown-link", "hover:text-markdown-link-hover");
 		// Without noreferrer the opened page gets a handle on the renderer.
 		expect(link.getAttribute("rel")).toContain("noreferrer");
 	});
@@ -861,6 +860,39 @@ describe("ChatMarkdown", () => {
 		expect(mark(known)).not.toBe(mark(unknown));
 	});
 
+	it("draws an orchestrator's chip with its bot's mascot and name, and with its agent's logo outside V2", () => {
+		const identity = { name: "Nova", color: "teal", nameSet: true, setUp: true };
+		const sessions = [{ id: "docs-orchestrator", title: "Docs orchestrator", provider: "codex" }, { id: "docs-1", title: "Fix links", provider: "codex" }];
+		const text = "ao://sessions/docs/docs-orchestrator and [the lead](ao://sessions/docs/docs-orchestrator) and ao://sessions/docs/docs-1";
+		for (const [cloudOrchestratorMode, name] of [["v2", "Nova"], ["v1", "Docs orchestrator"]]) {
+			linkSource.workspaces = [{ id: "docs", identity, cloudOrchestratorMode, sessions }];
+			const view = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /><UserMarkdown text="Ask ao://sessions/docs/docs-orchestrator" /></ChatLinkProvider>);
+			const [bare, worded, worker, sent] = screen.getAllByRole("link");
+			const mascot = (link?: HTMLElement) => Boolean(link?.querySelector("[data-figure]"));
+			expect([bare, worded, worker, sent].map(mascot)).toEqual(name === "Nova" ? [true, true, false, true] : [false, false, false, false]);
+			expect(bare!.querySelector("[data-chip-label]")).toHaveTextContent(name!);
+			expect(sent!.querySelector("[data-chip-label]")).toHaveTextContent(name!);
+			expect(worded).toHaveTextContent(/^the lead$/);
+			view.unmount();
+		}
+	});
+
+	it("chips a place in the app with its name, or the link's own words", async () => {
+		linkSource.workspaces = [{ id: "docs", name: "Docs site", sessions: [] }];
+		const onOpen = vi.fn();
+		renderWithSessionLinkHandler([
+			"ao://settings/remote-hosts", "ao://settings/nowhere", "ao://artifacts", "ao://automations", "ao://projects/docs", "ao://projects/docs/settings/scripts", "ao://projects/gone/settings", "[your connectors](ao://settings/connectors)",
+		].join(" and "), onOpen);
+		const links = screen.getAllByRole("link");
+		for (const link of links) expect(link).toHaveAttribute("data-link-chip", "");
+		expect(links.slice(0, -1).map((link) => link.querySelector("[data-chip-label]")?.textContent)).toEqual([
+			"Settings › Remote hosts", "Settings", "Artifacts", "Automations", "Docs site", "Docs site › Settings › Scripts", "Project settings",
+		]);
+		expect(links.at(-1)).toHaveTextContent(/^your connectors$/);
+		await userEvent.click(links[0]!);
+		expect(onOpen).toHaveBeenCalledWith("ao://settings/remote-hosts");
+	});
+
 	it("names an inline session ID while streaming, as once settled", () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing" }] }];
 		renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown streaming text="Ask `worker-94` now." /></ChatLinkProvider>);
@@ -930,7 +962,7 @@ describe("ChatMarkdown", () => {
 		// No hover preview either, so nothing is preloaded or fetched on hover or focus.
 		expect(link).not.toHaveAttribute("data-slot", "hover-card-trigger");
 		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("data-slot", "hover-card-trigger");
-		expect(container.querySelectorAll("[data-link-chip]")).toHaveLength(1);
+		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
 	it.each([
@@ -938,23 +970,20 @@ describe("ChatMarkdown", () => {
 		["[**the full migration guide** for context isolation and `sandboxed` preloads](https://example.com/x)", false],
 	])("draws a formatted link the same while streaming as once settled: %s", (text, chip) => {
 		for (const streaming of [true, false]) {
-			const view = renderWithQueries(<ChatMarkdown streaming={streaming} text={text} />);
+			const view = renderWithQueries(<BubbleReplies.Provider value><ChatMarkdown streaming={streaming} text={text} /></BubbleReplies.Provider>);
 			expect(screen.getByRole("link").hasAttribute("data-link-chip")).toBe(chip);
 			view.unmount();
 		}
 	});
 
 	it("keeps a web link's icon in one unbreakable unit that adds no text to the link", () => {
-		const words = "the full migration guide for context isolation and sandboxed preloads";
-		renderWithQueries(<ChatMarkdown text={`take a look at [${words}](https://auth.orchestrator.inc/)`} />);
-		// Words too long for a chip's single line stay an underlined link, which wraps.
-		const link = screen.getByRole("link", { name: words });
-		expect(link).not.toHaveAttribute("data-link-chip");
+		renderWithQueries(<ChatMarkdown text="take a look at https://auth.orchestrator.inc/" />);
+		const link = screen.getByRole("link", { name: "https://auth.orchestrator.inc/" });
 		const favicon = link.querySelector("[data-link-favicon]")!;
 		expect(favicon).toHaveClass("whitespace-nowrap");
 		expect(favicon).toHaveAttribute("aria-hidden", "true");
 		expect(favicon.firstElementChild).toHaveClass("inline-flex");
-		expect(link.textContent).toBe(words);
+		expect(link.textContent).toBe("https://auth.orchestrator.inc/");
 	});
 
 	it("opens links while streaming, as once settled", async () => {
@@ -962,7 +991,7 @@ describe("ChatMarkdown", () => {
 		const onLinkOpen = vi.fn();
 		const { container } = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={onSessionLinkOpen} onLinkOpen={onLinkOpen}><ChatMarkdown streaming text="[open](ao://sessions/project/session), ao://sessions/project/other and [site](https://example.com)" /></ChatLinkProvider>);
 		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("href", "https://example.com");
-		expect(container.querySelector("[data-link-words]")).toHaveTextContent("site");
+		expect(container.querySelector("[data-link-favicon]")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "ao://sessions/project/other" })).toHaveAttribute("href", "ao://sessions/project/other");
 		const user = userEvent.setup();
 		await user.click(screen.getByRole("link", { name: "open" }));
@@ -1097,7 +1126,7 @@ describe("ChatMarkdown", () => {
 		["Read [/tmp/ao/artifacts/worker-1/My Guide.md](</tmp/ao/artifacts/worker-1/My Guide.md>) then needle.", "/tmp/ao/artifacts/worker-1/My Guide.md", "My Guide.md"],
 	])("keeps find offsets and quotes on a shortened chip's own source: %s", (source, written, label) => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }, { path: "My Guide.md" }] }] }];
-		const { container } = renderWithSessionLinkHandler(source, vi.fn());
+		const { container } = renderWithQueries(<BubbleReplies.Provider value><ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={source} /></ChatLinkProvider></BubbleReplies.Provider>);
 		expect(container.querySelector("[data-chip-label]")).toHaveTextContent(label);
 		expect(renderedFindBlocks(container).map((block) => block.text)).toEqual(findBlocks(source, true));
 		const range = document.createRange();

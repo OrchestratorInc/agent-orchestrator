@@ -113,7 +113,9 @@ import { CommandRunOutput, RunCommandButton, useCommandSourceId } from "./Comman
 import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
-import { AgentAvatar } from "../AgentAvatar";
+import { BubbleReplies } from "./BubbleReplies";
+import { LinkedSession } from "./LinkedSession";
+import { PlaceChipContent } from "./PlaceChip";
 import { AOMascot } from "../AOMascot";
 import { ChipLabel, COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -849,29 +851,34 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 	);
 }
 
-/** A session's chip in a reply: its agent's logo and the link's words, or the session's title for a bare link. */
+/** A session's chip in a reply: its mark and the link's words, or the session's name for a bare link. */
 function SessionChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
-	const session = useMemo(() => {
-		const target = parseSessionLink(href);
-		return target && workspaces
-			.filter((workspace) => workspace.id === target.projectId)
-			.flatMap((workspace) => workspace.sessions)
-			.find((candidate) => candidate.id === target.sessionId);
-	}, [href, workspaces]);
-	const title = bare ? session?.title?.trim() : undefined;
 	const words = (
 		<InsideMarkdownLink.Provider value>
 			<InsideChip.Provider value>{children}</InsideChip.Provider>
 		</InsideMarkdownLink.Provider>
 	);
 	return (
-		<>
-			{session?.provider
-				? <AgentAvatar provider={session.provider} decorative className="size-icon-sm! shrink-0 self-center" />
-				: <AOMascot className="size-icon-sm shrink-0 self-center" />}
-			{title ? <ChipLabel label={title}>{words}</ChipLabel> : <span data-session-chip="" className="min-w-0 truncate">{words}</span>}
-		</>
+		<LinkedSession href={href} workspaces={workspaces}>
+			{({ title, mark }) => (
+				<>
+					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}
+					{bare && title ? <ChipLabel label={title}>{words}</ChipLabel> : <span data-session-chip="" className="min-w-0 truncate">{words}</span>}
+				</>
+			)}
+		</LinkedSession>
+	);
+}
+
+function LinkedPlaceChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
+	const workspaces = useChatLinkWorkspaces();
+	return (
+		<PlaceChipContent href={href} bare={bare} workspaces={workspaces}>
+			<InsideMarkdownLink.Provider value>
+				<InsideChip.Provider value>{children}</InsideChip.Provider>
+			</InsideMarkdownLink.Provider>
+		</PlaceChipContent>
 	);
 }
 
@@ -945,6 +952,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const safeOriginContent = useContext(SafeOriginContent);
 	const linkPreviews = useContext(LinkPreviews);
 	const userMessage = useContext(UserMessageChips);
+	const bubbles = useContext(BubbleReplies);
 	// The chip's logo and a bare link's title come from the session list, read with a query client.
 	const canReadSessions = useContext(QueryClientContext) !== undefined;
 	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
@@ -991,8 +999,10 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const words = writtenWords ?? text ?? (node ? hastText(node) : undefined);
 	const fitsChip = words === undefined || words.trim().length <= LINK_CHIP_MAX_WORDS_LENGTH;
 	const chippable = Boolean(href && !className && !chip && !sentSessionChip && !hasImage(node));
-	const webChip = chippable && linkPreviews && !sessionLink && isWebLink(href!);
-	const site = webChip && text !== undefined && isBareLinkText(href!, text);
+	// Outside a bot's chat, a web link that is not a pull request stays an underlined link.
+	const webChip = chippable && linkPreviews && !sessionLink && isWebLink(href!) && (bubbles || Boolean(pullRequest));
+	// Words that are themselves an address may name another site, so the chip shows where the link really goes.
+	const site = webChip && text !== undefined && (isBareLinkText(href!, text) || isWebLink(text.trim()));
 	const worded = webChip && !site && fitsChip;
 	const bareSession = text !== undefined && text.trim() === href;
 	const sessionChip = chippable && route && isSessionLink(route) && (bareSession || fitsChip) ? route : undefined;
@@ -1001,7 +1011,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		: undefined;
 	const bareArtifact = Boolean(artifactTarget && words !== undefined && isBarePathText(words, [linkTargetPath(href!), menuPath], artifactTarget.name));
 	const artifact = bareArtifact || fitsChip ? artifactTarget : undefined;
-	const linkChip = Boolean(site || worded || sessionChip || artifact);
+	const place = chippable && placeLink && (bareSession || fitsChip);
+	const linkChip = Boolean(site || worded || sessionChip || artifact || place);
 	// A link to a workspace file reads as that file's chip, as its name in inline code does:
 	// the file's icon, then the link's words (its path, when it has none of its own).
 	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !artifact && !linksImage(node));
@@ -1062,6 +1073,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
+			// A web chip hides the address, so it is one hover away.
+			title={(site || worded) && !pullRequest ? href : undefined}
 			data-chat-chip={fileChip || linkChip ? "" : undefined}
 			data-link-chip={linkChip ? "" : undefined}
 			data-message-token={sentSessionChip ? "session" : undefined}
@@ -1069,7 +1082,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			className={sentSessionChip
 				? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS)
 				: chip ? PULL_REQUEST_CHIP_CLASS
-				: linkChip ? cn(LINK_CHIP_CLASS, sessionChip && "max-w-64")
+				: linkChip ? cn(LINK_CHIP_CLASS, (sessionChip || place) && "max-w-64")
 				: fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sentSessionChip && route ? (
@@ -1080,6 +1093,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				<LinkSiteChipContent url={href!}>{children}</LinkSiteChipContent>
 			) : sessionChip ? (
 				<SessionChipContent href={sessionChip} bare={bareSession}>{children}</SessionChipContent>
+			) : place ? (
+				<LinkedPlaceChipContent href={href!} bare={bareSession}>{children}</LinkedPlaceChipContent>
 			) : artifact ? (
 				<ArtifactChipContent {...artifact} label={bareArtifact && words?.trim() !== artifact.name ? artifact.name : undefined}>{children}</ArtifactChipContent>
 			) : worded ? (
@@ -1246,16 +1261,16 @@ export function useChatLinkWorkspaces(): WorkspaceSummary[] {
  * preview and showing `children`; a path the session does not list shows
  * `unlisted` (default `children`).
  */
-export function ArtifactPathCode({ text, children, className, unlisted = children }: { text: string; children: ReactNode; className?: string; unlisted?: ReactNode }) {
+export function ArtifactPathCode({ text, children, unlisted = children }: { text: string; children: ReactNode; unlisted?: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
 	const href = artifactLinkForPath(text, workspaces);
 	const path = explicitWorkspaceFilePath(text);
 	// Every workspace refresh, for any session's status, reaches here; the same
 	// element back lets the path menu below skip it unless the link changed.
 	return useMemo(() => {
-		if (href) return <MarkdownLink href={href} className={className} labelText={text} menuPath={path && isAbsoluteFileReference(path) ? path : undefined}>{children}</MarkdownLink>;
+		if (href) return <MarkdownLink href={href} labelText={text} menuPath={path && isAbsoluteFileReference(path) ? path : undefined}>{children}</MarkdownLink>;
 		return path ? <ChatPathMenu path={path}><span>{unlisted}</span></ChatPathMenu> : <>{unlisted}</>;
-	}, [children, className, href, path, text, unlisted]);
+	}, [children, href, path, text, unlisted]);
 }
 
 /** Inline code naming, by file name alone, the one artifact of that name this chat's session lists; else `unlisted`. */

@@ -1,6 +1,7 @@
 import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
+import { BubbleReplies } from "./BubbleReplies";
 import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { linkSiteLabel, SiteLinkChip } from "./LinkSiteChip";
 import { aoBridge } from "../../lib/bridge";
@@ -14,8 +15,8 @@ vi.mock("../../lib/link-preload", async (original) => {
 	return { ...actual, preloadLinkFavicon: vi.fn(actual.preloadLinkFavicon) };
 });
 
-function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider><ChatLinkProvider onLinkOpen={() => {}}>{ui}</ChatLinkProvider></TooltipProvider>);
+function render(ui: ReactElement, bubbles = true) {
+	return rtlRender(<TooltipProvider><BubbleReplies.Provider value={bubbles}><ChatLinkProvider onLinkOpen={() => {}}>{ui}</ChatLinkProvider></BubbleReplies.Provider></TooltipProvider>);
 }
 
 const REPLY = [
@@ -75,6 +76,24 @@ describe("inline links", () => {
 		const worded = screen.getByRole("link", { name: /Electron security checklist/ });
 		expect(worded).toHaveAttribute("data-chat-chip", "");
 		expect(worded).not.toHaveTextContent("electronjs.org");
+	});
+
+	it("shows where a link really goes when its words name another address", () => {
+		render(<ChatMarkdown text="Sign in at [https://github.com/login](https://evil.example/login), then [read this](https://evil.example/docs)." />);
+		const [address, worded] = screen.getAllByRole("link");
+		expect(address!.querySelector("[data-chip-label]")).toHaveTextContent(/^evil\.example$/);
+		expect(address).toHaveAttribute("title", "https://evil.example/login");
+		expect(worded).toHaveTextContent(/^read this$/);
+		expect(worded).toHaveAttribute("title", "https://evil.example/docs");
+	});
+
+	it("leaves web links underlined outside a bot's chat", () => {
+		const { container } = render(<ChatMarkdown text={REPLY} />, false);
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(5);
+		for (const link of links) expect(link).toHaveClass("text-markdown-link");
+		expect(container.querySelector("[data-link-chip]")).toBeNull();
+		expect(links[0]).toHaveTextContent("https://www.anthropic.com/legal/commercial-terms");
 	});
 
 	it("keeps a pull request's own chip", () => {

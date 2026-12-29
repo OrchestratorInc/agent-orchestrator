@@ -2,7 +2,7 @@ import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ActivityRow, OriginMessage, SteerMessage } from "./ChatTimelineItems";
+import { ActivityRow, BubbleReplies, OriginMessage, SteerMessage } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
@@ -93,16 +93,6 @@ describe("reasoning", () => {
 });
 
 describe("MCP tool call", () => {
-	it("names a fetched page's site in a link chip", () => {
-		const { container } = render(
-			<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Fetch", detail: { providerToolName: "WebFetch", toolKind: "fetch", input: { url: "https://docs.anthropic.com/en/api" } } })} />,
-		);
-		const chip = container.querySelector('[data-step-chip="site"]');
-		expect(chip).toHaveTextContent("docs.anthropic.com");
-		// The row is the button: the chip is drawn inside it, not a second link.
-		expect(chip?.closest("a")).toBeNull();
-	});
-
 	const call = activity({
 		activityKind: "mcp_tool",
 		summary: "search_issues",
@@ -614,11 +604,11 @@ describe("provider error", () => {
 		expect(screen.queryByText(/codexErrorInfo/i)).not.toBeInTheDocument();
 	});
 
-	it("renders an arbitrary provider web URL as its site's chip and opens it externally", async () => {
+	it.each([false, true])("renders an arbitrary provider web URL literally, or as its site's chip in a bot's chat, and opens it externally (bubbles: %s)", async (bubbles) => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(
-			<ActivityRow
+			<BubbleReplies.Provider value={bubbles}><ActivityRow
 				activity={activity({
 					activityKind: "error",
 					status: "failed",
@@ -628,20 +618,20 @@ describe("provider error", () => {
 						error: "Review the provider account at http://billing.example.test/renew.",
 					},
 				})}
-			/>,
+			/></BubbleReplies.Provider>,
 		);
 
 		const link = screen.getByRole("link", { name: "http://billing.example.test/renew" });
 		// The chip shows the site; the whole address is its tooltip, so two pages on one site tell apart.
-		expect(link).toHaveTextContent("billing.example.test");
-		expect(link).toHaveAttribute("title", "http://billing.example.test/renew");
+		expect(link.textContent).toBe(bubbles ? "billing.example.test" : "http://billing.example.test/renew");
+		expect(link.getAttribute("title")).toBe(bubbles ? "http://billing.example.test/renew" : null);
 		expect(link).toHaveAttribute("href", "http://billing.example.test/renew");
 		await user.click(link);
 		expect(openExternal).toHaveBeenCalledWith("http://billing.example.test/renew");
 		openExternal.mockRestore();
 	});
 
-	it("renders a separate provider action URL as its site's chip", () => {
+	it("renders a separate provider action URL literally", () => {
 		render(
 			<ActivityRow
 				activity={activity({
