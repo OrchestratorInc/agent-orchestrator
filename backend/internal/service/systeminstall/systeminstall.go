@@ -1573,7 +1573,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 				job.Progress = nil
 				s.mu.Unlock()
 				_, _ = fmt.Fprintf(out, "\n%v. Continuing with %s.\n", runErr, installMethodLabel(fallback.Method))
-				if err := s.transitionAgentJob(job, StatusInstalling, out.String(), ""); err != nil {
+				if err := s.transitionAgentJob(job, StatusInstalling, out.String()); err != nil {
 					s.finishAgentJob(job, StatusFailed, "", err.Error(), "")
 					return
 				}
@@ -1625,7 +1625,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 
-	if err := s.transitionAgentJob(job, StatusVerifying, out.String(), ""); err != nil {
+	if err := s.transitionAgentJob(job, StatusVerifying, out.String()); err != nil {
 		// AO's own state write failed; network and user-environment install
 		// failures are expected and are not reported.
 		sentryobs.CaptureBackground(parent, err, "systeminstall", "agent_install", map[string]string{"agent": string(job.Target), "reason": "persist"})
@@ -1755,16 +1755,13 @@ func (s *Service) runAgentVerification(ctx context.Context, job *Job, baseline *
 	s.finishAgentJob(job, StatusSucceeded, output, "", result.ResolvedPath)
 }
 
-func (s *Service) transitionAgentJob(job *Job, status Status, output, resolvedPath string) error {
+func (s *Service) transitionAgentJob(job *Job, status Status, output string) error {
 	now := time.Now().UTC()
 	s.mu.Lock()
 	job.Status = status
 	job.Output = combineOutput(job.Output, output)
 	job.Error = ""
 	job.FailureCause = classifyFailure(status, "", job.Output)
-	if resolvedPath != "" {
-		job.ExpectedDestination = resolvedPath
-	}
 	job.UpdatedAt = &now
 	snapshot := *job
 	s.mu.Unlock()
