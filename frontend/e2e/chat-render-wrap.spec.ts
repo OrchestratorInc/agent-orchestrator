@@ -6,7 +6,7 @@ const sessionId = "chat-render-wrap";
 const title = "Branch comparison";
 const renderPath = `/api/v1/sessions/${sessionId}/renders/wide-table`;
 // Comment mode (pagecomments.Core) runs ahead of the bootstrap, as renderpage embeds them.
-const bootstrap = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
+const bootstrap = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/text_edit.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
 function renderPage(loadId: number) {
 	return `<!doctype html><html data-load-id="${loadId}"><head>
