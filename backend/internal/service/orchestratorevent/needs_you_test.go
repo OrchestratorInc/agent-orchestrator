@@ -614,6 +614,34 @@ func TestWorkerQuestionGoesToItsOrchestratorFirst(t *testing.T) {
 	})
 }
 
+func TestAWorkerThatAskedAndThenStoppedSilentlyIsNoticed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reports bool
+		silent  int
+	}{
+		"without a report":               {silent: 1},
+		"after a report before it asked": {reports: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newQuestionRig(t)
+			started := r.now
+			if tc.reports {
+				r.v2report(reportsvc.CreateInput{SessionID: r.worker, State: domain.ReportWaiting, Note: "CI running"})
+			}
+			id := r.question("Which region?")
+			r.wakes("asked", 1)
+			r.must(r.store.ResolveApproval(r.ctx, r.chatID, id, `{}`, r.now))
+			r.flow.turn(r.worker, started, r.now.Add(time.Second))
+			r.now = r.now.Add(SilentStopAfter + time.Minute)
+			r.pass()
+			r.pass()
+			if got := r.silentReports(r.worker); len(got) != tc.silent {
+				t.Fatalf("silent reports = %+v, want %d", got, tc.silent)
+			}
+		})
+	}
+}
+
 func TestWorkerQuestionGoesStraightToTheUser(t *testing.T) {
 	for name, setUp := range map[string]func(*questionRig){
 		"a worker the user started": func(r *questionRig) {

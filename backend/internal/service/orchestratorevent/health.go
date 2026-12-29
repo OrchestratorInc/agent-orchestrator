@@ -364,7 +364,7 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 		if !ok || !idleAfterTurn(rec, turn, t.orchestrated) {
 			continue
 		}
-		latest, found, err := h.store.GetLatestReportBySession(ctx, rec.ID)
+		latest, found, err := h.latestOwnReport(ctx, rec.ID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -410,6 +410,24 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// latestOwnReport is the newest report a worker made itself, not one Orchestrator filed for a question in its chat.
+func (h *HealthLoop) latestOwnReport(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error) {
+	latest, found, err := h.store.GetLatestReportBySession(ctx, id)
+	if err != nil || !found || !isQuestionReport(latest.ID) {
+		return latest, found, err
+	}
+	reports, err := h.store.ListReportsBySession(ctx, id)
+	if err != nil {
+		return domain.ReportRecord{}, false, err
+	}
+	for _, report := range slices.Backward(reports) {
+		if !isQuestionReport(report.ID) {
+			return report, true, nil
+		}
+	}
+	return domain.ReportRecord{}, false, nil
 }
 
 // followedUp reports an open follow-up of the orchestrator's on worker.
