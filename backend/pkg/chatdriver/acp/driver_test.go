@@ -867,6 +867,7 @@ type fakeAgent struct {
 	rejectReload        bool
 	sessionOpen         bool
 	closeCalls          int
+	onCloseSession      func(acpsdk.SessionId) error
 	loadCalls           int
 	resumeCalls         int
 	promptParams        acpsdk.PromptRequest
@@ -1161,11 +1162,15 @@ func (a *fakeAgent) Cancel(context.Context, acpsdk.CancelNotification) error {
 	}
 	return err
 }
-func (a *fakeAgent) CloseSession(context.Context, acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
+func (a *fakeAgent) CloseSession(_ context.Context, req acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
 	a.mu.Lock()
 	a.closeCalls++
 	a.sessionOpen = false
+	onClose := a.onCloseSession
 	a.mu.Unlock()
+	if onClose != nil {
+		return acpsdk.CloseSessionResponse{}, onClose(req.SessionId)
+	}
 	return acpsdk.CloseSessionResponse{}, nil
 }
 func (a *fakeAgent) ListSessions(context.Context, acpsdk.ListSessionsRequest) (acpsdk.ListSessionsResponse, error) {
@@ -1588,6 +1593,146 @@ func TestACPDriverAfterInitializeFailureStopsStart(t *testing.T) {
 	defer agent.mu.Unlock()
 	if agent.newParams.Cwd != "" {
 		t.Fatal("session/new ran after AfterInitialize failed")
+	}
+}
+
+func TestFXInterruptStopsSessionChildBeforeCompletingTurn(t *testing.T) {
+	caps := closeAndResume().AgentCapabilities
+	agent := &fakeAgent{capabilities: &caps}
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	child, stopChild := context.WithCancel(t.Context())
+	agent.onCancel = func() { close(cancelled) }
+	defer stopChild()
+	closing := make(chan acpsdk.SessionId, 1)
+	release := make(chan struct{})
+	agent.onCloseSession = func(id acpsdk.SessionId) error {
+		closing <- id
+		select {
+		case <-release:
+			stopChild()
+			return nil
+		case <-t.Context().Done():
+			return t.Context().Err()
+		}
+	}
+	agent.customPrompt = func(ctx context.Context, req acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		if req.Prompt[0].Text.Text == "start child" {
+			close(started)
+			select {
+			case <-cancelled:
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+			case <-ctx.Done():
+				return acpsdk.PromptResponse{}, ctx.Err()
+			}
+		}
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		if agent.resumeParams.SessionId != req.SessionId || agent.resumeParams.Cwd != agent.newParams.Cwd {
+			return acpsdk.PromptResponse{}, errors.New("follow-up missing original session")
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	driver := New(Config{
+		Harness: domain.HarnessFX,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, nil)
+	driver.useTestProcess(fakeSpawn(agent))
+	conv, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	_ = nextEvent(t, conv.Events())
+	turn := startTurn(t, conv, "start child")
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("child did not start")
+	}
+	if err := conv.Interrupt(t.Context(), turn); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case session := <-closing:
+		if string(session) != conv.ProviderConversationID() {
+			t.Fatalf("closed another session: %s", session)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop left the native session and its child running")
+	}
+	if err := conv.Interrupt(t.Context(), turn); err != nil {
+		t.Fatalf("repeated Stop during cleanup: %v", err)
+	}
+	if err := conv.Interrupt(t.Context(), "other-turn"); !errors.Is(err, ports.ErrChatNoActiveTurn) {
+		t.Fatalf("wrong turn: %v", err)
+	}
+	close(release)
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventTurnCompleted {
+			if event.TurnState != domain.TurnStateInterrupted || child.Err() == nil {
+				t.Fatalf("turn %s, child context = %v, want interrupted with child stopped", event.TurnState, child.Err())
+			}
+			break
+		}
+	}
+	_ = nextEvent(t, conv.Events())
+	if follow := runPersistentACPTurn(t, conv); follow.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("follow-up failed: %v", follow.Err)
+	}
+}
+
+func TestFXInterruptReattachesBetweenCloseAndResume(t *testing.T) {
+	init, err := json.Marshal(closeAndResume())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "fx-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, host := net.Pipe()
+	defer host.Close()
+	agent := &fakeAgent{onCloseSession: func(acpsdk.SessionId) error {
+		return &acpsdk.RequestError{Code: -32602, Message: "Session is not active"}
+	}}
+	agent.conn = acpsdk.NewAgentSideConnection(agent, host, host)
+	driver := New(Config{Harness: domain.HarnessFX}, nil)
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{
+			Stdin: daemon, Stdout: daemon, Reconnected: true,
+			ACPState: &persistenthost.ACPState{
+				InitializeResult: init, SessionResult: session, SessionID: "fx-session",
+				PendingResultEventID: "host:2", CancelRequested: true,
+			},
+		}, nil
+	}
+	conv, err := driver.Resume(t.Context(), ports.ChatResumeConfig{
+		SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), ProviderConversationID: "fx-session",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	if err := conv.(ports.ChatLiveReconnectActivator).ActivateLiveReconnect(t.Context(), "durable-turn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.conn.NotifyExtension(t.Context(), persistenthost.ACPPromptResultMethod, map[string]any{
+		"eventId": "host:2", "result": acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventTurnCompleted {
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if event.TurnState != domain.TurnStateInterrupted || agent.resumeParams.SessionId != "fx-session" {
+				t.Fatalf("replayed Stop = %s (%v), resumed %q", event.TurnState, event.Err, agent.resumeParams.SessionId)
+			}
+			return
+		}
 	}
 }
 

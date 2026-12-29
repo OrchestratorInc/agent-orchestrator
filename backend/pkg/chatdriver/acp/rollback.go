@@ -5,6 +5,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -174,10 +175,19 @@ func (c *conversation) reopenSession(ctx context.Context, sessionID string) erro
 	if params == nil {
 		return errors.New("the session's open parameters are unknown")
 	}
+	caps := c.handshake.AgentCapabilities.SessionCapabilities
+	if caps.Close == nil || caps.Resume == nil {
+		return errors.New("agent does not support session/close and session/resume")
+	}
 	reopenCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	if _, err := c.conn.CloseSession(reopenCtx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)}); err != nil {
-		return errors.Errorf("session/close: %w", err)
+		var reply *acpsdk.RequestError
+		alreadyClosed := c.harness == domain.HarnessFX && c.proc.reconnected &&
+			errors.As(err, &reply) && reply.Code == -32602 && reply.Message == "Session is not active"
+		if !alreadyClosed {
+			return errors.Errorf("session/close: %w", err)
+		}
 	}
 	if _, err := c.conn.ResumeSession(reopenCtx, acpsdk.ResumeSessionRequest{
 		Meta:                  params.meta,

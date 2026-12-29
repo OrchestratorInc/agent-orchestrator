@@ -104,7 +104,6 @@ type acpRelay struct {
 	// ACPState.AvailableCommands.
 	availableCommands        json.RawMessage
 	availableCommandsSession string
-	cancelRequested          bool
 	cancelledPendingResultID string
 	// lastActivityAt stamps the last adapter output, prompt registration, or
 	// client answer to an adapter request, so the stall watchdog can tell a
@@ -323,6 +322,7 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 				return acpClientFrames{}, err
 			}
 			r.promptResult = nil
+			r.state.CancelRequested = false
 			r.state.PendingResultEventID = ""
 			r.cancelledPendingResultID = ""
 			r.commands = make(map[string]acpInteractionCommand)
@@ -343,11 +343,12 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	}
 	if method == "session/cancel" {
 		if r.state.ActivePrompt {
-			if r.cancelRequested {
+			if r.state.CancelRequested {
 				return acpClientFrames{}, nil
 			}
-			r.cancelRequested = true
+			r.state.CancelRequested = true
 		} else if r.state.PendingResultEventID != "" {
+			r.state.CancelRequested = true
 			r.cancelledPendingResultID = r.state.PendingResultEventID
 		}
 	}
@@ -368,7 +369,7 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 		// A turn being cancelled, by Stop or by the stall watchdog, takes no more
 		// steers: the agent would run one as fresh work once the cancel lands.
 		live := r.state.ActivePrompt && r.state.PendingResultEventID == "" &&
-			!r.cancelRequested && r.stallCancelledAt.IsZero()
+			!r.state.CancelRequested && r.stallCancelledAt.IsZero()
 		replaceID := replacePendingResultEventID(envelope["params"])
 		replacingPending = !steer && !r.state.ActivePrompt &&
 			r.state.PendingResultEventID != "" &&
@@ -403,7 +404,7 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 		r.state.ActiveCompaction = isCompactionPrompt(envelope["params"])
 		r.state.PendingResultEventID = ""
 		r.cancelledPendingResultID = ""
-		r.cancelRequested = false
+		r.state.CancelRequested = false
 		r.heldResult = nil
 		clear(r.openToolCalls)
 		r.lastActivityAt = time.Now()
@@ -613,7 +614,6 @@ func (r *acpRelay) settleTurn(
 	}
 	r.state.ActivePrompt = false
 	r.state.ActiveCompaction = false
-	r.cancelRequested = false
 	clear(r.openToolCalls)
 	eventID := r.newEventID()
 	injectResultMeta(envelope, ACPEventIDMetaKey, eventID)
@@ -674,7 +674,7 @@ func (r *acpRelay) failStalledPrompt(
 		return acpClientFrames{}, nil
 	}
 	cancelling := !r.stallCancelledAt.IsZero()
-	if !cancelling && (len(r.serverRequests) > 0 || len(r.openToolCalls) > 0 && !r.cancelRequested ||
+	if !cancelling && (len(r.serverRequests) > 0 || len(r.openToolCalls) > 0 && !r.state.CancelRequested ||
 		now.Sub(r.lastActivityAt) < promptStallTimeout) {
 		return acpClientFrames{}, nil
 	}

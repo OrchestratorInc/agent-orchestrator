@@ -747,6 +747,11 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	c.mu.Lock()
 	if durableBusy {
 		c.activeTurn = providerTurnID
+		if c.harness == domain.HarnessFX && c.liveState.CancelRequested {
+			done := make(chan struct{})
+			close(done)
+			c.interrupt = &interruptAttempt{turnID: providerTurnID, done: done}
+		}
 		c.turnHadOutput = false
 		if c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && !c.liveState.ActiveCompaction {
 			// The host still runs the turn's prompt, so a steer prompt can join
@@ -1545,9 +1550,39 @@ func (c *conversation) finishPrompt(
 		c.mu.Unlock()
 		return
 	}
-	staleQuestion := c.cancelPendingQuestionLocked()
 	c.settlingTurn = turnID
 	interrupt := c.interrupt
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	if c.harness == domain.HarnessFX && interrupt != nil && interrupt.turnID == turnID && !isACPSessionMissing(err) {
+		// On reconnect the SDK must finish dispatching the result notification before it can answer close.
+		go func() {
+			<-interrupt.done
+			var reopenErr error
+			if interrupt.err == nil && !c.providerDetaching() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				reopenErr = c.reopenSession(ctx, sessionID)
+				cancel()
+			}
+			if !c.providerDetaching() {
+				c.settlePrompt(turnID, resp, err, eventID, interrupt, reopenErr)
+			}
+		}()
+		return
+	}
+	c.settlePrompt(turnID, resp, err, eventID, interrupt, nil)
+}
+
+func (c *conversation) settlePrompt(
+	turnID string,
+	resp acpsdk.PromptResponse,
+	err error,
+	eventID string,
+	interrupt *interruptAttempt,
+	reopenErr error,
+) {
+	c.mu.Lock()
+	staleQuestion := c.cancelPendingQuestionLocked()
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
 	compactionFailure := c.compactionFailure
 	answered := len(c.messages) > 0 || c.messageSegment > 0 || len(c.tools) > 0
@@ -1577,7 +1612,11 @@ func (c *conversation) finishPrompt(
 	var turnErr error
 	var failureCode domain.ConversationFailureCode
 	sessionLost := false
-	if err != nil {
+	if reopenErr != nil {
+		state = domain.TurnStateFailed
+		turnErr = c.markSessionLost(errors.Errorf("could not reopen fx after Stop: %w", reopenErr))
+		sessionLost = true
+	} else if err != nil {
 		if isACPSessionMissing(err) {
 			// The prompt never reached a session. Fail this turn with the cause,
 			// then stop the provider below instead of announcing readiness. This
@@ -2352,7 +2391,8 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	c.mu.Lock()
 	active := c.activeTurn
 	sessionID := c.sessionID
-	if active == "" || c.settlingTurn == active || (providerTurnID != "" && providerTurnID != active) {
+	repeatedFXStop := c.harness == domain.HarnessFX && c.interrupt != nil && c.interrupt.turnID == active
+	if active == "" || (c.settlingTurn == active && !repeatedFXStop) || (providerTurnID != "" && providerTurnID != active) {
 		c.mu.Unlock()
 		return ports.ErrChatNoActiveTurn
 	}

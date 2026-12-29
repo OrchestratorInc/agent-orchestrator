@@ -171,6 +171,7 @@ type ACPState struct {
 	BrowserCapability    string          `json:"browserCapability,omitempty"`
 	AOMCPURL             string          `json:"aoMcpUrl,omitempty"`
 	ActivePrompt         bool            `json:"activePrompt,omitempty"`
+	CancelRequested      bool            `json:"cancelRequested,omitempty"`
 	ActiveCompaction     bool            `json:"activeCompaction,omitempty"`
 	PendingResultEventID string          `json:"pendingResultEventId,omitempty"`
 	// AvailableCommands is the latest available_commands_update catalog for
