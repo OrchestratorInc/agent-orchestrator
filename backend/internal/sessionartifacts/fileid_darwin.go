@@ -26,3 +26,7 @@ func quickIdentity(_ string, info fs.FileInfo) domain.FileIdentity {
 func fullIdentity(path string, info fs.FileInfo) domain.FileIdentity {
 	return quickIdentity(path, info)
 }
+
+func handleIdentity(_ uintptr, info fs.FileInfo) domain.FileIdentity {
+	return quickIdentity("", info)
+}

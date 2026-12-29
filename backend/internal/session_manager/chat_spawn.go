@@ -414,7 +414,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
 		if in.cfg.Harness == domain.HarnessClaudeCode && providerConversationID != "" {
-			m.removeForkTranscript(in.record, m.forkNativeSessionFile(context.WithoutCancel(ctx), in.record, env))
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			m.removeForkTranscript(cleanup, in.record, m.forkNativeSessionFile(cleanup, in.record, env))
+			cancel()
 		}
 		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))

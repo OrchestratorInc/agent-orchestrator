@@ -230,6 +230,28 @@ func (o Observation) fullIdentity(path string) domain.FileIdentity {
 	return fullIdentity(full, info)
 }
 
+// StatIdentity reads both metadata and identity from the same open file.
+func StatIdentity(ctx context.Context, file *os.File) (fs.FileInfo, domain.FileIdentity) {
+	if ctx.Err() != nil {
+		return nil, domain.FileIdentity{}
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, domain.FileIdentity{}
+	}
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return info, domain.FileIdentity{}
+	}
+	var id domain.FileIdentity
+	if err := conn.Control(func(fd uintptr) {
+		id = handleIdentity(fd, info)
+	}); err != nil {
+		return info, domain.FileIdentity{}
+	}
+	return info, id
+}
+
 // Identity is the identity of the entry at path, a symlink itself rather than
 // what it names, or the zero FileIdentity when it cannot be read.
 func Identity(path string) domain.FileIdentity {
