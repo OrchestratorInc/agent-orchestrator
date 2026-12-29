@@ -806,7 +806,7 @@ var catalog = []catalogTool{
 			"Prefer ci_finished when waiting on CI so you wake on pass, fail, or no checks. "+
 			"Events: ci_finished, ci_passed, ci_failed, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, review_addressed, merged, closed. "+
 			"review_addressed waits until the PR's author has addressed your review: new commits and an answer to each of your comments, or a new review request, then 5 minutes without a push. "+
-			"A --review claim gets it automatically when its review requests changes.", true,
+			"Subscribe to it right after you request changes on someone else's PR; that PR need not be attached to this session.", true,
 		map[string]any{
 			"events": map[string]any{
 				"type":     "array",

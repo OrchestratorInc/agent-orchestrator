@@ -18,26 +18,29 @@ import (
 const reviewAgainInstruction = "Review the PR's changes again from scratch at the current head. An answered comment is not proof that the problem is fixed, so check each one in the code. " +
 	"This message does not allow you to post on GitHub: submit another review only if the user's request already covers it, otherwise report your findings here."
 
-// reviewsOnly reports the state a --review claim leaves a session in: every automatic reaction to its PR is off.
-func reviewsOnly(rec domain.SessionRecord) bool {
-	return !rec.AutoInjectCI && !rec.AutoInjectReview && !rec.AutoReviewEnabled
+// ApplyWatchedPR brings the watches on a PR that no session has attached up to date. The PR has no owner, so nothing
+// but its watches reacts to it.
+func (m *Manager) ApplyWatchedPR(ctx context.Context, o ports.SCMObservation) error {
+	pr := scmToPRObservation(o)
+	_, nudges, err := m.collectPRSubscriptionNudges(ctx, "", pr, &o)
+	return errors.Join(err, m.dispatchOtherPRSubscriptionNudges(ctx, pr.URL, prIdentity(pr), nudges))
 }
 
-// watchOwnReview gives a review session its review_addressed watch once the account's review requests changes. GitHub
-// does not let an account request changes on its own PR, so such a review also means that the PR is someone else's.
+// watchOwnReview gives a session that claimed the PR with --review its review_addressed watch once the account's review
+// requests changes. GitHub does not let an account request changes on its own PR, so the PR is someone else's.
 func (m *Manager) watchOwnReview(ctx context.Context, store prSubscriptionStore, id domain.SessionID, o ports.PRObservation, scm *ports.SCMObservation, now time.Time) error {
-	if scm == nil || scm.Review.Own == nil || o.Merged || o.Closed {
+	if id == "" || scm == nil || scm.Review.Own == nil || o.Merged || o.Closed {
+		return nil
+	}
+	if !requestsChanges(scm.Review.Own) || !m.backgroundCIEnabled(ctx) {
 		return nil
 	}
 	review := scm.Review.Own.Standing
-	if review == nil || review.State != string(domain.ReviewChangesRequest) || !m.backgroundCIEnabled(ctx) {
-		return nil
-	}
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !found || rec.IsTerminated || !reviewsOnly(rec) || review.SubmittedAt.Before(rec.CreatedAt) {
+	if !found || rec.IsTerminated || !rec.ReviewsOnly() || review.SubmittedAt.Before(rec.CreatedAt) {
 		return nil
 	}
 	subs, err := store.ListPRSubscriptionsBySession(ctx, id, true)
@@ -70,6 +73,10 @@ func (m *Manager) watchOwnReview(ctx context.Context, store prSubscriptionStore,
 		return nil
 	}
 	return err
+}
+
+func requestsChanges(own *ports.SCMOwnReview) bool {
+	return !own.Approved && own.Standing != nil && own.Standing.State == string(domain.ReviewChangesRequest)
 }
 
 // trackReview brings what a review_addressed watch knows up to date with an observation.

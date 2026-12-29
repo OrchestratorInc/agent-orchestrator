@@ -135,7 +135,7 @@ type PRSubscriptionBaseline struct {
 
 // PRReviewBaseline is what a review_addressed watch knows of the account's review and the answers to it.
 type PRReviewBaseline struct {
-	// Automatic marks a watch Orchestrator set for a review session.
+	// Automatic marks a watch Orchestrator set itself, which lasts only while the account's review requests changes.
 	Automatic bool `json:"automatic,omitempty"`
 	// ReviewID is the account's review that waits for the author, submitted at ReviewAt.
 	ReviewID string    `json:"reviewId,omitempty"`

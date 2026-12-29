@@ -810,6 +810,33 @@ func TestReviewSessionWakesOnceTheAuthorAddressedItsReview(t *testing.T) {
 		r.own.RequestID = "request-2"
 		r.want(r.look(time.Minute, "c1"), 1, "requested again")
 	})
+
+	t.Run("a PR that no session attached", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads = answered
+		rec := r.st.sessions["mer-1"]
+		rec.AutoInjectCI, rec.AutoInjectReview, rec.AutoReviewEnabled = true, true, true
+		r.st.sessions["mer-1"] = rec
+		sub := watch("sub_a", domain.PREventReviewAddressed)
+		sub.PRURL = watchedPR
+		if _, err := r.st.CreatePRSubscription(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+		look := func(after time.Duration, head string) int {
+			r.now = r.now.Add(after)
+			o := watchedObservation(domain.CIFailing, head)
+			own := r.own
+			o.Review.Own = &own
+			if err := r.m.ApplyWatchedPR(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+			return len(r.msg.sent())
+		}
+		r.want(look(0, "c1"), 0, "failing CI must not reach a reviewer")
+		r.want(look(time.Hour, "c2"), 0, "just pushed")
+		r.want(look(5*time.Minute, "c2"), 1, "pushed and quiet")
+		r.want(look(time.Hour, "c3"), 1, "the watch is spent")
+	})
 }
 
 func TestAutomaticReviewWatchBelongsOnlyToAWaitingReviewSession(t *testing.T) {

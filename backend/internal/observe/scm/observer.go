@@ -1181,7 +1181,8 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		return err
 	}
 	sessionRepos = o.skipRenamedRepos(sessionRepos, now)
-	if len(sessionRepos) == 0 && len(subjects) == 0 {
+	unattached := o.unattachedPRs(ctx, now)
+	if len(sessionRepos) == 0 && len(subjects) == 0 && len(unattached) == 0 {
 		return nil
 	}
 	ctx = o.forgeLookups.WithContext(ctx)
@@ -1425,6 +1426,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			o.Cache.LastSyncCursor[key] = now
 		}
 	}
+	o.observeUnattachedPRs(ctx, unattached, now)
 	return nil
 }
 

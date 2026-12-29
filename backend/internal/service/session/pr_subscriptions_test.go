@@ -139,3 +139,83 @@ func TestPRSubscriptionLifecycleAndHeadDetection(t *testing.T) {
 		t.Fatalf("canceled review watch = %+v (%v)", canceled, err)
 	}
 }
+
+func TestReviewAddressedWatchOnAPRTheSessionHasNotAttached(t *testing.T) {
+	ctx := context.Background()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now,
+		AutoInjectCI: true, AutoInjectReview: true, AutoReviewEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, own := "https://github.com/other/repo/pull/7", "https://github.com/acme/repo/pull/1"
+	if err := st.WriteSCMObservation(ctx, domain.PullRequest{URL: own, SessionID: rec.ID, Number: 1, HeadSHA: "c1", UpdatedAt: now, ObservedAt: now},
+		nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	enabled := true
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, SCM: fakeSCM{obs: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: theirs, Number: 7, HeadSHA: "c1"}}}})
+	svc.SetBackgroundCIEnabled(func(context.Context) bool { return enabled })
+	svc.runBackground = runInline
+	create := func(pr string, events ...domain.PRSubscriptionEvent) (domain.PRSubscription, error) {
+		res, err := svc.CreatePRSubscription(ctx, rec.ID, CreatePRSubscriptionInput{PR: pr, Events: events})
+		return res.Subscription, err
+	}
+	report := func(pr string) []domain.PRSubscription {
+		t.Helper()
+		svc.WatchReportedReviews(rec.ID, []domain.ReportOutput{{Kind: domain.ReportOutputPRReviewed, Reference: pr}})
+		subs, err := svc.ListPRSubscriptions(ctx, rec.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return subs
+	}
+
+	var refused *apierr.Error
+	if _, err := create(own, domain.PREventReviewAddressed); !errors.As(err, &refused) || refused.Code != "PR_IS_OWN_WORK" {
+		t.Fatalf("the session's own PR: %v", err)
+	}
+	if _, err := create(theirs, domain.PREventCIPassed); !errors.As(err, &refused) || refused.Code != "PR_NOT_TRACKED" {
+		t.Fatalf("another event on an unattached PR: %v", err)
+	}
+	enabled = false
+	if subs := report(theirs); len(subs) != 0 {
+		t.Fatalf("watches set while the setting is off: %+v", subs)
+	}
+	enabled = true
+	if subs := report(own); len(subs) != 0 {
+		t.Fatalf("a report on the session's own PR set a watch: %+v", subs)
+	}
+	subs := report(theirs)
+	if len(subs) != 1 || !subs[0].Baseline.Review.Automatic || subs[0].PRURL != theirs {
+		t.Fatalf("watches after a reported review = %+v", subs)
+	}
+	if _, found, err := st.GetPR(ctx, theirs); err != nil || found {
+		t.Fatalf("the reviewed PR was stored: found=%v err=%v", found, err)
+	}
+
+	seen := subs[0].Baseline
+	seen.Review.ReviewID, seen.Review.Head = "r1", "c2"
+	if err := st.UpdatePRSubscriptionBaseline(ctx, subs[0].ID, seen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClosePRSubscription(ctx, subs[0].ID, domain.PRSubscriptionFired, domain.PREventReviewAddressed, "fired", now); err != nil {
+		t.Fatal(err)
+	}
+	again, err := create(theirs, domain.PREventReviewAddressed)
+	if err != nil || again.Baseline.Review.ReviewID != "r1" || again.Baseline.Review.SinceHead != "c2" {
+		t.Fatalf("a new watch must start after the commits already reported: %+v (%v)", again.Baseline.Review, err)
+	}
+	if _, err := svc.CancelPRSubscription(ctx, rec.ID, again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if subs := report(theirs); len(subs) != 0 {
+		t.Fatalf("a canceled watch came back: %+v", subs)
+	}
+}

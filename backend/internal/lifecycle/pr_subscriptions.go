@@ -90,6 +90,9 @@ func (m *Manager) collectPRSubscriptionNudges(
 				details = &d
 			}
 		}
+		if details == nil && scm != nil {
+			details = scm.PR.Details
+		}
 	}
 	if needReady && !o.Merged && !o.Closed {
 		if scm != nil {
@@ -143,7 +146,7 @@ func (m *Manager) collectPRSubscriptionNudges(
 		if err != nil {
 			return ownerNudges, otherNudges, err
 		}
-		if !found || rec.IsTerminated || (sub.Baseline.Review.Automatic && !reviewsOnly(rec)) {
+		if !found || rec.IsTerminated || (sub.Baseline.Review.Automatic && sub.SessionID == ownerID && !rec.ReviewsOnly()) {
 			if _, closeErr := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); closeErr != nil {
 				slog.Default().Warn("lifecycle: cancel PR subscription its session no longer needs", "subscription", sub.ID, "session", sub.SessionID, "err", closeErr)
 			}
@@ -255,7 +258,7 @@ func evaluatePRSubscription(
 	now time.Time,
 ) (domain.PRSubscriptionEvent, string, *domain.PRSubscriptionBaseline, bool) {
 	prLabel := prIdentity(o)
-	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && scm.Review.Own.Approved)) {
+	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && !requestsChanges(scm.Review.Own))) {
 		return "", "", nil, true
 	}
 	if o.Merged || o.Closed {

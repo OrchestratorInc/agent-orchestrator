@@ -4787,6 +4787,44 @@ func (s *subscribedFakeStore) GetPR(_ context.Context, prURL string) (domain.Pul
 	return domain.PullRequest{}, false, nil
 }
 
+type watchedPRFakeLifecycle struct {
+	fakeLifecycle
+	watched []ports.SCMObservation
+}
+
+func (l *watchedPRFakeLifecycle) ApplyWatchedPR(_ context.Context, obs ports.SCMObservation) error {
+	l.watched = append(l.watched, obs)
+	return nil
+}
+
+func TestUnattachedWatchedPRIsReadForItsWatchesOnly(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	prURL := "https://github.com/o/r/pull/7"
+	st := &subscribedFakeStore{fakeStore: &fakeStore{}, subs: map[string][]domain.PRSubscription{prURL: {{ID: "sub_1", SessionID: "s", PRURL: prURL, PRNumber: 7, Status: domain.PRSubscriptionActive}}}}
+	key := prKey(testRepo, 7)
+	provider := &fakeProvider{
+		observations: map[string]ports.SCMObservation{key: {Fetched: true, PR: ports.SCMPRObservation{URL: prURL, Number: 7}}},
+		reviews:      map[string]ports.SCMReviewObservation{key: {Own: &ports.SCMOwnReview{RequestID: "request-1"}}},
+	}
+	lc := &watchedPRFakeLifecycle{}
+	obs := New(provider, st, lc, Config{Clock: func() time.Time { return now }, Tick: time.Hour, Logger: quietSlog(), CacheMax: 128})
+	for _, step := range []struct {
+		after time.Duration
+		reads int
+	}{{0, 1}, {30 * time.Second, 1}, {obs.reviewInterval, 2}} {
+		now = now.Add(step.after)
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(lc.watched) != step.reads || provider.reviewCalls != step.reads || len(provider.fetchBatches) != step.reads {
+			t.Fatalf("after %s: reads = %d, reviews = %d, fetches = %d, want %d", step.after, len(lc.watched), provider.reviewCalls, len(provider.fetchBatches), step.reads)
+		}
+	}
+	if got := lc.watched[0].Review.Own; got == nil || got.RequestID != "request-1" || len(lc.observed) != 0 || len(st.writes) != 0 {
+		t.Fatalf("own review = %+v, owner reactions = %d, stored = %d", got, len(lc.observed), len(st.writes))
+	}
+}
+
 func TestPRSubscriptionsDiscoverTerminatedOwnerAndBoundGracePolls(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	parentURL := "https://github.com/o/r/pull/100"
