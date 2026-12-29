@@ -65,6 +65,44 @@ func (r *Runtime) Attach(ctx context.Context, handle ports.RuntimeHandle, rows, 
 	return s, nil
 }
 
+// TerminalReplay reads what a viewer attaching now would see, without giving the terminal a size.
+func (r *Runtime) TerminalReplay(ctx context.Context, handle ports.RuntimeHandle) (ports.TerminalReplay, error) {
+	sess, err := r.resolveWithEvidence(ctx, handle.ID)
+	if err != nil {
+		return ports.TerminalReplay{}, errors.Errorf("conpty: resolve session %q for replay: %w", handle.ID, err)
+	}
+	if sess == nil {
+		return ports.TerminalReplay{}, errors.Errorf("conpty: session %q not found", handle.ID)
+	}
+	status, _, err := clientStatusContext(ctx, sess.addr)
+	if err != nil {
+		return ports.TerminalReplay{}, errors.Errorf("conpty: read the size of %q: %w", handle.ID, err)
+	}
+	stream, err := r.Attach(ctx, handle, 0, 0)
+	if err != nil {
+		return ports.TerminalReplay{}, err
+	}
+	defer func() { _ = stream.Close() }()
+	reader, ok := stream.(interface {
+		ReadReplayBoundary(p []byte) (int, bool, error)
+	})
+	if !ok {
+		return ports.TerminalReplay{}, errors.New("conpty: this stream does not mark the end of its replay")
+	}
+	replay := ports.TerminalReplay{Cols: status.Cols, Rows: status.Rows}
+	buf := make([]byte, 32*1024)
+	for {
+		n, end, err := reader.ReadReplayBoundary(buf)
+		replay.Data = append(replay.Data, buf[:n]...)
+		if end || errors.Is(err, ports.ErrRuntimeProcessExited) {
+			return replay, nil
+		}
+		if err != nil {
+			return ports.TerminalReplay{}, errors.Errorf("conpty: read the replay of %q: %w", handle.ID, err)
+		}
+	}
+}
+
 // loopbackStream is a ports.Stream backed by a single loopback connection to the
 // pty-host. The pump goroutine reframes host output into a bytePipe so Read
 // presents a plain byte stream (all buffered output per Read); Write/Resize

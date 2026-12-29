@@ -157,7 +157,7 @@ describe("shownChatMessages", () => {
 			item(9, "bare", "assistant", "provider", "[digest]"),
 		];
 		expect(read(marked, true)).toEqual({ text: "anything new?", unread: 0 });
-		expect(read(marked, false).text).toBe("");
+		expect(read(marked, false).text).toBe("Nothing new.");
 	});
 
 	it("leaves out a reply or tell of only an ellipsis, except where the user wrote the turn", () => {

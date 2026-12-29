@@ -23,6 +23,9 @@ type askQuestion struct {
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
+	// settle acts on the user's answer before the question closes; an error keeps it open. Nil for the
+	// agent's own questions.
+	settle func(ctx context.Context, answers []askuser.Answer) error
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -61,11 +64,12 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	requestID, question, err := c.showQuestion(ctx, questions, review)
+	question := &askQuestion{questions: questions, review: review, answered: make(chan askuser.Response, 1), waiting: true}
+	requestID, joined, err := c.showOrJoinQuestion(ctx, question)
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	if question == nil {
+	if joined {
 		return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 	}
 
@@ -88,26 +92,18 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 }
 
-// showQuestion draws the questions in the chat. A review offer joins the review question already open there, and then
-// no question of its own is returned to wait on.
-func (c *Controller) showQuestion(ctx context.Context, questions []askuser.Question, review *reviewOffer) (string, *askQuestion, error) {
-	if review != nil {
+// showOrJoinQuestion draws question in the chat, or adds its review offer to the review question already open there.
+func (c *Controller) showOrJoinQuestion(ctx context.Context, question *askQuestion) (requestID string, joined bool, err error) {
+	if question.review != nil {
 		c.reviewAskMu.Lock()
 		defer c.reviewAskMu.Unlock()
-		open, err := c.joinReviewQuestion(ctx, questions[0], review)
-		if err != nil {
-			return "", nil, err
-		}
-		if open != "" {
-			return open, nil, nil
+		open, err := c.joinReviewQuestion(ctx, question.questions[0], question.review)
+		if err != nil || open != "" {
+			return open, open != "", err
 		}
 	}
-	requestID := askRequestPrefix + c.newID()
-	question := &askQuestion{questions: questions, review: review, answered: make(chan askuser.Response, 1), waiting: true}
-	if err := c.showAskQuestion(ctx, requestID, question); err != nil {
-		return "", nil, err
-	}
-	return requestID, question, nil
+	requestID, err = c.showQuestion(ctx, askRequestPrefix, question)
+	return requestID, false, err
 }
 
 // AskReport asks the user, in a worker's chat, what its blocked report says. The answer is the worker's next message.
@@ -179,6 +175,17 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 	}
 }
 
+// showQuestion draws question as a pending question in the chat and returns its request id.
+func (c *Controller) showQuestion(ctx context.Context, idPrefix string, question *askQuestion) (string, error) {
+	questions, err := askuser.Validate(question.questions)
+	if err != nil {
+		return "", err
+	}
+	question.questions = questions
+	requestID := idPrefix + c.newID()
+	return requestID, c.showAskQuestion(ctx, requestID, question)
+}
+
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
@@ -209,11 +216,20 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 			result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: answers}
 		}
 	}
-	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+	reopen := func() {
 		c.mu.Lock()
 		c.askQuestions[requestID] = question
 		c.mu.Unlock()
+	}
+	if question.settle != nil && result.Status == askuser.StatusAnswered {
+		if err := question.settle(ctx, result.Answers); err != nil {
+			reopen()
+			return true, err
+		}
+	}
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		reopen()
 		return true, errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.mu.Lock()
