@@ -9656,6 +9656,25 @@ describe("SessionInspector modular sidebar", () => {
     expect(openTabs()).toEqual([`pr:${row.url}`]);
     first.unmount();
 
+    // A PR newer than the list this page last read is looked up, not swapped for Files.
+    useUiStore.setState({ inspectorSessions: {} });
+    const late = { ...prSummary(15, "open"), url: "https://github.com/acme/repo/pull/15" };
+    let listed: SessionPRSummary[] = [];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+      ? Promise.resolve({ data: { prs: listed, linkedPrs: [] } })
+      : respond(path));
+    const second = renderWithQuery(<Host />, undefined, (client) => {
+      client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
+      seedPRSummaries(client, []);
+    });
+    await act(async () => {});
+    listed = [late];
+    act(() => openPR(key, late.url));
+    expect(await screen.findByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
+    expect(openTabs()).toEqual([`pr:${late.url}`]);
+    second.unmount();
+
     useUiStore.setState({ inspectorSessions: {} });
     show();
     act(() => useUiStore.getState().setInspectorOpen(key, true));

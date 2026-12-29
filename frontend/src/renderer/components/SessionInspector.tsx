@@ -654,8 +654,19 @@ export const SessionInspector = memo(function SessionInspector({
 		return requestedView;
 	})();
 	// A PR asked for from another session can land before its PR list loads:
-	// show Summary through that gap but keep the PR view, so it opens once listed.
-	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
+	// keep the PR view through that gap, so it opens once listed. The cached
+	// list can predate a PR the sidebar already shows (a remote session's), so read it again before giving up.
+	const unlistedPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined
+		? `${uiKey}\n${resolvedRequestedView}\n${prTabState.sidebar?.key ?? ""}` : undefined;
+	const [checkedPR, setCheckedPR] = useState<string>();
+	const awaitingPR = unlistedPR !== undefined && checkedPR !== unlistedPR;
+	const { isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
+	useEffect(() => {
+		if (!awaitingPR || prListPending || !isInspectorVisible) return;
+		let current = true;
+		void refetchPRList().then(() => { if (current) setCheckedPR(unlistedPR); });
+		return () => { current = false; };
+	}, [awaitingPR, isInspectorVisible, prListPending, refetchPRList, unlistedPR]);
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
@@ -714,7 +725,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const defaultView: InspectorView = summaryShown
 		? "summary"
 		: (storedTabIds.find((id) => id !== resolvedRequestedView && viewAvailable(id)) ?? availableViewDefs[0]?.id ?? "summary");
-	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : defaultView;
+	// V2 has no Summary to show while a PR is read, and Files is not what was asked for.
+	const view: InspectorView = viewAvailable(resolvedRequestedView) || (awaitingPR && !summaryShown) ? resolvedRequestedView : defaultView;
 	const activePROwner = sidebarPROwnerFor(view);
 	const activePR = activePROwner?.pr;
 	const activeSessionTab = sessionTabFor(view);
