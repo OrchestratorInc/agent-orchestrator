@@ -497,6 +497,10 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if in.Approval != nil {
+		if r.Header.Get("X-AO-Attachment-Upload") != "" {
+			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "CLOUD_APPROVAL_CHANGED", "The owner allowed a task without attachments.", nil)
+			return
+		}
 		task := domain.CloudTask{Action: domain.CloudTaskStart, HostID: c.HostID, CloudSessionID: origin.SessionID, Target: string(in.ProjectID),
 			Kind: string(in.Kind), Harness: string(in.Harness), Mode: string(in.Mode), Model: in.Model, Effort: in.Effort, Branch: in.Branch,
 			DisplayName: in.DisplayName, Text: in.Prompt}

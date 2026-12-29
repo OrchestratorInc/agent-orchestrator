@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -47,6 +48,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type fakeSessionService struct {
@@ -2230,7 +2232,7 @@ func TestSessionsAPI_CloudTaskRunsOnlyAsTheOwnerApprovedIt(t *testing.T) {
 	svc := newFakeSessionService()
 	store := sqlitetest.MustOpen(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, CloudAccess: store, HostID: host}, httpd.ControlDeps{}))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{DataDir: t.TempDir()}, log, nil, httpd.APIDeps{Sessions: svc, CloudAccess: store, HostID: host}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 	start := domain.CloudTask{Action: domain.CloudTaskStart, HostID: host, CloudSessionID: "c1", Target: "ao", Kind: "worker", Text: "test PR 7"}
 	if got := start.Digest(); got != "2ced8818534ed9bf5f26c165a6c09f0ad165fb8c7485231cd6519d3fb6992cd5" {
@@ -2279,6 +2281,39 @@ func TestSessionsAPI_CloudTaskRunsOnlyAsTheOwnerApprovedIt(t *testing.T) {
 		}
 	}
 	allowed := approve("a1", start, "r1")
+	withFile := func(path string, request map[string]any) {
+		t.Helper()
+		svc.lastSpawn = ports.SpawnConfig{}
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upload, contentType, _, err := messagefiles.Encode(raw, []messagefiles.File{{Name: "notes.txt", Size: 1, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("a")))}}, []io.Reader{strings.NewReader("a")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, upload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("X-AO-Attachment-Upload", "1")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertErrorCode(t, body, resp.StatusCode, http.StatusUnprocessableEntity, "CLOUD_APPROVAL_CHANGED")
+		if svc.lastSpawn.CloudOrigin != nil {
+			t.Fatalf("%s started a task with a file its owner didn't see", path)
+		}
+	}
+	withFile("/api/v1/cloud-spawns", map[string]any{"projectId": "ao", "kind": "worker", "prompt": "test PR 7", "clientRequestId": "r1", "walled": true,
+		"origin": map[string]string{"sessionId": "c1"}, "approval": allowed})
 	for range 2 {
 		if body, status := spawn("test PR 7", "r1", allowed); status != http.StatusCreated {
 			t.Fatalf("allowed start = %d: %s", status, body)
@@ -2307,6 +2342,8 @@ func TestSessionsAPI_CloudTaskRunsOnlyAsTheOwnerApprovedIt(t *testing.T) {
 		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/send", string(raw))
 		return body, status
 	}
+	withFile("/api/v1/sessions/ao-1/send", map[string]any{"message": "now rebase", "clientMessageId": "m1",
+		"cloudApproval": controllers.CloudMessageApproval{CloudTaskApproval: approve("a2", message, "m1"), CloudSessionID: "c1"}})
 	body, status = send("now force-push")
 	assertErrorCode(t, body, status, http.StatusUnprocessableEntity, "CLOUD_APPROVAL_CHANGED")
 	if body, status := send("now rebase"); status != http.StatusOK {
