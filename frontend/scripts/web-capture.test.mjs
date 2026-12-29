@@ -16,6 +16,7 @@ async function startProcess(cwd, args) {
 	const child = spawn(process.execPath, args, { cwd, stdio: "ignore" });
 	children.push(child);
 	await once(child, "spawn");
+	if (process.platform !== "win32") await expect.poll(() => readProcessInfo(child.pid)?.argv.length).toBeGreaterThan(0);
 	return child;
 }
 
