@@ -1147,8 +1147,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				models: cloudModels,
 			}
 		: localModelCatalog;
-	// Grok's Auto is a model of its own, whose id is "default".
-	const namesModel = (id: string) => isConcreteModelID(id) || (isCloudProject && selectedAgent === "grok" && id === "default");
+	const namesModel = (id: string) => isCloudProject ? namesCloudModel(selectedAgent, id) : isConcreteModelID(id);
 	// An unmarked first row is not evidence of what the provider will run.
 	const catalogModels = (isCloudProject ? cloudModels : offeredModels).filter((item) => namesModel(item.id));
 	// Automatic choices never land on a model the picker shows as unavailable.
@@ -1222,7 +1221,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
 		cloudStartOption ||
-		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
+		(!catalogUsesModes && namesModel(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		endpointDefaultOption ||
 		claudeFallbackOption ||
@@ -2340,6 +2339,11 @@ export function TaskComposer({
 
 const APPROVAL_MODES: ApprovalMode[] = ["default", "accept-edits", "auto", "bypass-permissions"];
 
+/** Whether a Cloud task can name the model: Grok's Auto is a model of its own, whose id is "default". */
+function namesCloudModel(agent: string, id: string): boolean {
+	return isConcreteModelID(id) || (agent === "grok" && id === "default");
+}
+
 /**
  * The model of the newest Cloud session of this agent that named one, when the
  * catalog still lists it: Cloud keeps no last use per model, and a session
@@ -2347,7 +2351,7 @@ const APPROVAL_MODES: ApprovalMode[] = ["default", "accept-edits", "auto", "bypa
  */
 export function lastCloudSessionModel(sessions: CloudCpSession[] | undefined, agent: string, catalog: { id: string }[]): string {
 	const newest = (sessions ?? [])
-		.filter((session) => session.harness === agent && isConcreteModelID(session.model ?? "") && catalog.some((item) => item.id === session.model))
+		.filter((session) => session.harness === agent && namesCloudModel(agent, session.model ?? "") && catalog.some((item) => item.id === session.model))
 		.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
 	return newest?.model ?? "";
 }
