@@ -6313,6 +6313,12 @@ function approvalPlanText(activity: ConversationActivity): string | undefined {
 	return typeof plan === "string" && plan.trim() ? plan : undefined;
 }
 
+/** ACP permission options always have a kind; the driver drops it from a question's answers. */
+function isAgentQuestion(activity: ConversationActivity): boolean {
+	return activity.detail?.toolKind !== undefined && activity.detail.toolKind !== "switch_mode"
+		&& !activity.decisions?.some((decision) => decision.kind);
+}
+
 function approvalSubjectKind(activity: ConversationActivity): ActivityKind | undefined {
 	if (activity.detail?.subjectKind) return activity.detail.subjectKind;
 	if (activity.detail?.method === "item/fileChange/requestApproval") return "file_change";
@@ -6413,8 +6419,10 @@ function ResolvedApprovalRow({
 }) {
 	const detail = activity.detail;
 	const decision = typeof detail?.decision === "string" ? detail.decision : undefined;
-	const decisionKind = activity.decisions?.find((option) => option.id === decision)?.kind;
-	const outcome = resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, decisionKind);
+	const chosen = activity.decisions?.find((option) => option.id === decision);
+	const outcome = chosen && activity.status === "completed" && isAgentQuestion(activity)
+		? { label: `Answered: ${chosen.label}`, success: true }
+		: resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, chosen?.kind);
 
 	const Mark = outcome.success ? ShieldCheck : ShieldX;
 	// The row cuts a long command; its title has the whole of it, and where it ran.

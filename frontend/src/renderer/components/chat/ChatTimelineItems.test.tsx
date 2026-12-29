@@ -1649,6 +1649,23 @@ describe("ApprovalCard outside the composer", () => {
 			clientHeight.mockRestore();
 		}
 	});
+
+	it.each([
+		["a question's answer", "other", [{ id: "cancel-jobs", label: "Cancel the jobs" }, { id: "skip", label: "Skip" }], "cancel-jobs", "Answered: Cancel the jobs"],
+		["a rejected plan", "switch_mode", [{ id: "accept", label: "Approve plan" }, { id: "reject", label: "Reject plan" }], "reject", "Cancelled"],
+		["a refused permission", "execute", [{ id: "yes", label: "Yes", kind: "allow_once" as const }, { id: "no", label: "No", kind: "reject_once" as const }], "no", "Cancelled"],
+	])("settles %s as what it was", (_, toolKind, decisions, decision, label) => {
+		render(
+			<ApprovalCard
+				activity={{
+					kind: "activity", id: "approval-1", turnId: "turn-1", sequence: 1, revision: 1,
+					activityKind: "approval", status: "completed", summary: "What about the old jobs?", requestId: "request-1",
+					decisions, detail: { toolKind, decision }, createdAt: "2026-08-08T00:00:00Z",
+				}}
+			/>,
+		);
+		expect(screen.getByText(label)).toBeInTheDocument();
+	});
 });
 
 describe("updateStreamGraphemes", () => {
