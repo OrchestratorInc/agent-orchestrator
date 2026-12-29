@@ -76,6 +76,13 @@ describe("InlineBanner", () => {
 		expect(root.findAllByType("SymbolView" as never)).toHaveLength(0);
 	});
 
+	it("replaces a failed read with one progress message while keeping close available", () => {
+		const root = render(<InlineBanner tone="danger" icon="offline" title="Refresh failed" body="Service is busy." progress="Refreshing conversation…" action="Retry" onDismiss={vi.fn()} />);
+		expect(root.findByType("Text" as never).props.children).toBe("Refreshing conversation…");
+		expect(root.findByType("Pressable" as never).props.accessibilityLabel).toBe("Close: Refresh failed");
+		expect(root.findAllByType("ActivityIndicator" as never)).toHaveLength(1);
+	});
+
 	it("leaves a busy action in place but inert", () => {
 		const root = render(<InlineBanner tone="danger" icon="warning" title="Session failed to start" action="Retrying…" />);
 		const action = root.findByType("Pressable" as never);

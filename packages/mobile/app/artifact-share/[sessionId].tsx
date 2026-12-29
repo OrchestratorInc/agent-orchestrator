@@ -1,8 +1,9 @@
+import { LoadingState } from "../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Share, StyleSheet, View } from "react-native";
+import { Alert, Platform, Share, StyleSheet, View } from "react-native";
 import {
 	ApiError,
 	artifactSnapshotPartHashes,
@@ -391,7 +392,7 @@ function ArtifactShareContent() {
 			<EmptyState icon="warning" title="Can't share this file" message={loadError} action={<Button title="Try again" onPress={refresh} />} />,
 		);
 	}
-	if (!loaded) return screen(<View style={styles.center}><ActivityIndicator color={t.textSecondary} /></View>);
+	if (!loaded) return screen(<View style={styles.center}><LoadingState label="Loading sharing settings" /></View>);
 
 	const { artifact, snapshot } = loaded;
 	const publishing = phase.kind === "publishing" ? phase : null;
