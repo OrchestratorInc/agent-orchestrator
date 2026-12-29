@@ -39,6 +39,8 @@ describe("who a message mentions", () => {
 		const left = [{ projectId: "77d0e4aa-2", name: "Nova", look: "" }];
 		expect(ambiguousMention("@Nova (3f2a91bc) ship it", left)).toBe("Nova (3f2a91bc)");
 		expect(ambiguousMention("@Nova ship it (3f2a91bc)", left)).toBeUndefined();
+		expect(ambiguousMention("@Nova (77d0e4aa) ship it", left)).toBeUndefined();
+		expect(mentionedBots("@Nova (77d0e4aa) ship it", left)).toEqual([{ projectId: "77d0e4aa-2", name: "Nova" }]);
 		// "İ" grows when lowercased.
 		expect(ambiguousMention("İİ @Nova (3f2a91bc) ship it", left)).toBe("Nova (3f2a91bc)");
 		expect(ambiguousMention("@İpek (3f2a91bc) ship it", [{ projectId: "77d0e4aa-2", name: "İpek", look: "" }])).toBe("İpek (3f2a91bc)");
