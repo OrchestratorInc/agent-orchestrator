@@ -773,6 +773,8 @@ export function createBrowserViewHost(
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      // Opening it already reports about:blank once.
+      if (view.webContents.getURL() !== "about:blank") entry.blankPopup = undefined;
       lastUserInputAt = -Infinity;
       if (entry.agentTab !== undefined) return;
       const { inFlight } = navigationUsage;
@@ -847,6 +849,7 @@ export function createBrowserViewHost(
             : undefined,
           popupPending,
         );
+        if (!details.url || details.url === "about:blank") popup.blankPopup = true;
         // OpenURLFromTab (e.g. a target=_blank link) may have no native guest.
         // In that case the main process must perform the original navigation.
         if (!windowOptions.webContents && details.url !== "about:blank") {
@@ -2739,7 +2742,7 @@ export function createBrowserViewHost(
     // A destroyed WebContents (page called window.close()) leaves the view's
     // `webContents` undefined until the "destroyed" handler drops the tab.
     const currentURL = entry.view.webContents?.getURL();
-    if (!currentURL || currentURL === "about:blank") {
+    if (!currentURL || (currentURL === "about:blank" && !entry.blankPopup)) {
       applyBrowserViewBounds(entry.view, session.bounds, false);
       return;
     }
@@ -2987,6 +2990,7 @@ export function createBrowserViewHost(
           : previewTab(session);
       if (!entry) return pushNavState(options, active);
       session.previewTabId = undefined;
+      entry.blankPopup = undefined;
       cancelAnnotation(options, entry, "navigation");
       if (entry === active) {
         if (session.devtools) destroyDevTools(session);

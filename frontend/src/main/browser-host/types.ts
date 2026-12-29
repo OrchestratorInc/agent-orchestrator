@@ -477,6 +477,9 @@ export type BrowserEntry = {
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
+  // A page opened this tab blank and may write into it: about:blank is its page
+  // here, not AO's empty tab. Until the tab goes to an address.
+  blankPopup?: boolean;
   // Drawn on screen at least once. Chromium routes CDP input to a view only
   // after that, so an agent tab that never was is shown briefly first.
   painted?: boolean;

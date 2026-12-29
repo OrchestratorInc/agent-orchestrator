@@ -398,7 +398,7 @@ export function agentCommandOnTab(session: BrowserSessionEntry, entry: BrowserEn
 
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
   const url = entry.view.webContents.getURL();
-  return !url || url === "about:blank";
+  return !url || (url === "about:blank" && entry.blankPopup !== true);
 }
 
 // agent-browser-runtime.ts's parseAgentBrowserJSON throws this exact code for
@@ -648,7 +648,7 @@ export function isHardReloadShortcut(input: BrowserShortcutInput, isMac: boolean
 
 export function readNavState(entry: BrowserEntry): BrowserNavState {
   const page = entry.driver().page();
-  const url = page.url === "about:blank" ? "" : page.url;
+  const url = page.url === "about:blank" && entry.blankPopup !== true ? "" : page.url;
   const pendingUrl = entry.agentTab === undefined ? (entry.pendingNavigation?.url ?? entry.navigatingUrl) : undefined;
   return {
     viewId: entry.state.viewId,
