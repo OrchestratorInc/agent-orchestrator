@@ -174,3 +174,53 @@ func TestInstallerRunFailsWhenCurlDownloadsNothing(t *testing.T) {
 		t.Fatalf("exit code = %d, want 1", got)
 	}
 }
+
+func TestDetectAndUpdateServiceInstallHost(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".ao", "host")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfHosted, cli := filepath.Join(home, serviceUnit), filepath.Join(home, cliUnit)
+	detect := func(env map[string]string) *Updater {
+		u := &Updater{version: "0.16.3-nightly.202612231938", root: root, run: (&fakeSystemd{}).run, getenv: func(name string) string { return env[name] }}
+		u.detect(kindSystemd, selfHosted, cli)
+		return u
+	}
+	env := map[string]string{"HOME": home, "PATH": "/usr/bin", "AO_PORT": "3011"}
+	if detect(env).kind != "" {
+		t.Fatal("a host without a service is updatable")
+	}
+	if err := os.WriteFile(cli, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if detect(map[string]string{"HOME": home, "AO_DATA_DIR": "/lab"}).kind != "" {
+		t.Fatal("a daemon for another data dir would restart the main service")
+	}
+	t.Setenv("DO_NOT_TRACK", "1")
+	t.Setenv("AO_TELEMETRY_REMOTE", "off")
+	t.Setenv("AO_TELEMETRY_APP_VERSION", "0.16.3")
+	args := detect(env).startArgs()
+	if slices.Contains(args, "--setenv=AO_TELEMETRY_APP_VERSION=0.16.3") {
+		t.Error("the updated host would keep reporting its old version")
+	}
+	want := []string{"/bin/bash", "-c", cliRun, "ao-host-update", cliInstallerURL, "--nightly"}
+	if !slices.Equal(args[len(args)-len(want):], want) {
+		t.Errorf("command = %q, want %q", args[len(args)-len(want):], want)
+	}
+	for _, pair := range []string{"PATH=/usr/bin", "AO_PORT=3011", "DO_NOT_TRACK=1", "AO_TELEMETRY_REMOTE=off"} {
+		if !slices.Contains(args, "--setenv="+pair) {
+			t.Errorf("the reinstalled service loses %s: %q", pair, args)
+		}
+	}
+	if err := os.WriteFile(selfHosted, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if u := detect(env); u.kind != kindSystemd || u.cliService {
+		t.Errorf("self-hosted service not preferred: %+v", u)
+	}
+}

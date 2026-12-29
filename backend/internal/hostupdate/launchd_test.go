@@ -114,7 +114,7 @@ func TestLaunchdStart(t *testing.T) {
 	if err := xml.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := []string{"/bin/bash", "-c", launchdRun, "ao-host-update", installerURL, "--upgrade", "--nightly"}
+	wantArgs := []string{"/bin/bash", "-c", launchdLimit + installerRun, "ao-host-update", installerURL, "--upgrade", "--nightly"}
 	if !slices.Equal(doc.Dict.Array.Strings, wantArgs) {
 		t.Errorf("ProgramArguments = %q", doc.Dict.Array.Strings)
 	}

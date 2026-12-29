@@ -24,6 +24,8 @@ const (
 	updateUnit   = "ao-self-hosted-update.service"
 	serviceUnit  = "ao-self-hosted.service"
 	launchAgent  = "dev.aoagents.self-hosted"
+	cliUnit      = "agent-orchestrator-serve.service"
+	cliAgent     = "dev.agent-orchestrator.serve"
 	updateLabel  = "dev.aoagents.self-hosted-update"
 	installerRun = `set -euo pipefail
 installer="$(mktemp)"
@@ -33,11 +35,13 @@ curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1" -o "$installer"
 [[ -s "$installer" ]] || exit 1
 shift
 bash "$installer" "$@"`
-	launchdRun = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &
-` + installerRun
+	cliRun = installerRun + `
+"$HOME/.ao/host/current/resources/daemon/ao" service install`
+	launchdLimit = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &
+`
+	installerURL    = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
+	cliInstallerURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.sh"
 )
-
-var installerURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
 
 // Start refuses with these.
 var (
@@ -89,6 +93,8 @@ type Updater struct {
 	root    string
 	run     runner
 	getenv  func(string) string
+	// cliService is set for a service `ao service install` wrote, not setup-self-hosted.sh.
+	cliService bool
 
 	app         AppControl
 	resultPath  string
@@ -99,7 +105,8 @@ type Updater struct {
 }
 
 // New picks how this host updates: through the desktop app that owns this
-// daemon on macOS, or through the service setup-self-hosted.sh installed.
+// daemon on macOS, or through the service setup-self-hosted.sh or
+// `ao service install` installed.
 func New(version, dataDir string, app AppControl) *Updater {
 	u := &Updater{version: version, run: runCommand, getenv: os.Getenv}
 	if runtime.GOOS == "darwin" && os.Getenv("AO_OWNER") == "app" && app != nil {
@@ -119,21 +126,29 @@ func New(version, dataDir string, app AppControl) *Updater {
 	if root == "" || err != nil {
 		return u
 	}
-	switch {
-	case runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && exists(filepath.Join(home, ".config", "systemd", "user", serviceUnit)) && onPath("systemd-run"):
-		u.kind = kindSystemd
-	case runtime.GOOS == "darwin" && exists(filepath.Join(home, "Library", "LaunchAgents", launchAgent+".plist")) && onPath("launchctl"):
-		u.kind = kindLaunchd
-	default:
-		return u
-	}
 	u.root = root
+	units, agents := filepath.Join(home, ".config", "systemd", "user"), filepath.Join(home, "Library", "LaunchAgents")
+	switch {
+	case runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && onPath("systemd-run"):
+		u.detect(kindSystemd, filepath.Join(units, serviceUnit), filepath.Join(units, cliUnit))
+	case runtime.GOOS == "darwin" && onPath("launchctl"):
+		u.detect(kindLaunchd, filepath.Join(agents, launchAgent+".plist"), filepath.Join(agents, cliAgent+".plist"))
+	}
 	return u
 }
 
 // Off reports the version and offers no update.
 func Off(version string) *Updater {
 	return &Updater{version: version}
+}
+
+func (u *Updater) detect(manager kind, selfHosted, cli string) {
+	switch {
+	case exists(selfHosted):
+		u.kind = manager
+	case exists(cli) && u.defaultRoot() && u.getenv("AO_DATA_DIR") == "" && u.getenv("AO_RUN_FILE") == "":
+		u.kind, u.cliService = manager, true
+	}
 }
 
 func installRoot(exe string) string {
@@ -302,7 +317,7 @@ func (u *Updater) launchdPlist() []byte {
 <plist version="1.0"><dict>
 <key>Label</key><string>` + updateLabel + `</string>
 <key>ProgramArguments</key><array>`)
-	for _, arg := range append([]string{"/bin/bash", "-c", launchdRun}, u.installerArgs()...) {
+	for _, arg := range append([]string{"/bin/bash", "-c", launchdLimit + u.script()}, u.installerArgs()...) {
 		b.WriteString("<string>" + text(arg) + "</string>")
 	}
 	b.WriteString("</array>\n<key>EnvironmentVariables</key><dict>")
@@ -335,14 +350,31 @@ func (u *Updater) installerEnv() []string {
 			env = append(env, name+"="+value)
 		}
 	}
+	if u.cliService {
+		for _, pair := range os.Environ() {
+			if strings.HasPrefix(pair, "DO_NOT_TRACK=") || strings.HasPrefix(pair, "AO_TELEMETRY_") && !strings.HasPrefix(pair, "AO_TELEMETRY_APP_VERSION=") {
+				env = append(env, pair)
+			}
+		}
+	}
 	if !u.defaultRoot() {
 		env = append(env, "AO_HOST_INSTALL_DIR="+u.root)
 	}
 	return env
 }
 
+func (u *Updater) script() string {
+	if u.cliService {
+		return cliRun
+	}
+	return installerRun
+}
+
 func (u *Updater) installerArgs() []string {
 	args := []string{"ao-host-update", installerURL, "--upgrade"}
+	if u.cliService {
+		args = []string{"ao-host-update", cliInstallerURL}
+	}
 	if strings.Contains(u.version, "-nightly.") {
 		args = append(args, "--nightly")
 	}
@@ -356,5 +388,5 @@ func (u *Updater) startArgs() []string {
 	for _, pair := range env {
 		args = append(args, "--setenv="+pair)
 	}
-	return slices.Concat(args, []string{"/bin/bash", "-c", installerRun}, u.installerArgs())
+	return slices.Concat(args, []string{"/bin/bash", "-c", u.script()}, u.installerArgs())
 }
