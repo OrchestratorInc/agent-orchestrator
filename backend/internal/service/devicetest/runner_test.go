@@ -34,30 +34,41 @@ func makeTestZip(t *testing.T, files map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
-func stageExtractedAndroid(t *testing.T, buildDir, localName string) {
+func stageAndroidZip(t *testing.T, buildDir, localName string) string {
 	t.Helper()
-	extractDir := filepath.Join(buildDir, localName)
-	os.MkdirAll(extractDir, 0o755)
-	os.WriteFile(filepath.Join(extractDir, "app.apk"), []byte("fake-app"), 0o644)
-	os.WriteFile(filepath.Join(extractDir, "test.apk"), []byte("fake-test"), 0o644)
-	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("fake-app"),
+		"test.apk": []byte("fake-test"),
+	})
+	os.MkdirAll(buildDir, 0o755)
+	os.WriteFile(filepath.Join(buildDir, localName+".zip"), zipContent, 0o644)
+	return digestOf(zipContent)
 }
 
-func fakeAAPT2Script(t *testing.T, appPkg, testPkg, targetPkg, runner string) string {
+func appManifestXML(pkg string) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><manifest package="%s"></manifest>`, pkg)
+}
+
+func testManifestXML(pkg, targetPkg, runner string) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><manifest package="%s" xmlns:android="http://schemas.android.com/apk/res/android"><instrumentation android:name="%s" android:targetPackage="%s"/></manifest>`, pkg, runner, targetPkg)
+}
+
+func fakeApkAnalyzerScript(t *testing.T, appPkg, testPkg, targetPkg, runner string) string {
 	t.Helper()
+	appXML := appManifestXML(appPkg)
+	testXML := testManifestXML(testPkg, targetPkg, runner)
 	script := fmt.Sprintf(`#!/bin/sh
-# fake aapt2 that returns metadata based on APK filename
 base=$(basename "$3")
 case "$base" in
   *test*)
-    printf "package: name='%s'\ninstrumentation: name='%s' (targetPackage='%s')\n"
+    printf '%%s' '%s'
     ;;
   *)
-    printf "package: name='%s'\n"
+    printf '%%s' '%s'
     ;;
 esac
-`, testPkg, runner, targetPkg, appPkg)
-	path := filepath.Join(t.TempDir(), "aapt2")
+`, testXML, appXML)
+	path := filepath.Join(t.TempDir(), "apkanalyzer")
 	os.WriteFile(path, []byte(script), 0o755)
 	return path
 }
@@ -605,7 +616,7 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 	defer srv.Close()
 
 	buildDir := t.TempDir()
-	android := &AndroidPlatform{BuildDir: buildDir}
+	android := &AndroidPlatform{BuildDir: buildDir, run: fakeManifestRun("com.app", "com.test", "com.app", "runner")}
 	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -667,9 +678,7 @@ func TestBuildProvisioningMissingNoURL(t *testing.T) {
 func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	buildDir := t.TempDir()
 	localName := "build-00000000-0000-0000-0000-00000000000f"
-	stageExtractedAndroid(t, buildDir, localName)
-	archiveContent, _ := os.ReadFile(filepath.Join(buildDir, localName+".zip"))
-	digest := digestOf(archiveContent)
+	digest := stageAndroidZip(t, buildDir, localName)
 
 	fetched := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -678,7 +687,7 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	android := &AndroidPlatform{BuildDir: buildDir}
+	android := &AndroidPlatform{BuildDir: buildDir, run: fakeManifestRun("com.app", "com.test", "com.app", "runner")}
 	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -737,7 +746,7 @@ func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
 	correctDigest := digestOf([]byte("expected-content"))
 	buildDir := t.TempDir()
 	localName := "build-00000000-0000-0000-0000-000000000011"
-	stageExtractedAndroid(t, buildDir, localName)
+	stageAndroidZip(t, buildDir, localName)
 
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
@@ -753,8 +762,8 @@ func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for stale cached artifact with wrong digest")
 	}
-	if !strings.Contains(err.Error(), "build digest mismatch") {
-		t.Fatalf("error = %q, want build digest mismatch", err.Error())
+	if !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("error = %q, want digest mismatch", err.Error())
 	}
 }
 
@@ -770,12 +779,13 @@ func TestBuildURLRedactedInErrors(t *testing.T) {
 
 	signedURL := srv.URL + "/builds/secret.apk?token=supersecret&sig=abc123"
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-000000000012",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "secret-build",
-		BuildURL:  signedURL,
-		TestPlan:  "com.test/runner",
+		RequestID:   "00000000-0000-0000-0000-000000000012",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "secret-build",
+		BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildURL:    signedURL,
+		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error")
@@ -798,12 +808,13 @@ func TestBuildURLSchemeRejected(t *testing.T) {
 	runner.TrustedArtifactHost = "artifacts.example.com"
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-000000000013",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-1",
-		BuildURL:  "file:///etc/passwd",
-		TestPlan:  "com.test/runner",
+		RequestID:   "00000000-0000-0000-0000-000000000013",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildURL:    "file:///etc/passwd",
+		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error for file:// URL scheme")
@@ -850,7 +861,7 @@ func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
 	defer srv.Close()
 
 	buildDir := t.TempDir()
-	android := &AndroidPlatform{BuildDir: buildDir}
+	android := &AndroidPlatform{BuildDir: buildDir, run: fakeManifestRun("com.app", "com.test", "com.app", "runner")}
 	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -893,12 +904,13 @@ func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
 	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-000000000021",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-safe",
-		BuildURL:  srv.URL + "/builds/safe.apk",
-		TestPlan:  "com.test/runner",
+		RequestID:   "00000000-0000-0000-0000-000000000021",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-safe",
+		BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildURL:    srv.URL + "/builds/safe.apk",
+		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error for redirect to different host")
@@ -920,12 +932,13 @@ func TestUntrustedArtifactOriginRejected(t *testing.T) {
 	runner.TrustedArtifactHost = "trusted-artifacts.example.com"
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-000000000040",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-1",
-		BuildURL:  srv.URL + "/builds/evil.apk",
-		TestPlan:  "com.test/runner",
+		RequestID:   "00000000-0000-0000-0000-000000000040",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildURL:    srv.URL + "/builds/evil.apk",
+		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error for untrusted artifact origin")
@@ -950,7 +963,7 @@ func TestTrustedArtifactOriginAllowed(t *testing.T) {
 	defer srv.Close()
 
 	buildDir := t.TempDir()
-	android := &AndroidPlatform{BuildDir: buildDir}
+	android := &AndroidPlatform{BuildDir: buildDir, run: fakeManifestRun("com.app", "com.test", "com.app", "runner")}
 	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -981,7 +994,7 @@ func TestEscapedS3ObjectKeyPreserved(t *testing.T) {
 	defer srv.Close()
 
 	buildDir := t.TempDir()
-	android := &AndroidPlatform{BuildDir: buildDir}
+	android := &AndroidPlatform{BuildDir: buildDir, run: fakeManifestRun("com.app", "com.test", "com.app", "runner")}
 	runner := tlsRunner(srv, android, nil)
 
 	escapedPath := "/orgs/org-1/sessions/sess%2Fone/artifacts/build.zip"
@@ -1011,12 +1024,13 @@ func TestAbsentTrustedArtifactHostRejectsDownload(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-000000000043",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-1",
-		BuildURL:  "https://s3.amazonaws.com/bucket/app.apk",
-		TestPlan:  "com.test/runner",
+		RequestID:   "00000000-0000-0000-0000-000000000043",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildURL:    "https://s3.amazonaws.com/bucket/app.apk",
+		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error when TrustedArtifactHost is not configured")
@@ -1207,12 +1221,12 @@ func TestCancelOneRunWhileAnotherDownloadStalled(t *testing.T) {
 	adbDir := t.TempDir()
 	adbScript := filepath.Join(adbDir, "adb")
 	os.WriteFile(adbScript, []byte("#!/bin/sh\necho 'Android Debug Bridge version 1.0.41'\n"), 0o755)
-	android := &AndroidPlatform{BuildDir: buildDir, ADBPath: adbScript}
+	android := &AndroidPlatform{BuildDir: buildDir, run: fakeManifestRun("com.app", "com.test", "com.app", "runner")}
 	runner := tlsRunner(srv, android, nil)
 
 	stalledID := "00000000-0000-0000-0000-000000000050"
 	secondID := "00000000-0000-0000-0000-000000000051"
-	stageExtractedAndroid(t, buildDir, "build-"+secondID)
+	secondDigest := stageAndroidZip(t, buildDir, "build-"+secondID)
 
 	type startResult struct {
 		status Status
@@ -1221,12 +1235,13 @@ func TestCancelOneRunWhileAnotherDownloadStalled(t *testing.T) {
 	done := make(chan startResult, 1)
 	go func() {
 		s, err := runner.StartTest(context.Background(), StartRequest{
-			RequestID: stalledID,
-			Platform:  "android",
-			DeviceID:  "serial-stall",
-			BuildRef:  "stall-build",
-			BuildURL:  srv.URL + "/builds/stall.apk",
-			TestPlan:  "com.test/runner",
+			RequestID:   stalledID,
+			Platform:    "android",
+			DeviceID:    "serial-stall",
+			BuildRef:    "stall-build",
+			BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+			BuildURL:    srv.URL + "/builds/stall.apk",
+			TestPlan:    "com.test/runner",
 		})
 		done <- startResult{s, err}
 	}()
@@ -1240,11 +1255,12 @@ func TestCancelOneRunWhileAnotherDownloadStalled(t *testing.T) {
 	}
 
 	status, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: secondID,
-		Platform:  "android",
-		DeviceID:  "serial-second",
-		BuildRef:  "second-build",
-		TestPlan:  "com.test/runner",
+		RequestID:   secondID,
+		Platform:    "android",
+		DeviceID:    "serial-second",
+		BuildRef:    "second-build",
+		BuildDigest: secondDigest,
+		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
 		t.Fatalf("second StartTest must not block on stalled download: %v", err)
@@ -1284,13 +1300,14 @@ func TestCancelDuringDownloadBeforeInstall(t *testing.T) {
 	done := make(chan startResult, 1)
 	go func() {
 		s, err := runner.StartTest(context.Background(), StartRequest{
-			RequestID: reqID,
-			Platform:  "android",
-			DeviceID:  "serial-X",
-			BuildRef:  "download-build",
-			BuildURL:  srv.URL + "/builds/download.apk",
-			TestPlan:  "com.test/runner",
-			ExpiresAt: time.Now().Add(5 * time.Second),
+			RequestID:   reqID,
+			Platform:    "android",
+			DeviceID:    "serial-X",
+			BuildRef:    "download-build",
+			BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+			BuildURL:    srv.URL + "/builds/download.apk",
+			TestPlan:    "com.test/runner",
+			ExpiresAt:   time.Now().Add(5 * time.Second),
 		})
 		done <- startResult{s, err}
 	}()
@@ -1458,7 +1475,8 @@ func TestCancelDuringDownloadDuplicateStartStaysCancelled(t *testing.T) {
 	go func() {
 		s, err := runner.StartTest(context.Background(), StartRequest{
 			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
-			BuildRef: "build-1", BuildURL: srv.URL + "/builds/app.apk",
+			BuildRef: "build-1", BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+			BuildURL: srv.URL + "/builds/app.apk",
 			TestPlan: "com.test/runner", ExpiresAt: time.Now().Add(5 * time.Second),
 		})
 		done <- startResult{s, err}
@@ -1826,12 +1844,13 @@ func TestBuildURLTransportErrorRedacted(t *testing.T) {
 	signedURL := "https://" + host + "/builds/app.apk?" + sentinelQuery
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-000000000090",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-1",
-		BuildURL:  signedURL,
-		TestPlan:  "com.test/runner",
+		RequestID:   "00000000-0000-0000-0000-000000000090",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildURL:    signedURL,
+		TestPlan:    "com.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error from closed server")
@@ -2240,19 +2259,20 @@ RESULT
 done
 `), 0o755)
 
-	fakeAAPT2 := fakeAAPT2Script(t, "com.example.app", "com.example.test", "com.example.app", "androidx.test.runner.AndroidJUnitRunner")
+	fakeAnalyzer := fakeApkAnalyzerScript(t, "com.example.app", "com.example.test", "com.example.app", "androidx.test.runner.AndroidJUnitRunner")
 	buildDir := t.TempDir()
-	stageExtractedAndroid(t, buildDir, "build-00000000-0000-0000-0000-0000000000c0")
+	digest := stageAndroidZip(t, buildDir, "build-00000000-0000-0000-0000-0000000000c0")
 
-	android := &AndroidPlatform{ADBPath: fakeADB, AAPT2Path: fakeAAPT2, BuildDir: buildDir}
+	android := &AndroidPlatform{ADBPath: fakeADB, ApkAnalyzerPath: fakeAnalyzer, BuildDir: buildDir}
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-0000000000c0",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-1",
-		TestPlan:  "com.example.test/androidx.test.runner.AndroidJUnitRunner",
+		RequestID:   "00000000-0000-0000-0000-0000000000c0",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		TestPlan:    "com.example.test/androidx.test.runner.AndroidJUnitRunner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2289,19 +2309,20 @@ RESULT
 done
 `), 0o755)
 
-	fakeAAPT2 := fakeAAPT2Script(t, "com.example.app", "com.example.test", "com.example.app", "androidx.test.runner.AndroidJUnitRunner")
+	fakeAnalyzer := fakeApkAnalyzerScript(t, "com.example.app", "com.example.test", "com.example.app", "androidx.test.runner.AndroidJUnitRunner")
 	buildDir := t.TempDir()
-	stageExtractedAndroid(t, buildDir, "build-00000000-0000-0000-0000-0000000000c1")
+	digest := stageAndroidZip(t, buildDir, "build-00000000-0000-0000-0000-0000000000c1")
 
-	android := &AndroidPlatform{ADBPath: fakeADB, AAPT2Path: fakeAAPT2, BuildDir: buildDir}
+	android := &AndroidPlatform{ADBPath: fakeADB, ApkAnalyzerPath: fakeAnalyzer, BuildDir: buildDir}
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "00000000-0000-0000-0000-0000000000c1",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "build-1",
-		TestPlan:  "com.example.test/androidx.test.runner.AndroidJUnitRunner",
+		RequestID:   "00000000-0000-0000-0000-0000000000c1",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		TestPlan:    "com.example.test/androidx.test.runner.AndroidJUnitRunner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2427,11 +2448,23 @@ func stageExtractedIOS(t *testing.T, buildDir, localName string) {
 	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
 }
 
+func stageIOSZip(t *testing.T, buildDir, localName string) string {
+	t.Helper()
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist": []byte("<plist/>"),
+		"App.app/App":        []byte("fake-binary"),
+		"App.xctestrun":      []byte("fake-xctestrun"),
+	})
+	os.MkdirAll(buildDir, 0o755)
+	os.WriteFile(filepath.Join(buildDir, localName+".zip"), zipContent, 0o644)
+	return digestOf(zipContent)
+}
+
 func TestInterleavedIOSRequestsNoRace(t *testing.T) {
 	gate := make(chan struct{})
 	buildDir := t.TempDir()
-	stageExtractedIOS(t, buildDir, "build-00000000-0000-0000-0000-0000000000d0")
-	stageExtractedIOS(t, buildDir, "build-00000000-0000-0000-0000-0000000000d1")
+	digest1 := stageIOSZip(t, buildDir, "build-00000000-0000-0000-0000-0000000000d0")
+	digest2 := stageIOSZip(t, buildDir, "build-00000000-0000-0000-0000-0000000000d1")
 	ios := &IOSPhysicalPlatform{
 		BuildDir: buildDir,
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -2450,11 +2483,11 @@ func TestInterleavedIOSRequestsNoRace(t *testing.T) {
 
 	req1 := StartRequest{
 		RequestID: "00000000-0000-0000-0000-0000000000d0",
-		Platform:  "ios", DeviceID: "UDID-1", BuildRef: "build-1", TestPlan: "com.example.UITests",
+		Platform:  "ios", DeviceID: "UDID-1", BuildRef: "build-1", BuildDigest: digest1, TestPlan: "com.example.UITests",
 	}
 	req2 := StartRequest{
 		RequestID: "00000000-0000-0000-0000-0000000000d1",
-		Platform:  "ios", DeviceID: "UDID-2", BuildRef: "build-2", TestPlan: "com.example.UITests",
+		Platform:  "ios", DeviceID: "UDID-2", BuildRef: "build-2", BuildDigest: digest2, TestPlan: "com.example.UITests",
 	}
 
 	_, err1 := runner.StartTest(context.Background(), req1)
@@ -2512,9 +2545,9 @@ done
 	}))
 	defer srv.Close()
 
-	fakeAAPT2 := fakeAAPT2Script(t, "com.example.app", "com.example.test", "com.example.app", "runner")
+	fakeAnalyzer := fakeApkAnalyzerScript(t, "com.example.app", "com.example.test", "com.example.app", "runner")
 	buildDir := t.TempDir()
-	android := &AndroidPlatform{ADBPath: fakeADB, AAPT2Path: fakeAAPT2, BuildDir: buildDir}
+	android := &AndroidPlatform{ADBPath: fakeADB, ApkAnalyzerPath: fakeAnalyzer, BuildDir: buildDir}
 	runner := tlsRunner(srv, android, nil)
 
 	entries, _ := os.ReadDir(buildDir)
@@ -2965,7 +2998,7 @@ func TestCachedExtractionMatchesPinnedArchive(t *testing.T) {
 	}
 }
 
-func fakeAAPT2Badging(appPkg, testPkg, targetPkg, runner string) func(context.Context, string, ...string) ([]byte, error) {
+func fakeManifestRun(appPkg, testPkg, targetPkg, runner string) func(context.Context, string, ...string) ([]byte, error) {
 	return func(_ context.Context, name string, args ...string) ([]byte, error) {
 		for i, a := range args {
 			if a == "install" && i+3 < len(args) {
@@ -2977,13 +3010,12 @@ func fakeAAPT2Badging(appPkg, testPkg, targetPkg, runner string) func(context.Co
 			if a == "instrument" {
 				return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
 			}
-			if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+			if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
 				apkPath := filepath.Base(args[i+2])
 				if strings.Contains(apkPath, "test") {
-					out := fmt.Sprintf("package: name='%s'\ninstrumentation: name='%s' (targetPackage='%s')\n", testPkg, runner, targetPkg)
-					return []byte(out), nil
+					return []byte(testManifestXML(testPkg, targetPkg, runner)), nil
 				}
-				return []byte(fmt.Sprintf("package: name='%s'\n", appPkg)), nil
+				return []byte(appManifestXML(appPkg)), nil
 			}
 		}
 		return []byte("ok"), nil
@@ -3018,12 +3050,12 @@ func TestStartTestInstallsPinnedArchiveContent(t *testing.T) {
 				if a == "instrument" {
 					return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
 				}
-				if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+				if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
 					apkPath := filepath.Base(args[i+2])
 					if strings.Contains(apkPath, "test") {
-						return []byte("package: name='com.test'\ninstrumentation: name='runner' (targetPackage='com.app')\n"), nil
+						return []byte(testManifestXML("com.test", "com.app", "runner")), nil
 					}
-					return []byte("package: name='com.app'\n"), nil
+					return []byte(appManifestXML("com.app")), nil
 				}
 			}
 			return []byte("ok"), nil
@@ -3106,12 +3138,12 @@ func TestStartTestReExtractsFromCachedZIP(t *testing.T) {
 				if a == "instrument" {
 					return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
 				}
-				if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+				if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
 					apkPath := filepath.Base(args[i+2])
 					if strings.Contains(apkPath, "test") {
-						return []byte("package: name='com.test'\ninstrumentation: name='runner' (targetPackage='com.app')\n"), nil
+						return []byte(testManifestXML("com.test", "com.app", "runner")), nil
 					}
-					return []byte("package: name='com.app'\n"), nil
+					return []byte(appManifestXML("com.app")), nil
 				}
 			}
 			return []byte("ok"), nil
@@ -3214,12 +3246,12 @@ func TestAPKMetadataMismatchBlocksInstallAndRun(t *testing.T) {
 							runCount++
 							return []byte("OK (1 test)"), nil
 						}
-						if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+						if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
 							apkPath := filepath.Base(args[i+2])
 							if strings.Contains(apkPath, "test") {
-								return []byte(fmt.Sprintf("package: name='%s'\ninstrumentation: name='%s' (targetPackage='%s')\n", tc.testPkg, tc.runner, tc.target)), nil
+								return []byte(testManifestXML(tc.testPkg, tc.target, tc.runner)), nil
 							}
-							return []byte(fmt.Sprintf("package: name='%s'\n", tc.appPkg)), nil
+							return []byte(appManifestXML(tc.appPkg)), nil
 						}
 					}
 					return []byte("ok"), nil
@@ -3274,12 +3306,12 @@ func TestAPKMetadataNoInstrumentationBlocksRun(t *testing.T) {
 				if a == "version" {
 					return []byte("Android Debug Bridge version 1.0.41"), nil
 				}
-				if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+				if a == "manifest" && i+1 < len(args) && args[i+1] == "print" && i+2 < len(args) {
 					apkPath := filepath.Base(args[i+2])
 					if strings.Contains(apkPath, "test") {
-						return []byte("package: name='com.test'\n"), nil
+						return []byte(appManifestXML("com.test")), nil
 					}
-					return []byte("package: name='com.app'\n"), nil
+					return []byte(appManifestXML("com.app")), nil
 				}
 			}
 			return []byte("ok"), nil

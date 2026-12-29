@@ -72,6 +72,16 @@ func makeControllerTestZip(t *testing.T, files map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
+func fakeControllerApkAnalyzer(t *testing.T, appPkg, testPkg, targetPkg, runner string) string {
+	t.Helper()
+	appXML := `<?xml version="1.0" encoding="utf-8"?><manifest package="` + appPkg + `"></manifest>`
+	testXML := `<?xml version="1.0" encoding="utf-8"?><manifest package="` + testPkg + `" xmlns:android="http://schemas.android.com/apk/res/android"><instrumentation android:name="` + runner + `" android:targetPackage="` + targetPkg + `"/></manifest>`
+	script := "#!/bin/sh\nbase=$(basename \"$3\")\ncase \"$base\" in\n  *test*)\n    printf '%s' '" + testXML + "'\n    ;;\n  *)\n    printf '%s' '" + appXML + "'\n    ;;\nesac\n"
+	path := filepath.Join(t.TempDir(), "apkanalyzer")
+	os.WriteFile(path, []byte(script), 0o755)
+	return path
+}
+
 func deviceTestRouter(runner *devicetest.Runner) http.Handler {
 	r := chi.NewRouter()
 	c := &controllers.DeviceTestsController{Runner: runner}
@@ -197,7 +207,8 @@ for arg in "$@"; do
 done
 `), 0o755)
 
-	android := &devicetest.AndroidPlatform{BuildDir: buildDir, ADBPath: fakeADB}
+	fakeAnalyzer := fakeControllerApkAnalyzer(t, "com.example.app", "com.example.test", "com.example.app", "InstrumentationTestRunner")
+	android := &devicetest.AndroidPlatform{BuildDir: buildDir, ADBPath: fakeADB, ApkAnalyzerPath: fakeAnalyzer}
 	runner := devicetest.NewRunner(android, nil)
 	srvURL, _ := url.Parse(artifactServer.URL)
 	runner.TrustedArtifactHost = srvURL.Host

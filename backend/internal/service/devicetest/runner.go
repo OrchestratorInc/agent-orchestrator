@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -191,16 +192,14 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	}
 
 	localName := localBuildName(req.RequestID)
-	if req.BuildURL != "" {
-		if err := r.fetchBuildIfMissing(runCtx, p, req, localName); err != nil {
-			ctxErr := runCtx.Err()
-			runCancel()
-			r.removeRun(req.RequestID)
-			if ctxErr != nil {
-				return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build download"}}, nil
-			}
-			return Status{}, fmt.Errorf("build provisioning failed: %w", err)
+	if err := r.fetchBuildIfMissing(runCtx, p, req, localName); err != nil {
+		ctxErr := runCtx.Err()
+		runCancel()
+		r.removeRun(req.RequestID)
+		if ctxErr != nil {
+			return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build download"}}, nil
 		}
+		return Status{}, fmt.Errorf("build provisioning failed: %w", err)
 	}
 
 	paths, err := p.VerifyBuild(ctx, localName)
@@ -208,18 +207,6 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		runCancel()
 		r.removeRun(req.RequestID)
 		return Status{}, fmt.Errorf("build verification failed: %w", err)
-	}
-
-	if req.BuildDigest != "" {
-		digestTarget := paths.ArchivePath
-		if digestTarget == "" {
-			digestTarget = paths.AppPath
-		}
-		if err := verifyDigest(digestTarget, req.BuildDigest); err != nil {
-			runCancel()
-			r.removeRun(req.RequestID)
-			return Status{}, fmt.Errorf("build digest mismatch: %w", err)
-		}
 	}
 
 	if ap, ok := p.(*AndroidPlatform); ok {
@@ -381,8 +368,9 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	case *IOSPhysicalPlatform:
 		buildDir = pp.BuildDir
 	default:
-		return errors.New("platform does not support build provisioning")
+		return nil
 	}
+
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		return fmt.Errorf("creating build directory: %w", err)
 	}
@@ -390,6 +378,12 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	archiveDest := filepath.Join(buildDir, localName+".zip")
 
 	if _, err := os.Stat(archiveDest); err != nil {
+		if req.BuildURL == "" {
+			return nil
+		}
+		if req.BuildDigest == "" {
+			return errors.New("build digest is required")
+		}
 		safeURL, err := validateBuildURL(req.BuildURL, r.TrustedArtifactHost)
 		if err != nil {
 			return err
@@ -453,17 +447,20 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 			os.Remove(tmp)
 			return fmt.Errorf("installing build artifact: %w", err)
 		}
+	}
 
-		if req.BuildDigest != "" {
-			if err := verifyDigest(archiveDest, req.BuildDigest); err != nil {
-				os.Remove(archiveDest)
-				return fmt.Errorf("downloaded artifact: %w", err)
-			}
-		}
+	if req.BuildDigest == "" {
+		return errors.New("build digest is required for cached archive")
+	}
+	if err := verifyDigest(archiveDest, req.BuildDigest); err != nil {
+		os.Remove(archiveDest)
+		return fmt.Errorf("archive digest mismatch: %w", err)
 	}
 
 	extractDir := filepath.Join(buildDir, localName)
-	os.RemoveAll(extractDir)
+	if err := os.RemoveAll(extractDir); err != nil {
+		return fmt.Errorf("cleaning extraction directory: %w", err)
+	}
 	if err := extractZip(archiveDest, extractDir, req.Platform); err != nil {
 		os.RemoveAll(extractDir)
 		return fmt.Errorf("extracting build archive: %w", err)
@@ -615,10 +612,10 @@ func redactURL(u string) string {
 }
 
 type AndroidPlatform struct {
-	ADBPath   string
-	AAPT2Path string
-	BuildDir  string
-	run       func(ctx context.Context, name string, args ...string) ([]byte, error)
+	ADBPath         string
+	ApkAnalyzerPath string
+	BuildDir        string
+	run             func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 func (a *AndroidPlatform) Available(ctx context.Context) error {
@@ -769,29 +766,42 @@ type apkMetadata struct {
 	InstrumentationRunner string
 }
 
-var (
-	aapt2PackagePattern         = regexp.MustCompile(`package:\s+name='([^']+)'`)
-	aapt2InstrumentationPattern = regexp.MustCompile(`instrumentation:\s+name='([^']+)'\s+\(targetPackage='([^']+)'\)`)
-)
-
-func parseAPKBadging(output string) apkMetadata {
+func parseManifestXML(xmlData string) apkMetadata {
 	m := apkMetadata{}
-	if match := aapt2PackagePattern.FindStringSubmatch(output); match != nil {
-		m.PackageName = match[1]
+	type manifest struct {
+		Package         string `xml:"package,attr"`
+		Instrumentation []struct {
+			Name          string `xml:"http://schemas.android.com/apk/res/android name,attr"`
+			TargetPackage string `xml:"http://schemas.android.com/apk/res/android targetPackage,attr"`
+		} `xml:"instrumentation"`
 	}
-	if match := aapt2InstrumentationPattern.FindStringSubmatch(output); match != nil {
-		m.InstrumentationRunner = match[1]
-		m.InstrumentationTarget = match[2]
+	var doc manifest
+	if err := xml.Unmarshal([]byte(xmlData), &doc); err != nil {
+		return m
+	}
+	m.PackageName = doc.Package
+	if len(doc.Instrumentation) == 1 {
+		inst := doc.Instrumentation[0]
+		m.InstrumentationTarget = inst.TargetPackage
+		runner := inst.Name
+		if strings.HasPrefix(runner, ".") && doc.Package != "" {
+			runner = doc.Package + runner
+		}
+		m.InstrumentationRunner = runner
 	}
 	return m
 }
 
 func (a *AndroidPlatform) readAPKMetadata(ctx context.Context, apkPath string) (apkMetadata, error) {
-	out, err := a.exec(ctx, a.aapt2Path(), "dump", "badging", apkPath)
+	out, err := a.exec(ctx, a.apkAnalyzerPath(), "manifest", "print", apkPath)
 	if err != nil {
-		return apkMetadata{}, fmt.Errorf("aapt2 dump badging failed for %s: %w", filepath.Base(apkPath), err)
+		return apkMetadata{}, fmt.Errorf("apkanalyzer manifest print failed for %s: %w", filepath.Base(apkPath), err)
 	}
-	return parseAPKBadging(string(out)), nil
+	m := parseManifestXML(string(out))
+	if m.PackageName == "" {
+		return apkMetadata{}, fmt.Errorf("no package name in manifest of %s", filepath.Base(apkPath))
+	}
+	return m, nil
 }
 
 func (a *AndroidPlatform) verifyAPKMetadata(ctx context.Context, paths BuildPaths, testPlan string) error {
@@ -799,16 +809,10 @@ func (a *AndroidPlatform) verifyAPKMetadata(ctx context.Context, paths BuildPath
 	if err != nil {
 		return fmt.Errorf("cannot read app APK metadata: %w", err)
 	}
-	if appMeta.PackageName == "" {
-		return fmt.Errorf("app APK has no package name")
-	}
 
 	testMeta, err := a.readAPKMetadata(ctx, paths.TestPath)
 	if err != nil {
 		return fmt.Errorf("cannot read test APK metadata: %w", err)
-	}
-	if testMeta.PackageName == "" {
-		return fmt.Errorf("test APK has no package name")
 	}
 	if testMeta.InstrumentationTarget == "" {
 		return fmt.Errorf("test APK has no instrumentation target")
@@ -834,11 +838,11 @@ func (a *AndroidPlatform) verifyAPKMetadata(ctx context.Context, paths BuildPath
 	return nil
 }
 
-func (a *AndroidPlatform) aapt2Path() string {
-	if a.AAPT2Path != "" {
-		return a.AAPT2Path
+func (a *AndroidPlatform) apkAnalyzerPath() string {
+	if a.ApkAnalyzerPath != "" {
+		return a.ApkAnalyzerPath
 	}
-	return "aapt2"
+	return "apkanalyzer"
 }
 
 func (a *AndroidPlatform) exec(ctx context.Context, name string, args ...string) ([]byte, error) {
