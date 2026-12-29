@@ -2360,6 +2360,19 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
 			expect(workingRows()).toHaveLength(1);
 			hidden.unmount();
+			const sending = { ...human("local:ask-2", 9, "And the open PRs?"), id: "local:ask-2", delivery: "sending" as const };
+			const unsent = show(running("t3", [human("t3", 3, "Check CI"), busy, sending], ["local:ask-2"]), { session: cloudSession });
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			unsent.unmount();
+			const twice = show(running("t3", [wake, busy, sending, { ...sending, ...human("local:ask-3", 10, "And the failing ones?"), id: "local:ask-3" }], ["local:ask-2", "local:ask-3"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			twice.unmount();
+			const retry: ConversationActivity = { ...busy, id: "t3-retry", activityKind: "system", summary: "Reconnecting", detail: { event: "provider.failure" } };
+			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession, queuedSteerErrors: { t4: "The agent did not take it." } });
+			expect(workingRows()).toHaveLength(1);
+			expect(screen.getByText("The agent did not take it.").closest("[data-bubble-actions]")).not.toHaveClass("opacity-0");
+			retrying.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
