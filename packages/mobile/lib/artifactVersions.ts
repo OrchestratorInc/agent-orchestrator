@@ -102,7 +102,7 @@ export const BASE_PAGE_CSS = "html{font:14px/1.5 var(--font-sans);color:var(--fo
 	+ ":root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}";
 
 export const THEME_CANVAS_CSS = "html{background:var(--background)}";
-const PAGE_NOT_STYLE = /<script\b.*?<\/script\s*>|\/\*.*?\*\/|<!--.*?-->/gis;
+const PAGE_NOT_STYLE = /<script\b.*?<\/script\b[^>]*>|\/\*.*?\*\/|<!--.*?--!?>/gis;
 const PAGE_CANVAS = /(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#][^\s,{}<>+~:[.#]*|\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*\s*(?:,[^{}<>]*)?\{(?:[^{}]*[;\s])?background(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'](?:[^"']*[;\s])?background|class\s*=\s*["'][^"']*\bbg-)/is;
 
 // A BOM, whitespace and comments may precede the doctype.
