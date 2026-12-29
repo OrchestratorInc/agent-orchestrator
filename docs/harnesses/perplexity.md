@@ -121,7 +121,9 @@ set to ask before a switch can decline it in Chat; `perplexity device edit
 
 Switching from the terminal to Chat reads the session's whole local transcript.
 Chat keeps the turns it saved itself, because the transcript never holds the
-text of a question, and adds the terminal turns that came after them.
+text of a question, and adds the terminal turns that came after them. The
+device note is left out of what Chat shows, and the remembered device id
+survives the switch.
 
 ## Limits
 

@@ -20,6 +20,7 @@ type NativeSessionState struct {
 	NativeID     string          `json:"nativeId,omitempty"`
 	NativeModel  string          `json:"nativeModel,omitempty"`
 	NativeEffort string          `json:"nativeEffort,omitempty"`
+	NativeDevice string          `json:"nativeDevice,omitempty"`
 	Transcript   []TranscriptRow `json:"transcript,omitempty"`
 }
 
@@ -144,6 +145,7 @@ func refreshSessionState(current, supplied NativeSessionState) NativeSessionStat
 	refreshed.Cwd = supplied.Cwd
 	refreshed.NativeModel = cmp.Or(supplied.NativeModel, current.NativeModel)
 	refreshed.NativeEffort = cmp.Or(supplied.NativeEffort, current.NativeEffort)
+	refreshed.NativeDevice = cmp.Or(supplied.NativeDevice, current.NativeDevice)
 	refreshed.Transcript = mergeTranscript(current.Transcript, supplied.Transcript)
 	return refreshed
 }

@@ -60,6 +60,8 @@ func runPerplexityTestProcess(args []string) (int, bool) {
 				Recipe: recipe, Provider: *provider, StateDir: *stateDir, Model: *model, Mode: ports.PermissionMode(*mode),
 			}, os.Stdin, os.Stdout)
 		}
+	case "device":
+		fmt.Println(`{"state":"connected","device_id":"device-test"}`)
 	case "computer":
 		err = runFakePerplexity(args[2:])
 	default:
@@ -73,6 +75,10 @@ func runPerplexityTestProcess(args []string) (int, bool) {
 }
 
 func runFakePerplexity(args []string) error {
+	if strings.HasPrefix(strings.Join(args, " "), "session pending ") {
+		fmt.Printf("{\"id\":%q,\"pending\":null}\n", perplexityTestNativeID)
+		return nil
+	}
 	if args[0] != "exec" {
 		fmt.Println(`{}`)
 		return nil
@@ -81,12 +87,17 @@ func runFakePerplexity(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The bridge has not seen this session's device work, so every prompt starts with the device note.
+	note, message, noted := strings.Cut(string(prompt), "\n\n")
+	if !noted || !strings.Contains(note, "device-test") {
+		return fmt.Errorf("prompt has no device note: %q", prompt)
+	}
 	fmt.Printf("{\"type\":\"session.started\",\"thread_id\":%q}\n", perplexityTestNativeID)
-	if string(prompt) == perplexityTestNoReply {
+	if message == perplexityTestNoReply {
 		fmt.Println(`{"type":"turn.failed","error":{"message":"provider failed"}}`)
 		return logPerplexityTurn(string(prompt))
 	}
-	reply := "reply to " + string(prompt)
+	reply := "reply to " + message
 	fmt.Printf("{\"type\":\"item.completed\",\"item\":{\"id\":\"a\",\"kind\":\"answer_markdown\",\"markdown\":%q}}\n", reply)
 	return logPerplexityTurn(string(prompt), reply)
 }

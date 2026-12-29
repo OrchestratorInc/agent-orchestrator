@@ -185,6 +185,47 @@ func TestPerplexityReturnsToChatAfterAQuestionAnsweredInChat(t *testing.T) {
 	h.checkReplay(updates)
 }
 
+func TestPerplexityHandoffKeepsTheDeviceAndHidesItsNote(t *testing.T) {
+	const bridgeID = "019fc430-1234-7abc-8def-0123456789ab"
+	h := newPerplexityHandoff(t)
+	h.want = []string{"user:hi", "agent:hello"}
+	h.log("hi", "hello")
+	toTerminal := func(device string) {
+		t.Helper()
+		state := bridgestate.NativeSessionState{
+			ID: bridgeID, Cwd: h.workspace, NativeID: perplexityNativeID, NativeDevice: device,
+			Transcript: []bridgestate.TranscriptRow{{Role: "user", Text: "hi"}, {Role: "agent", Text: "hello"}},
+		}
+		if err := bridgestate.PrepareSessionState(h.stateDir(), state); err != nil {
+			t.Fatal(err)
+		}
+		if err := bridgestate.CloneNativeSession(h.stateDir(), bridgeID, perplexityNativeID, h.workspace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toTerminal("device-old")
+	toTerminal("device-new")
+	h.switchTo(domain.SessionModeChat)
+	a, _ := h.chat("perplexity")
+	turn := a.newTurn(a.sessions[perplexityNativeID], "continue")
+	if turn.NativeDevice != "device-new" {
+		t.Fatalf("device after the switch = %q, want device-new", turn.NativeDevice)
+	}
+	turn.Device = "device-next"
+	invocation, err := a.cfg.Recipe.Build(turn)
+	if err != nil || !strings.Contains(invocation.Stdin, "device-next") {
+		t.Fatalf("prompt = %q, %v; want the device note", invocation.Stdin, err)
+	}
+	h.log(invocation.Stdin, "continued")
+	h.chatTurn(a, "continue", "continued")
+
+	h.switchTo(domain.SessionModeTUI)
+	h.terminalTurn("one more", "done")
+	h.switchTo(domain.SessionModeChat)
+	_, updates := h.chat("perplexity")
+	h.checkReplay(updates)
+}
+
 func TestPerplexityForksOnlyForAnEffortPickedInChat(t *testing.T) {
 	models := []ports.AgentModelInfo{{ID: "glm", Label: "GLM", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"}}
 	for _, tt := range []struct{ pick, want string }{
@@ -232,6 +273,7 @@ func TestPerplexityKeepsTheForkMadeForAPickedEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := h.chat(provider, ports.AgentModelInfo{ID: "glm", Label: "GLM", Efforts: []string{"medium", "high"}, DefaultEffort: "medium"})
+	a.cfg.Recipe.Device = nil // the fake provider logs every call as a turn
 	if _, err := a.SetSessionConfigOption(context.Background(), acpsdk.SetSessionConfigOptionRequest{ValueId: &acpsdk.SetSessionConfigOptionValueId{
 		SessionId: perplexityNativeID, ConfigId: effortOptionID, Value: "high",
 	}}); err != nil {

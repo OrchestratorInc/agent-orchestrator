@@ -151,7 +151,7 @@ func readTranscript(path string, tail int64) ([]transcriptEntry, error) {
 		entry := transcriptEntry{ID: item.ID, At: record.At}
 		switch item.Kind {
 		case "user_message":
-			entry.Text = strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+instructionsSkill+" "))
+			entry.Text = withoutDeviceNote(strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+instructionsSkill+" ")))
 			// Perplexity rewrites old prompts when a session resumes; only the creation time stays the same.
 			if !item.CreatedAt.IsZero() {
 				entry.At = item.CreatedAt
