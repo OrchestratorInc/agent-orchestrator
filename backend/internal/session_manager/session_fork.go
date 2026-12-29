@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -713,6 +715,19 @@ func (f forkTranscript) openFolder(ctx context.Context) (*os.Root, string) {
 	return folder, filepath.Base(f.Path)
 }
 
+func openForkFile(ctx context.Context, folder *os.Root, name string) *os.File {
+	base := filepath.Base(name)
+	if ctx.Err() != nil || !filepath.IsLocal(base) || base != name || base == "." {
+		return nil
+	}
+	parent, err := folder.Open(".")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = parent.Close() }()
+	return openForkFileAt(parent, base)
+}
+
 func (f *forkTranscript) fingerprint(ctx context.Context, folder *os.Root, name string) bool {
 	if ctx.Err() != nil {
 		return false
@@ -721,13 +736,13 @@ func (f *forkTranscript) fingerprint(ctx context.Context, folder *os.Root, name 
 	if err != nil || !info.Mode().IsRegular() || f.Size <= 0 || info.Size() < f.Size {
 		return false
 	}
-	file, err := folder.Open(name)
-	if err != nil {
+	file := openForkFile(ctx, folder, name)
+	if file == nil {
 		return false
 	}
 	defer func() { _ = file.Close() }()
 	opened, id := sessionartifacts.StatIdentity(ctx, file)
-	if !os.SameFile(info, opened) || !id.SameFile(id) {
+	if !os.SameFile(info, opened) || !opened.Mode().IsRegular() || !id.SameFile(id) {
 		return false
 	}
 	f.File = id
@@ -804,8 +819,13 @@ func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionR
 		return forkTranscript{}
 	}
 	var f forkTranscript
-	data, err := root.ReadFile(record)
-	if err != nil || json.Unmarshal(data, &f) != nil || f.SessionID != rec.ID || f.CreatedAt != rec.CreatedAt.UnixMilli() || f.Harness != rec.Harness {
+	file := openForkFile(ctx, root, record)
+	if file == nil {
+		return forkTranscript{}
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil || len(data) > 4096 || json.Unmarshal(data, &f) != nil || f.SessionID != rec.ID || f.CreatedAt != rec.CreatedAt.UnixMilli() || f.Harness != rec.Harness {
 		return forkTranscript{}
 	}
 	dir, rel := m.locateForkTranscript(ctx, rec, f.NativeID, "", env)
@@ -829,13 +849,62 @@ func (m *Manager) removeForkTranscript(ctx context.Context, rec domain.SessionRe
 		return
 	}
 	defer func() { _ = folder.Close() }()
-	current := f
-	if !current.fingerprint(ctx, folder, name) || !current.File.SameFile(f.File) || current.Digest != f.Digest {
+	if !f.matches(ctx, folder, name) {
 		return
 	}
-	if err := folder.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := f.claimAndRemove(ctx, folder, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.logger.Warn("session fork: remove the agent's session copy", "session", rec.ID, "err", err)
 	}
+}
+
+func (f forkTranscript) matches(ctx context.Context, folder *os.Root, name string) bool {
+	current := f
+	return current.fingerprint(ctx, folder, name) && current.File.SameFile(f.File) && current.Digest == f.Digest
+}
+
+func (f forkTranscript) claimAndRemove(ctx context.Context, folder *os.Root, name string) error {
+	source, err := folder.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	private := ".ao-fork-" + rand.Text()
+	if err := folder.Mkdir(private, 0o700); err != nil {
+		return err
+	}
+	defer removeForkClaimDir(source, private)
+	held, err := folder.OpenRoot(private)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = held.Close() }()
+	target, err := held.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Close() }()
+	dir, err := folder.Lstat(private)
+	if err != nil {
+		return err
+	}
+	if opened, err := target.Stat(); err != nil || !dir.IsDir() || !os.SameFile(dir, opened) {
+		return errors.New("fork cleanup directory changed")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := fspath.RenameNoReplaceAt(source, target, name); err != nil {
+		return err
+	}
+	if f.matches(ctx, held, name) {
+		if err = held.Remove(name); err == nil {
+			return nil
+		}
+	}
+	if restoreErr := fspath.RenameNoReplaceAt(target, source, name); restoreErr != nil {
+		return errors.Errorf("preserved transcript in %s: %w", private, restoreErr)
+	}
+	return err
 }
 
 // ForkRetrier rebuilds the copy step for a fork whose start failed.

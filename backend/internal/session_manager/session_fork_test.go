@@ -247,7 +247,10 @@ type transcriptAgent struct {
 	project string
 }
 
-func (a transcriptAgent) NativeSessionConfigDir(context.Context, map[string]string) (string, error) {
+func (a transcriptAgent) NativeSessionConfigDir(_ context.Context, env map[string]string) (string, error) {
+	if dir := env["CLAUDE_CONFIG_DIR"]; dir != "" {
+		return dir, nil
+	}
 	return a.dir, nil
 }
 
@@ -322,6 +325,73 @@ func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(native, "native-mer-0.jsonl")); err != nil {
 			t.Fatalf("%s: source's native session removed: %v", harness, err)
 		}
+	}
+}
+
+func TestDeletingForkUsesLaunchAccount(t *testing.T) {
+	for _, account := range []string{"acct-b", "device-claude"} {
+		t.Run(account, func(t *testing.T) {
+			m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
+			fork := m.store.(lineageStore).sessions["mer-5"]
+			var log []string
+			accounts := newTransitionAccounts(&log)
+			accounts.homes["acct-b"] = t.TempDir()
+			accounts.bound[fork.ID] = "acct-b"
+			m.SetAgentAccounts(accounts)
+			launch := accounts.env("acct-b")
+			name := "native-mer-5.jsonl"
+			copyPath := filepath.Join(launch["CLAUDE_CONFIG_DIR"], "projects", filepath.Base(native), name)
+			if err := os.MkdirAll(filepath.Dir(copyPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(copyPath, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m.recordForkTranscript(t.Context(), fork, "mer-0", fork.Metadata.ProviderConversationID, fork.Metadata.WorkspacePath, launch)
+			accounts.bound[fork.ID] = account
+			if err := m.DeleteSession(t.Context(), fork.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(native, name)); err != nil {
+				t.Fatalf("device account transcript lost: %v", err)
+			}
+			_, err := os.Stat(copyPath)
+			if account == "acct-b" && !errors.Is(err, os.ErrNotExist) || account != "acct-b" && err != nil {
+				t.Fatalf("unexpected launch account transcript state: %v", err)
+			}
+		})
+	}
+}
+
+func TestForkClaimRestoresReplacement(t *testing.T) {
+	m, _ := forkDeleteManager(t, domain.HarnessClaudeCode)
+	fork := m.store.(lineageStore).sessions["mer-5"]
+	ctx := t.Context()
+	m.recordForkTranscript(ctx, fork, "mer-0", fork.Metadata.ProviderConversationID, fork.Metadata.WorkspacePath, nil)
+	saved := m.forkNativeSessionFile(ctx, fork, nil)
+	folder, name := saved.openFolder(ctx)
+	if folder == nil {
+		t.Fatal("missing recorded fork transcript")
+	}
+	defer func() { _ = folder.Close() }()
+	if !saved.matches(ctx, folder, name) {
+		t.Fatal("fork did not match before replacement")
+	}
+	if err := folder.Rename(name, "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := folder.WriteFile(name, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := folder.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saved.claimAndRemove(ctx, folder, name); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := folder.Lstat(name); err != nil || !os.SameFile(current, replacement) {
+		t.Fatalf("lost replacement during cleanup: %v", err)
 	}
 }
 
