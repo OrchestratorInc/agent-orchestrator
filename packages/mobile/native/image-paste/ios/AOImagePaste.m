@@ -1,6 +1,7 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
 #import <UIKit/UIKit.h>
+#import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
@@ -110,6 +111,25 @@ static NSString *AOPassthroughMimeType(NSString *identifier)
   return types[identifier];
 }
 
+// A provider's advertised type does not guarantee readable image data.
+// Decode a small first-frame thumbnail off the main thread, keeping the
+// original bytes (including animation) for preview and submission.
+static BOOL AOReadableImage(NSData *data)
+{
+  CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+  if (!source) return NO;
+  NSDictionary *options = @{
+    (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+    (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @32,
+    (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES,
+  };
+  CGImageRef frame = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  BOOL readable = frame && CGImageSourceGetStatusAtIndex(source, 0) == kCGImageStatusComplete;
+  if (frame) CGImageRelease(frame);
+  CFRelease(source);
+  return readable;
+}
+
 // Keep the pasteboard snapshot from the user's gesture. Try usable formats in
 // provider order, retaining at most one oversized source for JPEG conversion.
 static void AOReadImageItem(NSItemProvider *provider, NSArray<NSString *> *types,
@@ -130,7 +150,13 @@ static void AOReadImageItem(NSItemProvider *provider, NSArray<NSString *> *types
   }
   [provider loadDataRepresentationForTypeIdentifier:type completionHandler:^(NSData *data, NSError *error) {
     if (data.length && mime && data.length <= AOMaxImageBytes) {
-      complete(@{@"mimeType": mime, @"data": data});
+      if (AOReadableImage(data)) {
+        complete(@{@"mimeType": mime, @"data": data});
+      } else {
+        // Try the next representation of this item, without treating failed
+        // bytes as an oversized original or shifting later batch indexes.
+        AOReadImageItem(provider, types, index + 1, source, oversized, complete);
+      }
       return;
     }
     NSUInteger size = oversized;

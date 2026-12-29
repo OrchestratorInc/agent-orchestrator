@@ -26,9 +26,13 @@ function Composer({ onPaste }: { onPaste: Parameters<typeof useImagePaste>[0] })
 	return <NativeInput onLayout={onLayout} />;
 }
 
+// Two distinct one-pixel PNGs.
+const black = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+const white = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==";
+
 it("maps native images onto picker assets, keeping a missing body as unreadable", () => {
-	expect(pastedImageAssets(7, [{ mimeType: "image/png", bytes: 5, data: "aGVsbG8=" }, { mimeType: "image/jpeg", bytes: 0 }], 1)).toEqual([
-		{ uri: "paste-7-1-0", fileName: "Pasted image", mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" },
+	expect(pastedImageAssets(7, [{ mimeType: "image/png", bytes: 67, data: black }, { mimeType: "image/jpeg", bytes: 0 }], 1)).toEqual([
+		{ uri: "paste-7-1-0", fileName: "Pasted image", mimeType: "image/png", fileSize: 67, base64: black },
 		{ uri: "paste-7-1-1", fileName: "Pasted image", mimeType: "image/jpeg", fileSize: undefined, base64: undefined },
 	]);
 });
@@ -44,15 +48,15 @@ it("attaches to the field's tag, takes only its own pastes, and detaches when pa
 	act(() => { for (const listener of listeners) {
 		listener({ tag: 11, images: [{ mimeType: "image/png", bytes: 5, data: "b3RoZXI=" }] });
 		listener({ tag: 42, images: [] });
-		listener({ tag: 42, images: [{ mimeType: "image/png", bytes: 5, data: "aGVsbG8=" }] });
+		listener({ tag: 42, images: [{ mimeType: "image/png", bytes: 67, data: black }] });
 	} });
 	expect(first).not.toHaveBeenCalled();
 	expect(latest).toHaveBeenCalledOnce();
-	expect(latest.mock.calls[0]![0]).toMatchObject([{ mimeType: "image/png", base64: "aGVsbG8=" }]);
+	expect(latest.mock.calls[0]![0]).toMatchObject([{ mimeType: "image/png", base64: black }]);
 	expect(latest.mock.calls[0]![1]).toBeUndefined();
 	act(() => { for (const listener of listeners) {
-		listener({ tag: 42, images: [{ mimeType: "image/png", bytes: 5, data: "aGVsbG8=" }], overflow: "size" });
-		listener({ tag: 42, images: [{ mimeType: "image/png", bytes: 5, data: "aGVsbG8=" }], overflow: "bogus" });
+		listener({ tag: 42, images: [{ mimeType: "image/png", bytes: 67, data: black }], overflow: "size" });
+		listener({ tag: 42, images: [{ mimeType: "image/png", bytes: 67, data: black }], overflow: "bogus" });
 	} });
 	expect(latest.mock.calls[1]![1]).toBe("size");
 	expect(latest.mock.calls[2]![1]).toBeUndefined();
@@ -121,8 +125,8 @@ it("shows Android thumbnail bytes without using them as the paste payload", asyn
 	emit({ index: 0, thumbnail: "content://photos/original" });
 	emit({ index: 0, thumbnail: "data:image/jpeg;base64,YQ==" });
 	expect(await slot.preview).toBe("data:image/jpeg;base64,YQ==");
-	emit({ images: [{ data: "Yg==", mimeType: "image/png" }] });
-	expect(await slot.prepare()).toMatchObject({ base64: "Yg==", mimeType: "image/png" });
+	emit({ images: [{ data: white, mimeType: "image/png" }] });
+	expect(await slot.prepare()).toMatchObject({ base64: white, mimeType: "image/png" });
 	act(() => renderer.unmount());
 });
 
@@ -249,5 +253,31 @@ it("releases a detached listener when the only reserved tile is removed without 
 		expect(readComposerAttachments(key).items).toHaveLength(7);
 	} finally {
 		forgetMachineComposerAttachments("limited");
+	}
+});
+
+it.each(["bm90IGFuIGltYWdl", black.slice(0, 16)])("keeps both valid images around malformed PNG %s out of the same batch", async (invalid) => {
+	const key = "mixed.chat";
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Composer onPaste={assets => { attachComposerImages(key, assets); }} />); });
+	act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 53 } }));
+	const emit = (event: Partial<PasteEvent>) => listeners.forEach(listener => listener({ tag: 53, batch: "mixed", ...event }));
+	try {
+		emit({ pending: true, images: [{}, {}, {}] });
+		const [first, , last] = readComposerAttachments(key).items;
+		await act(async () => emit({ images: [
+			{ mimeType: "image/png", data: black, bytes: 67 },
+			{ mimeType: "image/png", data: invalid, bytes: 12 },
+			{ mimeType: "image/png", data: white, bytes: 67 },
+		] }));
+		const result = readComposerAttachments(key);
+		expect(result.items).toMatchObject([
+			{ id: first.id, kind: "image", image: { data: black } },
+			{ id: last.id, kind: "image", image: { data: white } },
+		]);
+		expect(result.notice).toMatch(/couldn't be read/);
+	} finally {
+		act(() => renderer.unmount());
+		forgetMachineComposerAttachments("mixed");
 	}
 });

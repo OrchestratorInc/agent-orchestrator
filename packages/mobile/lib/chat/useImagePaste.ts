@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { findNodeHandle, NativeEventEmitter, NativeModules, type LayoutChangeEvent } from "react-native";
+import { hasPngHeader, sniffImageMimeType } from "../imageMime";
 import { checkedThumbnail } from "./usePreviewItems";
 import { localPreview } from "./localPreview";
 import type { ComposerImageAsset, PasteOverflow } from "./composerImages";
@@ -7,9 +8,19 @@ import type { ComposerImageAsset, PasteOverflow } from "./composerImages";
 type PastedImage = { uri?: string; mimeType?: string; bytes?: number; data?: string };
 type PasteEvent = { batch?: string; pending?: boolean; index?: number; thumbnail?: string; uri?: string; tag: number; images?: PastedImage[]; overflow?: string };
 
+// Older paste modules can send arbitrary clipboard bytes labeled as PNG.
+// Keep the slot for index matching, but report an unreadable item without a
+// size (New Task interprets a size without a body as an oversized image).
+function pasteBody(image: PastedImage): PastedImage {
+	if (image.mimeType !== "image/png" || !image.data) return image;
+	const type = sniffImageMimeType(image.data);
+	if (!type || (type === "image/png" && !hasPngHeader(image.data))) return {};
+	return image;
+}
+
 /** Maps the native paste event onto picker assets; images without data were too large or unreadable. */
 export function pastedImageAssets(tag: number, images: readonly PastedImage[], now = Date.now()): ComposerImageAsset[] {
-	return images.map((image, index) => ({
+	return images.map(pasteBody).map((image, index) => ({
 		uri: `paste-${tag}-${now}-${index}`,
 		fileName: "Pasted image",
 		mimeType: image.mimeType,
