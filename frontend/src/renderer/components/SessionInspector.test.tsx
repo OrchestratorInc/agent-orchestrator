@@ -9645,9 +9645,10 @@ describe("SessionInspector modular sidebar", () => {
     const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
     const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
     let listed: SessionPRSummary[] = [];
+    let held = Promise.resolve();
     const respond = commonGetsResponder();
     getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/pr"
-      ? Promise.resolve({ data: { prs: listed, linkedPrs: [] } })
+      ? held.then(() => ({ data: { prs: listed, linkedPrs: [] } }))
       : path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path));
 
     const first = show();
@@ -9670,7 +9671,12 @@ describe("SessionInspector modular sidebar", () => {
     });
     await act(async () => {});
     listed = [late];
+    let answer = () => {};
+    held = new Promise<void>((resolve) => { answer = resolve; });
     act(() => openPR(key, late.url));
+    expect(screen.getByRole("tab", { name: "Loading pull request…" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("pr-tab-pane")).toHaveTextContent("Loading pull request…");
+    answer();
     expect(await screen.findByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
     expect(openTabs()).toEqual([`pr:${late.url}`]);
     second.unmount();

@@ -653,24 +653,27 @@ export const SessionInspector = memo(function SessionInspector({
 		if (browserTabIdFromView(requestedView) !== undefined) return "browser";
 		return requestedView;
 	})();
-	// A PR asked for from another session can land before its PR list loads:
-	// keep the PR view through that gap, so it opens once listed. The cached
-	// list can predate a PR the sidebar already shows (a remote session's), so read it again before giving up.
+	const { ready: cloudReady, loading: cloudLoading, baseUrl: cloudBaseUrl } = useCloudCp();
+	// The cached PR list can predate the PR asked for, so it is read once more before falling back.
 	const unlistedPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined
 		? `${uiKey}\n${resolvedRequestedView}\n${prTabState.sidebar?.key ?? ""}` : undefined;
-	const [checkedPR, setCheckedPR] = useState<string>();
-	const awaitingPR = unlistedPR !== undefined && checkedPR !== unlistedPR;
-	const { isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
+	const [prLookup, setPRLookup] = useState(() => ({ key: unlistedPR, askedAt: Date.now(), done: false }));
+	if (prLookup.key !== unlistedPR) setPRLookup({ key: unlistedPR, askedAt: Date.now(), done: false });
+	const { dataUpdatedAt, errorUpdatedAt, isEnabled: prListEnabled, isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
+	const prListReadable = prListEnabled || (session?.cloud !== undefined && cloudLoading);
+	const awaitingPR = unlistedPR !== undefined && prListReadable && !(prLookup.key === unlistedPR && prLookup.done);
+	const prListReadSinceAsked = Math.max(dataUpdatedAt, errorUpdatedAt) > prLookup.askedAt;
 	useEffect(() => {
 		if (!awaitingPR || prListPending || !isInspectorVisible) return;
-		// No cleanup: with nothing cached this read makes the list pending again, which would drop its own answer and loop.
-		void refetchPRList().then(() => setCheckedPR(unlistedPR));
-	}, [awaitingPR, isInspectorVisible, prListPending, refetchPRList, unlistedPR]);
+		const finish = () => setPRLookup((lookup) => lookup.key === unlistedPR ? { ...lookup, done: true } : lookup);
+		if (prListReadSinceAsked) finish();
+		// No cleanup: a read with nothing cached makes the list pending again, which would drop its own answer.
+		else void refetchPRList({ cancelRefetch: false }).then(finish);
+	}, [awaitingPR, isInspectorVisible, prListPending, prListReadSinceAsked, refetchPRList, unlistedPR]);
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
 	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
-	const { ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
 	const cloudDesktopOn = useCloudDesktopStats(
 		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
@@ -724,10 +727,13 @@ export const SessionInspector = memo(function SessionInspector({
 	const defaultView: InspectorView = summaryShown
 		? "summary"
 		: (storedTabIds.find((id) => id !== resolvedRequestedView && viewAvailable(id)) ?? availableViewDefs[0]?.id ?? "summary");
-	// V2 has no Summary to show while a PR is read, and Files is not what was asked for.
-	const view: InspectorView = viewAvailable(resolvedRequestedView) || (awaitingPR && !summaryShown) ? resolvedRequestedView : defaultView;
+	// V2 has no Summary to show while a PR is looked up, so its own tab says it is loading.
+	const loadingPRView = awaitingPR && !summaryShown ? resolvedRequestedView : undefined;
+	const view: InspectorView = loadingPRView ?? (viewAvailable(resolvedRequestedView) ? resolvedRequestedView : defaultView);
 	const activePROwner = sidebarPROwnerFor(view);
 	const activePR = activePROwner?.pr;
+	const shownPRUrl = activePR?.url ?? prSidebarUrl(loadingPRView);
+	const shownPRSession = activePROwner?.session ?? session;
 	const activeSessionTab = sessionTabFor(view);
 	// Canvas on screen has been seen, however it got there. The tab is only
 	// shown once a reading has frames, so a pending or failed load keeps the badge.
@@ -793,7 +799,7 @@ export const SessionInspector = memo(function SessionInspector({
 		if (!modularBrowserTabs || !hasBrowserInStrip || liveBrowserTabs.length === 0) {
 			return rawOpenTabIds.filter((id) => sideTabs.has(id) || (
 				prSidebarUrl(id) !== undefined
-					? sidebarPRFor(id) !== undefined
+					? id === loadingPRView || sidebarPRFor(id) !== undefined
 					: sessionTabId(id) !== undefined
 						? sessionTabFor(id) !== undefined && !dockedSet.has(id)
 						: subagentTabId(id) !== undefined
@@ -827,7 +833,7 @@ export const SessionInspector = memo(function SessionInspector({
 				continue;
 			}
 			if (prSidebarUrl(id) !== undefined) {
-				if (sidebarPRFor(id) !== undefined) pushUnique(id);
+				if (id === loadingPRView || sidebarPRFor(id) !== undefined) pushUnique(id);
 				continue;
 			}
 			if (sessionTabId(id) !== undefined) {
@@ -1100,6 +1106,10 @@ export const SessionInspector = memo(function SessionInspector({
 		if (side) return [{ id, label: side.label, icon: <Chat />, renderTab: side.render }];
 		const pr = sidebarPRFor(id);
 		if (pr) return [buildPRTab(id, pr)];
+		if (id === loadingPRView) {
+			const { icon: Icon, className } = prStateIcon.open;
+			return [{ closable: true, icon: <Icon aria-hidden="true" className={className} />, id, label: t("pr.tab.loading") }];
+		}
 		const tabSession = sessionTabFor(id);
 		if (tabSession) return [buildSessionTab(id, tabSession)];
 		const subagent = subagentTabFor(id);
@@ -1441,16 +1451,16 @@ export const SessionInspector = memo(function SessionInspector({
 				onTabDragStart={startSidebarTabDrag}
 				onViewChange={setView}
 				prView={
-					session && activePR && activePROwner ? (
+					session && shownPRUrl && shownPRSession ? (
 						<PRTabPane
 							// The inspector reports this view's surface; the pane's own would count it twice.
 							active={false}
 							hostId={hostId}
-							key={`${sessionUiKey(session.id, hostId)}:${activePROwner.session.id}:${activePR.url}`}
+							key={`${sessionUiKey(session.id, hostId)}:${shownPRSession.id}:${shownPRUrl}`}
 							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
-							request={samePRUrl(prTabState.sidebar?.url, activePR.url) ? prTabState.sidebar : undefined}
-							session={activePROwner.session}
-							url={activePR.url}
+							request={samePRUrl(prTabState.sidebar?.url, shownPRUrl) ? prTabState.sidebar : undefined}
+							session={shownPRSession}
+							url={shownPRUrl}
 							variant="sidebar"
 						/>
 					) : undefined
