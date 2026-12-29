@@ -157,6 +157,15 @@ describe("orchestratorV2Items", () => {
 		const recorded = told("…", "Nightly is green.");
 		expect(ids(orchestratorV2Items([wake, recorded, told("…", "[silent] Nothing new.")], [turn("t2")]))).toEqual(ids([recorded]));
 		expect(orchestratorMessageOf(recorded)).toEqual({ kind: "tell", text: "Nightly is green.", items: [] });
+		const digest = (...items: string[]) => activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items } }, "t2");
+		const lines = digest("…", "Audit is clean.");
+		expect(ids(orchestratorV2Items([wake, digest("…", "..."), lines], [turn("t2")]))).toEqual(ids([lines]));
+		expect(orchestratorMessageOf(lines)?.items).toEqual(["Audit is clean."]);
+		const steered = message("user", "daemon", "Why you woke", "t5");
+		const before = message("assistant", "provider", "Two PRs are up.", "t5");
+		const asked = activity("system", { event: "steer", text: "How is it going?" }, "t5");
+		const empty = activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…" } }, "t5");
+		expect(ids(orchestratorV2Items([steered, before, asked, empty], [turn("t5")]))).toEqual(ids([before, asked]));
 	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");

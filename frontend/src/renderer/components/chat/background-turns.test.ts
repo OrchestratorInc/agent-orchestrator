@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
 import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, drawnText, shownWakeItems, userAwaits } from "./background-turns";
+import { daemonTurnIds, drawnText, promptedTurnIds, shownWakeItems, userAwaits } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -116,7 +116,7 @@ describe("a reply of only an ellipsis", () => {
 
 	it("is told from text that only holds one, and from a stream that may still become one", () => {
 		for (const text of ["...", "…", " …\n", "**…**", "....", "……", "[now] …", "…\n\n..."]) expect(isPlaceholderText(text)).toBe(true);
-		for (const text of ["", ".", "..", "…and it passed.", "Wait...", "?", "[…](https://x.dev)", "...\n\nMerged.", "`...`", "- ..."]) expect(isPlaceholderText(text)).toBe(false);
+		for (const text of ["", ".", "..", "…and it passed.", "Wait...", "?", "[…](https://x.dev)", "...\n\nMerged.", "`...`", "- ...", "    ..."]) expect(isPlaceholderText(text)).toBe(false);
 		expect(isPlaceholderText("..", true)).toBe(true);
 		expect(isPlaceholderText("...and", true)).toBe(false);
 	});
@@ -128,6 +128,8 @@ describe("a reply of only an ellipsis", () => {
 		expect(shown([feedback, say("ci", "Merging it…")])).toEqual(["ci-lead", "ci-Merging it…"]);
 		const typed = [lead("you", { origin: "human", text: "Reply with only an ellipsis." }), say("you", "…")];
 		expect(shownWakeItems(typed, { state: "completed" }, new Set())).toBe(typed);
+		const prompted = promptedTurnIds([{ id: "you", state: "completed", hasHumanPrompt: true, requestedAt: "2026-12-20T00:00:00Z" }]);
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, prompted)).toEqual(typed.slice(1));
 	});
 
 	it("does not answer the user's message that joined a wake, which keeps its working row until a real reply", () => {
@@ -147,6 +149,13 @@ describe("a reply of only an ellipsis", () => {
 		expect(drawnText(told("…", "Nightly is green."))).toBe("Nightly is green.");
 		expect(drawnText(told("...", "[ask] Merge it?"))).toBe("Merge it?");
 		expect(shown([lead("wake"), told("…", "[silent] Nothing new.")])).toEqual([]);
+		expect(shown([lead("wake"), told("…", "[silent](https://x.dev) is live.")])).toEqual(["told"]);
+		const digest = (...items: string[]): ConversationActivity => ({ ...steer, id: "digest", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items } } });
+		expect(shown([lead("wake"), digest("…", "...")])).toEqual([]);
+		expect(drawnText(digest("…", "Audit is clean.", "..."))).toBe("Audit is clean.");
+		const wake = [lead("wake"), say("wake", "Two PRs are up.", { sequence: 2 }), steer, told("…")];
+		expect(userAwaits(wake, true)).toBe(true);
+		expect(shown(wake)).toEqual(["wake-lead", "wake-Two PRs are up.", "ask"]);
 	});
 
 	it("gives way to the reply that follows it in a turn the user wrote", () => {
@@ -163,7 +172,7 @@ describe("a reply of only an ellipsis", () => {
 		expect(withoutWakeTag("…\n\nUse Postgres.")).toBe("Use Postgres.");
 		expect(withoutWakeTag("...\n\n[now] …\n\nUse Postgres.")).toBe("Use Postgres.");
 		expect(opensWithHiddenTag("…\n\n[silent] Nothing new.")).toBe(true);
-		for (const text of ["…and it passed.", "... 🎉", "…\nand then", "```\n...\n\nx\n```", "`...`\n\nspreads it.", "Use Postgres.\n\n…", "…\n\n"]) expect(withoutWakeTag(text)).toBe(text);
+		for (const text of ["    ...\n\nspreads it.", "…and it passed.", "... 🎉", "…\nand then", "```\n...\n\nx\n```", "`...`\n\nspreads it.", "Use Postgres.\n\n…", "…\n\n"]) expect(withoutWakeTag(text)).toBe(text);
 	});
 });
 

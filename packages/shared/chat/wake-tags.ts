@@ -2,8 +2,8 @@ const TAGS = ["[now]", "[ask]", "[digest]", "[silent]"];
 const HIDDEN_TAGS = ["[digest]", "[silent]"];
 const LEADING_MARKS = /^[\s*_>#~`-]+/;
 const LEADING_TAG = /^[\s*_>#~`-]*\[(?:now|ask|digest|silent)\](?!\()[*_~`]*\s*/i;
-const ONLY_DOTS = /^[\s*_]*(?:\.{3}|…)[.…]*[\s*_]*$/;
-const DOTS_PARAGRAPH = /^\s*[*_]*(?:\.{3}|…)[.…]*[*_]*[ \t]*\r?\n(?:[ \t]*\r?\n)+/;
+const ONLY_DOTS = /^(?:[ \t]*\r?\n)* {0,3}[*_]*(?:\.{3}|…)[.…]*[\s*_]*$/;
+const DOTS_PARAGRAPH = /^(?:[ \t]*\r?\n)* {0,3}[*_]*(?:\.{3}|…)[.…]*[*_]*[ \t]*\r?\n(?:[ \t]*\r?\n)+/;
 const MAY_BECOME_DOTS = /^\s*\.{1,2}$/;
 /** What ask_user returns when the user has not answered in time (backend/pkg/askuser). */
 const UNANSWERED = "The user has not answered yet.";
@@ -27,7 +27,7 @@ export function opensWithHiddenTag(text: string, streaming = false): boolean {
 	return said[lead.length] !== "(" && (HIDDEN_TAGS.includes(lead) || (streaming && lead !== "" && TAGS.some((tag) => tag.startsWith(lead))));
 }
 
-/** What a reply says: without its tag, and without an ellipsis standing alone before or after it. */
+/** What a reply says: without its tag, and without an ellipsis standing alone before either. */
 export function withoutWakeTag(text: string): string {
 	return withoutLeadingDots(withoutLeadingDots(text).replace(LEADING_TAG, ""));
 }
@@ -41,7 +41,12 @@ export function isPlaceholderText(text: string, streaming = false): boolean {
 /** Whether a recorded tell has nothing for the user: only an ellipsis, or one that kept AO from reading the silent tag after it. */
 export function isEmptyTell(text: string): boolean {
 	const said = withoutLeadingDots(text);
-	return isPlaceholderText(said) || (said !== text && said.replace(LEADING_MARKS, "").toLowerCase().startsWith("[silent]"));
+	return isPlaceholderText(said) || (said !== text && /^\[silent\](?!\()/i.test(said.replace(LEADING_MARKS, "")));
+}
+
+/** A digest's lines, without the ones that are only an ellipsis. */
+export function digestLines(items: readonly string[]): string[] {
+	return items.map(withoutWakeTag).filter((line) => !isPlaceholderText(line));
 }
 
 /** Where a turn left a question card unanswered; what the orchestrator writes after it only repeats the question. */

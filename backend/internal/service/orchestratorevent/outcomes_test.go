@@ -1035,16 +1035,53 @@ func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 }
 
 func TestARoutinesResultIsToldWithoutTheEllipsisItsWakeEndedWith(t *testing.T) {
-	r := newOutcomeRig(t)
-	r.addWorkerRoutine("rt_brief", "Morning brief")
-	workers := &fakeRoutineWorkers{f: r.flow}
-	r.h.SetRoutineWorkers(workers)
-	r.at(r.h, 14, 9, 0)
-	r.reportAs(workers.started[0], domain.ReportDone, "One PR is failing CI.")
-	r.runDue()
-	r.endWakeTurn("…")
-	if len(r.shown) != 1 || strings.Contains(r.shown[0].Text, "…") || !strings.Contains(r.shown[0].Text+r.shown[0].Detail, "One PR is failing CI.") {
-		t.Fatalf("shown = %+v, want only the routine's result", r.shown)
+	for name, end := range map[string]func(*outcomeRig){
+		"told": func(r *outcomeRig) { r.endWakeTurn("…") },
+		"paused": func(r *outcomeRig) {
+			r.setPaused(true)
+			r.endWakeTurn("…")
+		},
+		"paused while held": func(r *outcomeRig) {
+			r.userWrites()
+			r.endWakeTurn("…")
+			r.setPaused(true)
+			r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+			if err := r.o.releaseHeld(r.ctx, r.now); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+		"paused while held over a restart": func(r *outcomeRig) {
+			r.userWrites()
+			r.endWakeTurn("…")
+			r.setPaused(true)
+			r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+			r.o = NewOutcomes(r.o.d)
+			items, err := r.store.ListPendingOrchestratorDigestItems(r.ctx)
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			if err := r.o.sendOrphanedHeld(r.ctx, items, nil, r.now); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.addWorkerRoutine("rt_brief", "Morning brief")
+			workers := &fakeRoutineWorkers{f: r.flow}
+			r.h.SetRoutineWorkers(workers)
+			r.at(r.h, 14, 9, 0)
+			r.reportAs(workers.started[0], domain.ReportDone, "One PR is failing CI.")
+			r.runDue()
+			end(r)
+			said := strings.Join(r.pendingDigestTexts(), "\n")
+			for _, m := range r.shown {
+				said += m.Text + m.Detail
+			}
+			if strings.Contains(said, "…") || strings.Count(said, "One PR is failing CI.") != 1 {
+				t.Fatalf("said = %q, want only the routine's result", said)
+			}
+		})
 	}
 }
 

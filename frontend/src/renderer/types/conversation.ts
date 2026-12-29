@@ -17,7 +17,7 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ScriptRun } from "../lib/cloud-script-runs";
 import type { CloudAttachment } from "../lib/cloud-attachments";
 import type { PullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
-import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
+import { digestLines, withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
@@ -683,7 +683,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? (message.items ?? []).map(withoutWakeTag).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:

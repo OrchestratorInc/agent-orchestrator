@@ -9,7 +9,7 @@
 // it held back). The chat shows the user's own turns whole, and of each wake turn only
 // that message. A reply marked for the digest never shows.
 import { automationOf } from "./automationMessages";
-import { isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
+import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
@@ -36,13 +36,13 @@ export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessa
 	if (item.kind !== "activity" || item.activityKind !== "system" || item.detail?.event !== ORCHESTRATOR_MESSAGE_EVENT) return undefined;
 	const raw = item.detail.orchestratorMessage;
 	const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-	const items = Array.isArray(record.items) ? record.items.map((line) => withoutWakeTag(text(line))).filter(Boolean) : [];
+	const items = Array.isArray(record.items) ? digestLines(record.items.map(text)).filter(Boolean) : [];
 	const headline = text(record.text) || text(item.summary);
 	if (!headline && items.length === 0) return undefined;
 	const detail = text(record.detail);
 	// Recorded before AO left out an ellipsis the reply opened with.
 	if (detail && isPlaceholderText(headline)) return { kind: record.kind === "digest" ? "digest" : "tell", text: withoutWakeTag(`${headline}\n\n${detail}`), items };
-	return { kind: record.kind === "digest" ? "digest" : "tell", text: headline, ...(detail ? { detail } : {}), items };
+	return { kind: record.kind === "digest" ? "digest" : "tell", text: withoutWakeTag(headline), ...(detail ? { detail } : {}), items };
 }
 
 /** Everything it says, as the bubbles show it. */
@@ -118,8 +118,8 @@ const isPlaceholderReply = (item: ConversationItem) =>
 function isPlaceholderTell(item: ConversationItem): boolean {
 	const told = orchestratorMessageOf(item);
 	if (!told || item.kind !== "activity") return false;
-	if (told.items.length) return told.items.length === 1 && isPlaceholderText(told.items[0]!);
-	const recorded = item.detail?.orchestratorMessage as { text?: unknown; detail?: unknown } | undefined;
+	const recorded = item.detail?.orchestratorMessage as { text?: unknown; detail?: unknown; items?: unknown } | undefined;
+	if (told.kind === "digest" && Array.isArray(recorded?.items) && recorded.items.length > 0) return told.items.length === 0;
 	return isEmptyTell([text(recorded?.text) || told.text, text(recorded?.detail)].filter(Boolean).join("\n\n"));
 }
 
@@ -221,7 +221,7 @@ function saidBeforeJoining(items: readonly ConversationItem[], daemonTurns: Read
 		if (isHumanSteer(item)) {
 			if (item === turn.by) reached.add(item.turnId!);
 			turn.messaged ||= !answeredQuestionRequestId(item);
-		} else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || isOrchestratorMessage(item);
+		} else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || (isOrchestratorMessage(item) && !isPlaceholderTell(item));
 		else if (isSpoken(item)) turn.before.push(item);
 	}
 	for (const [turnId, { before, answered, messaged }] of joined) {

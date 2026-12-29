@@ -575,7 +575,7 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res 
 		return nil
 	}
 	if res.Outcome == domain.WakeOutcomeDigest {
-		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, message)
+		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, saidOrResults(message, wake.RoutineResults))
 		return err
 	}
 	return o.sendTell(ctx, wake, message)
@@ -604,10 +604,18 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 	return o.notifyTell(ctx, wake, message)
 }
 
+// saidOrResults is what a tell says: the routine results it passes on when the message is only an ellipsis.
+func saidOrResults(message string, results []string) string {
+	if joined := strings.TrimSpace(strings.Join(results, "\n\n")); joined != "" && isPlaceholder(message) {
+		return joined
+	}
+	return message
+}
+
 // tellParts splits a tell into its headline and the rest, with the routine results the wake passes on.
 func tellParts(wake openWake, message string) (text, detail string) {
-	if isPlaceholder(message) && len(wake.RoutineResults) > 0 {
-		return domain.SplitTell(strings.Join(wake.RoutineResults, "\n\n"))
+	if said := saidOrResults(message, wake.RoutineResults); said != message {
+		return domain.SplitTell(said)
 	}
 	text, detail = domain.SplitTell(message)
 	return text, strings.TrimSpace(strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n"))
@@ -646,7 +654,7 @@ func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message 
 	}
 	key, name := "orchestrator_message:"+wake.Key, cmp.Or(project.DisplayName, "Orchestrator")
 	if wake.NeedsUser {
-		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, name, message, key), true, nil
+		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, name, saidOrResults(message, wake.RoutineResults), key), true, nil
 	}
 	text, detail := tellParts(wake, message)
 	return ports.NotificationIntent{
@@ -811,7 +819,7 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		// A pause, as on a normal release, turns it into a digest line, or keeps it waiting when there is no digest.
 		if project.Config.Paused {
 			if project.Config.Digest.Enabled {
-				errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
+				errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, saidOrResults(item.Text, []string{item.Detail}), item.ID, now))
 			}
 			continue
 		}
@@ -1531,7 +1539,7 @@ func (o *Outcomes) heldTellWaits(ctx context.Context, h heldTell, pending map[st
 		o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
 		if len(h.wake.RoutineResults) > 0 {
 			// The digest does not take a stand-in with routine results, so its headline joins it as a line.
-			*errs = append(*errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
+			*errs = append(*errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, saidOrResults(h.message, h.wake.RoutineResults), h.digestID, now))
 		}
 		return true
 	}
