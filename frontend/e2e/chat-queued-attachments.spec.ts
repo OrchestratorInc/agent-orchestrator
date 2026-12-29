@@ -136,7 +136,7 @@ test("queued image edits preserve attachments and the ordinary draft @T0", async
 		clientMessageId: expect.any(String),
 		// The pasted image's inline chip names its path where it was pasted.
 		text: `Inspect the screenshot ${path}\n\nAttached files (read these files in the workspace):\n- ${path}`,
-		attachments: [{ mimeType: "image/png", data: png }],
+		attachments: [{ mimeType: "image/png", data: png, stagedPath: path }],
 		retainedContent: [],
 		expectedRevision: 0,
 	});
