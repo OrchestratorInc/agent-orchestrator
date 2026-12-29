@@ -216,9 +216,63 @@ func TestHandleCreatePlanPublishesPlanAndUsesDurableApprovalFlow(t *testing.T) {
 	if bridge.approval.Summary != "Approve Cursor plan: Repair ACP" || len(bridge.approval.Decisions) != 2 {
 		t.Fatalf("approval request = %#v", bridge.approval)
 	}
+	if got, want := shownPlan(t, bridge.approval), "Preserve lifecycle safety.\n\n1. Fix replay. 2. Verify."; got != want {
+		t.Fatalf("the card shows %q, want %q", got, want)
+	}
 	encoded, _ := json.Marshal(result)
 	if string(encoded) != `{"outcome":{"outcome":"accepted"}}` {
 		t.Fatalf("plan response = %s", encoded)
+	}
+}
+
+// shownPlan reads the plan where the app's approval card looks for it.
+func shownPlan(t *testing.T, approval acpdriver.ClientApprovalRequest) string {
+	t.Helper()
+	var detail struct {
+		ToolKind string
+		Input    struct{ Plan string }
+	}
+	if err := json.Unmarshal(approval.Detail, &detail); err != nil || detail.ToolKind != "switch_mode" {
+		t.Fatalf("approval detail = %s, %v", approval.Detail, err)
+	}
+	return detail.Input.Plan
+}
+
+func TestPlanApprovalAlwaysShowsWhatIsApproved(t *testing.T) {
+	ask := func(params createPlanRequest) acpdriver.ClientApprovalRequest {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bridge := &fakeExtensionBridge{selected: "accept"}
+		if _, _, err := handleExtension(context.Background(), bridge, createPlanMethod, raw); err != nil {
+			t.Fatal(err)
+		}
+		return bridge.approval
+	}
+	if got := shownPlan(t, ask(createPlanRequest{Todos: []planTodo{{Content: "Fix"}, {Content: "Verify"}}})); got != "- Fix\n- Verify" {
+		t.Errorf("a plan of steps only shows %q", got)
+	}
+	long := shownPlan(t, ask(createPlanRequest{Plan: strings.Repeat("é", maxShownPlanBytes)}))
+	if !strings.HasPrefix(long, "éé") || !strings.HasSuffix(long, planCutNotice) || strings.ContainsRune(long, '\uFFFD') {
+		t.Errorf("a long plan ends %q", long[len(long)-80:])
+	}
+}
+
+func TestCursorQuestionIsNeverAnsweredForThePerson(t *testing.T) {
+	option := func(id string, kind acpsdk.PermissionOptionKind) acpsdk.PermissionOption {
+		return acpsdk.PermissionOption{OptionId: acpsdk.PermissionOptionId(id), Kind: kind}
+	}
+	for name, options := range map[string][]acpsdk.PermissionOption{
+		"several answers": {option("a", acpsdk.PermissionOptionKindAllowOnce), option("b", acpsdk.PermissionOptionKindAllowOnce)},
+		"one answer":      {option("a", acpsdk.PermissionOptionKindAllowOnce), option(skipQuestionOption, acpsdk.PermissionOptionKindRejectOnce)},
+	} {
+		for _, mode := range []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions} {
+			got, handled := permissionPolicy(mode, acpsdk.RequestPermissionRequest{Options: options})
+			if got != acpdriver.AskPermission || !handled {
+				t.Errorf("%s in %s = (%q, %v), want the person asked", name, mode, got, handled)
+			}
+		}
 	}
 }
 

@@ -132,8 +132,11 @@ func (c *conversation) RequestPermission(
 		input, _ := policyParams.ToolCall.RawInput.(map[string]any)
 		skipAutoAllow = kind == "" && len(input) == 0
 	}
+	asksPerson := false
 	if !skipAutoAllow && policy != nil {
-		if selected, handled := policy(mode, policyParams); handled {
+		selected, handled := policy(mode, policyParams)
+		asksPerson = handled && selected == AskPermission
+		if handled && !asksPerson {
 			if selected == CancelPermission {
 				return c.cancelPermission(ctx, "policy", nil)
 			}
@@ -148,7 +151,7 @@ func (c *conversation) RequestPermission(
 				"provider permission policy selected unoffered option %q", selected)
 		}
 	}
-	if !skipAutoAllow && noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+	if !skipAutoAllow && !asksPerson && noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
 		// The provider runs ask-first for a session that may not edit files (see
 		// askingPermission); AO keeps the user's bypass for everything but edits.
 		if allow, ok := allowOnceOption(params); ok {
@@ -166,6 +169,9 @@ func (c *conversation) RequestPermission(
 	summary := "Permission required"
 	if params.ToolCall.Title != nil && strings.TrimSpace(*params.ToolCall.Title) != "" {
 		summary = *params.ToolCall.Title
+	}
+	if text := strings.TrimSpace(toolContentText(params.ToolCall.Content)); asksPerson && text != "" {
+		summary = text
 	}
 	selected, err := c.requestApproval(ctx, stableACPRequestID(params.Meta), ClientApprovalRequest{
 		Summary: summary, ActivityKind: activityKindFromTool(pointerValue(params.ToolCall.Kind)),

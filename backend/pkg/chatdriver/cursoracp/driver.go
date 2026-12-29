@@ -70,10 +70,34 @@ func validateCursorFastParam(model string) error {
 	return nil
 }
 
-var permissionPolicy = acpdriver.StandardPermissionPolicy(
+var toolPermissionPolicy = acpdriver.StandardPermissionPolicy(
 	ports.PermissionModeAuto,
 	ports.PermissionModeBypassPermissions,
 )
+
+func permissionPolicy(mode ports.PermissionMode, request acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+	if isQuestion(request) {
+		return acpdriver.AskPermission, true
+	}
+	return toolPermissionPolicy(mode, request)
+}
+
+const skipQuestionOption = "__ask_question_skip__"
+
+// isQuestion spots the permission request Cursor asks a question through when
+// cursor/ask_question fails: one allow-once option per answer, beside its Skip.
+func isQuestion(request acpsdk.RequestPermissionRequest) bool {
+	answers := 0
+	for _, option := range request.Options {
+		if option.OptionId == skipQuestionOption {
+			return true
+		}
+		if option.Kind == acpsdk.PermissionOptionKindAllowOnce {
+			answers++
+		}
+	}
+	return answers > 1
+}
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := []string{"acp"}
