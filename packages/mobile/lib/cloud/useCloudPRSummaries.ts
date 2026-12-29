@@ -63,9 +63,12 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 	const sessionOrgs = useCloudSessionOrgs(useMemo(() => sessionIds, [sessionOrgsKey]));
 	const orgsKey = JSON.stringify([...sessionOrgs]);
 	const orgFor = useCallback((sessionId: string) => sessionOrgs.get(sessionId) ?? orgId, [orgId, sessionOrgs]);
-	const account = accountGeneration;
-	const cache = useMemo<Record<string, SessionPRSummary[]>>(() => ({}), [account]);
-	const inFlight = useRef(new Set<string>());
+	const currentAccount = accountGeneration;
+	const { account, cache, inFlight } = useMemo(() => ({
+		account: currentAccount,
+		cache: {} as Record<string, SessionPRSummary[]>,
+		inFlight: new Set<string>(),
+	}), [currentAccount]);
 	const [, bump] = useState(0);
 	const [generation, setGeneration] = useState(0);
 	const fetchedGeneration = useRef(0);
@@ -84,11 +87,11 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 				const kept = retainedSummaries(key);
 				if (kept) cache[key] = kept;
 			}
-			return !inFlight.current.has(key) && (force || cache[key] === undefined);
+			return !inFlight.has(key) && (force || cache[key] === undefined);
 		});
 		if (targets.length === 0) return;
 		const keys = targets.map(([sessionId, stamp]) => cacheKey(client, orgFor(sessionId)!, sessionId, stamp));
-		for (const key of keys) inFlight.current.add(key);
+		for (const key of keys) inFlight.add(key);
 		let cancelled = false;
 		void (async () => {
 			for (let index = 0; index < targets.length; index += BATCH) {
@@ -110,17 +113,17 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 						cache[key] = summaries;
 						retain(key, summaries);
 					} else cache[key] ??= [];
-					inFlight.current.delete(key);
+					inFlight.delete(key);
 				});
 				bump((count) => count + 1);
 			}
 		})();
 		return () => {
 			cancelled = true;
-			for (const key of keys) inFlight.current.delete(key);
+			for (const key of keys) inFlight.delete(key);
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- orgFor changes with orgsKey
-	}, [account, cache, client, generation, ids, orgId, orgsKey]);
+	}, [account, cache, client, generation, ids, inFlight, orgId, orgsKey]);
 
 	const reload = useCallback(() => setGeneration((count) => count + 1), []);
 	const summaryFor = useCallback((sessionId: string, number: number) => {
