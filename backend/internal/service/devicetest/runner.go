@@ -203,6 +203,8 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
+	capture := parseCapture(req.DataCapture)
+
 	go func() {
 		defer close(rn.done)
 		defer runCancel()
@@ -227,7 +229,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 				rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
 			}
 		} else {
-			rn.result = &result
+			rn.result = filterResult(&result, capture)
 		}
 		rn.mu.Unlock()
 	}()
