@@ -2,12 +2,14 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { clearCloudChatCaches } from "../lib/cloud-chat-history";
 import { useUiStore } from "../stores/ui-store";
+import { CLOUD_ARTIFACT_QUERY_PREFIXES } from "./useCloudArtifacts";
 import { cloudSessionsQueryKey } from "./useWorkspaceQuery";
 
 /**
  * Drops what the previous cloud account left on screen: failed actions (an
  * orchestrator spawn its plan refused), per-project startup errors, and the
- * session list, which another member of the same organization reads differently.
+ * session list and artifact access, which another member of the same
+ * organization reads differently.
  */
 export function clearPreviousAccountState(queryClient: QueryClient): void {
 	const mutations = queryClient.getMutationCache();
@@ -17,6 +19,7 @@ export function clearPreviousAccountState(queryClient: QueryClient): void {
 	useUiStore.setState({ orchestratorStartupErrors: {}, orchestratorReplacementErrors: {} });
 	clearCloudChatCaches(queryClient);
 	void queryClient.resetQueries({ queryKey: cloudSessionsQueryKey });
+	for (const prefix of CLOUD_ARTIFACT_QUERY_PREFIXES) void queryClient.resetQueries({ queryKey: [prefix] });
 }
 
 /**

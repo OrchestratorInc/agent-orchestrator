@@ -5,13 +5,14 @@ import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { OpenSessionInPanel } from "./bot-navigation";
-import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
+import { projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 import type { SessionOpenOptions } from "./session-panel";
 
@@ -79,6 +80,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const queryClient = useQueryClient();
 	const openAppLink = useAppLinkNavigation(remoteHostId);
 	const openInPanel = useContext(OpenSessionInPanel);
+	const router = useRouter();
 	return useCallback((url: string, options?: SessionOpenOptions) => {
 		const place = parseAppLink(url);
 		if (place) {
@@ -123,6 +125,13 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		fallback?.cancel();
+		// Opening a Cloud session resumes its paused worker; reading one of its files needs none.
+		// One already on screen shows the file in its own panel.
+		if (artifact && sourceKind === "cloud" && !remoteHostId
+			&& router.state.location.pathname !== router.buildLocation(sessionNavigateTarget(resolved.projectId, resolved.sessionId)).pathname) {
+			useArtifactsViewStore.getState().openLinkedArtifact(artifact);
+			return true;
+		}
 		const mutationKey = ["resume-agent", remoteHostId ?? "local", resolved.sessionId];
 		if (resolved.isTerminated && !artifact && queryClient.isMutating({ mutationKey }) === 0) {
 			void queryClient.getMutationCache().build(queryClient, {
@@ -145,7 +154,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [fallback, navigateToSession, openAppLink, openInPanel, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+	}, [fallback, navigateToSession, openAppLink, openInPanel, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, router, showGlobalToast, source, sourceKind]);
 }
 
 type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complete: boolean };

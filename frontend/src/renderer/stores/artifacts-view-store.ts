@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ArtifactLinkTarget } from "../lib/session-links";
 import type { ArtifactLocation, ArtifactOwner, ArtifactRow, ArtifactSharing, ArtifactType, SharedArtifactLink } from "../lib/artifacts";
 
 export type ArtifactViewMode = "gallery" | "list";
@@ -70,6 +71,9 @@ type ArtifactsViewState = ArtifactViewPreferences & {
 	 */
 	openArtifact: { row: ArtifactRow; projectName: string } | null;
 	requestOpenArtifact: (request: { row: ArtifactRow; projectName: string } | null) => void;
+	/** A Cloud session's file opened from a link, shown over the current page (LinkedArtifactPreview). Never saved. */
+	linkedArtifact: ArtifactLinkTarget | null;
+	openLinkedArtifact: (target: ArtifactLinkTarget | null) => void;
 	setView: (view: ArtifactViewMode) => void;
 	setSort: (sort: ArtifactSort) => void;
 	toggleSection: (sectionId: string) => void;
@@ -99,6 +103,8 @@ export const useArtifactsViewStore = create<ArtifactsViewState>((set) => ({
 	requestOpenSharedArtifact: (artifact) => set({ openSharedArtifact: artifact }),
 	openArtifact: null,
 	requestOpenArtifact: (request) => set({ openArtifact: request }),
+	linkedArtifact: null,
+	openLinkedArtifact: (target) => set({ linkedArtifact: target }),
 	setView: (view) => set((state) => changed(state, { view })),
 	setSort: (sort) => set((state) => changed(state, { sort })),
 	toggleSection: (sectionId) => set((state) => changed(state, {

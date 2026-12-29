@@ -8,6 +8,9 @@ const ACCESS_REFRESH_MARGIN_MS = 2 * 60_000;
 /** The soonest an access prefix is refreshed again, whatever its expiry says. */
 const ACCESS_MIN_REFRESH_MS = 30_000;
 
+/** The first part of every Cloud artifact key below. Neither names the account, so both are reset when it changes. */
+export const CLOUD_ARTIFACT_QUERY_PREFIXES = ["cloud-artifact-access", "cloud-artifact-files"] as const;
+
 export const cloudArtifactAccessQueryKey = (baseUrl: string, orgId: string, sessionId: string) =>
 	["cloud-artifact-access", baseUrl, orgId, sessionId] as const;
 

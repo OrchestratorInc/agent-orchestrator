@@ -3,6 +3,7 @@ import {
 	sessionDeliverables,
 	STANDALONE_WORKSPACE_ID,
 	type ArtifactKind,
+	type SessionArtifact,
 	type WorkspaceSummary,
 	type WorkspaceSession,
 } from "../types/workspace";
@@ -239,6 +240,36 @@ export type ArtifactGroup = {
 	rows: ArtifactRow[];
 };
 
+/** One of a session's files as an artifact row. A Scratchpad session's names no project. */
+export function sessionArtifactRow(
+	session: WorkspaceSession,
+	artifact: SessionArtifact & { bundle?: ArtifactBundle },
+	{ projectId, hostId, orchestratorTitle }: { projectId?: string; hostId?: string; orchestratorTitle?: string } = {},
+): ArtifactRow {
+	return {
+		...(artifact.id ? { id: artifact.id } : {}),
+		path: artifact.path,
+		...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
+		name: artifact.name,
+		kind: artifact.kind,
+		previewUrl: artifact.previewUrl,
+		inlineUrl: artifact.inlineUrl,
+		rawUrl: artifact.rawUrl,
+		updatedAt: artifact.updatedAt,
+		sessionId: session.id,
+		sessionTitle: orchestratorTitle && isOrchestratorSession(session) ? orchestratorTitle : session.title,
+		cloud: session.cloud,
+		...(hostId ? { hostId } : {}),
+		projectId,
+		...(artifact.registered ? { registered: true } : {}),
+		bundle: artifact.bundle,
+		...(artifact.shareUrl ? { shareUrl: artifact.shareUrl } : {}),
+		...(artifact.shareUrl && artifact.shareAccess ? { shareAccess: artifact.shareAccess } : {}),
+		...(artifact.sha256 ? { sha256: artifact.sha256 } : {}),
+		...(isArchivedSession(session) ? { archived: true } : {}),
+	};
+}
+
 /**
  * Groups the listed artifacts of local, remote-host and cloud sessions by
  * project, orchestrators included: they get the same artifact directory and
@@ -255,30 +286,8 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 		const { hostId } = workspace;
 		const isScratchpad = workspace.id === STANDALONE_WORKSPACE_ID;
 		const rows = workspace.sessions
-			.flatMap((session) =>
-				sessionDeliverables(session).map((artifact): ArtifactRow => ({
-					...(artifact.id ? { id: artifact.id } : {}),
-					path: artifact.path,
-					...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
-					name: artifact.name,
-					kind: artifact.kind,
-					previewUrl: artifact.previewUrl,
-					inlineUrl: artifact.inlineUrl,
-					rawUrl: artifact.rawUrl,
-					updatedAt: artifact.updatedAt,
-					sessionId: session.id,
-					sessionTitle: orchestratorTitle && isOrchestratorSession(session) ? orchestratorTitle : session.title,
-					cloud: session.cloud,
-					...(hostId ? { hostId } : {}),
-					projectId: isScratchpad ? undefined : workspace.id,
-					...(artifact.registered ? { registered: true } : {}),
-					bundle: artifact.bundle,
-					...(artifact.shareUrl ? { shareUrl: artifact.shareUrl } : {}),
-					...(artifact.shareUrl && artifact.shareAccess ? { shareAccess: artifact.shareAccess } : {}),
-					...(artifact.sha256 ? { sha256: artifact.sha256 } : {}),
-					...(isArchivedSession(session) ? { archived: true } : {}),
-				})),
-			)
+			.flatMap((session) => sessionDeliverables(session).map((artifact) =>
+				sessionArtifactRow(session, artifact, { projectId: isScratchpad ? undefined : workspace.id, hostId, orchestratorTitle })))
 			.sort(newestFirst);
 		if (rows.length === 0) continue;
 		groups.push({ id: sessionUiKey(workspace.id, hostId), name: workspace.name, isScratchpad, cloud: workspace.kind === "cloud", ...(hostId ? { hostId } : {}), rows });

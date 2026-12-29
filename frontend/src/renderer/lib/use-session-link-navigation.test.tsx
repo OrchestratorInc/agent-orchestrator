@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { noteSettingsNavigation } from "./app-links";
 import { SessionLinkFallbackContext, useSessionLinkNavigation } from "./use-session-link-navigation";
@@ -154,6 +155,43 @@ describe("useSessionLinkNavigation", () => {
 		expect(fallback.open).toHaveBeenCalledExactlyOnceWith(url, true);
 		expect(mocks.restore).not.toHaveBeenCalled();
 		expect(useUiStore.getState().globalToasts).toEqual([]);
+	});
+
+	describe("a listed Cloud session's artifact", () => {
+		const url = "ao://sessions/cloud-project/paused/artifacts/reports/replay%20one.html";
+		beforeEach(() => {
+			useArtifactsViewStore.setState({ linkedArtifact: null });
+			useUiStore.setState({ workspaceFileOpenRequest: null });
+			mocks.location.pathname = "/projects/cloud-project/sessions/asking";
+			mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [{ id: "cloud-project" }] });
+			mocks.cloudSessions.mockReturnValue({ isSuccess: true, data: [{ id: "paused", projectId: "cloud-project" }, { id: "archived", projectId: "cloud-project", isTerminated: true }] });
+		});
+		afterEach(() => { mocks.location.pathname = "/"; });
+
+		it.each(["paused", "archived"])("opens over the page, leaving the %s session alone", (id) => {
+			const { result } = renderHook(() => useSessionLinkNavigation(undefined, "cloud"), { wrapper });
+			act(() => expect(result.current(url.replace("paused", id))).toBe(true));
+			expect(useArtifactsViewStore.getState().linkedArtifact).toEqual({ projectId: "cloud-project", sessionId: id, path: "reports/replay one.html" });
+			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+			expect(mocks.navigate).not.toHaveBeenCalled();
+			expect(mocks.restore).not.toHaveBeenCalled();
+		});
+
+		it("opens in the session's own panel when that session is on screen", () => {
+			mocks.location.pathname = "/projects/cloud-project/sessions/paused";
+			const { result } = renderHook(() => useSessionLinkNavigation(undefined, "cloud"), { wrapper });
+			act(() => expect(result.current(url)).toBe(true));
+			expect(useArtifactsViewStore.getState().linkedArtifact).toBeNull();
+			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "paused", path: "reports/replay one.html", source: "artifact" });
+			expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("cloud-project", "paused");
+		});
+
+		it("still opens the session for a link to the session itself", () => {
+			const { result } = renderHook(() => useSessionLinkNavigation(undefined, "cloud"), { wrapper });
+			act(() => expect(result.current("ao://sessions/cloud-project/paused")).toBe(true));
+			expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("cloud-project", "paused");
+			expect(useArtifactsViewStore.getState().linkedArtifact).toBeNull();
+		});
 	});
 
 	it("does not navigate when the workspace cannot be verified", () => {

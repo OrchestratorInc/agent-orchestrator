@@ -10,6 +10,7 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 
@@ -409,6 +410,8 @@ vi.mock("../components/DaemonStartupLoader", () => ({
 vi.mock("../components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorReplacementDialog: () => null }));
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
+// Reads Cloud through react-query; what the shell asks it to show is in its store.
+vi.mock("../components/LinkedArtifactPreview", () => ({ LinkedArtifactPreview: () => null }));
 vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
@@ -2294,21 +2297,36 @@ describe("shell session deep links", () => {
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenNthCalledWith(2, destination));
 	});
 
-	it("opens the exact artifact of an unlisted Cloud session, and only for someone who may read it", async () => {
+	it("shows the exact artifact of an unlisted Cloud session without opening it, and only to someone who may read it", async () => {
 		const url = "ao://sessions/proj-cloud/sess-cloud/artifacts/reports/replay%20one.html";
-		const getSession = vi.fn()
-			.mockResolvedValueOnce({ session: { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1", isTerminated: true } })
-			.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
+		const target = { projectId: "proj-cloud", sessionId: "sess-cloud", path: "reports/replay one.html" };
+		const session = { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1" };
+		const getSession = vi.fn().mockResolvedValueOnce({ session }).mockResolvedValueOnce({ session }).mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
 		useUiStore.setState({ workspaceFileOpenRequest: null });
+		useArtifactsViewStore.setState({ linkedArtifact: null });
 		const click = await renderCloudChat(getSession, url);
 		await act(async () => { click(url); });
-		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "sess-cloud"));
-		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "sess-cloud", path: "reports/replay one.html", source: "artifact" });
-		act(() => useUiStore.setState({ workspaceFileOpenRequest: null }));
+		expect(useArtifactsViewStore.getState().linkedArtifact).toEqual(target);
+		act(() => useArtifactsViewStore.setState({ linkedArtifact: null }));
+		await act(async () => { emitSessionDeepLink(url.replace("ao://", "ao-app://")); });
+		expect(useArtifactsViewStore.getState().linkedArtifact).toEqual(target);
+		act(() => useArtifactsViewStore.setState({ linkedArtifact: null }));
 		await act(async () => { click(url); });
 		expect(await screen.findByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
+		expect(useArtifactsViewStore.getState().linkedArtifact).toBeNull();
 		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
-		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("opens an unlisted Cloud session's artifact in its own panel while that session is on screen", async () => {
+		const url = "ao://sessions/proj-cloud/sess-cloud/artifacts/report.md";
+		shellMocks.state.routeParams = { projectId: "proj-cloud", sessionId: "sess-cloud" };
+		useUiStore.setState({ workspaceFileOpenRequest: null });
+		useArtifactsViewStore.setState({ linkedArtifact: null });
+		const click = await renderCloudChat(vi.fn(async () => ({ session: { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1" } })), url);
+		await act(async () => { click(url); });
+		expect(useArtifactsViewStore.getState().linkedArtifact).toBeNull();
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "sess-cloud", path: "report.md", source: "artifact" });
 	});
 
 	it("keeps a pending Chat open when Electron delivers an unsupported session route", async () => {

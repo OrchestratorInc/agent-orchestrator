@@ -45,8 +45,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 import { ArtifactFindScope } from "./ArtifactFindScope";
 
-export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedFailed, onSharedViewed, sessionArtifacts, sharedUnavailableAction }: {
+export function ArtifactPreviewModal({ artifact, onOpenInSession, pending, projectName, onClose, onSharedFailed, onSharedViewed, sessionArtifacts, sharedUnavailableAction }: {
 	artifact: ArtifactRow | null;
+	/** Opens the file in its session some other way than by its listed row. */
+	onOpenInSession?: () => void;
+	/** Shown in place of a file still being looked up, or one that has nothing to show. */
+	pending?: { name: string; body: ReactNode };
 	/** The files its session lists, the previewed one among them: which notes kept by path are its own. */
 	sessionArtifacts?: readonly SessionFile[];
 	projectName: string;
@@ -61,10 +65,11 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
-	const restoreFocusOnClose = useRestoreFocusOnClose(Boolean(artifact));
+	const open = Boolean(artifact || pending);
+	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const titleRef = useRef<HTMLHeadingElement>(null);
 	// Escape pressed in the previewed page never reaches the dialog's own handler.
-	useArtifactFrameEscape(Boolean(artifact), () => titleRef.current?.closest("[role='dialog']") ?? null, onClose);
+	useArtifactFrameEscape(open, () => titleRef.current?.closest("[role='dialog']") ?? null, onClose);
 	const id = artifact ? savedArtifactKey(artifact) : "";
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
@@ -86,6 +91,10 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const overlay = useMemo(() => (layer?.parentElement ? overlayInside(layer, layer.parentElement) : null), [layer]);
 	const openInSession = () => {
 		if (!artifact) return;
+		if (onOpenInSession) {
+			onOpenInSession();
+			return;
+		}
 		onClose();
 		// A kept file has no session to open; a new one can start from it.
 		if (artifact.kept) {
@@ -96,8 +105,8 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 		navigateToSession(artifact.projectId, artifact.sessionId, artifact.hostId ?? LOCAL_HOST);
 	};
 	return (
-		<Dialog open={Boolean(artifact)} onOpenChange={(open) => { if (!open) onClose(); }}>
-			{artifact ? (
+		<Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+			{artifact || pending ? (
 				<DialogContent
 					className={cn(settingsDialogContentClass, "h-[min(52rem,calc(100svh_-_var(--size-toolbar)_-_var(--size-toolbar)_-_var(--space-8)))] max-h-none w-[min(72rem,calc(100vw-var(--space-8)))]")}
 					onCloseAutoFocus={restoreFocusOnClose}
@@ -116,10 +125,14 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 				>
 					<header className="flex shrink-0 items-center gap-2 py-1 pl-4 pr-2">
 						<div className="flex min-w-0 flex-1 items-baseline gap-2">
-							<DialogTitle className="min-w-0 truncate text-control outline-none" ref={titleRef} tabIndex={-1}>{artifact.name}</DialogTitle>
-							<DialogDescription className="min-w-0 shrink-[2] truncate text-caption">{artifact.shared ? projectName : `${projectName} · ${artifact.sessionTitle}`}</DialogDescription>
+							<DialogTitle className="min-w-0 truncate text-control outline-none" ref={titleRef} tabIndex={-1}>{artifact?.name ?? pending?.name}</DialogTitle>
+							<DialogDescription className="min-w-0 shrink-[2] truncate text-caption">{artifact && !artifact.shared ? `${projectName} · ${artifact.sessionTitle}` : projectName}</DialogDescription>
 						</div>
-						{artifact.shared ? (
+						{!artifact ? (
+							<DialogClose asChild>
+								<CloseButton aria-label={t("common.close")} className="shrink-0" size="icon-sm" />
+							</DialogClose>
+						) : artifact.shared ? (
 							// Someone else's link: view only, with its viewer page a click away.
 							<div className="relative z-10 flex shrink-0 items-center gap-0.5">
 								{artifact.shared.viewerUrl ? (
@@ -170,13 +183,13 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 						</div>}
 					</header>
 					<div className="relative min-h-0 flex-1 overflow-hidden">
-						<ArtifactOverlayContext.Provider value={overlay}>
+						{artifact ? <ArtifactOverlayContext.Provider value={overlay}>
 						<ArtifactFindScope identity={artifactKey(artifact)} enabled={!artifact.cloud && !artifact.hostId && !artifact.shared}>
 							{artifact.shared
 								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} onFailed={onSharedFailed} onViewed={onSharedViewed} title={artifact.name} unavailableAction={sharedUnavailableAction} />
 								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} live={live} onSent={openInSession} publishedFile={share} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} sessionArtifacts={sessionArtifacts} takesNotes={takesNotes} />}
 						</ArtifactFindScope>
-						</ArtifactOverlayContext.Provider>
+						</ArtifactOverlayContext.Provider> : pending?.body}
 					</div>
 					<div className="contents" ref={setLayer} />
 				</DialogContent>

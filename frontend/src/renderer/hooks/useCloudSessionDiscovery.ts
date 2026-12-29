@@ -112,10 +112,14 @@ export function withFoundCloudSessions(workspaces: WorkspaceSummary[], found: Fo
 	});
 }
 
-export type LinkedCloudSession = { session?: WorkspaceSession; isLoading: boolean; denied: boolean; failed: boolean };
+export type LinkedCloudSession = { session?: WorkspaceSession; isLoading: boolean; denied: boolean; failed: boolean; retry?: () => void };
 
-/** One linked session read by its id, for a link to a session or artifact no list has loaded. */
-export function useLinkedCloudSession(target: { projectId: string; sessionId: string } | undefined, enabled: boolean): LinkedCloudSession {
+/**
+ * One linked session read by its id, for a link to a session or artifact no
+ * list has loaded. With `follow`, it is read again while shown, and a lost
+ * connection keeps what the last read gave; losing access never does.
+ */
+export function useLinkedCloudSession(target: { projectId: string; sessionId: string } | undefined, enabled: boolean, follow = false): LinkedCloudSession {
 	const { ready, loading } = useCloudCp(enabled);
 	const { org, isLoading: orgLoading } = useCloudOrg(enabled);
 	const shared = useSharedCloudWorkspacesQuery({ enabled: false }).data;
@@ -123,8 +127,9 @@ export function useLinkedCloudSession(target: { projectId: string; sessionId: st
 		? shared?.find((workspace) => workspace.id === target?.projectId)?.sessions.find((session) => session.id === target?.sessionId)
 		: undefined;
 	const wanted = enabled && target !== undefined && !sharedSession;
-	const lookup = useCloudSessionQuery(org?.id, target?.sessionId ?? "", wanted, false, true);
-	const found = !lookup.isError && org && lookup.data?.projectId === target?.projectId && lookup.data?.orgId === org.id ? lookup.data : undefined;
+	const lookup = useCloudSessionQuery(org?.id, target?.sessionId ?? "", wanted, follow, true);
+	const refused = lookup.isError && (!follow || isCloudAccessDenied(lookup.error));
+	const found = !refused && org && lookup.data?.projectId === target?.projectId && lookup.data?.orgId === org.id ? lookup.data : undefined;
 	const session = useMemo(() => (found && org ? asWorkspaceSession(found, [], org.id) : undefined), [found, org]);
 	if (sharedSession) return { session: sharedSession, isLoading: false, denied: false, failed: false };
 	if (!wanted) return { isLoading: false, denied: false, failed: false };
@@ -132,6 +137,7 @@ export function useLinkedCloudSession(target: { projectId: string; sessionId: st
 		session,
 		isLoading: loading || orgLoading || lookup.isLoading,
 		denied: lookup.isError ? isCloudAccessDenied(lookup.error) : lookup.isSuccess && !session,
-		failed: lookup.isError && !isCloudAccessDenied(lookup.error),
+		failed: lookup.isError && !session && !isCloudAccessDenied(lookup.error),
+		retry: () => void lookup.refetch(),
 	};
 }

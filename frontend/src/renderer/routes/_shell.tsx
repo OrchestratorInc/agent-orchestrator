@@ -35,6 +35,7 @@ import { CloudAccessPrompt } from "../components/CloudAccessPrompt";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
+import { LinkedArtifactPreview } from "../components/LinkedArtifactPreview";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
@@ -111,6 +112,7 @@ import {
 	isWindowsPlatform,
 	hidesShellTopbar,
 } from "../lib/platform";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
 import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
@@ -1707,7 +1709,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// ao-app://sessions/… deep links from external tools. The raw URL is
 	// re-read as its in-app ao:// form and resolved through the same
 	// session-links path as ao:// links, so both schemes behave alike:
-	// artifact routes open the file in the destination session, a terminated
+	// artifact routes open the file in the destination session (a Cloud one's
+	// over the current page, see LinkedArtifactPreview), a terminated
 	// session refuses with the same toast, and a stale link focuses the app
 	// with a quiet toast instead of navigating to a wrong session.
 	//
@@ -1944,6 +1947,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				cancelSessionLink();
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
+				const shown = routeParamsRef.current;
+				// A Cloud file opens over the page: opening its session would resume a paused worker.
+				if (artifact && delivery.destination === "cloud" && (shown.sessionId !== sessionId || shown.projectId !== projectId || shown.hostId)) {
+					useArtifactsViewStore.getState().openLinkedArtifact(artifact);
+					return;
+				}
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
 				const route = sessionNavigateTarget(projectId, sessionId, hostId);
 				// A draft confirmation can delay the commit beyond this list snapshot.
@@ -2265,6 +2274,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					workspaces={workspaces}
 				/>
 					<CommandPalette />
+					<LinkedArtifactPreview />
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}
