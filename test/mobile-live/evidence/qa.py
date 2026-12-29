@@ -125,6 +125,7 @@ def report(args):
 body{{font:16px/1.5 system-ui;color:#173049;margin:3% auto;max-width:1060px;padding:0 3%;overflow-wrap:anywhere}}
 header{{background:#112f44;color:white;padding:1.5em;border-radius:1em}}h1{{line-height:1.12}}
 table{{width:100%;border-collapse:collapse}}th,td{{text-align:left;vertical-align:top;border-bottom:1px solid #ccd6dc;padding:.6em}}
+th:nth-child(2),td:nth-child(2){{white-space:nowrap}}th:first-child{{width:18%}}
 .Pass{{color:#09684f}}.Fail{{color:#ae2121}}.Partial,.Blocked{{color:#905209}}
 section{{margin-top:1em;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:1em}}
 figure{{margin:0;background:#eff4f6}}img{{width:100%;max-height:80vh;object-fit:contain}}
