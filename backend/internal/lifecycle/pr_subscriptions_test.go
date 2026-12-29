@@ -858,6 +858,9 @@ func TestReviewSessionWakesOnceTheAuthorAddressedItsReview(t *testing.T) {
 		r.look(0, "c1")
 		r.look(time.Minute, "c2")
 		r.want(r.look(time.Hour, "c2"), 0, "no review after the cancellation is known")
+		r.own.Standing = &ports.SCMReviewSummaryObservation{ID: "note", State: string(domain.ReviewNone), Body: "note", TargetSHA: "c2", SubmittedAt: r.now}
+		r.look(time.Minute, "c3")
+		r.want(r.look(time.Hour, "c3"), 0, "only a comment came after the cancellation")
 	})
 
 	t.Run("a PR that no session attached", func(t *testing.T) {

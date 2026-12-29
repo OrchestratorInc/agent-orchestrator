@@ -110,7 +110,7 @@ func trackReview(b domain.PRReviewBaseline, scm *ports.SCMObservation, head stri
 	}
 	b.Request, b.Threads, b.ThreadsAt = own.RequestID, own.Threads, now
 	if review := own.Standing; review != nil && review.ID != b.ReviewID && review.SubmittedAt.After(b.ReviewAt) &&
-		(b.ReviewID == "" || !own.ReviewsPartial || requestsChanges(own)) &&
+		((b.ReviewID == "" && b.DeclinedAt.IsZero()) || !own.ReviewsPartial || requestsChanges(own)) &&
 		(review.TargetSHA == "" || review.TargetSHA == b.Head || lastCommit(details).SHA == b.Head) {
 		b.ReviewID, b.ReviewAt, b.KnownRequest = review.ID, review.SubmittedAt, own.RequestID
 		b.SinceHead = b.Head
