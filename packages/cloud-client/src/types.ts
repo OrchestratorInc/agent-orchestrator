@@ -73,6 +73,7 @@ export type BrowserSignins = Schemas["BrowserSignins"];
 export type SignInKind = Schemas["SignInKind"];
 export type SessionSignIn = Schemas["SessionSignIn"];
 export type SessionSignInList = Schemas["SessionSignInList"];
+export type SignInLink = Schemas["SignInLink"];
 export type SavedSignIn = Schemas["SavedSignIn"];
 export type SavedSignInList = Schemas["SavedSignInList"];
 export type Cue = Schemas["Cue"];
