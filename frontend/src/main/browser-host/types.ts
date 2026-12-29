@@ -486,6 +486,7 @@ export type BrowserEntry = {
   // Current debugger attachment's focus enable, pending or acknowledged.
   focusEmulation?: symbol;
   state: BrowserNavState;
+  failedPage?: { url: string; error: string };
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
   agentTab?: string;

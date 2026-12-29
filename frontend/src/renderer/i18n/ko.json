@@ -1020,6 +1020,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}}에서 이 브라우저를 차단하고 있습니다.",
 	"browser.continueElsewhere.reason.signin": "Google에서 이 브라우저로는 로그인할 수 없습니다.",
 	"browser.screenshotCopied": "스크린샷을 클립보드에 복사했습니다",
+	"browser.pageCrashed": "페이지가 다운되었습니다. 새로고침하여 다시 시도하세요.",
 	"browser.screenshotFailed": "스크린샷을 찍을 수 없습니다",
 	"browser.downloads.title": "다운로드",
 	"browser.downloads.empty": "아직 다운로드가 없습니다",

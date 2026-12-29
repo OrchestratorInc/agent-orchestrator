@@ -948,6 +948,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}} bu tarayıcıyı engelliyor.",
 	"browser.continueElsewhere.reason.signin": "Google bu tarayıcıdan oturum açmanıza izin vermiyor.",
 	"browser.screenshotCopied": "Ekran görüntüsü panoya kopyalandı",
+	"browser.pageCrashed": "Bu sayfa çöktü. Tekrar denemek için sayfayı yeniden yükleyin.",
 	"browser.screenshotFailed": "Ekran görüntüsü alınamadı",
 	"browser.downloads.title": "İndirilenler",
 	"browser.downloads.empty": "Henüz indirilen yok",

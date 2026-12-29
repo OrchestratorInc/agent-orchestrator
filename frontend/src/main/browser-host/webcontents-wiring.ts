@@ -194,7 +194,18 @@ export function wireNavEvents(
       update();
     }
   });
+  contents.on("render-process-gone", (_event, { reason }) => {
+    if (reason === "clean-exit" || entry.agentTab !== undefined || contents.isDestroyed?.()) return;
+    entry.failedPage = { url: contents.getURL() || entry.state.url, error: "browser.pageCrashed" };
+    entry.pendingNavigation = undefined;
+    entry.navigatingUrl = undefined;
+    resetFind();
+    cancelAnnotation(options, entry, "navigation");
+    if (isActive()) syncActiveBounds();
+    update();
+  });
   contents.on("did-navigate", (_event, url) => {
+    entry.failedPage = undefined;
     resetFind();
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
@@ -235,6 +246,7 @@ export function wireNavEvents(
   });
   contents.on("did-stop-loading", () => {
     entry.navigatingUrl = undefined;
+    if (entry.failedPage) return update();
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
     contents.send("browser:annotation:setMode", {
@@ -270,6 +282,8 @@ export function wireNavEvents(
       // independently. Only a main-frame failure means the browser page itself
       // should be replaced with AO's error state.
       if (isMainFrame === false) return;
+      const error = String(errorDescription || "Unable to load page");
+      if (entry.failedPage) entry.failedPage = { url: validatedURL || contents.getURL(), error };
       entry.navigatingUrl = undefined;
       if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
       cancelAnnotation(options, entry, "navigation");
@@ -277,7 +291,7 @@ export function wireNavEvents(
       syncTabs();
       entry.state = {
         ...readNavState(entry),
-        error: String(errorDescription || "Unable to load page"),
+        error,
       };
       if (isActive())
         shellContents(options).send("browser:navState", entry.state);

@@ -1021,6 +1021,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}} is blocking this browser.",
 	"browser.continueElsewhere.reason.signin": "Google won't sign you in from this browser.",
 	"browser.screenshotCopied": "Screenshot copied to clipboard",
+	"browser.pageCrashed": "This page crashed. Reload to try again.",
 	"browser.screenshotFailed": "Could not take screenshot",
 	"browser.downloads.title": "Downloads",
 	"browser.downloads.empty": "No downloads yet",

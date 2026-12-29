@@ -1954,12 +1954,12 @@ export function createBrowserViewHost(
     if (entry.agentTab === undefined)
       return {
         page: () => {
-          const url = webContents.getURL();
+          const url = entry.failedPage?.url ?? webContents.getURL();
           const blank = !url || url === "about:blank";
           const pendingUrl = entry.pendingNavigation?.url ?? entry.navigatingUrl;
           // Suppress the internal about:blank bootstrap load on a fresh blank tab
           // so clicking "+" or clearing a preview never flashes a loading indicator.
-          const isLoading = blank
+          const isLoading = entry.failedPage ? webContents.isLoading() : blank
             ? Boolean(pendingUrl)
             : webContents.isLoading() || Boolean(entry.pendingNavigation) || Boolean(entry.navigatingUrl);
           return {
@@ -2739,7 +2739,7 @@ export function createBrowserViewHost(
     // A destroyed WebContents (page called window.close()) leaves the view's
     // `webContents` undefined until the "destroyed" handler drops the tab.
     const currentURL = entry.view.webContents?.getURL();
-    if (!currentURL || currentURL === "about:blank") {
+    if (entry.failedPage || !currentURL || currentURL === "about:blank") {
       applyBrowserViewBounds(entry.view, session.bounds, false);
       return;
     }

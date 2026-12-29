@@ -1044,6 +1044,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}} bloque ce navigateur.",
 	"browser.continueElsewhere.reason.signin": "Google refuse la connexion depuis ce navigateur.",
 	"browser.screenshotCopied": "Capture copiée dans le presse-papiers",
+	"browser.pageCrashed": "Cette page a planté. Rechargez-la pour réessayer.",
 	"browser.screenshotFailed": "Impossible de prendre la capture",
 	"browser.downloads.title": "Téléchargements",
 	"browser.downloads.empty": "Aucun téléchargement",

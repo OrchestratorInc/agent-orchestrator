@@ -1044,6 +1044,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}} está bloqueando este navegador.",
 	"browser.continueElsewhere.reason.signin": "Google no te deja iniciar sesión desde este navegador.",
 	"browser.screenshotCopied": "Captura copiada al portapapeles",
+	"browser.pageCrashed": "Esta página ha fallado. Vuelve a cargarla para intentarlo de nuevo.",
 	"browser.screenshotFailed": "No se pudo tomar la captura",
 	"browser.downloads.title": "Descargas",
 	"browser.downloads.empty": "Aún no hay descargas",

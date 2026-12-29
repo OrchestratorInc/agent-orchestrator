@@ -7485,6 +7485,54 @@ describe("browser:setBounds", () => {
 		expect(view.setVisible).toHaveBeenLastCalledWith(false);
 	});
 
+	it.each(["active", "background"])("keeps a crashed %s tab hidden until Reload commits", async (where) => {
+		const { emit, invoke, sent, views } = setupTabHost();
+		const { viewId } = await invoke("browser:ensure", "sess-1") as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		const url = "https://example.test/first";
+		await invoke("browser:navigate", { viewId, url });
+		const first = views[0]!;
+		const nav = () => sent.filter(({ channel }) => channel === "browser:navState").at(-1)?.payload;
+		if (where === "background") await invoke("browser:openTab", { viewId, url: "https://example.test/second" });
+		first.listeners.get("render-process-gone")?.({} as never, { reason: "crashed" } as never);
+		first.listeners.get("did-stop-loading")?.();
+		if (where === "background") {
+			expect(nav()).toMatchObject({ url: "https://example.test/second" });
+			expect(nav()).not.toHaveProperty("error");
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		}
+		expect(nav()).toMatchObject({ url, isLoading: false, error: "browser.pageCrashed" });
+		expect(first.setVisible).toHaveBeenLastCalledWith(false);
+		await invoke("browser:reload", viewId);
+		Object.assign(first.webContents, { isLoading: () => true });
+		first.listeners.get("did-start-loading")?.();
+		expect(nav()).toMatchObject({ url, isLoading: true, error: "browser.pageCrashed" });
+		expect(first.setVisible).toHaveBeenLastCalledWith(false);
+		Object.assign(first.webContents, { isLoading: () => false });
+		first.listeners.get("did-stop-loading")?.();
+		expect(nav()).toMatchObject({ url, isLoading: false, error: "browser.pageCrashed" });
+		expect(first.setVisible).toHaveBeenLastCalledWith(false);
+		first.listeners.get("did-navigate")?.({} as never, url as never);
+		expect(nav()).toMatchObject({ url });
+		expect(nav()).not.toHaveProperty("error");
+		expect(first.setVisible).toHaveBeenLastCalledWith(true);
+	});
+
+	it("shows the requested address if navigation after a crash fails", async () => {
+		const { invoke, sent, views } = setupTabHost();
+		const { viewId } = await invoke("browser:ensure", "sess-1") as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://example.test/first" });
+		const { listeners } = views[0]!;
+		listeners.get("render-process-gone")?.({} as never, { reason: "crashed" } as never);
+		const url = "https://example.test/down";
+		await invoke("browser:navigate", { viewId, url });
+		listeners.get("did-fail-load")?.({} as never, -324 as never, "ERR_EMPTY_RESPONSE" as never, url as never, true as never);
+		const nav = () => sent.filter(({ channel }) => channel === "browser:navState").at(-1)?.payload;
+		expect(nav()).toMatchObject({ url, error: "ERR_EMPTY_RESPONSE" });
+		listeners.get("did-stop-loading")?.();
+		expect(nav()).toMatchObject({ url, isLoading: false, error: "ERR_EMPTY_RESPONSE" });
+	});
+
 	it("restores renderer-owned bounds when reloading after a failed load", async () => {
 		const { emit, invoke, view, webContents, webContentsListeners } = setupHost();
 		await invoke("browser:ensure", "sess-1");

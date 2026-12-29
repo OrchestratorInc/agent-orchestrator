@@ -1020,6 +1020,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}} blockiert diesen Browser.",
 	"browser.continueElsewhere.reason.signin": "Google lässt dich in diesem Browser nicht anmelden.",
 	"browser.screenshotCopied": "Screenshot in die Zwischenablage kopiert",
+	"browser.pageCrashed": "Diese Seite ist abgestürzt. Lade sie erneut, um es noch einmal zu versuchen.",
 	"browser.screenshotFailed": "Screenshot konnte nicht aufgenommen werden",
 	"browser.downloads.title": "Downloads",
 	"browser.downloads.empty": "Noch keine Downloads",

@@ -1020,6 +1020,7 @@
 	"browser.continueElsewhere.reason.blocked": "{{host}} 正在阻止此浏览器。",
 	"browser.continueElsewhere.reason.signin": "Google 不允许从此浏览器登录。",
 	"browser.screenshotCopied": "屏幕截图已复制到剪贴板",
+	"browser.pageCrashed": "此页面已崩溃。请重新加载以重试。",
 	"browser.screenshotFailed": "无法截取屏幕截图",
 	"browser.downloads.title": "下载",
 	"browser.downloads.empty": "暂无下载",
