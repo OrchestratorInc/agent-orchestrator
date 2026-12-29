@@ -98,6 +98,9 @@ func shareSignInFile(cli, acp string, signedIn, replaceCopy bool) error {
 	if err == nil {
 		linked := linksTo(acp, cli)
 		terminal, err := os.Stat(cli)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 		isCopy := replaceCopy && info.Mode().IsRegular() && (err != nil || !os.SameFile(terminal, info))
 		if !linked && !isCopy || linked && signedIn {
 			return nil
