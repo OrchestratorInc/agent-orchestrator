@@ -66,6 +66,13 @@ export function isSameAttachmentLoad(a: AttachmentImageSource | undefined, b: At
 	return a !== undefined && a.uri === b.uri && a.headers.Authorization === b.headers.Authorization;
 }
 
+const ATTACHMENT_THUMBNAIL_EDGE = 1024;
+
+/** The tile's scaled copy; a daemon without thumbnails ignores the parameter and sends the photo. */
+export function attachmentThumbnailSource(source: AttachmentImageSource): AttachmentImageSource {
+	return { ...source, uri: `${source.uri}${source.uri.includes("?") ? "&" : "?"}thumb=${ATTACHMENT_THUMBNAIL_EDGE}` };
+}
+
 /** Image tiles stay compact so a message still reads as a message; a lone image gets more room. */
 export function attachmentTileSize(imageCount: number): number {
 	return imageCount > 1 ? 104 : 160;
