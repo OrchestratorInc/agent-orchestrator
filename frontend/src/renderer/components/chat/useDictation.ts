@@ -19,6 +19,8 @@ let owner: Owner | null = null;
 
 type DictationTarget = {
 	ownerKey?: string;
+	/** Starts the recorder. On-device when unset. */
+	start?(): Promise<void>;
 	onSubmit?(event: KeyboardEvent): boolean;
 	/** Inserts the final transcript or the last available words after an interruption. */
 	onText(text: string): void;
@@ -173,7 +175,7 @@ export function useDictation(target: DictationTarget) {
 		setPhase("starting");
 		// Played before the microphone opens, so it can never reach the recording.
 		playDictationSound("on");
-		void dictationClient.start().catch((error: unknown) => {
+		void (targetRef.current.start?.() ?? dictationClient.start()).catch((error: unknown) => {
 			if (generation.current !== started) return;
 			end(true, false, error instanceof Error ? error.message : "Could not start dictation.");
 		});

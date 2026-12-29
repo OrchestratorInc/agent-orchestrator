@@ -678,6 +678,7 @@ export interface ChatWorkspaceProps {
 	onResumeAgent?: () => void | Promise<unknown>;
 	connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 	connectorDock?: ReactNode;
+	cloudDictation?: import("./useCloudDictation").CloudDictationSession;
 	goalDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
@@ -1158,6 +1159,7 @@ function ChatWorkspaceContent({
 	onResumeAgent,
 	connectorsMenu,
 	connectorDock,
+	cloudDictation,
 	goalDock,
 	resumingAgent,
 	resumeError,
@@ -3574,6 +3576,7 @@ function ChatWorkspaceContent({
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
 										cloud={Boolean(session?.cloud)}
+										cloudDictation={cloudDictation}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}

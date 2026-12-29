@@ -17,10 +17,15 @@ import {
 	setDictationLanguage,
 	setDictationMicrophone,
 	setDictationMode,
+	setDictationSource,
 	setDictationStopAfterSilence,
 	setDictationStreaming,
 	type DictationMode,
+	type DictationSource,
+	useDictationSource,
 } from "../../lib/dictation-preferences";
+import { CLOUD_DICTATION_FEATURE } from "../../lib/cloud-offering";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -59,6 +64,8 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [microphone, setMicrophone] = useState<string>(dictationMicrophoneId() ?? "default");
 	const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
 	const install = useDictationInstall();
+	const source = useDictationSource();
+	const cloudOffered = useCloudOffering().features.includes(CLOUD_DICTATION_FEATURE);
 	const enabled = useUiStore((state) => state.dictation);
 	const setEnabled = useUiStore((state) => state.setDictation);
 	const status = useQuery({
@@ -309,6 +316,19 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				<SettingsRow label={t("settings.dictation")} description={t("settings.dictationToggleHint")}>
 					<Switch aria-label={t("settings.dictation")} checked={enabled} onCheckedChange={setEnabled} />
 				</SettingsRow>
+				{cloudOffered ? (
+					<SettingsRow label={t("dictation.cloudSessions")} description={t("dictation.cloudSessionsDescription")}>
+						<Select value={source} onValueChange={(value) => setDictationSource(value as DictationSource)}>
+							<SelectTrigger size="sm" className="w-56" aria-label={t("dictation.cloudSessions")}>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
+								<SelectItem value="device">{t("dictation.onDevice")}</SelectItem>
+								<SelectItem value="cloud">{t("dictation.cloud")}</SelectItem>
+							</SelectContent>
+						</Select>
+					</SettingsRow>
+				) : null}
 				<SettingsRow label={t("dictation.advancedModels")} description={t("dictation.advancedModelsDescription")}>
 					<Button
 						variant="outline"

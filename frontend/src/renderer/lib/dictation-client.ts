@@ -1,6 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
+import type { DictationServerMessage } from "../../../../packages/cloud-client/src/types";
 import type { DictationEvent } from "../../shared/dictation";
 import { checkDictationInput } from "./dictation-preflight";
 import {
@@ -15,6 +16,18 @@ import workletURL from "./dictation-worklet.js?url&no-inline";
 const listeners = new Set<(event: DictationEvent) => void>();
 let active: { nativeRun?: number; stop(): Promise<void>; cancel(): void } | undefined;
 let generation = 0;
+
+/** Opens one Cloud recording: its ticketed WebSocket address and the longest it may run. */
+type OpenCloudDictation = () => Promise<{ url: URL; maxDurationSeconds: number }>;
+
+function toPcm16(block: ArrayBuffer): ArrayBuffer {
+	const samples = new Float32Array(block);
+	const pcm = new ArrayBuffer(samples.length * 2);
+	const view = new DataView(pcm);
+	samples.forEach((sample, index) => view.setInt16(index * 2, Math.max(-1, Math.min(1, sample)) * 32767, true));
+	return pcm;
+}
+
 let finishRequested = false;
 const emit = (event: DictationEvent) => {
 	for (const listener of listeners) listener(event);
@@ -43,11 +56,20 @@ export const dictationClient = {
 			unsubscribe();
 		};
 	},
-	async start() {
+	async start(openCloud?: OpenCloudDictation) {
 		active?.cancel();
 		active = undefined;
 		const started = ++generation;
 		finishRequested = false;
+		if (openCloud) {
+			const preflight = await checkDictationInput();
+			if (started !== generation) return;
+			if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
+			const { url, maxDurationSeconds } = await openCloud();
+			if (started !== generation) return;
+			this.record(url, started, maxDurationSeconds);
+			return;
+		}
 		const base = new URL(getApiBaseUrl() || window.location.origin);
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))
 			throw new AoError("DICTATION_LOCAL_DAEMON_REQUIRED", "Dictation requires the local desktop daemon.");
@@ -96,6 +118,10 @@ export const dictationClient = {
 		// value asks for automatic detection, so a preference changed by another
 		// client between this snapshot and the socket opening cannot override it.
 		base.searchParams.set("language", language ?? "");
+		this.record(base, started);
+	},
+	record(base: URL, started: number, cloudSeconds?: number) {
+		const cloud = cloudSeconds !== undefined;
 		const socket = new WebSocket(base);
 		let stream: MediaStream | undefined;
 		let context: AudioContext | undefined;
@@ -112,6 +138,7 @@ export const dictationClient = {
 		let flush: (() => void) | undefined;
 		const timer = window.setTimeout(() => fail("Dictation timed out. Try again."), 7 * 60_000);
 		let recordTimer: number | undefined;
+		let endTimer: number | undefined;
 		let onBlur: (() => void) | undefined;
 		const releaseMicrophone = () => {
 			stream?.getTracks().forEach((track) => track.stop());
@@ -131,6 +158,7 @@ export const dictationClient = {
 			pendingFlush?.();
 			window.clearTimeout(timer);
 			window.clearTimeout(pumpTimer);
+			window.clearTimeout(endTimer);
 			queued = [];
 			queuedBytes = 0;
 			releaseMicrophone();
@@ -149,12 +177,13 @@ export const dictationClient = {
 				while (queued.length && socket.bufferedAmount < 512 * 1024) {
 					const block = queued.shift()!;
 					queuedBytes -= block.byteLength;
-					socket.send(block);
+					socket.send(cloud ? toPcm16(block) : block);
 				}
 				if (queued.length) pumpTimer = window.setTimeout(pump, 10);
 				else if (stopAfterFlush && !stopSent) {
 					stopSent = true;
 					socket.send(JSON.stringify({ type: "stop" }));
+					if (cloud) endTimer = window.setTimeout(() => fail("Cloud dictation did not finish. Your words so far are kept."), 10_000);
 				}
 			} catch {
 				fail("Could not send microphone audio.");
@@ -197,26 +226,30 @@ export const dictationClient = {
 				stopAfterFlush = true;
 				pump();
 			},
-			cancel: cleanup,
+			cancel: () => {
+				if (cloud && !finished && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "cancel" }));
+				cleanup();
+			},
 		};
 		active = session;
-		socket.onerror = () => fail("Could not connect to the local speech engine.");
+		socket.onerror = () => fail(cloud ? "Could not connect to Cloud dictation." : "Could not connect to the local speech engine.");
 		socket.onclose = () => {
-			if (!finished) fail("Local dictation disconnected. Try again.");
+			if (!finished) fail(cloud ? "Cloud dictation disconnected. Your words so far are kept." : "Local dictation disconnected. Try again.");
 		};
 		socket.onmessage = ({ data: message }: MessageEvent<string>) => {
 			if (finished || started !== generation) return;
 			try {
-				const event: DictationEvent = JSON.parse(message);
-				if (event.type === "listening") {
+				const event: DictationEvent | Extract<DictationServerMessage, { type: "ready" | "error" }> = JSON.parse(message);
+				if (event.type === "listening" || event.type === "ready") {
 					engineReady = true;
 					pump();
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
+				if (event.type === "error" && "text" in event && event.text) emit({ type: "text", text: event.text });
 				emit(event);
 			} catch {
-				fail("Invalid response from the local speech engine.");
+				fail(cloud ? "Invalid response from Cloud dictation." : "Invalid response from the local speech engine.");
 			}
 		};
 		const capture = async () => {
@@ -279,7 +312,7 @@ export const dictationClient = {
 				await session.stop();
 				return;
 			}
-			recordTimer = window.setTimeout(stopAutomatically, 299_000);
+			recordTimer = window.setTimeout(stopAutomatically, Math.min(299, cloudSeconds ?? 299) * 1000);
 			// Leaving the app finishes dictation, as it does for the native helper (see main.ts). Armed only now,
 			// so the system's first-use microphone prompt, which takes focus, cannot end it.
 			onBlur = stopAutomatically;

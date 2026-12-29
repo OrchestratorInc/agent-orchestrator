@@ -1,6 +1,8 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../../shared/dictation";
+import { setDictationSource } from "../../lib/dictation-preferences";
+import { useCloudDictation, type CloudDictationSession } from "./useCloudDictation";
 import { useDictation } from "./useDictation";
 
 const sound = vi.hoisted(() => ({ play: vi.fn() }));
@@ -299,6 +301,42 @@ describe("handing dictation from one composer to another", () => {
 			expect(first.target.onEnd).toHaveBeenCalledWith(true);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+});
+
+describe("Cloud dictation consent", () => {
+	it("does not record until the user agrees, and asks each account separately", async () => {
+		const client = { getDictationStatus: async () => ({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 }) };
+		const onStart = vi.fn();
+		function Harness({ userId }: { userId: string }) {
+			const cloud = useCloudDictation({ client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId } as unknown as CloudDictationSession);
+			return (
+				<>
+					<button onClick={() => void cloud.requestStart(onStart)}>Dictate</button>
+					{cloud.dialog}
+				</>
+			);
+		}
+		const dictate = () => fireEvent.click(screen.getByText("Dictate"));
+		setDictationSource("cloud");
+		try {
+			const view = render(<Harness userId="user-a" />);
+			dictate();
+			fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+			expect(onStart).not.toHaveBeenCalled();
+			dictate();
+			const allow = await screen.findByRole("button", { name: "Allow and start" });
+			expect(onStart).not.toHaveBeenCalled();
+			fireEvent.click(allow);
+			expect(onStart).toHaveBeenCalledTimes(1);
+
+			view.rerender(<Harness userId="user-b" />);
+			dictate();
+			await screen.findByRole("button", { name: "Allow and start" });
+			expect(onStart).toHaveBeenCalledTimes(1);
+		} finally {
+			setDictationSource("device");
 		}
 	});
 });
