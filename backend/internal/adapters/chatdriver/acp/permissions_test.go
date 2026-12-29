@@ -444,7 +444,9 @@ func TestSetApprovalModeAppliesMidTurn(t *testing.T) {
 		t.Fatalf("bypass response = %#v, want allow_once", resp)
 	}
 
-	conv.SetApprovalMode(ports.PermissionModeDefault, 1)
+	if err := conv.SetApprovalMode(t.Context(), ports.PermissionModeDefault, 1); err != nil {
+		t.Fatal(err)
+	}
 
 	done := make(chan acpsdk.RequestPermissionResponse, 1)
 	errCh := make(chan error, 1)

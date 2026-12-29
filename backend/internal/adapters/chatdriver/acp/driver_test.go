@@ -9799,3 +9799,145 @@ func TestACPPendingQuestionFallbackCancelEndsTurn(t *testing.T) {
 		t.Fatalf("turn state = %q, want interrupted", completed.TurnState)
 	}
 }
+
+// A mid-session approval change has to move the running policy before the next
+// turn; otherwise an agent that asks during the current turn is still answered
+// under the mode the session launched with.
+func TestACPDriverSetApprovalModeMovesTheLivePolicy(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:          domain.HarnessKimi,
+		Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+		Probe:            func(context.Context) error { return nil },
+		Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PermissionPolicy: StandardPermissionPolicy(ports.PermissionModeAuto),
+		SessionMode: func(mode ports.PermissionMode) string {
+			switch ports.NormalizePermissionMode(mode) {
+			case ports.PermissionModeAuto:
+				return "auto"
+			case ports.PermissionModeDefault:
+				return "default"
+			}
+			return ""
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeDefault,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	conv := opened.(*conversation)
+	if err := conv.SetApprovalMode(t.Context(), ports.PermissionModeAuto, 2); err != nil {
+		t.Fatalf("SetApprovalMode: %v", err)
+	}
+	// A turn dispatched before the pick carries the older revision; applying it
+	// must not move the live policy or the provider mode back.
+	if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{
+		Approval: ports.PermissionModeDefault, ApprovalRevision: 1,
+	}); err != nil {
+		t.Fatalf("apply a stale turn snapshot: %v", err)
+	}
+	agent.mu.Lock()
+	providerMode := agent.mode
+	agent.mu.Unlock()
+	if providerMode != "auto" {
+		t.Fatalf("provider mode after a stale snapshot = %q, want the newer auto", providerMode)
+	}
+	response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
+		Options: []acpsdk.PermissionOption{{
+			OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("RequestPermission: %v", err)
+	}
+	if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "allow-once" {
+		t.Fatalf("permission response = %#v, want the auto mode's allow-once", response)
+	}
+	// A snapshot newer than the live choice is the one that applies.
+	if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{
+		Approval: ports.PermissionModeDefault, ApprovalRevision: 3,
+	}); err != nil {
+		t.Fatalf("apply a newer turn snapshot: %v", err)
+	}
+	conv.mu.Lock()
+	mode := conv.permissionMode
+	conv.mu.Unlock()
+	agent.mu.Lock()
+	providerMode = agent.mode
+	agent.mu.Unlock()
+	if mode != ports.PermissionModeDefault || providerMode != "default" {
+		t.Fatalf("after the newer snapshot: permission mode = %q, provider mode = %q; want default/default", mode, providerMode)
+	}
+
+	if err := conv.SetApprovalMode(t.Context(), ports.PermissionModeAuto, 4); err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	agent.modeNotFound = true
+	agent.mu.Unlock()
+	if err := conv.SetApprovalMode(t.Context(), ports.PermissionModeDefault, 5); !errors.Is(err, ErrACPSetterUnsupported) {
+		t.Fatalf("SetApprovalMode: got %v, want ErrACPSetterUnsupported", err)
+	}
+	stale := ports.ChatUserMessage{Text: "run with current permissions", Settings: ports.ChatTurnSettings{
+		Approval: ports.PermissionModeAuto, ApprovalRevision: 4,
+	}}
+	if _, err := conv.SendTurn(t.Context(), stale); !errors.Is(err, ErrACPSetterUnsupported) {
+		t.Fatalf("SendTurn with provider still refusing the latest mode: got %v, want ErrACPSetterUnsupported", err)
+	}
+	agent.mu.Lock()
+	agent.modeNotFound = false
+	agent.mu.Unlock()
+	if _, err := conv.SendTurn(t.Context(), stale); err != nil {
+		t.Fatalf("SendTurn after provider recovery: %v", err)
+	}
+	agent.mu.Lock()
+	providerMode = agent.mode
+	agent.mu.Unlock()
+	conv.mu.Lock()
+	mode = conv.permissionMode
+	conv.mu.Unlock()
+	if mode != ports.PermissionModeDefault || providerMode != "default" {
+		t.Fatalf("after recovery: permission mode = %q, provider mode = %q; want default/default", mode, providerMode)
+	}
+}
+
+// A binding that fixes approval at launch must keep its live responder on the
+// launch mode: the next turn would refuse the change, so the running turn must
+// not start auto-approving under it.
+func TestACPDriverSetApprovalModeKeepsALaunchFixedMode(t *testing.T) {
+	driver := New(Config{
+		Harness:              domain.HarnessGemini,
+		Capabilities:         ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+		Probe:                func(context.Context) error { return nil },
+		Launch:               func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		ValidateTurnSettings: ApprovalFixedAtLaunch("Gemini CLI approval mode", nil),
+		PermissionPolicy:     StandardPermissionPolicy(),
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(&fakeAgent{}))
+
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeDefault,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	conv := opened.(*conversation)
+	if err := conv.SetApprovalMode(t.Context(), ports.PermissionModeAcceptEdits, 1); err == nil {
+		t.Fatal("SetApprovalMode accepted a mode the binding fixes at launch")
+	}
+	conv.mu.Lock()
+	mode, revision := conv.permissionMode, conv.liveApprovalRev
+	conv.mu.Unlock()
+	if mode != ports.PermissionModeDefault || revision != 0 {
+		t.Fatalf("live mode = %q at revision %d, want the launch default at 0", mode, revision)
+	}
+}
