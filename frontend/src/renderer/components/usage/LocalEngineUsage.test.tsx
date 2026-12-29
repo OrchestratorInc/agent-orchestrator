@@ -153,9 +153,9 @@ it("keeps web balances separate from CLI and shows no historical balance",async(
  expect(await screen.findByText("88% left")).toBeVisible();
  expect(screen.getByText("69% left")).toBeVisible();
  expect(screen.getByText(/436M tokens left/)).toBeVisible();
- expect(screen.getByText(/historical peaks/)).toBeVisible();
+ expect(await screen.findByText(/historical peaks/)).toBeVisible();
  expect(screen.getAllByRole("progressbar")).toHaveLength(2);
- expect(screen.getByRole("button",{name:"Retry Cursor"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"Retry Cursor"})).toBeVisible();
  delete window.aoLocalReadings;
 });
 
