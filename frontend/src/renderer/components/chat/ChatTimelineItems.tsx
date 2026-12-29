@@ -872,7 +872,7 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 					>
 						<div className="min-w-0 overflow-hidden">
 							{/* Wrapped at its final width while it slides out, so the chat below never moves. */}
-							<span className={cn("block text-center wrap-break-word", reveal !== "open" && "w-max v2-marker-words")}>{label}</span>
+							<span className={cn("block text-center wrap-break-word", reveal !== "open" && (pending ? "w-max v2-marker-words--faceless" : "w-max v2-marker-words"))}>{label}</span>
 						</div>
 					</div>
 				) : (
