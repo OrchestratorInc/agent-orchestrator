@@ -3552,6 +3552,7 @@
 	"files.explorer.branchUnavailable": "{{branch}} ist nicht mehr verfügbar; der ausgecheckte Branch wird angezeigt.",
 	"files.explorer.empty": "This folder is empty",
 	"files.explorer.unlisted": "No files to list here",
+	"files.showingLastRead": "Showing what was last read.",
 	"files.explorer.noFilterMatches": "No files match this filter.",
 	"files.explorer.tree": "File tree",
 	"files.explorer.selectFile": "Select a file to preview",

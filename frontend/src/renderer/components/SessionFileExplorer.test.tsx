@@ -390,31 +390,6 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
-	it("keeps the Files tab's filter open at the start of the toolbar row", async () => {
-		const rowHost = document.createElement("div");
-		rowHost.setAttribute("data-files-toolbar-row", "");
-		document.body.append(rowHost);
-		renderWithQuery(
-			<FilesTopbarHostContext.Provider value={rowHost}>
-				<SessionFileExplorer mode="files" sessionId="sess-files-row" />
-			</FilesTopbarHostContext.Provider>,
-		);
-
-		expect(await screen.findByTestId("tree-changed-only")).toBeInTheDocument();
-		const filter = screen.getByRole("textbox", { name: "Filter files" });
-		expect(rowHost).toContainElement(filter);
-		expect(filter).not.toHaveFocus();
-		expect(screen.queryByRole("button", { name: "Filter files" })).not.toBeInTheDocument();
-		// First in the row, and Escape clears it without closing it.
-		expect(rowHost.querySelector("label, button")).toBe(filter.closest("label"));
-		await userEvent.type(filter, "src");
-		await userEvent.keyboard("{Escape}");
-		expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveValue("");
-		await userEvent.tab();
-		expect(screen.getByRole("textbox", { name: "Filter files" })).toBeInTheDocument();
-		rowHost.remove();
-	});
-
 	it("gives the Changes tab's row the layout toggle as a button, and leaves it out of View options", async () => {
 		const rowHost = document.createElement("div");
 		rowHost.setAttribute("data-files-toolbar-row", "");

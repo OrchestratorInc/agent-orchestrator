@@ -11,7 +11,8 @@ import { cloudHostId } from "../lib/hosts";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { startupRetryErrorText } from "./CloudSessionStartupError";
 import { SessionFileExplorer } from "./SessionFileExplorer";
-import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
+import { EmptyState } from "./EmptyState";
+import { RetryButton } from "./WorkspaceDiffView";
 
 type SessionFilesProps = Omit<ComponentProps<typeof SessionFileExplorer>, "checkedOutBranch" | "session" | "sessionId" | "workspacePending" | "workspaceReady"> & {
 	session: WorkspaceSession;
@@ -33,7 +34,7 @@ function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { o
 	const [restartError, setRestartError] = useState<string>();
 	const problem = cloudStartupProblem(session);
 	const workerGone = session.runtimeConnected !== true && (session.isTerminated === true || problem?.phase === "failed" || problem?.phase === "unavailable");
-	if (workerGone && !loaded) {
+	if (workerGone) {
 		const retryStartup = problem?.phase === "failed" && !isWorkspaceFailure(problem);
 		const restart = () => {
 			setRestartError(undefined);
@@ -44,11 +45,10 @@ function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { o
 				.then(() => refreshCloudSessionLifecycle(queryClient))
 				.catch((error: unknown) => setRestartError(retryStartup ? startupRetryErrorText(t, error) : error instanceof Error ? error.message : String(error)));
 		};
-		return (
-			<PanelMessage action={session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />}>
-				{restartError ?? problem?.message ?? t("inspector.filesUnavailable")}
-			</PanelMessage>
-		);
+		const message = restartError ?? problem?.message ?? t("inspector.filesUnavailable");
+		const retry = session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />;
+		if (!loaded) return <EmptyState actions={retry} className="h-full justify-center p-6 pb-empty-offset-y" description={message} scene="emptyFolder" size="panel" title={t("files.error.loadWorkspace")} />;
+		return <SessionFileExplorer {...props} checkedOutBranch={session.branch} hostId={hostId} projectKind="single_repo" session={session} sessionId={session.id} staleNotice={{ message, action: retry }} workspaceReady={workspaceReady} />;
 	}
 	return <SessionFileExplorer {...props} checkedOutBranch={session.branch} hostId={hostId} projectKind="single_repo" session={session} sessionId={session.id} workspaceReady={workspaceReady} />;
 }

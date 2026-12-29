@@ -13,6 +13,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { Button } from "./ui/button";
+import { RetryButton } from "./WorkspaceDiffView";
 import { EmptyState } from "./EmptyState";
 import { Skeleton } from "./ui/skeleton";
 import { cssEase, EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -29,6 +30,8 @@ const SKELETON_ROWS: ReadonlyArray<readonly [number, number]> = [[0, 26], [0, 34
  * Stand-in rows while a tree loads, at the tree's own row height and indent,
  * so loading reads as the list arriving rather than a line of text in its corner.
  */
+export type FileTreeFailure = { reason: string; retry: () => void };
+
 export function FileTreeSkeleton() {
 	const { t } = useTranslation();
 	return (
@@ -280,7 +283,7 @@ export function FileTree({
 	onEmptyChange,
 }: {
 	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
-	onEmptyChange?: (empty: boolean, reason?: string) => void;
+	onEmptyChange?: (empty: boolean, failure?: FileTreeFailure) => void;
 	/** Start the first row at the top edge (the Files split view's divider). */
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
@@ -339,7 +342,7 @@ function WorkspaceFileTree({
 	onEmptyChange,
 	workspaceReady,
 }: {
-	onEmptyChange?: (empty: boolean, reason?: string) => void;
+	onEmptyChange?: (empty: boolean, failure?: FileTreeFailure) => void;
 	workspaceReady: boolean;
  source?: FilesSource;
 	filterText: string;
@@ -404,29 +407,32 @@ function WorkspaceFileTree({
 	const activeError = normalizedFilter && !snapshot ? searchQuery.error : rootQuery.error;
 	const isEmpty = data.length === 0 && !isPending && !activeError;
 	const drawsEmpty = isEmpty && !normalizedFilter;
-	const unlistedReason = activeError && activeError === rootQuery.error && !isWorkspaceNotFoundError(activeError)
-		? activeError.message || t("files.error.loadWorkspaceTree")
-		: undefined;
+	const unlistedReason = !activeError || activeError !== rootQuery.error ? undefined
+		: isWorkspaceNotFoundError(activeError) ? t("files.workspaceGone")
+		: activeError.message || t("files.error.loadWorkspaceTree");
+	const retryRoot = rootQuery.refetch;
+	const failure = useMemo<FileTreeFailure | undefined>(() => unlistedReason === undefined ? undefined : { reason: unlistedReason, retry: () => void retryRoot() }, [unlistedReason, retryRoot]);
 	useEffect(() => {
 		if (!onEmptyChange) return;
-		if (unlistedReason === undefined) onEmptyChange(drawsEmpty);
-		else onEmptyChange(true, unlistedReason);
+		if (failure) onEmptyChange(true, failure);
+		else onEmptyChange(drawsEmpty);
 		return () => onEmptyChange(false);
-	}, [drawsEmpty, unlistedReason, onEmptyChange]);
+	}, [drawsEmpty, failure, onEmptyChange]);
 
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 			{isPending ? <FileTreeSkeleton /> : null}
-			{activeError ? (
+			{failure ? (
+				<EmptyState actions={<RetryButton onClick={failure.retry} />} className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" description={failure.reason} scene="emptyFolder" size="panel" title={t("files.explorer.unlisted")} />
+			) : activeError ? (
 				isWorkspaceNotFoundError(activeError) ? (
 					<div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">
 						<p>{t("files.workspaceGone")}</p>
-						<Button onClick={() => void (normalizedFilter && !snapshot ? searchQuery : rootQuery).refetch()} size="sm" type="button" variant="secondary">
+						<Button onClick={() => void searchQuery.refetch()} size="sm" type="button" variant="secondary">
 							{t("files.retry")}
 						</Button>
 					</div>
-				) : unlistedReason === undefined ? <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
-				: <EmptyState className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" description={unlistedReason} scene="emptyFolder" size="panel" title={t("files.explorer.unlisted")} />
+				) : <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
 			) : null}
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
 			{isEmpty && normalizedFilter ? <p className="p-3 text-xs text-muted-foreground">{t("files.explorer.noFilterMatches")}</p> : null}

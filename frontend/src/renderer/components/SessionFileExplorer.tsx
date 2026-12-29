@@ -46,7 +46,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resiz
 
 import { useFilesActionsHost, useFilesTopbarHost } from "./files-topbar-host";
 import { DiffLayoutIcon } from "./icons/DiffLayoutIcon";
-import { FileTree, FileTreeSkeleton } from "./FileTree";
+import { FileTree, FileTreeSkeleton, type FileTreeFailure } from "./FileTree";
 import { FileContentPane, type FileOpenOptions, type FileViewMode } from "./FileContentPane";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
@@ -94,6 +94,7 @@ type SessionFileExplorerProps = {
 	workspacePending?: boolean;
 	/** False while a Cloud session's worker cannot answer: nothing is read, and what was read stays. */
 	workspaceReady?: boolean;
+	staleNotice?: { message: string; action?: ReactNode };
 	/** "View in diff": the review thread to bring into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
@@ -129,15 +130,16 @@ function SessionFileExplorerContent({
 	onThreadRequestHandled,
 	onThreadRequestMissed,
 	workspaceReady = true,
+	staleNotice,
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
 	const [filterOpen, setFilterOpen] = useState(false);
 	const [treeEmpty, setTreeEmpty] = useState(false);
-	const [treeUnlistedReason, setTreeUnlistedReason] = useState<string>();
-	const reportTreeEmpty = useCallback((empty: boolean, reason?: string) => {
+	const [treeFailure, setTreeFailure] = useState<FileTreeFailure>();
+	const reportTreeEmpty = useCallback((empty: boolean, failure?: FileTreeFailure) => {
 		setTreeEmpty(empty);
-		setTreeUnlistedReason(reason);
+		setTreeFailure(failure);
 	}, []);
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
@@ -342,9 +344,8 @@ function SessionFileExplorerContent({
 	// already holds text.
 	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
 	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
-	// The Files tab's row holds little else, so its filter stays open, at the row's start.
-	const filterPinned = toolbarRow && mode === "files";
-	const filterShown = !toolbarRow || filterPinned || filterOpen || filter !== "";
+	const filterShown = !toolbarRow || filterOpen || filter !== "";
+	const filterInRail = mode === "files" && isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
 	// Escape unmounts the focused field; focus moves to the search button that replaces it.
 	const filterButtonRef = useRef<HTMLButtonElement>(null);
 	const refocusFilterButton = useRef(false);
@@ -354,18 +355,18 @@ function SessionFileExplorerContent({
 		filterButtonRef.current?.focus();
 	}, [filterShown]);
 	const filterField = (
-		<label className={cn("relative min-w-0", filterPinned ? "ml-1 w-52 shrink" : toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filterInRail ? "block w-full" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
-				autoFocus={toolbarRow && filterOpen && !filterPinned}
+				autoFocus={toolbarRow && filterOpen}
 				className={cn("inspector-field-input pl-8", toolbarRow && "h-control-sm! text-xs!")}
-				onBlur={toolbarRow && !filterPinned ? () => setFilterOpen(false) : undefined}
+				onBlur={toolbarRow ? () => setFilterOpen(false) : undefined}
 				onChange={(event) => setFilterValue(event.target.value)}
 				onKeyDown={toolbarRow ? (event) => {
 					if (event.key !== "Escape") return;
 					event.stopPropagation();
-					refocusFilterButton.current = !filterPinned;
+					refocusFilterButton.current = true;
 					setFilterValue("");
 					setFilterOpen(false);
 				} : undefined}
@@ -594,18 +595,17 @@ function SessionFileExplorerContent({
 			{toolbarRow && filesTopbarHost ? createPortal(
 				<div className="@container/files-header flex min-w-0 items-center gap-1" data-telemetry-zone="files.header">
 					{showHeader ? viewTabs : null}
-					{filterPinned ? filterField : null}
 					{showHeader ? pickers : null}
 					<span aria-hidden="true" className="min-w-0 flex-1" />
-					{filterPinned ? null : filterShown ? filterField : filterButton}
+					{filterShown ? filterField : filterButton}
 					{showHeader ? viewControls : null}
 				</div>,
 				filesTopbarHost,
-			) : filesTopbarHost ? createPortal(filterField, filesTopbarHost) : null}
+			) : filesTopbarHost && !filterInRail ? createPortal(filterField, filesTopbarHost) : null}
 			{headerInTitlebar && filesTopbarHost ? (
 				<>
 					{createPortal(<div className="files-popout-titlebar__start">{showHeader ? pickers : null}</div>, filesTopbarHost)}
-					{createPortal(<div className="files-popout-titlebar__end flex shrink-0 items-center gap-1 pr-2">{showHeader ? viewControls : null}{maximizeButton}</div>, filesTopbarHost)}
+					{createPortal(<div className={cn("files-popout-titlebar__end flex shrink-0 items-center gap-1 pr-2", filterInRail && "ml-auto")}>{showHeader ? viewControls : null}{maximizeButton}</div>, filesTopbarHost)}
 				</>
 			) : filesActionsHost && maximizeButton ? createPortal(maximizeButton, filesActionsHost)
 				: filesTopbarHost && maximizeButton ? createPortal(<div className="ml-auto flex shrink-0 items-center pr-2">{maximizeButton}</div>, filesTopbarHost)
@@ -630,19 +630,32 @@ function SessionFileExplorerContent({
 					{review.notice}
 				</p>
 			) : null}
+			{staleNotice ? (
+				<div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pl-3 pr-1 text-caption text-muted-foreground" role="status">
+					<p className="min-w-0 flex-1">{staleNotice.message} {t("files.showingLastRead")}</p>
+					{staleNotice.action}
+				</div>
+			) : null}
    {!showChanges && source.kind === "snapshot" && (review.target.state === "pending" || review.sourcePending) ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
 				filesQuery.isPending ? (
 					<PanelMessage>{t("files.loading")}</PanelMessage>
 				) : filesQuery.isError ? (
-					<PanelMessage action={<RetryButton onClick={() => {
-						clearMissingWorkspace(sessionId, hostId);
-						void filesQuery.refetch();
-					}} />}>
-						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
-							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
-							: filesQuery.error.message || t("files.error.loadWorkspace")}
-						{pollingStopped ? <span className="mt-1 block">{t("files.reviewPollingStopped")}</span> : null}
-					</PanelMessage>
+					<EmptyState
+						actions={<RetryButton onClick={() => {
+							clearMissingWorkspace(sessionId, hostId);
+							void filesQuery.refetch();
+						}} />}
+						className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y"
+						description={<>
+							{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
+								: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
+								: filesQuery.error.message}
+							{pollingStopped ? <span className="block">{t("files.reviewPollingStopped")}</span> : null}
+						</>}
+						scene="emptyFolder"
+						size="panel"
+						title={t("files.error.loadWorkspace")}
+					/>
 				) : filesData ? (
 					isMaximized ? (
 						// The review keeps its panel whether or not the rail shows, so a
@@ -690,6 +703,9 @@ function SessionFileExplorerContent({
 						<>
 							<ResizableHandle />
 							<ResizablePanel defaultSize="26%" minSize="18%" maxSize="50%">
+								<div className="flex h-full min-h-0 flex-col">
+								{filterInRail ? <div className="shrink-0 px-3 pb-1 pt-2">{filterField}</div> : null}
+								<div className="min-h-0 flex-1">
 								<FileTree
  source={source}
 									hostId={hostId}
@@ -703,6 +719,8 @@ function SessionFileExplorerContent({
 									sessionId={sessionId}
 									workspaceReady={workspaceReady}
 								/>
+								</div>
+								</div>
 							</ResizablePanel>
 						</>
 					) : null}
@@ -711,7 +729,7 @@ function SessionFileExplorerContent({
 				    preview beside an empty tree. It covers the split rather than replacing
 				    it, so the tree that reports being empty stays mounted. */}
 				{emptyOverlay ? (
-					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" description={treeUnlistedReason} scene="emptyFolder" size="panel" title={treeUnlistedReason === undefined ? t("files.explorer.empty") : t("files.explorer.unlisted")} />
+					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" actions={treeFailure ? <RetryButton onClick={treeFailure.retry} /> : undefined} description={treeFailure?.reason} scene="emptyFolder" size="panel" title={treeFailure ? t("files.explorer.unlisted") : t("files.explorer.empty")} />
 				) : null}
 				</div>
 			) : (
