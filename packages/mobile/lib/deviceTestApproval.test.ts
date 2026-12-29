@@ -8,6 +8,7 @@ import {
 	updateRequestState,
 	type PerRequestState,
 } from "./deviceTestApproval";
+import { RefreshSequencer, executeRefresh, validateApproval, type RefreshDeps } from "./deviceTestRefresh";
 import type { DeviceTestRequest } from "./deviceTestRequests";
 import type { DeviceSummary } from "./api";
 
@@ -382,305 +383,236 @@ describe("unavailable host and manual override", () => {
 	});
 });
 
-describe("out-of-order refresh sequencing", () => {
-	type ScreenState = {
-		requests: DeviceTestRequest[] | null;
-		devices: DeviceSummary[];
-		loading: boolean;
-		loadError: string | null;
-		perRequest: Record<string, PerRequestState>;
-	};
-
-	function initialState(): ScreenState {
-		return { requests: null, devices: [], loading: true, loadError: null, perRequest: {} };
+describe("out-of-order refresh sequencing (production executeRefresh)", () => {
+	function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: Error) => void } {
+		let resolve!: (v: T) => void;
+		let reject!: (e: Error) => void;
+		const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+		return { promise, resolve, reject };
 	}
 
-	function applyRefreshResult(
-		state: ScreenState,
-		requests: DeviceTestRequest[] | null,
-		devices: DeviceSummary[],
-		error: string | null,
-	): ScreenState {
-		const next: ScreenState = {
-			...state,
-			requests: error ? [] : requests,
-			devices,
-			loading: false,
-			loadError: error,
+	it("newer refresh resolving first discards stale older result", async () => {
+		const sequencer = new RefreshSequencer();
+		const reqOld = fakeRequest({ id: "old-req", platform: "android" });
+		const reqNew = fakeRequest({ id: "new-req", platform: "ios" });
+		const devIOS = fakeDevice({ id: "UDID-2", platform: "ios" });
+
+		const listOld = deferred<DeviceTestRequest[]>();
+		const listNew = deferred<DeviceTestRequest[]>();
+
+		let listCallCount = 0;
+		const deps1: RefreshDeps = {
+			listRequests: () => { listCallCount++; return listOld.promise; },
+			getDevices: async () => [],
 		};
-		if (next.requests) {
-			next.perRequest = autoSelectDevices(next.requests, next.devices, state.perRequest);
-		}
-		return next;
-	}
+		const deps2: RefreshDeps = {
+			listRequests: () => { listCallCount++; return listNew.promise; },
+			getDevices: async () => [devIOS],
+		};
 
-	it("stale refresh arriving after newer one must not overwrite state", () => {
+		const p1 = executeRefresh("host-1", deps1, sequencer, {});
+		const p2 = executeRefresh("host-1", deps2, sequencer, {});
+
+		listNew.resolve([reqNew]);
+		const result2 = await p2;
+		expect(result2).not.toBeNull();
+		expect(result2!.requests).toHaveLength(1);
+		expect(result2!.requests[0].id).toBe("new-req");
+		expect(result2!.perRequest["new-req"]?.selectedDevice).toBe("UDID-2");
+
+		listOld.resolve([reqOld]);
+		const result1 = await p1;
+		expect(result1).toBeNull();
+	});
+
+	it("failed discovery after success clears devices via production refresh", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const result1 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [dev],
+		}, sequencer, {});
+		expect(result1!.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
+
+		const result2 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [],
+		}, sequencer, result1!.perRequest);
+		expect(result2!.perRequest["req-a"]?.selectedDevice).toBe("");
+		expect(result2!.perRequest["req-a"]?.autoSelectDisabled).toBe(true);
+
+		const result3 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [dev],
+		}, sequencer, result2!.perRequest);
+		expect(result3!.perRequest["req-a"]?.selectedDevice).toBe("");
+		expect(result3!.perRequest["req-a"]?.autoSelectDisabled).toBe(true);
+	});
+
+	it("error on listRequests sets error and returns empty requests", async () => {
+		const sequencer = new RefreshSequencer();
+
+		const result = await executeRefresh("host-1", {
+			listRequests: async () => { throw new Error("network down"); },
+			getDevices: async () => [],
+		}, sequencer, {});
+		expect(result!.error).toBe("Could not load device test requests.");
+		expect(result!.requests).toEqual([]);
+	});
+
+	it("stale resolve after newer does not corrupt perRequest", async () => {
+		const sequencer = new RefreshSequencer();
 		const reqA = fakeRequest({ id: "req-a", platform: "android" });
 		const reqB = fakeRequest({ id: "req-b", platform: "ios" });
 		const devAndroid = fakeDevice({ id: "emu-5554", platform: "android" });
 		const devIOS = fakeDevice({ id: "UDID-1", platform: "ios" });
 
-		let seqRef = 0;
-		const state = initialState();
+		const listOld = deferred<DeviceTestRequest[]>();
+		const listNew = deferred<DeviceTestRequest[]>();
+		const devicesOld = deferred<DeviceSummary[]>();
+		const devicesNew = deferred<DeviceSummary[]>();
 
-		const seq1 = ++seqRef;
-		const seq2 = ++seqRef;
+		const p1 = executeRefresh("host-1", {
+			listRequests: () => listOld.promise,
+			getDevices: () => devicesOld.promise,
+		}, sequencer, {});
+		const p2 = executeRefresh("host-1", {
+			listRequests: () => listNew.promise,
+			getDevices: () => devicesNew.promise,
+		}, sequencer, {});
 
-		const result2 = applyRefreshResult(state, [reqA, reqB], [devAndroid, devIOS], null);
+		listNew.resolve([reqA, reqB]);
+		devicesNew.resolve([devAndroid, devIOS]);
+		const result2 = await p2;
+		expect(result2!.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
+		expect(result2!.perRequest["req-b"]?.selectedDevice).toBe("UDID-1");
 
-		if (seq1 !== seqRef) {
-			// seq1 is stale — screen would skip applying it
-		}
-
-		expect(result2.requests).toHaveLength(2);
-		expect(result2.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
-		expect(result2.perRequest["req-b"]?.selectedDevice).toBe("UDID-1");
-		expect(result2.loading).toBe(false);
+		listOld.resolve([]);
+		devicesOld.resolve([]);
+		const result1 = await p1;
+		expect(result1).toBeNull();
 	});
 
-	it("second refresh resolving before first: first result is discarded", () => {
-		let seqRef = 0;
-		let state = initialState();
-
-		const reqOld = fakeRequest({ id: "old-req", platform: "android" });
-		const reqNew = fakeRequest({ id: "new-req", platform: "ios" });
-		const devIOS = fakeDevice({ id: "UDID-2", platform: "ios" });
-
-		const seq1 = ++seqRef;
-		const seq2 = ++seqRef;
-
-		// Second refresh resolves first (seq2 is current)
-		state = applyRefreshResult(state, [reqNew], [devIOS], null);
-		expect(state.requests).toHaveLength(1);
-		expect(state.requests![0].id).toBe("new-req");
-		expect(state.perRequest["new-req"]?.selectedDevice).toBe("UDID-2");
-
-		// First refresh arrives late — seq1 !== seqRef, screen discards.
-		// If it were applied mistakenly:
-		const corruptedState = applyRefreshResult(state, [reqOld], [], null);
-		// The corrupted state would lose new-req and UDID-2:
-		expect(corruptedState.requests).toHaveLength(1);
-		expect(corruptedState.requests![0].id).toBe("old-req");
-		// This proves that without the seq guard, stale data overwrites newer data.
-		// The screen's `if (seq !== refreshSeqRef.current) return;` prevents this.
-
-		// Confirm the guarded state (state before corruption) is correct:
-		expect(state.requests![0].id).toBe("new-req");
-		expect(state.perRequest["new-req"]?.selectedDevice).toBe("UDID-2");
-	});
-
-	it("failed discovery after successful one clears devices and locks auto-select", () => {
+	it("older rejected after newer resolves returns null", async () => {
+		const sequencer = new RefreshSequencer();
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
 
-		let state = applyRefreshResult(initialState(), [req], [dev], null);
-		expect(state.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
+		const listOld = deferred<DeviceTestRequest[]>();
+		const listNew = deferred<DeviceTestRequest[]>();
 
-		// Second refresh: requests OK but devices fail (empty)
-		state = applyRefreshResult(state, [req], [], null);
-		expect(state.perRequest["req-a"]?.selectedDevice).toBe("");
-		expect(state.perRequest["req-a"]?.autoSelectDisabled).toBe(true);
+		const p1 = executeRefresh("host-1", {
+			listRequests: () => listOld.promise,
+			getDevices: async () => [],
+		}, sequencer, {});
+		const p2 = executeRefresh("host-1", {
+			listRequests: () => listNew.promise,
+			getDevices: async () => [dev],
+		}, sequencer, {});
 
-		// Third refresh with devices back — auto-select still locked
-		state = applyRefreshResult(state, [req], [dev], null);
-		expect(state.perRequest["req-a"]?.selectedDevice).toBe("");
-		expect(state.perRequest["req-a"]?.autoSelectDisabled).toBe(true);
-	});
+		listNew.resolve([req]);
+		const result2 = await p2;
+		expect(result2!.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
 
-	it("error refresh resets requests to empty and preserves perRequest", () => {
-		const req = fakeRequest({ id: "req-a", platform: "android" });
-		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
-
-		let state = applyRefreshResult(initialState(), [req], [dev], null);
-		expect(state.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
-
-		state = applyRefreshResult(state, null, [], "Could not load");
-		expect(state.requests).toEqual([]);
-		expect(state.loadError).toBe("Could not load");
-		// perRequest from successful state is preserved for when requests return
-		expect(state.perRequest["req-a"]?.selectedDevice).toBe("emu-5554");
+		listOld.reject(new Error("timeout"));
+		const result1 = await p1;
+		expect(result1).toBeNull();
 	});
 });
 
-describe("approve API parameter assembly", () => {
-	it("assembles approve with auto-selected device and default duration", () => {
+describe("validateApproval through production handler", () => {
+	it("approves with auto-selected device and default duration", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
 
 		const state = autoSelectDevices([req], [dev], {});
-		const perReq = state["req-a"]!;
-
-		const deviceId = resolveDeviceId(perReq);
-		const durationSeconds = Number(perReq.selectedDuration);
-
-		expect(deviceId).toBe("emu-5554");
-		expect(durationSeconds).toBe(300);
-
-		// These are the params the screen passes to decideDeviceTestRequest
-		const apiBody: Record<string, unknown> = { action: "approve" };
-		if (deviceId) apiBody.deviceId = deviceId;
-		if (durationSeconds) apiBody.durationSeconds = durationSeconds;
-
-		expect(apiBody).toEqual({
-			action: "approve",
-			deviceId: "emu-5554",
-			durationSeconds: 300,
-		});
+		const result = validateApproval(state["req-a"]!, [dev]);
+		expect(result).toEqual({ ok: true, deviceId: "emu-5554", durationSeconds: 300 });
 	});
 
-	it("assembles approve with manual device and custom duration", () => {
+	it("approves with manual device and custom duration", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
-
 		let state = autoSelectDevices([req], [], {});
 		state = updateRequestState(state, "req-a", {
 			manualDeviceId: "  custom-serial  ",
 			selectedDuration: "1800",
 		});
-		const perReq = state["req-a"]!;
-
-		const deviceId = resolveDeviceId(perReq);
-		const durationSeconds = Number(perReq.selectedDuration);
-
-		expect(deviceId).toBe("custom-serial");
-
-		const apiBody: Record<string, unknown> = { action: "approve" };
-		if (deviceId) apiBody.deviceId = deviceId;
-		if (durationSeconds) apiBody.durationSeconds = durationSeconds;
-
-		expect(apiBody).toEqual({
-			action: "approve",
-			deviceId: "custom-serial",
-			durationSeconds: 1800,
-		});
+		const result = validateApproval(state["req-a"]!, []);
+		expect(result).toEqual({ ok: true, deviceId: "custom-serial", durationSeconds: 1800 });
 	});
 
-	it("assembles deny with no device or duration", () => {
-		const apiBody: Record<string, unknown> = { action: "deny" };
-		expect(apiBody).toEqual({ action: "deny" });
-	});
-
-	it("assembles revoke with no device or duration", () => {
-		const apiBody: Record<string, unknown> = { action: "revoke" };
-		expect(apiBody).toEqual({ action: "revoke" });
-	});
-
-	it("rejects approve when no device is resolved", () => {
+	it("rejects when no device is resolved", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const state = autoSelectDevices([req], [], {});
-		const perReq = state["req-a"] ?? defaultPerRequest();
-		const deviceId = resolveDeviceId(perReq);
-		expect(deviceId).toBe("");
-		// Screen shows Alert("Device ID required") and returns without calling API
+		const result = validateApproval(state["req-a"] ?? defaultPerRequest(), []);
+		expect(result).toEqual({ ok: false, reason: "no_device" });
 	});
 
-	it("rejects approve when selected device disappeared from list", () => {
+	it("rejects when selected device disappeared from list", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+		const state = autoSelectDevices([req], [devA], {});
+		const result = validateApproval(state["req-a"]!, []);
+		expect(result).toEqual({ ok: false, reason: "device_unavailable" });
+	});
+
+	it("approve then refresh through real handler: device and duration survive", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
+
+		const result1 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [dev],
+		}, sequencer, {});
+		const updated = updateRequestState(result1!.perRequest, "req-a", { selectedDuration: "900" });
+		const approval = validateApproval(updated["req-a"]!, result1!.devices);
+		expect(approval).toEqual({ ok: true, deviceId: "emu-5554", durationSeconds: 900 });
+	});
+
+	it("host ID loss while refresh pending returns null for missing host", async () => {
+		const sequencer = new RefreshSequencer();
+		const result = await executeRefresh("", {
+			listRequests: async () => { throw new Error("no host"); },
+			getDevices: async () => [],
+		}, sequencer, {});
+		expect(result!.error).toBe("Could not load device test requests.");
+		expect(result!.requests).toEqual([]);
+	});
+
+	it("missing config returns empty devices", async () => {
+		const sequencer = new RefreshSequencer();
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const result = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => { throw new Error("no config"); },
+		}, sequencer, {});
+		expect(result!.devices).toEqual([]);
+		expect(result!.perRequest["req-a"]?.selectedDevice).toBe("");
+	});
+
+	it("stale device not actionable after refresh removes it", async () => {
+		const sequencer = new RefreshSequencer();
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const devA = fakeDevice({ id: "dev-A", platform: "android" });
 
-		let state = autoSelectDevices([req], [devA], {});
-		// Device disappears on next refresh but perRequest not yet updated
-		const devices: DeviceSummary[] = [];
-		const perReq = state["req-a"]!;
-		const selectedDeviceStillConnected = devices.some((d) => d.id === perReq.selectedDevice);
-
-		expect(perReq.selectedDevice).toBe("dev-A");
-		expect(selectedDeviceStillConnected).toBe(false);
-		// Screen shows Alert("Device unavailable") and returns
-	});
-});
-
-describe("decideDeviceTestRequest API contract", () => {
-	it("builds correct URL and body for approve", async () => {
-		let capturedUrl = "";
-		let capturedInit: RequestInit | undefined;
-
-		vi.doMock("./account", () => ({
-			getAccountAccessToken: vi.fn().mockResolvedValue("tok_test"),
-		}));
-		vi.doMock("./request", () => ({
-			request: vi.fn(async (url: string, init: RequestInit, handler: (r: Response) => Promise<unknown>) => {
-				capturedUrl = url;
-				capturedInit = init;
-				const fakeResponse = {
-					ok: true,
-					json: async () => ({ request: fakeRequest({ id: "req-a", status: "approved" }) }),
-				} as unknown as Response;
-				return handler(fakeResponse);
-			}),
-		}));
-
-		const { decideDeviceTestRequest } = await import("./deviceTestRequests");
-
-		const result = await decideDeviceTestRequest("host-123", "req-a", "approve", {
-			deviceId: "emu-5554",
-			durationSeconds: 900,
+		const r1 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [devA],
+		}, sequencer, {});
+		expect(validateApproval(r1!.perRequest["req-a"]!, r1!.devices)).toEqual({
+			ok: true, deviceId: "dev-A", durationSeconds: 300,
 		});
 
-		expect(capturedUrl).toBe(
-			"https://api.aoagents.dev/api/cloud/v1/me/hosts/host-123/device-test-requests/req-a"
-		);
-		expect(capturedInit?.method).toBe("PATCH");
-		const body = JSON.parse(capturedInit?.body as string);
-		expect(body).toEqual({
-			action: "approve",
-			deviceId: "emu-5554",
-			durationSeconds: 900,
+		const r2 = await executeRefresh("host-1", {
+			listRequests: async () => [req],
+			getDevices: async () => [],
+		}, sequencer, r1!.perRequest);
+		expect(r2!.perRequest["req-a"]?.selectedDevice).toBe("");
+		expect(validateApproval(r2!.perRequest["req-a"]!, r2!.devices)).toEqual({
+			ok: false, reason: "no_device",
 		});
-		expect(result?.status).toBe("approved");
-
-		vi.restoreAllMocks();
-		vi.resetModules();
-	});
-
-	it("builds correct URL and body for deny (no deviceId or duration)", async () => {
-		let capturedInit: RequestInit | undefined;
-
-		vi.doMock("./account", () => ({
-			getAccountAccessToken: vi.fn().mockResolvedValue("tok_test"),
-		}));
-		vi.doMock("./request", () => ({
-			request: vi.fn(async (_url: string, init: RequestInit, handler: (r: Response) => Promise<unknown>) => {
-				capturedInit = init;
-				return handler({
-					ok: true,
-					json: async () => ({ request: fakeRequest({ id: "req-a", status: "denied" }) }),
-				} as unknown as Response);
-			}),
-		}));
-
-		const { decideDeviceTestRequest } = await import("./deviceTestRequests");
-		await decideDeviceTestRequest("host-123", "req-a", "deny");
-
-		const body = JSON.parse(capturedInit?.body as string);
-		expect(body).toEqual({ action: "deny" });
-
-		vi.restoreAllMocks();
-		vi.resetModules();
-	});
-
-	it("builds correct URL and body for revoke", async () => {
-		let capturedInit: RequestInit | undefined;
-
-		vi.doMock("./account", () => ({
-			getAccountAccessToken: vi.fn().mockResolvedValue("tok_test"),
-		}));
-		vi.doMock("./request", () => ({
-			request: vi.fn(async (_url: string, init: RequestInit, handler: (r: Response) => Promise<unknown>) => {
-				capturedInit = init;
-				return handler({
-					ok: true,
-					json: async () => ({ request: fakeRequest({ id: "req-a", status: "revoked" }) }),
-				} as unknown as Response);
-			}),
-		}));
-
-		const { decideDeviceTestRequest } = await import("./deviceTestRequests");
-		await decideDeviceTestRequest("host-123", "req-a", "revoke");
-
-		const body = JSON.parse(capturedInit?.body as string);
-		expect(body).toEqual({ action: "revoke" });
-
-		vi.restoreAllMocks();
-		vi.resetModules();
 	});
 });

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, StyleSheet, TextInput, View } from "react-native";
 import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
-import { autoSelectDevices, defaultPerRequest, deviceOptionsFor, resolveDeviceId, updateRequestState, type PerRequestState } from "../../../../lib/deviceTestApproval";
+import { defaultPerRequest, deviceOptionsFor, updateRequestState, type PerRequestState } from "../../../../lib/deviceTestApproval";
+import { RefreshSequencer, executeRefresh, validateApproval } from "../../../../lib/deviceTestRefresh";
 import { haptics } from "../../../../lib/haptics";
 import { hostIdFromMachineRoute } from "../../../../lib/machineRoute";
 import { textSelectionColors } from "../../../../lib/textSelection";
@@ -33,7 +34,9 @@ export default function DeviceTestRequestsScreen() {
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [acting, setActing] = useState<string | null>(null);
 	const [perRequest, setPerRequest] = useState<Record<string, PerRequestState>>({});
-	const refreshSeqRef = useRef(0);
+	const [sequencer] = useState(() => new RefreshSequencer());
+	const perRequestRef = useRef(perRequest);
+	perRequestRef.current = perRequest;
 
 	function getState(reqId: string): PerRequestState {
 		return perRequest[reqId] ?? defaultPerRequest();
@@ -49,41 +52,24 @@ export default function DeviceTestRequestsScreen() {
 			setRequests([]);
 			return;
 		}
-		const seq = ++refreshSeqRef.current;
 		setLoading(true);
 		setLoadError(null);
-		try {
-			const items = await listHostDeviceTestRequests(hostId);
-			if (seq !== refreshSeqRef.current) return;
-			setRequests(items);
-		} catch {
-			if (seq !== refreshSeqRef.current) return;
-			setRequests([]);
-			setLoadError("Could not load device test requests.");
-		}
 		const cfg = configForHost(hostId);
-		if (cfg) {
-			try {
-				const status = await getDeviceStatus(cfg);
-				if (seq !== refreshSeqRef.current) return;
-				setDevices(status.devices ?? []);
-			} catch {
-				if (seq !== refreshSeqRef.current) return;
-				setDevices([]);
-			}
-		} else {
-			setDevices([]);
-		}
-		if (seq !== refreshSeqRef.current) return;
+		const result = await executeRefresh(hostId, {
+			listRequests: (hid) => listHostDeviceTestRequests(hid),
+			getDevices: cfg
+				? async () => { const s = await getDeviceStatus(cfg); return s.devices ?? []; }
+				: async () => [],
+		}, sequencer, perRequestRef.current);
+		if (!result) return;
+		setRequests(result.requests);
+		setDevices(result.devices);
+		setPerRequest(result.perRequest);
+		setLoadError(result.error);
 		setLoading(false);
-	}, [hostId, configForHost]);
+	}, [hostId, configForHost, sequencer]);
 
 	useEffect(() => { void refresh(); }, [refresh]);
-
-	useEffect(() => {
-		if (!requests) return;
-		setPerRequest((prev) => autoSelectDevices(requests, devices, prev));
-	}, [requests, devices]);
 
 	async function doAction(
 		req: DeviceTestRequest,
@@ -108,17 +94,16 @@ export default function DeviceTestRequestsScreen() {
 
 	function handleApprove(req: DeviceTestRequest) {
 		const state = getState(req.id);
-		const deviceId = resolveDeviceId(state);
-		const duration = Number(state.selectedDuration);
-		if (!deviceId) {
-			Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
+		const approval = validateApproval(state, devices);
+		if (!approval.ok) {
+			if (approval.reason === "no_device") {
+				Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
+			} else {
+				Alert.alert("Device unavailable", "The selected device is no longer connected. Pick another or enter an ID manually.");
+			}
 			return;
 		}
-		if (state.selectedDevice && !devices.some((d) => d.id === state.selectedDevice)) {
-			Alert.alert("Device unavailable", "The selected device is no longer connected. Pick another or enter an ID manually.");
-			return;
-		}
-		void doAction(req, "approve", { deviceId, durationSeconds: duration });
+		void doAction(req, "approve", { deviceId: approval.deviceId, durationSeconds: approval.durationSeconds });
 	}
 
 	return (
