@@ -133,6 +133,7 @@ type conversation struct {
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
 	activeTurn               string
+	turnContext              context.Context
 	lastCompletedTurn        string
 	reloadAfterTurn          bool
 	staleAOMCP               bool
@@ -713,6 +714,12 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		planMode = msg.Settings.Plan
 	}
 	planKnown := params["collaborationMode"] != nil
+
+	if c.host != nil {
+		c.mu.Lock()
+		c.turnContext = ctx
+		c.mu.Unlock()
+	}
 
 	var resp struct {
 		Turn struct {
@@ -1321,9 +1328,28 @@ func (c *conversation) reportRefusal(ctx context.Context, turnID, requestID, rea
 	if text == "" {
 		return
 	}
+	c.mu.Lock()
+	turnCtx := c.turnContext
+	c.mu.Unlock()
 	steerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	_, _ = c.Steer(steerCtx, turnID, ports.ChatUserMessage{Text: text})
+	_, err := c.Steer(steerCtx, turnID, ports.ChatUserMessage{Text: text})
+	cancel()
+	if err == nil {
+		return
+	}
+	if turnCtx == nil {
+		return
+	}
+	go func() {
+		retryCtx, cancel := context.WithTimeout(turnCtx, 5*time.Second)
+		defer cancel()
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-retryCtx.Done():
+			return
+		}
+		_, _ = c.Steer(retryCtx, turnID, ports.ChatUserMessage{Text: text})
+	}()
 }
 
 // reportAuthRefreshRequest surfaces the provider asking for ChatGPT credentials and

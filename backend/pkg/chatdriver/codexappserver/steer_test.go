@@ -409,3 +409,74 @@ func TestSteerCapabilityMatchesTheDeclaredProtocol(t *testing.T) {
 		t.Error("the driver implements turn/steer but does not advertise the capability")
 	}
 }
+
+func TestHostedRefusalRetrySurvivesApprovalReplyAndStopsWithTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		failFirst, failBoth, stop bool
+		want                      int
+	}{
+		{name: "first fails then succeeds", failFirst: true, want: 2},
+		{name: "both attempts fail", failBoth: true, want: 2},
+		{name: "success does not retry", want: 1},
+		{name: "stopped turn does not retry", failFirst: true, stop: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver, server := newTestDriver(t)
+			driver.host = &HostOptions{Refused: func(context.Context, string, string) string { return "host refusal reason" }}
+			server.respondTo("turn/steer", `{"turnId":"turn-1"}`)
+			if tc.failFirst {
+				server.replyErrorOnce("turn/steer", -32600, "approval is pending")
+			}
+			if tc.failBoth {
+				server.replyError("turn/steer", -32600, "approval is pending")
+			}
+			turnCtx, stop := context.WithCancel(t.Context())
+			defer stop()
+			opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws", NoFileEdits: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = opened.Close() }()
+			if _, err := opened.SendTurn(turnCtx, ports.ChatUserMessage{Text: "continue"}); err != nil {
+				t.Fatal(err)
+			}
+			server.push(`{"id":9001,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"blocked","command":"git push origin main","availableDecisions":["accept","decline"]}}`)
+			reply := server.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "9001" && f.Method == "" })
+			if string(reply.Result) != `{"decision":"decline"}` {
+				t.Fatalf("approval reply = %s", reply.Result)
+			}
+			if tc.stop {
+				stop()
+			}
+			deadline := time.NewTimer(750 * time.Millisecond)
+			defer deadline.Stop()
+			<-deadline.C
+			server.mu.Lock()
+			var steers []frame
+			for _, f := range server.seen {
+				if f.Method == "turn/steer" {
+					steers = append(steers, f)
+				}
+			}
+			server.mu.Unlock()
+			if len(steers) != tc.want {
+				t.Fatalf("steer attempts = %d, want %d", len(steers), tc.want)
+			}
+			for _, f := range steers {
+				var params struct {
+					ExpectedTurnID string `json:"expectedTurnId"`
+					Input          []struct {
+						Text string `json:"text"`
+					} `json:"input"`
+				}
+				if err := json.Unmarshal(f.Params, &params); err != nil {
+					t.Fatal(err)
+				}
+				if params.ExpectedTurnID != "turn-1" || len(params.Input) != 1 || params.Input[0].Text != "host refusal reason" {
+					t.Fatalf("steer = %s", f.Params)
+				}
+			}
+		})
+	}
+}

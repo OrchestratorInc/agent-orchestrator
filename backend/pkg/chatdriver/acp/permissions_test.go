@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
@@ -482,5 +483,55 @@ func TestSetApprovalModeAppliesMidTurn(t *testing.T) {
 		t.Fatalf("RequestPermission after resolve: %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for resolved RequestPermission")
+	}
+}
+
+func TestHostedCancellationReasonsLeaveDefaultRepliesUnchanged(t *testing.T) {
+	decisionErr := errors.New("approval interrupted")
+	for _, stage := range []string{"unavailable", "options", "policy", "decision"} {
+		for _, annotated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/host=%t", stage, annotated), func(t *testing.T) {
+				ctx := t.Context()
+				conv := &conversation{host: &HostOptions{}, permissionFor: func(ports.PermissionMode, acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+					return CancelPermission, stage == "policy"
+				}}
+				params := request(nil, offered(acpsdk.PermissionOptionKindAllowOnce))
+				switch stage {
+				case "unavailable":
+					conv.host.AwaitTurn = func(context.Context) bool { return false }
+				case "options":
+					conv.host.PermissionOptions = func(acpsdk.RequestPermissionRequest) []acpsdk.PermissionOption { return nil }
+				case "decision":
+					conv.host.Decide = func(context.Context, ClientApprovalRequest) (string, error) { return "", decisionErr }
+				}
+				if annotated {
+					conv.host.PermissionCancelled = func(_ context.Context, got string, err error) (string, error) {
+						if got != stage || (stage == "decision" && !errors.Is(err, decisionErr)) {
+							t.Errorf("cancellation = %s, %v", got, err)
+						}
+						return "host supplied cancellation", nil
+					}
+				}
+				response, err := conv.RequestPermission(ctx, params)
+				if stage == "decision" && !annotated {
+					if !errors.Is(err, decisionErr) {
+						t.Fatalf("default error = %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(response)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := `{"outcome":{"outcome":"cancelled"}}`
+				if annotated {
+					want = `{"_meta":{"orchestrator.inc/denyReason":"host supplied cancellation"},"outcome":{"outcome":"cancelled"}}`
+				}
+				if string(raw) != want {
+					t.Fatalf("wire reply = %s, want %s", raw, want)
+				}
+			})
+		}
 	}
 }

@@ -65,11 +65,14 @@ func (c *conversation) RequestPermission(
 	ctx context.Context,
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.RequestPermissionResponse, error) {
-	if len(params.Options) == 0 || (c.host != nil && ctx.Err() != nil) {
-		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil //nolint:nilerr // ACP cancellation is a successful protocol reply.
+	if c.host != nil && ctx.Err() != nil {
+		return c.cancelPermission(ctx, "unavailable", nil)
+	}
+	if len(params.Options) == 0 {
+		return c.cancelPermission(ctx, "options", nil)
 	}
 	if c.host != nil && c.host.AwaitTurn != nil && !c.host.AwaitTurn(ctx) {
-		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+		return c.cancelPermission(ctx, "unavailable", nil)
 	}
 	c.mu.Lock()
 	policy, mode, noFileEdits, writableDir, workDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir, c.workDir
@@ -88,7 +91,7 @@ func (c *conversation) RequestPermission(
 		params.Options = c.host.PermissionOptions(policyParams)
 		policyParams.Options = params.Options
 		if len(params.Options) == 0 {
-			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+			return c.cancelPermission(ctx, "options", nil)
 		}
 	}
 	skipAutoAllow := false
@@ -131,7 +134,7 @@ func (c *conversation) RequestPermission(
 	if !skipAutoAllow && policy != nil {
 		if selected, handled := policy(mode, policyParams); handled {
 			if selected == CancelPermission {
-				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+				return c.cancelPermission(ctx, "policy", nil)
 			}
 			for _, option := range params.Options {
 				if option.OptionId == selected {
@@ -169,11 +172,23 @@ func (c *conversation) RequestPermission(
 		Decisions: decisions,
 	})
 	if err != nil || selected == "" {
-		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, err
+		return c.cancelPermission(ctx, "decision", err)
 	}
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+func (c *conversation) cancelPermission(ctx context.Context, stage string, err error) (acpsdk.RequestPermissionResponse, error) {
+	response := acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+	if c.host != nil && c.host.PermissionCancelled != nil {
+		var reason string
+		reason, err = c.host.PermissionCancelled(ctx, stage, err)
+		if reason != "" {
+			response.Meta = map[string]any{denyReasonMeta: reason}
+		}
+	}
+	return response, err
 }
 
 // executeCommand reads the shell command of an execute tool call: a string, or

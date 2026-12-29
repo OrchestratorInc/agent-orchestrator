@@ -39,6 +39,8 @@ type HostOptions struct {
 	WorkChanged          func(WorkState)
 	SteerInterrupt       func(SteeringState) bool
 	PermissionOptions    func(acpsdk.RequestPermissionRequest) []acpsdk.PermissionOption
+	// PermissionCancelled supplies a reason and error for unavailable, options, policy, or decision cancellation.
+	PermissionCancelled func(context.Context, string, error) (string, error)
 }
 
 // RequestPolicy classifies native tool requests.
