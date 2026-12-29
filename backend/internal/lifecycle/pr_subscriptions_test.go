@@ -19,6 +19,7 @@ type subscriptionFakeStore struct {
 	details    map[string]domain.PullRequestDetails
 	reserveErr error
 	settleErr  error
+	unattached bool
 }
 
 func newSubscriptionFakeStore() *subscriptionFakeStore {
@@ -140,6 +141,13 @@ func (s *subscriptionFakeStore) observe(t *testing.T, m *Manager, owner domain.S
 	if err := m.ApplySCMObservation(ctx, owner, o); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (s *subscriptionFakeStore) GetPR(ctx context.Context, prURL string) (domain.PullRequest, bool, error) {
+	if s.unattached {
+		return domain.PullRequest{}, false, nil
+	}
+	return s.fakeStore.GetPR(ctx, prURL)
 }
 
 func (s *subscriptionFakeStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
@@ -813,12 +821,11 @@ func TestReviewSessionWakesOnceTheAuthorAddressedItsReview(t *testing.T) {
 
 	t.Run("a PR that no session attached", func(t *testing.T) {
 		r := newReviewing(t)
-		r.own.Threads = answered
+		r.own.Threads, r.st.unattached = answered, true
 		rec := r.st.sessions["mer-1"]
 		rec.AutoInjectCI, rec.AutoInjectReview, rec.AutoReviewEnabled = true, true, true
 		r.st.sessions["mer-1"] = rec
 		sub := watch("sub_a", domain.PREventReviewAddressed)
-		sub.PRURL = watchedPR
 		if _, err := r.st.CreatePRSubscription(ctx, sub); err != nil {
 			t.Fatal(err)
 		}

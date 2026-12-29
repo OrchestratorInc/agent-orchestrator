@@ -495,14 +495,14 @@ func (p *Provider) FetchFailedCheckLogTail(ctx context.Context, repo ports.SCMRe
 
 // FetchReviewThreads fetches review threads separately from the fast PR/CI path.
 func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
-	latest, reviews, decision, pi, own, err := p.fetchReviewThreadPage(ctx, ref, "", true)
+	review, pi, err := p.fetchReviewThreadPage(ctx, ref, "", true)
 	if err != nil {
 		return ports.SCMReviewObservation{}, err
 	}
 	if !boolv(pi["hasPreviousPage"]) {
-		return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: latest, Own: own}, nil
+		return review, nil
 	}
-	out := latest
+	latest := review.Threads
 	startCursor := str(pi["startCursor"])
 	// GitHub returns nodes in connection order even when selecting last:N, so
 	// latest[0] is the oldest thread in the latest window. If that boundary
@@ -514,15 +514,15 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			p.logger.Warn("github scm: review thread page is partial but missing start cursor",
 				"repo", repoFullName(ref.Repo), "pr", ref.Number)
 		} else {
-			older, _, _, olderPI, olderOwn, err := p.fetchReviewThreadPage(ctx, ref, startCursor, false)
+			older, olderPI, err := p.fetchReviewThreadPage(ctx, ref, startCursor, false)
 			if err != nil {
 				return ports.SCMReviewObservation{}, err
 			}
-			own.Threads = own.Threads.WithEarlier(olderOwn.Threads)
-			combined := make([]ports.SCMReviewThreadObservation, 0, len(older)+len(latest))
-			combined = append(combined, older...)
+			review.Own.Threads = review.Own.Threads.WithEarlier(older.Own.Threads)
+			combined := make([]ports.SCMReviewThreadObservation, 0, len(older.Threads)+len(latest))
+			combined = append(combined, older.Threads...)
 			combined = append(combined, latest...)
-			out = combined
+			review.Threads = combined
 			if boolv(olderPI["hasPreviousPage"]) {
 				p.logger.Warn("github scm: review thread page limit reached",
 					"repo", repoFullName(ref.Repo), "pr", ref.Number,
@@ -530,7 +530,8 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			}
 		}
 	}
-	return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: out, Partial: true, Own: own}, nil
+	review.Partial = true
+	return review, nil
 }
 
 type restListPull struct {
@@ -1131,15 +1132,15 @@ func (p *Provider) readReviewPage(ctx context.Context, ref ports.SCMPRRef, befor
 	return data, nil
 }
 
-func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, *ports.SCMOwnReview, error) {
+func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) (ports.SCMReviewObservation, map[string]any, error) {
 	data, err := p.readReviewPage(ctx, ref, beforeCursor, includeReviews)
 	if err != nil {
-		return nil, nil, "", nil, nil, err
+		return ports.SCMReviewObservation{}, nil, err
 	}
 	repoData, _ := data["repo"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, nil, "", nil, nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
+		return ports.SCMReviewObservation{}, nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
 	}
 	decision := string(reviewDecisionFromGraphQL(pr))
 	own := &ports.SCMOwnReview{}
@@ -1165,7 +1166,7 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 	}
 	own.Threads = ownThreads(threads, "lastComment")
 	pi, _ := threads["pageInfo"].(map[string]any)
-	return out, reviews, decision, pi, own, nil
+	return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: out, Own: own}, pi, nil
 }
 
 func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews bool) string {
