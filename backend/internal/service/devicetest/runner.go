@@ -379,6 +379,9 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 
 	if _, err := os.Stat(archiveDest); err != nil {
 		if req.BuildURL == "" {
+			if req.BuildDigest != "" {
+				return fmt.Errorf("no verified archive at %s: supply a buildURL for provisioning", filepath.Base(archiveDest))
+			}
 			return nil
 		}
 		if req.BuildDigest == "" {
@@ -636,27 +639,33 @@ func (a *AndroidPlatform) VerifyBuild(_ context.Context, localName string) (Buil
 	if err != nil {
 		return BuildPaths{}, fmt.Errorf("extracted build not found at %s: supply a buildURL for first-run provisioning", extractDir)
 	}
-	var appPath, testPath string
+	var appPaths, testPaths []string
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasSuffix(name, ".apk") {
 			if strings.Contains(name, "test") || strings.Contains(name, "androidTest") {
-				testPath = filepath.Join(extractDir, name)
-			} else if appPath == "" {
-				appPath = filepath.Join(extractDir, name)
+				testPaths = append(testPaths, filepath.Join(extractDir, name))
+			} else {
+				appPaths = append(appPaths, filepath.Join(extractDir, name))
 			}
 		}
 	}
-	if appPath == "" {
+	if len(appPaths) == 0 {
 		return BuildPaths{}, fmt.Errorf("no app APK found in %s", extractDir)
 	}
-	if testPath == "" {
+	if len(appPaths) > 1 {
+		return BuildPaths{}, fmt.Errorf("ambiguous: %d app APKs found in %s", len(appPaths), extractDir)
+	}
+	if len(testPaths) == 0 {
 		return BuildPaths{}, fmt.Errorf("no instrumentation test APK found in %s", extractDir)
+	}
+	if len(testPaths) > 1 {
+		return BuildPaths{}, fmt.Errorf("ambiguous: %d test APKs found in %s", len(testPaths), extractDir)
 	}
 	return BuildPaths{
 		ArchivePath:  archivePath,
-		AppPath:      appPath,
-		TestPath:     testPath,
+		AppPath:      appPaths[0],
+		TestPath:     testPaths[0],
 		ExtractedDir: extractDir,
 	}, nil
 }
@@ -817,6 +826,9 @@ func (a *AndroidPlatform) verifyAPKMetadata(ctx context.Context, paths BuildPath
 	if testMeta.InstrumentationTarget == "" {
 		return fmt.Errorf("test APK has no instrumentation target")
 	}
+	if testMeta.InstrumentationRunner == "" {
+		return fmt.Errorf("test APK has no instrumentation runner")
+	}
 
 	if testMeta.InstrumentationTarget != appMeta.PackageName {
 		return fmt.Errorf("test APK targets %q but app APK is %q", testMeta.InstrumentationTarget, appMeta.PackageName)
@@ -831,11 +843,21 @@ func (a *AndroidPlatform) verifyAPKMetadata(ctx context.Context, paths BuildPath
 	if planPkg != testMeta.PackageName {
 		return fmt.Errorf("testPlan package %q does not match test APK package %q", planPkg, testMeta.PackageName)
 	}
-	if testMeta.InstrumentationRunner != "" && planRunner != testMeta.InstrumentationRunner {
+
+	normalizedPlanRunner := expandRelativeClass(planPkg, planRunner)
+	normalizedMetaRunner := expandRelativeClass(testMeta.PackageName, testMeta.InstrumentationRunner)
+	if normalizedPlanRunner != normalizedMetaRunner {
 		return fmt.Errorf("testPlan runner %q does not match test APK runner %q", planRunner, testMeta.InstrumentationRunner)
 	}
 
 	return nil
+}
+
+func expandRelativeClass(pkg, name string) string {
+	if strings.HasPrefix(name, ".") && pkg != "" {
+		return pkg + name
+	}
+	return name
 }
 
 func (a *AndroidPlatform) apkAnalyzerPath() string {
@@ -936,7 +958,7 @@ func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan st
 	launchLogs := string(out)
 	launchFailed := err != nil
 
-	resultOut, err2 := i.exec(ctx, "xcresulttool", "get", "--format", "json", "--path", resultBundle)
+	resultOut, err2 := i.exec(ctx, "xcrun", "xcresulttool", "get", "test-results", "summary", "--path", resultBundle)
 	if err2 != nil {
 		if launchFailed {
 			return Result{Passed: false, Summary: "test execution failed and xcresult missing", Logs: launchLogs}, nil
@@ -969,28 +991,24 @@ func (i *IOSPhysicalPlatform) devicectlPath() string {
 	return "xcrun"
 }
 
-type xcResultSummary struct {
-	Actions []xcResultAction `json:"actions"`
+type xcTestResultSummary struct {
+	Result     string                 `json:"result"`
+	Statistics xcTestResultStats      `json:"statistics"`
+	Title      string                 `json:"title"`
+	Failures   []xcTestFailureSummary `json:"testFailures"`
 }
 
-type xcResultAction struct {
-	ActionResult xcActionResult `json:"actionResult"`
+type xcTestResultStats struct {
+	TotalTestCount    int `json:"totalTestCount"`
+	PassedTests       int `json:"passedTests"`
+	FailedTests       int `json:"failedTests"`
+	SkippedTests      int `json:"skippedTests"`
+	ExpectedTestCount int `json:"expectedTestCount"`
 }
 
-type xcActionResult struct {
-	TestsRef *xcResultRef     `json:"testsRef"`
-	Status   string           `json:"status"`
-	Metrics  *xcResultMetrics `json:"metrics"`
-}
-
-type xcResultRef struct {
-	ID string `json:"id"`
-}
-
-type xcResultMetrics struct {
-	TestsCount        int `json:"testsCount"`
-	TestsFailedCount  int `json:"testsFailedCount"`
-	TestsSkippedCount int `json:"testsSkippedCount"`
+type xcTestFailureSummary struct {
+	TestName string `json:"testName"`
+	Message  string `json:"message"`
 }
 
 func ParseXCResult(data []byte, logs string) (Result, error) {
@@ -998,32 +1016,13 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		return Result{Passed: false, Summary: "empty xcresult data"}, nil
 	}
 
-	var summary xcResultSummary
+	var summary xcTestResultSummary
 	if err := json.Unmarshal(data, &summary); err != nil {
 		return Result{Passed: false, Summary: "malformed xcresult", Logs: err.Error()}, nil
 	}
 
-	if len(summary.Actions) == 0 {
-		return Result{Passed: false, Summary: "xcresult contains no test actions"}, nil
-	}
-
-	totalTests := 0
-	totalFailed := 0
-	totalSkipped := 0
-	allSucceeded := true
-
-	for _, action := range summary.Actions {
-		if action.ActionResult.Status != "succeeded" {
-			allSucceeded = false
-		}
-		if m := action.ActionResult.Metrics; m != nil {
-			totalTests += m.TestsCount
-			totalFailed += m.TestsFailedCount
-			totalSkipped += m.TestsSkippedCount
-		}
-	}
-
-	if totalTests == 0 {
+	stats := summary.Statistics
+	if stats.TotalTestCount == 0 {
 		return Result{
 			Passed:  false,
 			Summary: "no tests executed (zero test count in xcresult)",
@@ -1031,24 +1030,24 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		}, nil
 	}
 
-	executed := totalTests - totalSkipped
+	executed := stats.TotalTestCount - stats.SkippedTests
 	if executed == 0 {
 		return Result{
 			Passed:  false,
-			Summary: fmt.Sprintf("all %d tests were skipped", totalTests),
+			Summary: fmt.Sprintf("all %d tests were skipped", stats.TotalTestCount),
 			Logs:    logs,
 			Metrics: map[string]string{
-				"tests":   fmt.Sprintf("%d", totalTests),
-				"failed":  fmt.Sprintf("%d", totalFailed),
-				"skipped": fmt.Sprintf("%d", totalSkipped),
+				"tests":   fmt.Sprintf("%d", stats.TotalTestCount),
+				"failed":  fmt.Sprintf("%d", stats.FailedTests),
+				"skipped": fmt.Sprintf("%d", stats.SkippedTests),
 			},
 		}, nil
 	}
 
-	passed := allSucceeded && totalFailed == 0 && totalSkipped == 0
-	s := fmt.Sprintf("%d tests, %d failed, %d skipped", totalTests, totalFailed, totalSkipped)
+	passed := summary.Result == "Passed" && stats.FailedTests == 0 && stats.SkippedTests == 0
+	s := fmt.Sprintf("%d tests, %d failed, %d skipped", stats.TotalTestCount, stats.FailedTests, stats.SkippedTests)
 	if passed {
-		s = fmt.Sprintf("all %d tests passed", totalTests)
+		s = fmt.Sprintf("all %d tests passed", stats.TotalTestCount)
 	}
 
 	return Result{
@@ -1056,9 +1055,9 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		Summary: s,
 		Logs:    logs,
 		Metrics: map[string]string{
-			"tests":   fmt.Sprintf("%d", totalTests),
-			"failed":  fmt.Sprintf("%d", totalFailed),
-			"skipped": fmt.Sprintf("%d", totalSkipped),
+			"tests":   fmt.Sprintf("%d", stats.TotalTestCount),
+			"failed":  fmt.Sprintf("%d", stats.FailedTests),
+			"skipped": fmt.Sprintf("%d", stats.SkippedTests),
 		},
 	}, nil
 }
