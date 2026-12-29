@@ -469,6 +469,8 @@ describe("CloudSessionChatSurface", () => {
 			});
 
 			it("keeps saved Claude Plan turns read-only without reading models or seeding settings before binding", async () => {
+				vi.useFakeTimers({ shouldAdvanceTime: true });
+				onTestFinished(() => { vi.useRealTimers(); });
 				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 				const agent = "claude-code";
 				const first = Promise.withResolvers<{ accountId: string; agent: string }>();
@@ -482,6 +484,8 @@ describe("CloudSessionChatSurface", () => {
 				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
 				render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...cloudSession, provider: agent }} /></QueryClientProvider>);
 				await waitFor(() => expect(cloudMocks.getSessionAgentAccount).toHaveBeenCalledOnce());
+				// A slow binding must not open a window for a provisional model read.
+				await act(async () => vi.advanceTimersByTimeAsync(1_000));
 				await act(async () => { await chat().onSend("outline", [], "m-plan"); });
 				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "outline", mode: "read-only" });
 				expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
@@ -492,6 +496,7 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org-1", session.id, { mode: "read-only" }));
 				act(() => { void client.invalidateQueries({ queryKey: ["cloud-agent-accounts"] }); });
 				await waitFor(() => expect(chat().models?.[0]).toBeUndefined());
+				await act(async () => vi.advanceTimersByTimeAsync(1_000));
 				await act(async () => { await chat().onSend("continue", [], "m-next"); });
 				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "continue", mode: "read-only" });
 				expect(cloudMocks.listChatModels).toHaveBeenCalledOnce();
