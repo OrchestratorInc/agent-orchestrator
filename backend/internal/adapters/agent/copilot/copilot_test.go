@@ -538,7 +538,7 @@ func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
 	}
 	setup := func(t *testing.T) (home, shim string) {
 		home = t.TempDir()
-		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "VOLTA_HOME", "NVM_SYMLINK", "XDG_DATA_HOME"} {
+		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "VOLTA_HOME", "NVM_SYMLINK", "XDG_DATA_HOME", "PREFIX"} {
 			t.Setenv(key, home)
 		}
 		t.Setenv("FNM_DIR", "")
@@ -633,6 +633,16 @@ func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
 		}
 		t.Setenv("PATH", bin)
 		wantNotFound(t)
+	})
+
+	t.Run("the install script's PREFIX is found when PATH lacks it", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix install script layout")
+		}
+		setup(t)
+		prefix := t.TempDir()
+		t.Setenv("PREFIX", prefix)
+		wantBinary(t, writeExecutable(t, filepath.Join(prefix, "bin", name)))
 	})
 
 	t.Run("the Windows MSI install is found when PATH lacks it", func(t *testing.T) {

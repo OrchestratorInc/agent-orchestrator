@@ -253,6 +253,9 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 		}
 		candidates = append(candidates, nodeManagerCandidates...)
 	}
+	if prefix := os.Getenv("PREFIX"); filepath.IsAbs(prefix) {
+		candidates = append(candidates, filepath.Join(prefix, "bin", "copilot"))
+	}
 
 	for _, candidate := range candidates {
 		if hookutil.IsExecutableFile(candidate) && !isVSCodeCopilotLauncher(candidate) {
