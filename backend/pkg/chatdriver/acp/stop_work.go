@@ -14,7 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-var _ ports.ChatTurnWorkStopper = (*conversation)(nil)
+var (
+	_ ports.ChatTurnWorkStopper = (*conversation)(nil)
+	_ ports.ChatUnfinishedStop  = (*conversation)(nil)
+)
 
 // stopWorkWait bounds how long a stopped turn stays busy while its session reopens.
 const stopWorkWait = 15 * time.Second
@@ -199,11 +202,19 @@ func (c *conversation) keepStop(ctx context.Context) {
 	}
 }
 
+// UnfinishedStop returns the turn whose Stop the live host remembers, or "".
+func (c *conversation) UnfinishedStop() string {
+	var kept rememberedClientState
+	if !c.reopenOnStop || c.liveState == nil || json.Unmarshal(c.liveState.ClientState, &kept) != nil {
+		return ""
+	}
+	return kept.StoppingTurn
+}
+
 // resumeStop takes over a Stop an earlier daemon did not finish. It runs before
 // the reader gate opens, so the turn's result cannot settle ahead of it.
 func (c *conversation) resumeStop(ctx context.Context, turnID string) {
-	var kept rememberedClientState
-	if !c.reopenOnStop || json.Unmarshal(c.liveState.ClientState, &kept) != nil || kept.StoppingTurn != turnID {
+	if turnID == "" || c.UnfinishedStop() != turnID {
 		return
 	}
 	done := make(chan struct{})

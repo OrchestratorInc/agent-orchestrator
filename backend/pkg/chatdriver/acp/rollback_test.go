@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -706,5 +707,57 @@ func TestAProviderAStopEndedIsNeverUsedAgain(t *testing.T) {
 	t.Cleanup(func() { _ = next.Close() })
 	if received.Len() != 0 || replaced != 1 {
 		t.Fatalf("ended host received %q, new hosts = %d; want nothing sent and one replacement", received.String(), replaced)
+	}
+}
+
+func TestReattachingToAPendingStoppedResultEndsTheProviderFirst(t *testing.T) {
+	initialize, err := json.Marshal(closeAndResume())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: stoppableOptions("launch", "ask")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessFX,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		ReopenOnStop: true, SuppressSessionModes: true,
+	}, slog.New(slog.DiscardHandler))
+	daemon, host := net.Pipe()
+	var ended atomic.Bool
+	driver.useTestProcess(func(Launch, string) (*process, error) {
+		gate := newGatedReader(daemon, false)
+		return &process{
+			stdin: daemon, stdout: gate, gate: gate, reconnected: true, stop: daemon.Close,
+			terminate: func() error { ended.Store(true); return daemon.Close() },
+			acpState: &persistenthost.ACPState{
+				InitializeResult: initialize, SessionResult: session, SessionID: "claude-session-1", PendingResultEventID: "acp-host:9",
+				KeepsClientState: true, ClientState: json.RawMessage(`{"stoppingTurn":"side-turn"}`),
+			},
+		}, nil
+	})
+	resumed, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "ao-side", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), ProviderConversationID: "claude-session-1",
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	t.Cleanup(func() { _ = resumed.Close(); _ = host.Close() })
+	conv := resumed.(*conversation)
+	if got := conv.UnfinishedStop(); got != "side-turn" {
+		t.Fatalf("unfinished Stop = %q, want side-turn", got)
+	}
+	go func() { _, _ = io.Copy(io.Discard, host) }()
+	if err := conv.ActivateLiveReconnect(context.Background(), "side-turn"); err != nil {
+		t.Fatalf("ActivateLiveReconnect: %v", err)
+	}
+	if _, err := io.WriteString(host, `{"jsonrpc":"2.0","method":"`+persistenthost.ACPPromptResultMethod+`","params":{"eventId":"acp-host:9","result":{"stopReason":"cancelled"}}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	if last := settled[len(settled)-1]; !ended.Load() || last.TurnState != domain.TurnStateInterrupted || last.ProviderTurnID != "side-turn" {
+		t.Fatalf("provider ended=%v, turn settled as %+v; want it ended before the turn reads as stopped", ended.Load(), last)
 	}
 }

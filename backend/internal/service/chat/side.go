@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1042,22 +1043,34 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		m.service.log.Warn("side restore failed", "side", side.ID, "error", err)
 		return
 	}
+	if err := m.endUnmatchedStop(ctx, side, conv); err != nil {
+		fail = func() { m.recordOpenFailure(side, err) }
+		return
+	}
 	if err := m.reconcileRestoredTurns(ctx, side, conv); err != nil {
 		_ = conv.Close()
 		fail = func() { m.recordOpenFailure(side, err) }
 		return
 	}
 	if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
-		activeProviderID := ""
+		activeProviderID, activeID := "", ""
 		turns, _, _ := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
 		for _, turn := range turns {
 			if turn.State == "running" {
-				activeProviderID = turn.ProviderTurnID
+				activeProviderID, activeID = turn.ProviderTurnID, turn.ID
 				break
 			}
 		}
 		if err := activator.ActivateLiveReconnect(ctx, activeProviderID); err != nil {
 			_ = conv.Close()
+			if activeProviderID != "" && unfinishedStop(conv) == activeProviderID {
+				stopErr := m.stopStoppedHost(ctx, side)
+				if stopErr == nil {
+					stopErr = m.store.SettleSideTurn(context.Background(), side.ID, activeID, side.Generation,
+						"failed", activeProviderID, "Stopped.", m.service.now())
+				}
+				err = errors.Join(err, stopErr)
+			}
 			m.service.log.Warn("side provider replay activation failed", "side", side.ID, "error", err)
 			_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation,
 				"Side provider could not resume; close and reopen the side chat.", m.service.now())
@@ -1080,6 +1093,9 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 	for _, turn := range turns {
 		if turn.State != "running" {
 			continue
+		}
+		if turn.ProviderTurnID != "" && unfinishedStop(conv) == turn.ProviderTurnID {
+			continue // The live host still owns the turn; reattaching finishes the Stop.
 		}
 		// Codex performs a fresh thread/read. ACP ReadHistory is cached replay
 		// from session/load and cannot verify the current native outcome.
@@ -1152,6 +1168,42 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 	return nil
 }
 
+func unfinishedStop(conv ports.ChatConversation) string {
+	if stopped, ok := conv.(ports.ChatUnfinishedStop); ok {
+		return stopped.UnfinishedStop()
+	}
+	return ""
+}
+
+// endUnmatchedStop ends a host still working on a Stop of a turn the recovered
+// side does not show as running: the desktop's snapshot can predate that turn.
+func (m *sideManager) endUnmatchedStop(ctx context.Context, side domain.SideConversation, conv ports.ChatConversation) error {
+	stopped := unfinishedStop(conv)
+	if stopped == "" {
+		return nil
+	}
+	turns, _, err := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
+	if err == nil && slices.ContainsFunc(turns, func(turn domain.SideTurn) bool {
+		return turn.State == "running" && turn.ProviderTurnID == stopped
+	}) {
+		return nil
+	}
+	_ = conv.Close()
+	if err := errors.Join(err, m.stopStoppedHost(ctx, side)); err != nil {
+		return errors.Errorf("could not confirm that the stopped side chat ended; retry the connection: %w", err)
+	}
+	return errors.New("the side chat was stopped while it restarted; retry the connection to continue")
+}
+
+func (m *sideManager) stopStoppedHost(ctx context.Context, side domain.SideConversation) error {
+	if m.service.stopProviderHost == nil {
+		return errors.New("the side provider host cannot be stopped")
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return m.service.stopProviderHost(stopCtx, domain.SessionID(side.ProviderHostID))
+}
+
 func (m *sideManager) attach(side domain.SideConversation, conv ports.ChatConversation) bool {
 	return m.attachWithRefreshCheck(side, conv, true)
 }
@@ -1184,6 +1236,7 @@ func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv 
 	}
 	if active != nil {
 		runtime.activeTurnID, runtime.providerTurnID = active.ID, active.ProviderTurnID
+		runtime.stopRequested = unfinishedStop(conv) == active.ProviderTurnID
 		messages, _ := m.store.SideMessages(ctx, side.ID, []string{active.ID})
 		for _, message := range messages {
 			if message.ProviderItemID != "" {
