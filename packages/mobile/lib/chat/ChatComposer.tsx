@@ -97,6 +97,8 @@ import { useImagePaste } from "./useImagePaste";
 import { isAbortError } from "../request";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
+/** Under the 100 MB one request through a machine's Cloudflare address may carry. */
+const MACHINE_FILE_UPLOADS = { maxBytes: 95 * 1024 * 1024 };
 
 const CORNER_CONTROL = COMPOSER_CORNER_COLUMN;
 /**
@@ -231,7 +233,7 @@ function Composer({
 	idlePlaceholder,
 	starting,
 	queuePlaceholder,
-	fileUploads,
+	fileUploads: sessionUploads,
 	attachmentsUnavailable,
 	cloud = false,
 	wakesOnSend = false,
@@ -512,6 +514,7 @@ function Composer({
 	) : null);
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
+	const fileUploads = sessionUploads ?? (canEmbedFiles || cloud ? undefined : MACHINE_FILE_UPLOADS);
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
 	const hasDraft = Boolean(text.trim() || quotes.length);
 	/** A reply says something of its own; quotes alone can go as context. */

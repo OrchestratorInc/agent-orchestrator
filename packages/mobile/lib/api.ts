@@ -618,7 +618,7 @@ export class ApiError extends Error {
 }
 
 /** A request's place in its host's lane (requestLanes.ts); see req. */
-export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
+export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean; fetch?: typeof fetch };
 
 // `priority` overrides the method's place in the host's lane (requestLanes.ts):
 // a POST the app makes on its own, such as the chat's viewing heartbeat, is
@@ -656,6 +656,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			signal: controller.signal,
 			timeoutMs,
 			lanePriority: options?.priority,
+			...(options?.fetch ? { fetch: options.fetch } : {}),
 			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
 			headers: {
 				...authHeaders(cfg),

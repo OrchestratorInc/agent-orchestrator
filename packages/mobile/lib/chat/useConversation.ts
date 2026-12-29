@@ -30,6 +30,7 @@ import {
 	setConversationTitle,
 	setConversationTurnAutoResume,
 	stageConversationAttachments,
+	uploadAttachmentFile,
 	steerConversation,
 	steerOrSendConversation,
 	interruptConversation,
@@ -58,6 +59,7 @@ import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } 
 import { sameJson } from "../keepUnchanged";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./turnRetry";
 import { MachineUnreachableError } from "../machineConnection";
+import { bytesToBase64 } from "../mux";
 
 /** A send stopped because the chat it started in was left while it got ready. */
 const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
@@ -1149,6 +1151,11 @@ export function useMobileConversation(
 			});
 			let message = text;
 			let nativeAttachments = attachments;
+			// The agent running now may embed text; one the send switches to may not.
+			const embeds = !providerSwitch && Boolean(snapshot?.capabilities?.includes("embedded_context"));
+			const embedded = resources?.filter((resource) => embeds && resource.text !== undefined);
+			const files = resources?.filter((resource) => !embeds || resource.text === undefined) ?? [];
+			const staging = Boolean(attachments?.length || files.length);
 			let saved: PendingSendRecord;
 			try {
 				const attachmentsKey = await attachmentFingerprint(attachments, resources);
@@ -1163,10 +1170,17 @@ export function useMobileConversation(
 					return delivered;
 				}
 				stillHere();
-				if (attachments?.length) {
+				if (staging) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
-					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
+					const staged: Parameters<typeof stageConversationAttachments>[2] = [...(attachments ?? [])];
+					for (const { uri, text: held, mimeType = "application/octet-stream" } of files) {
+						staged.push(held === undefined
+							? { mimeType, uploadId: await uploadAttachmentFile(cfg, uri) }
+							: { mimeType, data: bytesToBase64(new TextEncoder().encode(held)) });
+						stillHere();
+					}
+					const paths = await stageConversationAttachments(cfg, sessionId, staged);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 					stillHere();
@@ -1175,7 +1189,7 @@ export function useMobileConversation(
 					...(retryId ? { id: retryId, replacesAttachment: true } : { id }),
 					...(pastedIds?.length ? { pastedIds } : {}),
 					...pendingDraft(text, typed, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
-					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
+					...(staging && !embedded?.length ? { attachmentsStaged: true } : {}),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
 					...(botMentions ? { botMentions } : {}),
@@ -1194,7 +1208,7 @@ export function useMobileConversation(
 			}
 			await deliver({
 				...saved, text: attachments?.length || resources?.length ? message : saved.text,
-				state: "sending", attachments: nativeAttachments, resources,
+				state: "sending", attachments: nativeAttachments, resources: embedded?.length ? embedded : undefined,
 				restored: saved.id !== id && !saved.replacesAttachment,
 			}, cfg);
 			return saved.id;
