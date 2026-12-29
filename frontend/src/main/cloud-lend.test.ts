@@ -477,6 +477,17 @@ describe("window scope", () => {
 		expect(twoApps.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 		const observe = await step(socket, "c3", "run_steps", { pid: 7, window_id: 1, observe: { pid: 9, window_id: 2 }, steps: [{ click: { x: 1, y: 1 } }] });
 		expect(observe.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		const mail = { pid: 9, window_id: 2 };
+		for (const [index, hidden] of [
+			{ steps: [{ wait_for: [{ ...mail, text: "Inbox" }] }] },
+			{ steps: [{ expect: { all: [{ target: { kind: "window", ...mail } }] } }] },
+			{ steps: [{ expect: [{ element_token: "s9:1" }] }] },
+			{ steps: [{ verify_state: { conditions: [mail] } }] },
+			{ steps: [], observe: [mail] },
+		].entries()) {
+			const batch = await step(socket, `hidden-${index}`, "run_steps", { pid: 7, window_id: 1, ...hidden }, `hidden-${index}`);
+			expect(batch.error, JSON.stringify(hidden)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		}
 		expect(ran(calls, "run_steps")).toHaveLength(0);
 	});
 

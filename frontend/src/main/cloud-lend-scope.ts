@@ -163,15 +163,28 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 	if (tool === "list_windows" || tool === "launch_app") return { actions: [], windows: [], tokens: [] };
 	const windows: WindowRef[] = [];
 	const tokens: string[] = [];
+	const addToken = (token: string, where: string) => {
+		const snapshot = tokenSnapshot(token);
+		if (!snapshot) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: ${token} isn't an element_token from a window read.`);
+		tokens.push(snapshot);
+	};
+	/** Adds every window and element named inside a value: a condition can be a list, or nested. */
+	const addNamedIn = (value: unknown, where: string) => {
+		if (!value || typeof value !== "object") return;
+		if (!Array.isArray(value)) {
+			const own = windowOf(record(value), where);
+			if (own) windows.push(own);
+			const token = tokenOf(record(value), where);
+			if (token) addToken(token, where);
+		}
+		for (const item of Object.values(value)) addNamedIn(item, where);
+	};
 	const action = (stepName: string, stepArgs: Record<string, unknown>, batch: WindowRef | undefined, where: string): LendAction => {
 		const own = windowOf(stepArgs, where);
 		if (own) windows.push(own);
 		const token = tokenOf(stepArgs, where);
-		if (token) {
-			const snapshot = tokenSnapshot(token);
-			if (!snapshot) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: ${token} isn't an element_token from a window read.`);
-			tokens.push(snapshot);
-		}
+		if (token) addToken(token, where);
+		for (const value of Object.values(stepArgs)) addNamedIn(value, where);
 		const window = own ?? batch;
 		if (!window && !token) {
 			throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: name the window's pid and window_id (from list_windows), or an element_token from get_window_state.`);
@@ -185,17 +198,11 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 	}
 	const batch = windowOf(args, "run_steps");
 	if (batch) windows.push(batch);
-	if (args.observe !== undefined) {
-		const observe = windowOf(record(args.observe), "run_steps observe");
-		if (observe) windows.push(observe);
-	}
+	for (const [key, value] of Object.entries(args)) if (key !== "steps") addNamedIn(value, `run_steps ${key}`);
 	const steps = Array.isArray(args.steps) ? args.steps : [];
 	const actions = steps.flatMap((raw, index) => {
 		const step = record(raw);
-		for (const key of ["wait_for", "expect"]) {
-			const own = windowOf(record(step[key]), `run_steps step ${index + 1} ${key}`);
-			if (own) windows.push(own);
-		}
+		for (const key of ["wait_for", "expect"]) addNamedIn(step[key], `run_steps step ${index + 1} ${key}`);
 		const others = Object.keys(step).filter((key) => !STEP_KEYS.has(key));
 		if (others.length > (typeof step.tool === "string" ? 0 : 1) || others.some((key) => record(step[key]) !== step[key])) {
 			throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `run_steps step ${index + 1}: write one action per step, as {"tool": "click", "args": {…}}.`);
