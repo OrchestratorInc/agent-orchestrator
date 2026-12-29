@@ -25,7 +25,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, SLOW_LINK_QUIET_READ_FAILURES_BEFORE_ERROR, useMobileConversation, type MobileConversation } from "./useConversation";
 import { attachmentFingerprint, needsAttachmentRecovery, pendingSendKey, readPendingSend } from "./pendingSend";
 
 const config = {} as ServerConfig;
@@ -583,9 +583,10 @@ it("keeps a send reserved as the chat was left, to retry, instead of sending it"
 
 /** Whether the board still hears the machine, for a caller that shows its status. */
 let boardHearsMachine = false;
+let boardFindsLinkSlow = false;
 /** The session chat: it shows the machine's status line, so unanswered reads stay quiet. */
 function QuietHarness() {
-	conversation = useMobileConversation(config, "qa-host", "qa-session", { quietUnanswered: { machineAnswering: boardHearsMachine } });
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { quietUnanswered: { machineAnswering: boardHearsMachine, linkSlow: boardFindsLinkSlow } });
 	return null;
 }
 /** The reviewer chat: its only outage signal is the error. */
@@ -597,6 +598,7 @@ function ReviewerHarness() {
 /** A shown conversation whose machine then stops answering, or answers each read with `readFailure`. */
 async function mountThenLoseMachine(readFailure: Error = new UnreachableError("offline"), Shown: () => null = QuietHarness) {
 	boardHearsMachine = false;
+	boardFindsLinkSlow = false;
 	await act(async () => { renderer = create(<Shown />); });
 	expect(conversation.snapshot).toBeTruthy();
 	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
@@ -679,6 +681,22 @@ it("reports reads that keep going unanswered while the board still hears the mac
 	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
 	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
 	expect(conversation.error).toBeUndefined();
+});
+
+// On a slow link the status line says "Slow connection", so reads get longer,
+// but a chat whose every read times out must still say so in the end.
+it("reports reads that keep going unanswered on a slow link, later than on a good one", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	boardFindsLinkSlow = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	for (let failed = 1; failed < SLOW_LINK_QUIET_READ_FAILURES_BEFORE_ERROR; failed++) {
+		expect(conversation.error).toBeUndefined();
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	}
+	expect(conversation.error).toBeTruthy();
 });
 
 // Reads made through an outage the board saw are not this chat's problem: once

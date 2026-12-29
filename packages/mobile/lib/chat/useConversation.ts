@@ -92,6 +92,8 @@ export const QUIET_READ_RETRY_MS = 10_000;
  * one over a slow tunnel) would otherwise leave the transcript stale unseen.
  */
 export const QUIET_READ_FAILURES_BEFORE_ERROR = 3;
+/** The same on a link the board finds slow: its status line says so, so reads get longer to land, but not forever. */
+export const SLOW_LINK_QUIET_READ_FAILURES_BEFORE_ERROR = 9;
 
 // The base pace lives with the pacing rule; tests read it from here.
 export { REFRESH_INTERVAL_MS };
@@ -569,9 +571,9 @@ export function useMobileConversation(
 					// No banner offers Retry, and no event may follow (the agent's last
 					// reply), so the next read is not left to one: it comes by itself.
 					scheduleQuietRetry();
-					// The board has lost the machine, or the link is slow: its status line says so, and
+					// The board has lost the machine: its status line says so, and
 					// reads made then are not this chat's problem, so the count restarts.
-					if (!quiet.machineAnswering || quiet.linkSlow) {
+					if (!quiet.machineAnswering) {
 						quietFailures.current = 0;
 						// An error raised for unanswered reads the board could not explain
 						// is the status line's to show now. One the machine answered stays.
@@ -584,7 +586,7 @@ export function useMobileConversation(
 					// The board still hears the machine, so its status line stays hidden:
 					// reads that keep failing are this chat's problem, and are said.
 					quietFailures.current += 1;
-					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return false;
+					if (quietFailures.current < (quiet.linkSlow ? SLOW_LINK_QUIET_READ_FAILURES_BEFORE_ERROR : QUIET_READ_FAILURES_BEFORE_ERROR)) return false;
 				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				setErrorUnreachable(unanswered && !classified.permanent);
