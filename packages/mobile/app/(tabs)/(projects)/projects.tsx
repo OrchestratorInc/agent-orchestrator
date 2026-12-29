@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
@@ -18,7 +19,6 @@ import { useTabBarFrost } from "../../../lib/frost";
 import type { OrchestratorProjectRow } from "../../../lib/orchestratorView";
 import { ProjectCard } from "../../../lib/project-card";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
-import { Spinner } from "../../../lib/Spinner";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
 import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
@@ -100,12 +100,13 @@ export default function ProjectsScreen() {
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(refreshAll);
+	const cloudRetry = useRefreshActions(refreshCloudProjects);
 	const unpaired = !configured && hostStates.length === 0 && !cloud && !cloudPending;
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android, where the bar's frost washed out a line placed in the page.
 	// It speaks for the one machine when every project is on it; with several
 	// machines, each card's machine wears its own dot.
-	const freshnessLine = unpaired ? null : <FreshnessLine hostId={!cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined} onRetry={retry} />;
+	const freshnessLine = unpaired ? null : <FreshnessLine hostId={!cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined} retrying={retrying} onRetry={retry} />;
 	// On iOS, New project sits at the end of the page's own title line, so
 	// the bar keeps the board's items as they are. Android's large title is the
 	// bar's own, on the row its actions sit on, so there it is the bar's "+".
@@ -230,7 +231,7 @@ export default function ProjectsScreen() {
 					{largeTitle.header}
 					{largeTitle.accessory}
 					<View style={styles.center}>
-						<Spinner color={t.accent} accessibilityLabel="Loading projects" />
+						<LoadingState label="Loading projects" />
 					</View>
 				</TabPageScroll>
 			) : (
@@ -257,7 +258,7 @@ export default function ProjectsScreen() {
 								icon="cloud"
 								title="Couldn't load cloud projects"
 								message={cloudProjectsError ?? undefined}
-								action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudProjects()} />}
+								action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 							/>
 						) : fleetError && !cloud ? (
 							<EmptyState

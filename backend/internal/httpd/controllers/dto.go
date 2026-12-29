@@ -5075,11 +5075,14 @@ type ConversationSnapshotResponse struct {
 	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
-	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
-	Turns                            []ConversationTurnResponse        `json:"turns"`
-	Messages                         []ConversationMessageResponse     `json:"messages"`
-	Activities                       []ConversationActivityResponse    `json:"activities"`
-	BranchPoints                     []ConversationBranchPointResponse `json:"branchPoints,omitempty"`
+	NativeForkAvailableAfterSequence int64                          `json:"nativeForkAvailableAfterSequence"`
+	Turns                            []ConversationTurnResponse     `json:"turns"`
+	Messages                         []ConversationMessageResponse  `json:"messages"`
+	Activities                       []ConversationActivityResponse `json:"activities"`
+	// OpenQuestions are pending questions older than the page's oldest row, so a
+	// client reading a short tail still knows what the chat waits on.
+	OpenQuestions []ConversationActivityResponse    `json:"openQuestions,omitempty"`
+	BranchPoints  []ConversationBranchPointResponse `json:"branchPoints,omitempty"`
 	// BranchMaterialization says whether the selected provider branch preserved
 	// native history or was rebuilt from AO's bounded text transcript. Omitted for
 	// conversations that have no durable branch metadata yet.
@@ -5720,9 +5723,10 @@ type TriggerReviewRequest struct {
 	Source string `json:"source,omitempty" enum:"manual,agent" description:"Who requested the pass: manual (a person, the default) or agent (an AO session through the CLI)."`
 	// RejectReviewedHead is the CLI's same-commit policy. Omitting it keeps the
 	// reuse behavior the desktop app relies on.
-	RejectReviewedHead bool `json:"rejectReviewedHead,omitempty" description:"Return 409 instead of reusing when every open PR head is already being reviewed or already has a review."`
-	Rerun              bool `json:"rerun,omitempty" description:"Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead."`
-	EnableAutoInject   bool `json:"enableAutoInject,omitempty" description:"Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker."`
+	RejectReviewedHead bool   `json:"rejectReviewedHead,omitempty" description:"Return 409 instead of reusing when every open PR head is already being reviewed or already has a review."`
+	Rerun              bool   `json:"rerun,omitempty" description:"Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead."`
+	EnableAutoInject   bool   `json:"enableAutoInject,omitempty" description:"Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker."`
+	Instructions       string `json:"instructions,omitempty" maxLength:"4000" description:"Focus for this pass only, given to the reviewer as guidance on where to look. It does not change the reviewer's rules, its verdict or later passes. A trigger that carries it is refused rather than reusing a pass that was not given it."`
 }
 
 // ResolveReviewCommentRequest is the body of POST /api/v1/sessions/{sessionId}/reviews/comments/resolve.

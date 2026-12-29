@@ -53,7 +53,9 @@ function usable(access: Access | undefined): Access | undefined {
 
 /** Forget every session's access: on sign-out and an account switch, and in tests. */
 export function clearCloudArtifactAccess() {
+	const previous = [...entries.values()];
 	entries.clear();
+	for (const entry of previous) entry.listeners.forEach((listener) => listener());
 }
 forgetOnCloudAccountChange(clearCloudArtifactAccess);
 
@@ -95,24 +97,24 @@ export async function cloudArtifactAccess(client: CloudClient, orgId: string, se
  * fetches another, which every screen of the session then takes.
  */
 export function useCloudArtifactAccess(client: CloudClient, orgId: string | undefined, sessionId: string, enabled: boolean): { root?: string; error?: string; renew(): void } {
-	const [root, setRoot] = useState<string>();
+	const entry = enabled && orgId && sessionId ? entryFor(client, orgId, sessionId) : undefined;
+	const [granted, setGranted] = useState<{ entry: Entry; root: string }>();
 	const [error, setError] = useState<string>();
 	useEffect(() => {
-		setRoot(undefined);
+		setGranted(undefined);
 		setError(undefined);
-		if (!enabled || !orgId || !sessionId) return;
+		if (!entry || !orgId) return;
 		// An answer for an earlier organization, session or account, or one that
 		// lands after the screen closed, is dropped.
 		let wanted = true;
-		const entry = entryFor(client, orgId, sessionId);
-		const take = () => { if (wanted && entry.access) setRoot(entry.access.root); };
+		const take = () => { if (wanted) setGranted(current(entry) && entry.access ? { entry, root: entry.access.root } : undefined); };
 		entry.listeners.add(take);
-		cloudArtifactAccess(client, orgId, sessionId).then((access) => { if (wanted) setRoot(access.root); }, (cause: unknown) => { if (wanted) setError(cloudErrorMessage(cause)); });
+		cloudArtifactAccess(client, orgId, sessionId).then(take, (cause: unknown) => { if (wanted) setError(cloudErrorMessage(cause)); });
 		return () => {
 			wanted = false;
 			entry.listeners.delete(take);
 		};
-	}, [client, enabled, orgId, sessionId]);
+	}, [client, entry, orgId, sessionId]);
 	const renew = useCallback(() => {
 		if (!orgId || !sessionId) return;
 		const entry = entryFor(client, orgId, sessionId);
@@ -120,7 +122,7 @@ export function useCloudArtifactAccess(client: CloudClient, orgId: string | unde
 		entry.renewedAt = Date.now();
 		void cloudArtifactAccess(client, orgId, sessionId, { renew: true }).catch(() => {});
 	}, [client, orgId, sessionId]);
-	return { root, error, renew };
+	return { root: granted && granted.entry === entry ? granted.root : undefined, error, renew };
 }
 
 function escapedPath(path: string): string {
@@ -185,8 +187,8 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 		// The version (its modified time) is what makes a rewritten image load again.
 		return url ? { uri: version ? `${url}?v=${encodeURIComponent(version)}` : url } : undefined;
 	};
-	const assetLoader: ArtifactAssetLoader = {
-		text: (path) => fetchFile(path, readText).catch(() => undefined),
+	const assetLoader = (_sessionId: string, signal?: AbortSignal): ArtifactAssetLoader => ({
+		text: (path) => fetchFile(path, readText, signal).catch((error) => { if (signal) throw error; return undefined; }),
 		asset: async (path, maxBytes) => {
 			try {
 				const read = await fetchFile(path, async (response) => {
@@ -196,7 +198,7 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 						return { declared };
 					}
 					return { blob: await response.blob() };
-				});
+				}, signal);
 				if (!read.blob) return { uri: "", bytes: read.declared };
 				const blob = read.blob;
 				if (blob.size > maxBytes) return { uri: "", bytes: blob.size };
@@ -207,11 +209,12 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 					reader.readAsDataURL(blob);
 				});
 				return { uri, bytes: blob.size };
-			} catch {
+			} catch (error) {
+				if (signal) throw error;
 				return undefined;
 			}
 		},
-	};
+	});
 	// Not the signed prefix: a renewed one reads the same files, and caches keep them.
 	const key = JSON.stringify(["cloud", client.baseUrl, orgId]);
 	return {
@@ -232,6 +235,11 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 		// As written: Cloud writes no theme into a page.
 		page: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		imageSource: (_sessionId, path, version) => imageSource(path, version),
+		imageStatus: async (path, signal) => {
+			const url = urlOf(path);
+			if (!url) return 404;
+			return (await request(url, { method: "HEAD", signal, cache: "no-store" })).status;
+		},
 		webSource: (_sessionId, path) => {
 			const uri = urlOf(path);
 			return uri ? { uri } : undefined;
@@ -244,7 +252,7 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 			const path = resolveArtifactReference(documentPath, trimmed, sessionId);
 			return path ? imageSource(path, versionOf?.(path)) : undefined;
 		},
-		assetLoader: () => assetLoader,
+		assetLoader,
 		remove: (_sessionId, path) => inCloudWords(() => client.deleteSessionArtifact(orgId, sessionId, path)),
 		versions: (_sessionId, path, signal) => inCloudWords(async () => parseVersionSummaries((await client.listArtifactVersions(orgId, sessionId, path, signal)).versions)),
 		version: (_sessionId, path, version, signal) => inCloudWords(async () => {
