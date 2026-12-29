@@ -61,7 +61,7 @@ type Runner struct {
 
 	mu           sync.Mutex
 	runs         map[string]*run
-	precancelled map[string]bool
+	precancelled map[string]time.Time // requestID → expiry (kept until expiry so duplicate STARTs stay rejected)
 }
 
 type run struct {
@@ -75,12 +75,14 @@ type run struct {
 	err    error
 }
 
+const maxPrecancelled = 1000
+
 func NewRunner(android, ios Platform) *Runner {
 	return &Runner{
 		Android:      android,
 		IOS:          ios,
 		runs:         make(map[string]*run),
-		precancelled: make(map[string]bool),
+		precancelled: make(map[string]time.Time),
 	}
 }
 
@@ -109,8 +111,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
-	if r.precancelled[req.RequestID] {
-		delete(r.precancelled, req.RequestID)
+	if exp, ok := r.precancelled[req.RequestID]; ok && (exp.IsZero() || time.Now().Before(exp)) {
 		r.mu.Unlock()
 		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "request revoked before start"}}, nil
 	}
@@ -205,16 +206,45 @@ func (r *Runner) removeRun(requestID string) {
 }
 
 func (r *Runner) CancelTest(requestID string) {
+	r.CancelTestWithExpiry(requestID, time.Time{})
+}
+
+func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 	r.mu.Lock()
 	rn, ok := r.runs[requestID]
-	if !ok {
-		r.precancelled[requestID] = true
+	r.sweepExpiredPrecancelled()
+	if expiresAt.IsZero() {
+		expiresAt = time.Now().Add(24 * time.Hour)
 	}
+	r.precancelled[requestID] = expiresAt
 	r.mu.Unlock()
 	if ok {
 		rn.cancelled.Store(true)
 		if rn.cancel != nil {
 			rn.cancel()
+		}
+	}
+}
+
+// sweepExpiredPrecancelled removes expired entries. Caller must hold r.mu.
+func (r *Runner) sweepExpiredPrecancelled() {
+	now := time.Now()
+	for id, exp := range r.precancelled {
+		if !exp.IsZero() && now.After(exp) {
+			delete(r.precancelled, id)
+		}
+	}
+	if len(r.precancelled) > maxPrecancelled {
+		var oldest string
+		var oldestExp time.Time
+		for id, exp := range r.precancelled {
+			if oldest == "" || exp.Before(oldestExp) {
+				oldest = id
+				oldestExp = exp
+			}
+		}
+		if oldest != "" {
+			delete(r.precancelled, oldest)
 		}
 	}
 }

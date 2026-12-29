@@ -1267,3 +1267,101 @@ func TestCancelBeforeStartThenSecondStartWorks(t *testing.T) {
 		t.Fatal("second request should be running")
 	}
 }
+
+func TestDuplicateStartsForSameIDStayCancelled(t *testing.T) {
+	fp := &fakePlatform{runResult: Result{Passed: true, Summary: "should not run"}}
+	runner := NewRunner(fp, nil)
+	reqID := "00000000-0000-0000-0000-000000000063"
+
+	runner.CancelTest(reqID)
+
+	for i := 0; i < 3; i++ {
+		status, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if err != nil {
+			t.Fatalf("attempt %d: unexpected error: %v", i, err)
+		}
+		if !status.Cancelled {
+			t.Fatalf("attempt %d: expected cancelled", i)
+		}
+	}
+	if len(fp.installedIDs) != 0 {
+		t.Fatalf("expected zero installs, got %d", len(fp.installedIDs))
+	}
+	if len(fp.testedIDs) != 0 {
+		t.Fatalf("expected zero test runs, got %d", len(fp.testedIDs))
+	}
+}
+
+func TestPrecancelWithExpiryRejectsUntilExpired(t *testing.T) {
+	fp := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
+	runner := NewRunner(fp, nil)
+	reqID := "00000000-0000-0000-0000-000000000064"
+
+	runner.CancelTestWithExpiry(reqID, time.Now().Add(100*time.Millisecond))
+
+	status, _ := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+		BuildRef: "build-1", TestPlan: "com.test/runner",
+	})
+	if !status.Cancelled {
+		t.Fatal("start before expiry should be cancelled")
+	}
+
+	time.Sleep(150 * time.Millisecond)
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+		BuildRef: "build-1", TestPlan: "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Cancelled {
+		t.Fatal("start after precancellation expiry should proceed")
+	}
+	if !status.Running {
+		t.Fatal("expected running after expiry")
+	}
+}
+
+func TestCancelDuringDownloadDuplicateStartStaysCancelled(t *testing.T) {
+	downloadStarted := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(downloadStarted)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	fp := &AndroidPlatform{BuildDir: buildDir}
+	runner := tlsRunner(srv, fp, nil)
+
+	reqID := "00000000-0000-0000-0000-000000000065"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", BuildURL: srv.URL + "/builds/app.apk",
+			TestPlan: "com.test/runner", ExpiresAt: time.Now().Add(5 * time.Second),
+		})
+	}()
+
+	<-downloadStarted
+	runner.CancelTest(reqID)
+	<-done
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+		BuildRef: "build-1", TestPlan: "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Cancelled {
+		t.Fatal("duplicate START after cancel-during-download must stay cancelled")
+	}
+}
