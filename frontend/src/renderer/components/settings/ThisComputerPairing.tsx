@@ -10,11 +10,13 @@ import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl } from "./ConnectMobileContent";
+import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { setUseTailscale, TailscaleFailureNote, UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
+const TUNNEL_POLL_MS = 2_000;
 type AccessChange = { enabled: boolean; overInternet?: boolean };
 
 export function ThisComputerPairing() {
@@ -23,16 +25,19 @@ export function ThisComputerPairing() {
 	const query = useQuery({
 		queryKey: mobileStatusQueryKey,
 		queryFn: fetchMobileStatus,
-		refetchInterval: (current) => mobileStatusRefetchInterval(current.state.data),
+		refetchInterval: (current) => {
+			const data = current.state.data;
+			return data?.enabled && !data.useTailscale && !tunnelUrl(data) ? TUNNEL_POLL_MS : mobileStatusRefetchInterval(data);
+		},
 	});
 	const status = query.data;
 	const refresh = () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
 	const change = useMutation({
 		mutationFn: async ({ enabled, overInternet }: AccessChange) => {
-			if (enabled && !overInternet && status?.tailscaleHost && !status.useTailscale) {
+			if (enabled && !overInternet && !status?.useTailscale) {
 				const failure = await setUseTailscale(true);
-				if (failure) return failure;
-				await refresh();
+				if (failure && (failure.reason !== "not_installed" || status?.tailscaleHost)) return failure;
+				if (!failure) await refresh();
 			}
 			const { error } = await apiClient.POST(enabled ? "/api/v1/mobile/enable" : "/api/v1/mobile/disable");
 			if (error) throw apiErrorException(error);
@@ -81,11 +86,21 @@ export function ThisComputerPairing() {
 
 export function PairingLinkRows({ status, description }: { status: MobileStatus; description: string }) {
 	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const startTunnel = useMutation({
+		mutationFn: async () => {
+			const { error } = await apiClient.POST("/api/v1/mobile/remote-access");
+			if (error) throw apiErrorException(error);
+		},
+		onSettled: () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey }),
+	});
 	const [showDetails, setShowDetails] = useState(false);
 	const { pairing, pairingCode } = usePairingCode(true, status);
 	const name = useQuery({ queryKey: ["computer-name"], queryFn: () => aoBridge.remotes.computerName().catch(() => "") }).data ?? "";
 	const label = t("remote.pairingLink");
-	const tunnelError = !status.useTailscale && !tunnelUrl(status) ? status.tunnel?.lastError : "";
+	const noTunnel = !status.useTailscale && !status.noPublicTunnel && !tunnelUrl(status);
+	const tunnelError = noTunnel ? startTunnel.error?.message || status.tunnel?.lastError : "";
+	const needsConnector = noTunnel && status.tunnel?.supported === false && !status.tunnel.installing;
 	const endpoint = status.useTailscale
 		? status.endpoints?.find((candidate) => candidate.kind === "tailscale" && candidate.secure)
 		: status.endpoints?.find((candidate) => candidate.kind === "tunnel" && candidate.secure) ?? status.endpoints?.[0];
@@ -100,6 +115,7 @@ export function PairingLinkRows({ status, description }: { status: MobileStatus;
 	if (!status.useTailscale && mobileStatusRefetchInterval(status) !== false) {
 		return <SettingsRow label={label} description={<span role="status">{t("remote.shareThisComputerStarting")}</span>} />;
 	}
+	if (status.useTailscale && !endpoint) return <SettingsRow label={label} description={t("remote.pairingLinkWaitsForTailscale")} />;
 	if (!endpoint || !pairingCode) return null;
 
 	const link = pairingCodeUrl(
@@ -113,6 +129,12 @@ export function PairingLinkRows({ status, description }: { status: MobileStatus;
 				description={
 					<>
 						<span className="block">{description}</span>
+						{needsConnector ? (
+							<>
+								<span className="mt-1 block text-warning">{t("remote.pairingLinkSameNetwork")}</span>
+								<InstallCloudflared onInstalled={() => startTunnel.mutate()} />
+							</>
+						) : null}
 						{tunnelError ? <span className="mt-1 block text-error" role="alert">{tunnelError}</span> : null}
 					</>
 				}

@@ -5122,6 +5122,8 @@
 	"remote.pairingLinkCopied": "Bağlantı kopyalandı",
 	"remote.showPairingDetails": "Adresi ve kodu göster",
 	"remote.hidePairingDetails": "Adresi ve kodu gizle",
+	"remote.pairingLinkWaitsForTailscale": "Tailscale hazır olunca görünür. Bunun yerine interneti kullanmak için \"Tailscale kullan\" seçeneğini kapatın.",
+	"remote.pairingLinkSameNetwork": "Bu bağlantı şimdilik yalnızca aynı ağda çalışır. İnternet üzerinden bağlanmak için cloudflared'ı yükleyin.",
 	"remote.pairingLinkInvalid": "Bu bir eşleştirme bağlantısı değil. Diğer bilgisayardan yeniden kopyalayın.",
 	"remote.tailscaleOffHere": "Tailscale bu bilgisayarda çalışmıyor. Başlatıp yeniden deneyin.",
 	"remote.newTaskOn": "{{label}} üzerinde yeni görev",

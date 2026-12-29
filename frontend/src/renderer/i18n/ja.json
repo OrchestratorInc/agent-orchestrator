@@ -5182,6 +5182,8 @@
 	"remote.pairingLinkCopied": "リンクをコピーしました",
 	"remote.showPairingDetails": "アドレスとコードを表示",
 	"remote.hidePairingDetails": "アドレスとコードを非表示",
+	"remote.pairingLinkWaitsForTailscale": "Tailscale の準備ができると表示されます。代わりにインターネットを使うには、「Tailscale を使用」をオフにしてください。",
+	"remote.pairingLinkSameNetwork": "現在、このリンクは同じネットワーク内でのみ使えます。インターネット経由で接続するには cloudflared をインストールしてください。",
 	"remote.pairingLinkInvalid": "これはペアリングリンクではありません。別のコンピューターからもう一度コピーしてください。",
 	"remote.tailscaleOffHere": "このコンピューターで Tailscale が実行されていません。起動してからもう一度お試しください。",
 	"remote.newTaskOn": "{{label}} で新しいタスク",

@@ -5332,6 +5332,8 @@
 	"remote.pairingLinkCopied": "Enlace copiado",
 	"remote.showPairingDetails": "Mostrar dirección y código",
 	"remote.hidePairingDetails": "Ocultar dirección y código",
+	"remote.pairingLinkWaitsForTailscale": "Aparece cuando Tailscale está listo. Para usar internet, desactiva «Usar Tailscale».",
+	"remote.pairingLinkSameNetwork": "Por ahora, este enlace solo funciona en la misma red. Instala cloudflared para conectarte a través de internet.",
 	"remote.pairingLinkInvalid": "Esto no es un enlace de emparejamiento. Cópialo de nuevo desde el otro equipo.",
 	"remote.tailscaleOffHere": "Tailscale no se está ejecutando en este equipo. Inícialo e inténtalo de nuevo.",
 	"remote.newTaskOn": "Nueva tarea en {{label}}",

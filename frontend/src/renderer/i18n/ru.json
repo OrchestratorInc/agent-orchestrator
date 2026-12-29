@@ -5346,6 +5346,8 @@
 	"remote.pairingLinkCopied": "Ссылка скопирована",
 	"remote.showPairingDetails": "Показать адрес и код",
 	"remote.hidePairingDetails": "Скрыть адрес и код",
+	"remote.pairingLinkWaitsForTailscale": "Появится, когда Tailscale будет готов. Чтобы использовать интернет, выключите «Использовать Tailscale».",
+	"remote.pairingLinkSameNetwork": "Пока эта ссылка работает только в той же сети. Установите cloudflared, чтобы подключаться через интернет.",
 	"remote.pairingLinkInvalid": "Это не ссылка для сопряжения. Скопируйте её ещё раз на другом компьютере.",
 	"remote.tailscaleOffHere": "Tailscale не запущен на этом компьютере. Запустите его и повторите попытку.",
 	"remote.newTaskOn": "Новая задача на {{label}}",

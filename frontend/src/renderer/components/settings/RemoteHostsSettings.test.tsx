@@ -131,17 +131,17 @@ it("shares a pairing link over Tailscale without opening a tunnel first", async 
 it("never mentions Tailscale on a computer without it", async () => {
 	account.status = "unauthenticated";
 	mobile.status = offAccess("");
+	mobile.tailscaleReason = "not_installed";
 	renderSettings();
 	await turnOnAccess();
 	expect(await screen.findByRole("button", { name: "Copy link" })).toBeVisible();
-	expect(mobile.calls).not.toContain("/api/v1/mobile/tailscale");
 	expect(screen.queryByText(/Tailscale/)).toBeNull();
 });
 
-it("stays off when Tailscale is not ready, until the internet is chosen", async () => {
+it.each([["", "not_running"], ["100.64.0.7", "no_certs"]])("stays off when Tailscale is not ready, until the internet is chosen (%s %s)", async (host, reason) => {
 	account.status = "unauthenticated";
-	mobile.status = offAccess("100.64.0.7");
-	mobile.tailscaleReason = "no_certs";
+	mobile.status = offAccess(host);
+	mobile.tailscaleReason = reason;
 	renderSettings();
 	await turnOnAccess();
 	const internet = await screen.findByRole("button", { name: "Use the internet instead" });
@@ -150,6 +150,21 @@ it("stays off when Tailscale is not ready, until the internet is chosen", async 
 	fireEvent.click(internet);
 	expect(await screen.findByRole("button", { name: "Copy link" })).toBeVisible();
 	expect(mobile.calls[1]).toBe("/api/v1/mobile/enable");
+});
+
+it("says why there is no link yet, and offers cloudflared when the link is only for the same network", async () => {
+	account.status = "unauthenticated";
+	const lan = { kind: "lan", host: "192.168.1.20", port: 3011, secure: false };
+	mobile.status = { ...offAccess("100.64.0.7"), enabled: true, useTailscale: true, noPublicTunnel: true, endpoints: [lan] };
+	renderSettings();
+	expect(await screen.findByText(/Appears once Tailscale is ready/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+	cleanup();
+	mobile.status = { ...offAccess(""), enabled: true, endpoints: [lan], tunnel: { supported: false, running: false, ready: false } };
+	renderSettings();
+	expect(await screen.findByText(/works only on the same network/)).toBeVisible();
+	expect(screen.getByRole("button", { name: "Install cloudflared" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Copy link" })).toBeVisible();
 });
 
 it("retries a failed pairing code", async () => {

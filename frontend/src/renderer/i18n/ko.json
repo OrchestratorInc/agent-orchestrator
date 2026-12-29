@@ -5182,6 +5182,8 @@
 	"remote.pairingLinkCopied": "링크 복사됨",
 	"remote.showPairingDetails": "주소와 코드 표시",
 	"remote.hidePairingDetails": "주소와 코드 숨기기",
+	"remote.pairingLinkWaitsForTailscale": "Tailscale이 준비되면 표시됩니다. 대신 인터넷을 사용하려면 'Tailscale 사용'을 끄세요.",
+	"remote.pairingLinkSameNetwork": "지금은 이 링크가 같은 네트워크에서만 작동합니다. 인터넷으로 연결하려면 cloudflared를 설치하세요.",
 	"remote.pairingLinkInvalid": "페어링 링크가 아닙니다. 다른 컴퓨터에서 다시 복사하세요.",
 	"remote.tailscaleOffHere": "이 컴퓨터에서 Tailscale이 실행 중이 아닙니다. 시작한 후 다시 시도하세요.",
 	"remote.newTaskOn": "{{label}}에서 새 작업",
