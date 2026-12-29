@@ -8340,7 +8340,7 @@
 	"signIns.notSaved.nextTime": "La próxima vez, el agente volverá a preguntar.",
 	"signIns.notSaved.ok": "Aceptar",
 	"signIns.late.title": "El agente ya tiene este inicio de sesión",
-	"signIns.late.about": "La cancelación llegó tarde. El agente puede usar {{name}} en tu nombre en esta sesión.",
+	"signIns.late.about": "Ya era tarde para impedirlo. El agente puede usar {{name}} en tu nombre en esta sesión.",
 	"signIns.late.saved": "También está guardado para tus próximas sesiones. Puedes quitarlo en los ajustes del proyecto.",
 	"settings.signIns.title": "Inicios de sesión guardados",
 	"settings.signIns.description": "Sitios, aplicaciones y herramientas en los que iniciaste sesión en un escritorio en la nube y que decidiste guardar. Las sesiones que inicias en este proyecto empiezan con ellos conectados. Solo tú ves esta lista.",

@@ -132,7 +132,7 @@ function AccountSignIns({ userId, orgId, sessionId, version, inBrowser = false }
 			}));
 			if (action === "open") setShown((current) => current?.id === next.id ? { id: next.id, windowId: next.windowId } : current);
 		},
-		onSettled: () => void queryClient.invalidateQueries({ queryKey }),
+		onSettled: () => queryClient.invalidateQueries({ queryKey }),
 	});
 
 	const authorize = useMutation({
@@ -143,7 +143,7 @@ function AccountSignIns({ userId, orgId, sessionId, version, inBrowser = false }
 	const signIns = list.data?.signIns ?? [];
 	const givenUp = signIns.find((one) => one.id === gaveUp);
 	const late = givenUp && isWithAgent(givenUp) ? givenUp : undefined;
-	const withheld = Boolean(givenUp && !late && !windowIsOpen(givenUp));
+	const withheld = Boolean(givenUp && !late && !windowIsOpen(givenUp) && !step.isPending);
 	const open = late ?? signIns.find((one) => one.id === shown?.id);
 	const replaced = Boolean(shown?.windowId && open?.windowId && shown.windowId !== open.windowId);
 	const starting = step.isPending && step.variables.step.action === "open";

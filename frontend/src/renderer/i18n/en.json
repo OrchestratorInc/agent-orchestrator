@@ -8039,7 +8039,7 @@
 	"signIns.notSaved.nextTime": "Next time, the agent will ask again.",
 	"signIns.notSaved.ok": "OK",
 	"signIns.late.title": "The agent already has this sign-in",
-	"signIns.late.about": "Cancel came too late. The agent can use {{name}} as you in this session.",
+	"signIns.late.about": "It was too late to stop it. The agent can use {{name}} as you in this session.",
 	"signIns.late.saved": "It is also saved for your next sessions. You can remove it in the project's settings.",
 	"settings.signIns.title": "Saved sign-ins",
 	"settings.signIns.description": "Websites, apps and tools you signed in to on a Cloud Desktop and chose to save. Sessions you start in this project begin signed in to them. Only you see this list.",

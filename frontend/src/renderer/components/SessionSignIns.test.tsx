@@ -86,9 +86,10 @@ describe("SessionSignIns", () => {
 		expect(await screen.findByRole("dialog", { name: "The agent already has this sign-in" }, { timeout: 4_500 })).toBeVisible();
 	});
 
-	it("says so when Not now came too late", async () => {
-		renderSignIns({ state: "saving" });
+	it.each(["asked", "saving"] as const)("says so when Not now came too late, on a card that was %s", async (state) => {
+		renderSignIns({ state });
 		cloud.stepSessionSignIn.mockImplementation(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
 			server = { ...server, state: "loading" };
 			throw new Error("conflict");
 		});

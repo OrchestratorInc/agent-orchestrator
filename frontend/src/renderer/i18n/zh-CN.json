@@ -8041,7 +8041,7 @@
 	"signIns.notSaved.nextTime": "下次智能体会再次询问。",
 	"signIns.notSaved.ok": "确定",
 	"signIns.late.title": "智能体已获得此登录",
-	"signIns.late.about": "取消得太晚了。智能体可以在此会话中以你的身份使用 {{name}}。",
+	"signIns.late.about": "已来不及阻止。智能体可以在此会话中以你的身份使用 {{name}}。",
 	"signIns.late.saved": "它也已为你的后续会话保存。你可以在项目设置中将其移除。",
 	"settings.signIns.title": "已保存的登录",
 	"settings.signIns.description": "你在云端桌面上登录并选择保存的网站、应用和工具。你在此项目中启动的会话会以已登录状态开始。只有你能看到此列表。",

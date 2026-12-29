@@ -8059,7 +8059,7 @@
 	"signIns.notSaved.nextTime": "Beim nächsten Mal fragt der Agent wieder.",
 	"signIns.notSaved.ok": "OK",
 	"signIns.late.title": "Der Agent hat diese Anmeldung schon",
-	"signIns.late.about": "Der Abbruch kam zu spät. Der Agent kann {{name}} in dieser Sitzung in deinem Namen nutzen.",
+	"signIns.late.about": "Dafür war es zu spät. Der Agent kann {{name}} in dieser Sitzung in deinem Namen nutzen.",
 	"signIns.late.saved": "Sie ist auch für deine nächsten Sitzungen gespeichert. Du kannst sie in den Projekteinstellungen entfernen.",
 	"settings.signIns.title": "Gespeicherte Anmeldungen",
 	"settings.signIns.description": "Websites, Apps und Tools, bei denen du dich auf einem Cloud-Desktop angemeldet und die du gespeichert hast. Sitzungen, die du in diesem Projekt startest, beginnen dort angemeldet. Nur du siehst diese Liste.",

@@ -8039,7 +8039,7 @@
 	"signIns.notSaved.nextTime": "Bir dahaki sefere aracı yeniden soracak.",
 	"signIns.notSaved.ok": "Tamam",
 	"signIns.late.title": "Aracı bu oturum açma bilgisini zaten aldı",
-	"signIns.late.about": "İptal çok geç geldi. Aracı bu oturumda {{name}} hizmetini sizin adınıza kullanabilir.",
+	"signIns.late.about": "Durdurmak için çok geçti. Aracı bu oturumda {{name}} hizmetini sizin adınıza kullanabilir.",
 	"signIns.late.saved": "Sonraki oturumlarınız için de kaydedildi. Proje ayarlarından kaldırabilirsiniz.",
 	"settings.signIns.title": "Kayıtlı oturumlar",
 	"settings.signIns.description": "Bulut masaüstünde oturum açıp kaydetmeyi seçtiğiniz web siteleri, uygulamalar ve araçlar. Bu projede başlattığınız oturumlar bunlarda oturum açık başlar. Bu listeyi yalnızca siz görürsünüz.",
