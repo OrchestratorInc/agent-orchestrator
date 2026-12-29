@@ -80,6 +80,11 @@ describe("CloudDesktopPanel", () => {
 		expect(controlBtn).toHaveTextContent("Take control");
 		fireEvent.click(controlBtn);
 		expect(ws.sent.some((msg) => msg.includes('"action":"take"'))).toBe(true);
+		expect(screen.queryByTestId("cloud-desktop-control-warning")).not.toBeInTheDocument();
+		ws.onmessage?.({
+			data: JSON.stringify({ type: "state", canControl: true, owner: "person", holding: true, width: 1280, height: 800 }),
+		});
+		expect(await screen.findByTestId("cloud-desktop-control-warning")).toHaveTextContent("can read what you type here, including passwords");
 
 		// Live HUD renders FPS & Ping sparkline cards and popover toggles.
 		expect(screen.getByTestId("cloud-desktop-live-pill")).toBeInTheDocument();

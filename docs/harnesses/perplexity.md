@@ -39,6 +39,13 @@ AO's login check also reads `perplexity device status --json`: when it says
 `offline`, Settings shows "Not connected" with the **Connect** button. A Chat turn without
 the connection fails with a message naming it too.
 
+Perplexity does not start a saved connection whose folder was deleted. Its
+`daemon.log` then says `invalid RemoteBox cwd`. The same status command names
+that folder as `workspace`, so Settings says when it is gone. Logging out,
+logging in and connecting replaces the saved connection and gives the computer a
+new device ID. `--resume` keeps a session's device, so older Chats report
+`Device ... is not connected` until they are switched to the new one.
+
 ## Terminal UI
 
 ```bash

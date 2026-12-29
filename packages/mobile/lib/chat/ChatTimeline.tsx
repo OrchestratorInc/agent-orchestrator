@@ -1673,7 +1673,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
 		const workersId = [...items].reverse().find(startedWorkerOf)?.id;
 		const ended = Boolean(partition?.settled) && group.endsTurn !== false;
-		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
+		// As on the desktop, a turn that ends on a question has no reply to copy under its card.
+		const sinceQuestion = said.slice(said.findLastIndex((item) => item.kind === "activity" && item.activityKind === "user_input") + 1);
+		const reply = sinceQuestion.reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
 		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" && tail.text !== "" }) : undefined;
@@ -2124,20 +2126,23 @@ function StagedAttachment({ name, source, tileSize }: { name: string; source?: A
 	// The failure belongs to the load that failed, so a reconnect to another address
 	// or a rotated password retries on its own; tapping the chip retries in place.
 	const [failedLoad, setFailedLoad] = useState<AttachmentImageSource>();
+	const [retryLoad, setRetryLoad] = useState<AttachmentImageSource>();
 	const [viewerOpen, setViewerOpen] = useState(false);
 	if (!source) {
 		return <View style={styles.attachmentChip}><Feather name="file-text" size={iconSize.xs} color={t.textTertiary} /><Text numberOfLines={1} style={styles.attachmentName}>{name}</Text></View>;
 	}
 	if (!isSameAttachmentLoad(failedLoad, source)) {
+		const retrying = isSameAttachmentLoad(retryLoad, source);
 		// Cover-cropping a square reads as a deliberate thumbnail; the viewer shows the whole image.
 		return <>
-			<Pressable accessibilityRole="imagebutton" accessibilityLabel={`Open ${name}`} onPress={() => setViewerOpen(true)} android_ripple={tileFeedback.android_ripple} style={({ pressed }) => [styles.attachmentTile, { width: tileSize, height: tileSize }, pressed && tileFeedback.pressed]}>
-				<Image accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [source] : source} resizeMode="cover" onError={() => setFailedLoad(source)} style={styles.attachmentTileImage} />
+			<Pressable disabled={retrying} accessibilityState={{ busy: retrying }} accessibilityRole="imagebutton" accessibilityLabel={`Open ${name}`} onPress={() => setViewerOpen(true)} android_ripple={tileFeedback.android_ripple} style={({ pressed }) => [styles.attachmentTile, { width: tileSize, height: tileSize }, pressed && tileFeedback.pressed]}>
+				<Image accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [source] : source} resizeMode="cover" onLoadEnd={retrying ? () => setRetryLoad(undefined) : undefined} onError={() => setFailedLoad(source)} style={styles.attachmentTileImage} />
+				{retrying ? <Spinner style={StyleSheet.absoluteFill} size={iconSize.sm} /> : null}
 			</Pressable>
 			<ImageViewer visible={viewerOpen} name={name} source={source} onClose={() => setViewerOpen(false)} />
 		</>;
 	}
-	return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${name}`} hitSlop={space.md} onPress={() => setFailedLoad(undefined)} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
+	return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${name}`} hitSlop={space.md} onPress={() => { setRetryLoad(source); setFailedLoad(undefined); }} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
 		<AppSymbol name="refresh" size={iconSize.xs} color={t.textTertiary} />
 		<Text numberOfLines={1} style={styles.attachmentName}>{name}</Text>
 		<Text style={styles.attachmentRetry}>Tap to retry</Text>

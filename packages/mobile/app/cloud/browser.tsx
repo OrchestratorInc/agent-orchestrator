@@ -1,6 +1,8 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, View } from "react-native";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 import { getAccountAccessToken } from "../../lib/account";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { CloudBrowserTransport } from "../../lib/cloud/cloudBrowserTransport";
@@ -11,7 +13,6 @@ import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
 import { browserAddress } from "../../lib/preview/browserAddress";
 import { BrowserHeaderTitle } from "../../lib/preview/BrowserHeaderTitle";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
-import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -36,6 +37,7 @@ export default function CloudBrowserRoute() {
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
 	const { client, status, error, refresh } = useCloud();
+	const { retry, retrying } = useRefreshActions(() => refresh().catch(() => {}));
 	// The session's own organization, as the terminal finds it: one in another of
 	// this person's organizations, or shared from one, isn't in the active one.
 	const orgId = useCloudSessionOrg(sessionId).orgId;
@@ -84,10 +86,10 @@ export default function CloudBrowserRoute() {
 						icon="offline"
 						title="Can't reach Orchestrator Cloud"
 						message={error ?? undefined}
-						action={<Button title="Try again" icon="refresh" onPress={() => void refresh().catch(() => {})} />}
+						action={<Button title="Try again" icon="refresh" loading={retrying} onPress={retry} />}
 					/>
 				) : (
-					<Spinner accessibilityLabel="Loading" />
+					<LoadingState label="Opening browser" />
 				)}
 			</View>
 		);

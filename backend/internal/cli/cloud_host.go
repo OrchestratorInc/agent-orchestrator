@@ -890,6 +890,9 @@ func (c *commandContext) cloudProjectGet(ctx context.Context, id string) (projec
 }
 
 func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (string, error) {
+	if agent := strings.TrimSpace(preferred); agent != "" {
+		return agent, nil
+	}
 	var res struct {
 		ProviderConnections []struct {
 			Provider        string `json:"provider"`
@@ -904,12 +907,12 @@ func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (st
 	for _, p := range res.ProviderConnections {
 		connected[p.Provider] = connected[p.Provider] || p.Label == "default" && p.ValidationState == "valid"
 	}
-	for _, harness := range append([]string{preferred}, cloudHarnessPriority...) {
+	for _, harness := range cloudHarnessPriority {
 		if connected[harness] {
 			return harness, nil
 		}
 	}
-	return "", cloudRefusal("connect a coding agent in Orchestrator Cloud first")
+	return "", cloudRefusal("choose an agent in the project settings or connect a coding agent in Orchestrator Cloud with a valid default connection (" + strings.Join(cloudHarnessPriority, ", ") + ")")
 }
 
 func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (string, error) {
@@ -933,25 +936,14 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, err
 	}
-	harness := req.Agent
-	if harness == "" {
-		project, err := c.cloudProject(ctx, req.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		harness = project.Config.Worker.Agent
-	}
-	if harness == "" {
-		var err error
-		if harness, err = c.cloudHarness(ctx, ""); err != nil {
-			return nil, err
-		}
+	if req.Agent == "" {
+		return nil, cloudRefusal("a cloud worker needs an agent: pass --worker --agent <agent>")
 	}
 	name := []rune(oneLine(req.Brief))
 	name = name[:min(len(name), 100)]
 	id, err := c.cloudCreateSession(ctx, map[string]string{
-		"projectId": req.ProjectID, "kind": "worker", "harness": harness,
-		"displayName": cmp.Or(strings.TrimSpace(string(name)), harness), "prompt": req.Brief,
+		"projectId": req.ProjectID, "kind": "worker", "harness": req.Agent,
+		"displayName": cmp.Or(strings.TrimSpace(string(name)), req.Agent), "prompt": req.Brief,
 	}, req.ClientRequestID)
 	return map[string]string{"workerId": id}, err
 }
@@ -973,7 +965,9 @@ func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) 
 		}
 	}
 	if len(live) > 0 {
-		return reply(slices.MaxFunc(live, func(a, b cloudSessionWire) int { return a.CreatedAt.Compare(b.CreatedAt) }).ID), nil
+		return reply(slices.MaxFunc(live, func(a, b cloudSessionWire) int {
+			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+		}).ID), nil
 	}
 	project, err := c.cloudProject(ctx, req.ProjectID)
 	if err != nil {

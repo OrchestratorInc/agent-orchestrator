@@ -270,9 +270,8 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 
 /**
  * What the machine holds under a send's id: "received" (as a message or a
- * steer), "missing" when it never arrived, so sending it again cannot deliver
- * it twice, and "unknown" when the machine cannot say (an older one answers
- * every miss as uncertain). Never sends anything.
+ * steer), "missing" when it has no receipt yet, and "unknown" when it cannot
+ * say. A delayed request can still arrive after a miss. Retry under the same id.
  */
 export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
 	try {

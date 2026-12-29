@@ -1,6 +1,5 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
-import { Worker } from "node:worker_threads";
-import type { WrappedStats } from "./shared/wrapped";
+import { createWrappedStatsCache, wrappedDatabasePath } from "./main/wrapped-cache";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
@@ -3824,21 +3823,20 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
-if (isDev) {
-	ipcMain.handle("wrapped:stats", (event) => {
-		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
-		return new Promise<WrappedStats | null>((resolve, reject) => {
-			const worker = new Worker(path.join(__dirname, "wrapped-worker.js"));
-			const onExit = (code: number) => reject(new AoError("WRAPPED_WORKER_EXITED", `Wrapped worker exited without a result (${code}).`));
-			worker.once("exit", onExit);
-			worker.once("error", reject);
-			worker.once("message", (stats: WrappedStats | null) => {
-				worker.off("exit", onExit);
-				resolve(stats);
-			});
-		});
-	});
-}
+const wrappedStats = createWrappedStatsCache({
+	file: path.join(desktopDataDir, "wrapped-stats.json"),
+	// A dev build's own database is usually empty, so it reads the installed app's.
+	db: app.isPackaged ? path.join(desktopDataDir, "ao.db") : wrappedDatabasePath(),
+	year: 2026,
+	worker: path.join(__dirname, "wrapped-worker.js"),
+});
+ipcMain.handle("wrapped:stats", (event) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+	return wrappedStats.stats();
+});
+ipcMain.on("wrapped:prefetch", (event) => {
+	if (event.sender === getShellWebContents() && launchTimingLogged) wrappedStats.warm();
+});
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
@@ -4636,6 +4634,7 @@ onDaemonReady = () => {
 };
 if (daemonStatus.state === "ready") onDaemonReady();
 
+ipcMain.on("app:flushStorage", (event) => event.sender.session.flushStorageData());
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
 	const title = typeof input === "string"
 		? input
@@ -4840,7 +4839,7 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 	directory: path.join(desktopDataDir, "artifact-previews"),
 	render: artifactSnapshotRenderer.render,
 });
-registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
+registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore, trusted: (id) => trustedShellWebContents.has(id) });
 registerCloudArtifactIpc({
 	ipcMain,
 	viewSharedArtifact: async (linkId) => {
@@ -5016,6 +5015,7 @@ ipcMain.handle("keybindings:set", async (_event, overrides: KeybindingOverrides)
 	keybindingOverrides = await writeKeybindingOverrides(path.dirname(runFile), overrides);
 	// Menu items show the user's own bindings.
 	if (process.platform === "darwin" && getShellWebContents()) installMacAppMenu();
+	trayController?.refreshMenu();
 	return keybindingOverrides;
 });
 ipcMain.handle("keybindings:setRecording", (event, active: unknown): void => {
@@ -5088,8 +5088,8 @@ ipcMain.handle(
 		if (!notification.id || !mainWindow || !allowedWhileNotificationsOff(notification.type, notificationsEnabled)) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
-		// A cloud mention or aside reply about a session not on screen alerts
-		// even while the window has focus (`alertWhenFocused`).
+		// A cloud mention or aside reply, or any notification with the revamp
+		// preview on, alerts even while the window has focus (`alertWhenFocused`).
 		const looking = alreadyLooking(mainWindow.isFocused(), notification);
 		// Holdout (off for every type): a held-out install gets no toast, sound
 		// or bounce, only the in-app row. Decided where a toast would show.
@@ -5186,6 +5186,7 @@ ipcMain.on("app:sessionsShown", (event) => {
 	launchTimingLogged = true;
 	launchTiming.mark("sessionsShown");
 	console.info(launchTiming.line());
+	if (wrappedStats) setTimeout(() => wrappedStats.warm(), 10_000).unref();
 });
 
 ipcMain.on("notifications:soundFailed", (event) => {
@@ -5545,7 +5546,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 			// be the first window and take focus. A shell still loading shows
 			// itself once ready, so it is left hidden until then.
 			if (!mainWindow || !windowsAwaitingFirstShow.has(mainWindow)) focusMainWindow();
-		} else {
+		} else if (windowRequestedAt > 0) {
 			// A replacement shell shows itself, and so takes focus, once its
 			// renderer has loaded (showWhenRendererLoaded).
 			try {
@@ -5577,7 +5578,8 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
 	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
-	if (!getShellWebContents()) void createWindow();
+	// Before startup's own window, leave it to startup so only one shell opens.
+	if (!getShellWebContents() && windowRequestedAt > 0) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
 	if (isShareDeepLink(url)) {
@@ -5974,10 +5976,17 @@ void app.whenReady().then(async () => {
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
+	let awakeTray: ReturnType<typeof createAwakeTrayMonitor> | undefined;
 	if (isTrayEnabled(process.platform)) {
 		trayController = createTrayController({
 			focusWindow: focusMainWindow,
-			openSession: trayLifecycle.openSession,
+			openOrchestrator: trayLifecycle.openOrchestrator,
+			openSettings: trayLifecycle.openSettings,
+			settingsAccelerator: () => {
+				const binding = effectiveShortcutBindings("open-settings", process.platform === "darwin", keybindingOverrides)[0];
+				return binding ? shortcutBindingAccelerator(binding) : undefined;
+			},
+			setStayAwake: (on) => void awakeTray?.setOn(on),
 			quitCompletely: () => {
 				quitTelemetry.begin("tray_quit_completely");
 				desktopQuit.quitCompletely();
@@ -5987,10 +5996,11 @@ void app.whenReady().then(async () => {
 		});
 	}
 	if (trayController) {
-		const awakeTray = createAwakeTrayMonitor({
+		awakeTray = createAwakeTrayMonitor({
 			baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 			request: (url, init) => fetch(url, init),
 			setState: (active) => trayController?.setAwakeState(active),
+			setToggle: (state) => trayController?.setAwakeToggle(state),
 			pollIntervalMs: 15_000,
 			idlePollIntervalMs: 60_000,
 			// Every shell window shows Stay Awake in its sidebar and gets each change.
@@ -5999,7 +6009,7 @@ void app.whenReady().then(async () => {
 				for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send("awake:state", state);
 			},
 		});
-		app.once("will-quit", () => awakeTray.dispose());
+		app.once("will-quit", () => awakeTray?.dispose());
 	}
 	// macOS and Linux shutdown, reboot or log out: never hold that quit.
 	powerMonitor.on("shutdown", () => {
@@ -6017,7 +6027,10 @@ void app.whenReady().then(async () => {
 	// keeps the old order until this path has been tried there.
 	const daemonStartsWithWindow = process.platform !== "win32";
 	if (daemonStartsWithWindow) void startDaemon();
-	await createWindow();
+	await createWindow().catch((error) => {
+		for (const artifact of pendingSharedArtifacts.splice(0)) openSharedArtifact(artifact);
+		throw error;
+	});
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
 	// runs once the window exists so its dialogs attach to it.
@@ -6120,7 +6133,6 @@ setUpdateRestartFailureHandler(() => {
 	if (!browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) focusMainWindow();
 });
 
-let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
 	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
 	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
@@ -6223,16 +6235,14 @@ app.on("before-quit", (event) => {
 				browserQuitCleanupPromise = null;
 				app.quit();
 			};
-			browserQuitCleanupPromise = cleanup.then(() => undefined).finally(finishQuit);
-		}
-		if (isUpdateRestartRequested() && !updateQuitDeadlineArmed) {
-			updateQuitDeadlineArmed = true;
-			// Also cover a normal quit already waiting on the same cleanup.
-			void finishUpdateQuit(browserQuitCleanupPromise, {
-				quit: () => undefined, // The existing cleanup continuation owns normal quit.
-				exit: () => { if (isUpdateRestartRequested()) app.exit(0); },
-				log: (error) => console.error("update shutdown:", error),
+			browserQuitCleanupPromise = finishUpdateQuit(cleanup, {
+				quit: finishQuit,
+				exit: () => app.exit(0),
+				log: (error) => console.error("quit cleanup:", error),
 			});
+			// Cleanup just removed the browser IPC handlers. A window left hidden could
+			// be reopened while it runs, with every browser feature failing.
+			mainWindow?.destroy();
 		}
 		return;
 	}

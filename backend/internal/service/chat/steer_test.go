@@ -1186,7 +1186,8 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 		t.Fatalf("InterruptTurnWithCleanup: %v", err)
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning &&
+			len(provider.sentTexts()) >= 2
 	})
 	if got := provider.sentTexts(); len(got) != 2 || got[1] != "after the stop" {
 		t.Fatalf("provider received %v, want the message once after the cleanup", got)
@@ -1709,5 +1710,387 @@ func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
 		if activity.RequestID == "q1" && activity.Status != domain.ActivityStatusResolved {
 			t.Fatalf("question still open after its answer was steered: %+v", activity)
 		}
+	}
+}
+
+type fileSteerFailureStore struct {
+	*store.Store
+	failRead bool
+}
+
+func (s *fileSteerFailureStore) SteerDelivery(ctx context.Context, id, key string) (domain.ConversationSteerDelivery, bool, error) {
+	if s.failRead {
+		return domain.ConversationSteerDelivery{}, false, errors.New("injected receipt read failure")
+	}
+	return s.Store.SteerDelivery(ctx, id, key)
+}
+
+func (*fileSteerFailureStore) CompleteSteerDelivery(context.Context, string, string, string, domain.ConversationActivity, time.Time) error {
+	return errors.New("injected receipt write failure")
+}
+
+func TestSteerOrSendRetainsFilesOnlyAfterDispatch(t *testing.T) {
+	for _, failRead := range []bool{true, false} {
+		h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
+			return &fileSteerFailureStore{Store: st, failRead: failRead}
+		})
+		ctx := t.Context()
+		const name = "attachment-orbit.txt"
+		if err := h.st.LeaseChatAttachment(ctx, testSession, name, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+			Text: "Read .ao/attachments/" + name, ClientMessageID: "file-steer", UploadedFiles: true, Origin: domain.MessageOriginHuman,
+		}, false)
+		if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("steer: %v", err)
+		}
+		if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		reclaim, err := h.st.ClaimChatAttachmentLease(ctx, testSession, name, time.Now())
+		if err != nil || reclaim != failRead || (len(provider.steers()) == 0) != failRead {
+			t.Fatalf("read failed %v, provider calls %d, reclaim %v, err %v", failRead, len(provider.steers()), reclaim, err)
+		}
+	}
+}
+
+func TestSteerOrSendRejectedUploadCanBeReclaimed(t *testing.T) {
+	h, provider := steerHarness(t)
+	provider.failWith(refusedError{msg: "steer refused"})
+	const name = "attachment-rejected.txt"
+	ctx := t.Context()
+	if err := h.st.LeaseChatAttachment(ctx, testSession, name, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	msg := ports.ChatUserMessage{
+		Text: "Read .ao/attachments/" + name, ClientMessageID: "rejected-upload",
+		UploadedFiles: true, Origin: domain.MessageOriginHuman,
+	}
+	for range 2 {
+		if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrProviderRefused) {
+			t.Fatalf("steer: %v", err)
+		}
+	}
+	msg.Text += " different"
+	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
+		t.Fatalf("changed request: %v", err)
+	}
+	if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	reclaim, err := h.st.ClaimChatAttachmentLease(ctx, testSession, name, time.Now())
+	if err != nil || !reclaim || len(provider.steers()) != 1 {
+		t.Fatalf("provider calls %d, reclaim %v, err %v", len(provider.steers()), reclaim, err)
+	}
+}
+
+func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	const text = "Read .ao/attachments/attachment-orbit.png"
+	selected, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: text, ClientMessageID: "queued-image", Origin: domain.MessageOriginHuman,
+		Content: []ports.ChatContent{{Type: "image", Data: "aGVsbG8=", MIMEType: "image/png", StagedImage: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil || before.DeliveryContentJSON == "" {
+		t.Fatalf("queued content: %+v, %v", before, err)
+	}
+	provider.failWith(ports.ErrChatTurnNotSteerable)
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
+		t.Fatalf("promotion: %v", err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].msg.Text != text || len(calls[0].msg.Content) != 0 {
+		t.Fatalf("file-only provider got %+v", calls)
+	}
+	after, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil || after.DeliveryContentJSON != before.DeliveryContentJSON {
+		t.Fatalf("promotion changed queued image: %+v, %v", after, err)
+	}
+	provider.failWith(nil)
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(steerMarkers(s)) == 1 })
+	var detail struct {
+		Content         []ports.ChatContent `json:"content"`
+		Captured        bool                `json:"providerInputCaptured"`
+		ProviderContent []ports.ChatContent `json:"providerInputContent"`
+		ProviderText    string              `json:"providerInputText"`
+	}
+	if err := json.Unmarshal(steerMarkers(snapshot)[0].activity.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Content) != 1 || !detail.Content[0].StagedImage || !detail.Captured || len(detail.ProviderContent) != 0 || detail.ProviderText != text {
+		t.Fatalf("preview and recorded input: %+v", detail)
+	}
+}
+
+func TestSteerQueuedCISteersPureCIBatchAndFiresTurnEndHook(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+
+	doneCh := make(chan []string, 1)
+	h.svc.SetCISteerTurnEndedHook(func(_ context.Context, _ domain.SessionID, clientIDs []string) {
+		doneCh <- append([]string(nil), clientIDs...)
+	})
+
+	ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/1", "sigtag.abc")
+	relayParked(t, h, "CI is failing on PR #1", ciClientID)
+
+	steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+	if err != nil || !steered {
+		t.Fatalf("SteerQueuedCI = (%v, %v), want (true, nil)", steered, err)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 || steers[0].turnID != "provider-turn-1" {
+		t.Fatalf("steers = %+v, want 1 steer on provider-turn-1", steers)
+	}
+	if !strings.Contains(steers[0].msg.Text, "Automated CI update delivered mid-turn") ||
+		!strings.Contains(steers[0].msg.Text, "CI is failing on PR #1") {
+		t.Fatalf("steered text missing framing or CI body: %q", steers[0].msg.Text)
+	}
+
+	provider.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1",
+		TurnState:      domain.TurnStateCompleted,
+	})
+	select {
+	case got := <-doneCh:
+		if len(got) != 1 || got[0] != ciClientID {
+			t.Fatalf("turn-end hook clientIDs = %v, want [%s]", got, ciClientID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for CI steer turn-end hook")
+	}
+}
+
+func TestSteerQueuedCIFallsBackToQueueOnRefusalAgyMixedAndStale(t *testing.T) {
+	t.Run("definitive refusal keeps turn queued", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		provider.failWith(ports.ErrChatTurnNotSteerable)
+
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/2", "sig.1")
+		relayParked(t, h, "CI is failing", ciClientID)
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if err != nil || steered {
+			t.Fatalf("SteerQueuedCI = (%v, %v), want (false, nil)", steered, err)
+		}
+		provider.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateCompleted,
+		})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(provider.sentTexts()) == 2 })
+		if got := provider.sentTexts()[1]; !strings.Contains(got, "CI is failing") {
+			t.Fatalf("queued fallback delivered %q", got)
+		}
+	})
+
+	t.Run("agy stays on queue", func(t *testing.T) {
+		provider := newSteerRecorder()
+		h := newHarnessWithConversationAndStoreForHarness(t, provider, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessAgy)
+		ctx := context.Background()
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "work", ClientMessageID: "turn-1", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		relayParked(t, h, "CI is failing", domain.PRNudgeClientID("ci:https://github.com/o/r/pull/3", "sig.1"))
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if err != nil || steered {
+			t.Fatalf("SteerQueuedCI(agy) = (%v, %v), want (false, nil)", steered, err)
+		}
+		if len(provider.steers()) != 0 {
+			t.Fatalf("agy should not receive mid-turn CI steer: %+v", provider.steers())
+		}
+	})
+
+	t.Run("mixed queue preserves ordering", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		relayParked(t, h, "CI is failing", domain.PRNudgeClientID("ci:https://github.com/o/r/pull/4", "sig.1"))
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "human follow-up", ClientMessageID: "human-1", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if err != nil || steered {
+			t.Fatalf("SteerQueuedCI(mixed) = (%v, %v), want (false, nil)", steered, err)
+		}
+		if len(provider.steers()) != 0 {
+			t.Fatalf("mixed queue should not steer: %+v", provider.steers())
+		}
+	})
+
+	t.Run("stale CI is dropped before steering", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/5", "sig.1")
+		var dropped []string
+		h.svc.SetQueuedDeliveryCheck(
+			func(context.Context, domain.SessionID, string) (bool, string, error) {
+				return true, "CI is green", nil
+			},
+			func(_ context.Context, _ domain.SessionID, id string) error {
+				dropped = append(dropped, id)
+				return nil
+			},
+		)
+		relayParked(t, h, "CI is failing", ciClientID)
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if err != nil || steered {
+			t.Fatalf("SteerQueuedCI(stale) = (%v, %v), want (false, nil)", steered, err)
+		}
+		if len(provider.steers()) != 0 {
+			t.Fatalf("stale CI should not steer: %+v", provider.steers())
+		}
+		if len(dropped) != 1 || dropped[0] != ciClientID {
+			t.Fatalf("dropped = %v, want [%s]", dropped, ciClientID)
+		}
+	})
+
+	t.Run("waiting for input stays queued", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		record, found, err := h.st.GetSession(ctx, testSession)
+		if err != nil || !found {
+			t.Fatalf("GetSession: found=%v err=%v", found, err)
+		}
+		record.Activity.State = domain.ActivityWaitingInput
+		if err := h.st.UpdateSession(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+		relayParked(t, h, "CI is failing", domain.PRNudgeClientID("ci:https://github.com/o/r/pull/6", "sig.1"))
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if err != nil || steered {
+			t.Fatalf("SteerQueuedCI(waiting_input) = (%v, %v), want (false, nil)", steered, err)
+		}
+		if len(provider.steers()) != 0 {
+			t.Fatalf("waiting_input session should not steer: %+v", provider.steers())
+		}
+	})
+}
+
+func TestSteerQueuedCIUncertainErrorTracksTurnEndWithoutResending(t *testing.T) {
+	t.Run("completed turn fires post-turn verification hook", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		provider.failWith(errors.New("connection reset"))
+
+		doneCh := make(chan []string, 1)
+		h.svc.SetCISteerTurnEndedHook(func(_ context.Context, _ domain.SessionID, clientIDs []string) {
+			doneCh <- append([]string(nil), clientIDs...)
+		})
+
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/7", "sig.uncertain")
+		relayParked(t, h, "CI is failing", ciClientID)
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if !steered || !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("SteerQueuedCI = (%v, %v), want (true, ErrSteerDeliveryUncertain)", steered, err)
+		}
+
+		provider.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateCompleted,
+		})
+		select {
+		case got := <-doneCh:
+			if len(got) != 1 || got[0] != ciClientID {
+				t.Fatalf("turn-end hook clientIDs = %v, want [%s]", got, ciClientID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for post-turn verification hook after uncertain steer error")
+		}
+		settleBriefly()
+		if n := len(provider.sentTexts()); n != 1 {
+			t.Fatalf("uncertain steer should not also drain a duplicate turn; sentTexts=%d", n)
+		}
+	})
+
+	t.Run("failed turn re-arms via dropped hook", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		provider.failWith(errors.New("connection reset"))
+
+		droppedCh := make(chan string, 1)
+		h.svc.SetQueuedDeliveryCheck(nil, func(_ context.Context, _ domain.SessionID, clientID string) error {
+			droppedCh <- clientID
+			return nil
+		})
+
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/8", "sig.uncertain2")
+		relayParked(t, h, "CI is failing", ciClientID)
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession, nil)
+		if !steered || !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("SteerQueuedCI = (%v, %v), want (true, ErrSteerDeliveryUncertain)", steered, err)
+		}
+
+		provider.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateFailed,
+		})
+		select {
+		case got := <-droppedCh:
+			if got != ciClientID {
+				t.Fatalf("dropped hook clientID = %q, want %q", got, ciClientID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for dropped hook after failed steered turn")
+		}
+	})
+
+	for _, stopDuringSteer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a controller stop re-arms via dropped hook, during the steer=%v", stopDuringSteer), func(t *testing.T) {
+			h, provider := steerHarness(t)
+			ctx := context.Background()
+			provider.failWith(errors.New("connection reset"))
+
+			droppedCh := make(chan string, 2)
+			h.svc.SetQueuedDeliveryCheck(nil, func(ctx context.Context, _ domain.SessionID, clientID string) error {
+				droppedCh <- clientID
+				return ctx.Err()
+			})
+			ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/9", "sig.uncertain3")
+			relayParked(t, h, "CI is failing", ciClientID)
+			controller, err := h.svc.Controller(testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stop := func() {
+				provider.closeOnce.Do(func() { close(provider.events) })
+				controller.Wait()
+			}
+			if stopDuringSteer {
+				provider.onSteer = stop
+			}
+			if steered, _ := h.svc.SteerQueuedCI(ctx, testSession, nil); !steered {
+				t.Fatal("the uncertain steer was not reported as steered")
+			}
+			if !stopDuringSteer {
+				stop()
+			}
+			if len(droppedCh) != 1 || <-droppedCh != ciClientID {
+				t.Fatal("want the CI message re-armed exactly once")
+			}
+		})
 	}
 }

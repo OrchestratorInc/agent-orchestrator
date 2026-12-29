@@ -30,9 +30,9 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
-import { useCloudCp } from "../hooks/useCloudCp";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
-import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
@@ -49,7 +49,7 @@ import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
 import { labelForHost } from "../lib/host-clients";
 import { useShellMaybe } from "../lib/shell-context";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -60,7 +60,6 @@ import {
 	isOrchestratorSession,
 	sessionDeliverables,
 	sessionIsActive,
-	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
@@ -83,6 +82,7 @@ import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { QuickSessionControls } from "./SessionInspector";
 import { QuickAccountRow } from "./SessionQuickAccount";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -165,32 +165,14 @@ function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
  * PR of the session is merged or closed (`shipped`), only what is not
- * committed yet counts; a Cloud session has no such split and keeps its totals.
+ * committed yet counts.
  */
 function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
-	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
-	const localQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
-		enabled: localEnabled,
-		refetchInterval: false,
+	const filesReady = useSessionFilesReady(session);
+	const { data } = useQuery({
+		...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)),
+		enabled: !orchestrator && filesReady,
 	});
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudQuery = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
-	});
-
-	if (session.cloud) {
-		const summary = cloudQuery.data?.summary;
-		return summary
-			? { files: summary.files, additions: summary.additions, deletions: summary.deletions, loaded: true }
-			: { files: 0, additions: 0, deletions: 0, loaded: false };
-	}
-
-	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
 		// The session's own list is the whole branch too, so it says nothing here.
 		const fallback = shipped ? [] : (session.changedFiles ?? []);
@@ -201,6 +183,11 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 				deletions: fallback.reduce((total, f) => total + f.deletions, 0),
 				loaded: true,
 			};
+		}
+		// Until the worktree is read, a lone unfinished PR's own diff against its base stands in for it.
+		const [pr] = session.prs;
+		if (!session.needsResume && session.prs.length === 1 && (pr.state === "open" || pr.state === "draft") && pr.changedFiles) {
+			return { files: pr.changedFiles, additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, loaded: true };
 		}
 		return { files: 0, additions: 0, deletions: 0, loaded: false };
 	}
@@ -259,7 +246,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
-	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
+	const canvasAvailable = !session.cloud && !hostId;
 	// The inspector beside this card keeps the canvas current; no second stream.
 	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);
@@ -270,9 +257,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
-	// The session's PR summary has each PR's title and lists its checks, so a row
-	// can name the PR and say how far its checks have got. The sidebar reads the
-	// same cached query.
+	// The session list's facts already name each PR and count its checks, so a row
+	// is complete at once. The PR summary, the sidebar's cached query too, adds the
+	// reviewers and what the row's menu needs.
 	const scmSummary = useSessionScmSummary(
 		session.id,
 		prs.length > 0,
@@ -544,14 +531,19 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
-			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
+			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row
+			    (styles.css hides it once the row is there). A bot's card holds no room: its chat may never fill the row. */}
+			{connectorsRef ? (
+				<div data-quick-details-connectors-slot="">
+					<div ref={connectorsRef} />
+					{heading ? null : <QuickRowSkeleton />}
+				</div>
+			) : null}
 
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
 
-			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+			{summaryGone || botSessions ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -560,7 +552,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const summary = prSummary(pr);
-							const effectiveState = pr.state === "open" && summary?.state === "merged" ? "merged" : pr.state;
+							const effectiveState = summary?.state === "merged" ? "merged" : pr.state;
 							const PrIcon = prIcons[effectiveState].icon;
 							const effectiveFacts = summary
 								? {
@@ -570,9 +562,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									review: pr.review && pr.review !== "none" ? pr.review : (summary.review?.decision ?? pr.review),
 								}
 								: pr;
-							const status = prQuickStatus(effectiveFacts, summary?.ci.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
+							const status = prQuickStatus(effectiveFacts, summary?.ci.checks ?? pr.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
 							const number = t("pr.others.short", { number: pr.number });
-							const fullTitle = summary?.title?.trim();
+							const fullTitle = (summary?.title || pr.title)?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
 							// Everyone who has reviewed or commented, from their submitted reviews: a
 							// request still unanswered isn't shown, and a re-request doesn't hide
@@ -721,6 +713,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
+								title={`${routine.name} · ${routine.scheduleText}`}
+								truncateMeta
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
@@ -1224,6 +1218,8 @@ type QuickRowProps = {
 	labelDetail?: string;
 	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
 	stacked?: boolean;
+	/** A long meta ends in an ellipsis instead of squeezing the label out. */
+	truncateMeta?: boolean;
 	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
@@ -1256,6 +1252,7 @@ function QuickRow({
 	testId,
 	title,
 	stacked = false,
+	truncateMeta = false,
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
@@ -1311,15 +1308,15 @@ function QuickRow({
 					</span>
 				</span>
 			) : (
-				<span className="flex min-w-0 items-center gap-2">
+				<span className={cn("flex min-w-0 items-center gap-2", truncateMeta && "max-w-3/5 shrink-0")}>
 					{icon}
 					<span className="truncate">{label}</span>
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
+			{stacked ? null : <span className={cn("flex items-center gap-1.5", truncateMeta ? "min-w-0" : "shrink-0")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
-				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
+				{meta ? <span className={cn("text-xs", truncateMeta && "truncate", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}

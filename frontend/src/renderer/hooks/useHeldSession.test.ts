@@ -8,7 +8,7 @@ vi.mock("./useSessionSwitchSnap", async (importOriginal) => ({
 	setSessionSwitchHeld: heldMock,
 }));
 
-type Route = { sessionId?: string; projectId?: string; pending?: boolean };
+type Route = { sessionId?: string; projectId?: string; pending?: boolean; linkScope?: "cloud" | "local" };
 type Shown = ReturnType<typeof useHeldSession>;
 
 let workspace: HTMLDivElement;
@@ -19,8 +19,8 @@ let observer: MutationObserver;
 function renderHost(initial: Route) {
 	const renders: Shown[] = [];
 	const hook = renderHook(
-		({ sessionId, projectId, pending }: Route) => {
-			const shown = useHeldSession(sessionId, projectId, pending);
+		({ sessionId, projectId, pending, linkScope }: Route) => {
+			const shown = useHeldSession(sessionId, projectId, pending, linkScope);
 			renders.push(shown);
 			return shown;
 		},
@@ -79,6 +79,21 @@ describe("useHeldSession", () => {
 		expect(recordedInert()).toEqual(["set", "removed"]);
 		expect(workspace).not.toHaveAttribute("inert");
 		expect(heldMock.mock.calls.map(([held]) => held)).toEqual([false, true, false]);
+	});
+
+	it.each(["cloud", "local"] as const)("holds the previous link scope with its session while switching from %s", (linkScope) => {
+		const previous = { sessionId: "a", projectId: "p1", linkScope };
+		const next = { sessionId: "b", projectId: "p2", linkScope: linkScope === "cloud" ? "local" : "cloud" } as const;
+		const host = renderHost(previous);
+		const renders = host.go({ ...next, pending: true });
+		expect(renders.at(-1)).toEqual({ ...previous, switching: true });
+		expect(host.go(next).at(-1)).toEqual({ ...next, switching: false });
+	});
+
+	it("applies a change of link scope immediately for the same IDs", () => {
+		const host = renderHost({ sessionId: "a", projectId: "p", linkScope: "local" });
+		const renders = host.go({ sessionId: "a", projectId: "p", linkScope: "cloud" });
+		expect(renders.every((shown) => !shown.switching && shown.linkScope === "cloud")).toBe(true);
 	});
 
 	it("leaves focus alone outside the held workspace", () => {

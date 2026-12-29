@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
@@ -19,6 +18,9 @@ import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast
 import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
+import { InlineBanner } from "../InlineBanner";
+import { ConnectionRetry } from "../ConnectionRetry";
+import { Spinner } from "../Spinner";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
 import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
@@ -84,8 +86,10 @@ import { isReplyId } from "./messageReactions";
 import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
-import { afterDraftWrites } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachUploadFiles } from "./pickedDocuments";
+import { pickWithPreviews } from "./pickedPhotos";
+import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
+import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
@@ -142,12 +146,8 @@ const DICTATION_INSET = space.md;
  */
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string, references: ComposerReference[]) => void>>();
-/** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
 const SEND_AGAIN_COPY = "Send again to retry.";
 
-function deliveryUncertain(cause: unknown): boolean {
-	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
-}
 function sendFailed(draftKey: string, text: string, references: ComposerReference[]) {
 	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text, references);
 }
@@ -183,7 +183,8 @@ function Composer({
 	configOptions,
 	models,
 	steerUnavailable,
-	pending,
+	pending: sending,
+	resolvingSend,
 	interrupting,
 	disabled: disabledProp,
 	lockedPlaceholder,
@@ -238,6 +239,7 @@ function Composer({
 	onReferences,
 	machineState,
 	onRetryMachine,
+	retryingMachine = false,
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
@@ -271,6 +273,7 @@ function Composer({
 	models: ChatModel[];
 	steerUnavailable?: boolean;
 	pending?: boolean;
+	resolvingSend?: boolean;
 	interrupting?: boolean;
 	disabled?: boolean;
 	/**
@@ -300,7 +303,7 @@ function Composer({
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
-	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean; pastedIds?: string[] };
 	/** A Resume on the picked agent, sent from the transcript: Ultracode stays as picked for it. */
 	resumedSwitch?: { id: string; ultracode: boolean };
 	/**
@@ -410,7 +413,9 @@ function Composer({
 	onReferences?(): ReferenceCandidates;
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
+	retryingMachine?: boolean;
 }) {
+	const pending = sending || resolvingSend;
 	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
 	const t = useTheme();
@@ -453,10 +458,15 @@ function Composer({
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
 	const { items: attachments, notice: attachmentNotice } = useComposerAttachments(attachmentKey);
-	const clearAttachments = useCallback(() => updateComposerAttachments(attachmentKey, () => ({ items: [] })), [attachmentKey]);
+	const preparing = attachments.some((item) => item.kind === "preparing");
 	const trayItems = useMemo(() => composerTrayItems(attachments), [attachments]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [localError, setLocalError] = useState<string>();
+	const [cleanup, setCleanup] = useState<{ id: string; attempt: number; failed: boolean }>();
+	const savingDraft = cleanup && cleanup.id === completedRetry?.id ? cleanup : undefined;
+	const cleanupAttempt = savingDraft?.attempt ?? 0;
+	// An empty match means there are restored pastes but the old send also had other files.
+	const checkPastes = completedRetry?.pastedIds?.length === 0 && !cleanupAttempt;
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
 	// Three lines or more: the pill offers the full-screen editor.
@@ -657,28 +667,32 @@ function Composer({
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
-		if (!completedRetry) return;
-		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
-		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
+		// The switch already landed, even when the user still needs to check the tray.
+		if (completedRetry?.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
+	}, [completedRetry?.id, completedRetry?.switchUltracode]);
+	useEffect(() => {
+		if (!completedRetry || checkPastes || (draftKey && !draftLoaded)) return;
+		const savingPastes = forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;
-		const matches = currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
+		// A second try only saves the current draft. Even identical text may have been typed again.
+		const matches = !cleanupAttempt && !readComposerAttachments(attachmentKey).items.length && currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
 			pickedReferences.current = [];
 			latestText.current = "";
 			setText("");
 			latestQuotes.current = [];
 			setQuotes([]);
-			clearAttachments();
 		}
 		void (async () => {
-			if (draftKey) {
-				await afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current)));
-			}
+			await Promise.all([
+				savingPastes,
+				draftKey && afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current))),
+			]);
 			await onAcknowledgeSend(completedRetry.id);
-		})().catch((cause) => setLocalError(userFacingError(cause)));
-	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
+		})().catch(() => setCleanup({ id: completedRetry.id, attempt: cleanupAttempt, failed: true }));
+	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey, cleanupAttempt, checkPastes]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);
@@ -694,7 +708,7 @@ function Composer({
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
-	const canSubmit = !submitting && !pending && !disabled && !(draftKey && !draftLoaded);
+	const canSubmit = !preparing && !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
 	// Down, the machine's state outranks the agent's: what the chat last heard
 	// from the agent ("stopped") is as old as everything else on the page.
 	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
@@ -712,6 +726,7 @@ function Composer({
 	receiving.current = { harness: snapshot.harness, switchTo: otherAgents?.pending?.harness, switchUltracode: Boolean(otherAgents?.pending?.ultracode) };
 	const submit = useCallback(async (intent: ComposerDeliveryIntent = "send", from: "button" | "keyboard" = "button") => {
 		if (!canSubmit || latestMachineDown.current) return;
+		if (readComposerAttachments(attachmentKey).items.some((item) => item.kind === "preparing")) return;
 		const text = latestText.current;
 		const trimmed = responseReplyText(text, quotes);
 		if (!trimmed && attachments.length === 0) return;
@@ -789,9 +804,9 @@ function Composer({
 				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
 				const sentDraft = encodeResponseDraft(text, quotes, references);
 				await afterDraftWrites(draftKey, async () => {
+					if (await AsyncStorage.getItem(draftKey) !== sentDraft) return;
 					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));
-					// Only the sent copy: a composer opened since may have saved a new draft.
-					if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+					await AsyncStorage.removeItem(draftKey);
 				});
 			}
 			await onAcknowledgeSend(id);
@@ -866,26 +881,30 @@ function Composer({
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 });
-			if (result.canceled) return;
-			attachComposerImages(key, result.assets);
+			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
+				if (currentScope()) attachComposerImages(key, assets);
+			});
+			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
 		} catch (cause) {
 			const notice = userFacingError(cause, "Couldn't open your photo library.");
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
 	const addFile = async () => {
 		if (fileUploads) return addUploadFile(fileUploads.maxBytes);
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
 			// Inside the try: a picker that fails says so rather than rejecting unseen.
 			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: ["text/*", "application/json", "application/xml", "application/yaml"] });
-			if (result.canceled) return;
+			if (result.canceled || !currentScope()) return;
 			const existing = readComposerAttachments(key).items.length;
 			const added: Attachment[] = [];
 			for (const asset of result.assets) {
@@ -896,9 +915,11 @@ function Composer({
 				if (bytes > MAX_EMBEDDED_FILE_BYTES) throw new Error(`${asset.name} is too large to embed. Reference a worktree file with @ instead.`);
 				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: `mobile-attachment://${encodeURIComponent(asset.name)}`, name: asset.name, mimeType: asset.mimeType || "text/plain", text: body } });
 			}
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
 		} catch (cause) {
 			const notice = userFacingError(cause);
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
@@ -906,23 +927,14 @@ function Composer({
 	// Any file, kept as a local copy and uploaded with the message (see `fileUploads`).
 	const addUploadFile = async (maxBytes: number) => {
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			// Inside the try: a picker that fails says so rather than rejecting unseen.
-			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: "*/*" });
-			if (result.canceled) return;
-			const existing = readComposerAttachments(key).items.length;
-			const added: Attachment[] = [];
-			for (const asset of result.assets) {
-				if (existing + added.length >= MAX_ATTACHMENTS) throw new Error(`You can attach up to ${MAX_ATTACHMENTS} items.`);
-				const bytes = asset.size ?? 0;
-				if (bytes > maxBytes) throw new Error(`${asset.name} is larger than ${Math.round(maxBytes / (1 << 20))} MB, the most this session takes.`);
-				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: asset.uri, name: asset.name, mimeType: asset.mimeType || "application/octet-stream" } });
-			}
-			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
+			await attachUploadFiles(key, maxBytes);
 		} catch (cause) {
 			const notice = userFacingError(cause);
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
@@ -1160,17 +1172,15 @@ function Composer({
 	const machineNote = requestShown && machineState ? (
 		<View style={styles.machineNote} testID="composer-machine-note">
 			<FreshnessDot tone={machineState.kind === "unreachable" ? "danger" : machineState.kind === "reconnecting" ? "warning" : "muted"} />
-			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
+			<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
 			{machineState.kind === "unreachable" && onRetryMachine ? (
-				<Pressable accessibilityRole="button" accessibilityLabel="Retry connection" hitSlop={12} onPress={() => { haptics.tap(); onRetryMachine(); }}>
-					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteRetry}>Retry</Text>
-				</Pressable>
+				<ConnectionRetry busy={retryingMachine} label="Retry connection" onRetry={onRetryMachine} />
 			) : null}
 		</View>
 	) : null;
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
-	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
+	const sendBlocked = Boolean(preparing || disabled || stopped || machineDown || pending || submitting || completedRetry || (draftKey && !draftLoaded));
 	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
@@ -1226,11 +1236,11 @@ function Composer({
 	// keeps its stop, so what was said still lands in the draft.
 	const retryFace = machineState?.kind === "unreachable" && onRetryMachine && primary !== "stopDictation" && primary !== "transcribing";
 	const roundButton = retryFace
-		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}><AppSymbol name="refresh" size={iconSize.sm} weight="bold" color={t.red} /></View></Pressable>
+		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}>{retryingMachine ? <Spinner size={iconSize.md} color={t.accent} /> : <AppSymbol name="refresh" size={iconSize.md} weight="bold" color={t.accent} />}</View></Pressable>
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{!resolvingSend && (pending || submitting) ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
@@ -1368,6 +1378,7 @@ function Composer({
 			</View> : null}
 		</ScrollView>
 	</Animated.View> : null;
+	const composerError = localError || attachmentNotice || voice.error;
 	return (
 		// The dock holds its resting inset at all times and rides the keyboard's own
 		// progress to close the difference, so its distance to the keyboard is
@@ -1379,18 +1390,29 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{heldSendId ? <View style={styles.errorRow}>
-				<Text accessibilityRole="alert" style={[styles.error, styles.errorText]}>{localError || attachmentNotice || voice.error || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}</Text>
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Discard the failed message"
-					android_ripple={buttonFeedback.android_ripple}
-					onPress={() => { haptics.tap(); setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
-					style={({ pressed }) => [styles.errorAction, pressed && buttonFeedback.pressed]}
-				>
-					<Text style={styles.errorActionText}>Discard</Text>
-				</Pressable>
-			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{checkPastes && completedRetry ? (
+				<InlineBanner
+					inComposer tone="warning" icon="warning" title="Message delivered"
+					body="Some pasted files may have been sent. Remove any you don’t want to keep in your draft."
+					action="Keep draft" actionLabel="Confirm the files in the draft"
+					onPress={() => setCleanup({ id: completedRetry.id, attempt: 1, failed: false })}
+				/>
+			) : savingDraft ? (
+				<InlineBanner
+					inComposer tone={savingDraft.failed ? "warning" : "muted"} icon={savingDraft.failed ? "warning" : "busy"}
+					title={savingDraft.failed ? "Message delivered" : "Saving draft…"}
+					body={savingDraft.failed ? "Couldn’t save your draft. Retrying won’t resend the message." : undefined}
+					action={savingDraft.failed ? "Retry" : undefined} actionLabel="Retry saving the draft"
+					onPress={savingDraft.failed ? () => setCleanup({ ...savingDraft, attempt: cleanupAttempt + 1, failed: false }) : undefined}
+				/>
+			) : heldSendId ? (
+				<InlineBanner
+					inComposer tone="warning" icon="warning"
+					title={composerError || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}
+					secondary="Discard" secondaryLabel="Discard the failed message"
+					onSecondary={() => { setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
+				/>
+			) : composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 			{notice}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
@@ -1556,7 +1578,7 @@ function Composer({
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}
-							placeholderTextColor={t.textFaint}
+							placeholderTextColor={t.textTertiary}
 							maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 							// No height of its own: a multiline field grows with its text
 							// between the rule's min and max and then scrolls. Setting the
@@ -1692,10 +1714,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
-	errorRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-	errorText: { flex: 1, minWidth: 0 },
-	errorAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: space.xs },
-	errorActionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", color: t.textSecondary },
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
@@ -1738,15 +1756,12 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	roundAccent: { backgroundColor: t.accent },
 	roundStop: Platform.OS === "android" ? { backgroundColor: stopDiscFill(t) } : { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
-	// Retry while the machine can't be reached: the danger tint, so the one
-	// thing that can be done reads at once.
-	roundRetry: { backgroundColor: t.tintRed },
+	roundRetry: { backgroundColor: t.accentTint },
 	dictating: { backgroundColor: t.red },
 	// The way back to a request the user pushed aside to type instead.
 	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintAmber },
 	machineNote: { flexDirection: "row", alignItems: "center", gap: space.xs + 2, paddingHorizontal: space.lg },
 	machineNoteText: { ...type.footnote, flexShrink: 1, color: t.textSecondary },
-	machineNoteRetry: { ...type.footnote, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.red },
 	restoreText: { fontFamily: "DMSans_600SemiBold", flex: 1, minWidth: 0, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	// The context meter's chip: the bar carries the reading, the label names it.
 	contextTrack: { width: 34, height: 4, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgSubtle },

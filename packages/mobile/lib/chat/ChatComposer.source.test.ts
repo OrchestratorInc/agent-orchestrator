@@ -94,7 +94,11 @@ describe("chat composer pill", () => {
 	// success removes only the sent copy, not a draft saved since.
 	it("keeps a send in flight out of composers opened meanwhile", () => {
 		expect(composer).toContain('const sending = draft.text === sendsInFlight.get(draftKey);\n\t\t\t\tconst text = sending ? "" : draft.text;');
-		expect(composer).toContain("if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
+		expect(composer).toContain([
+			"if (await AsyncStorage.getItem(draftKey) !== sentDraft) return;",
+			"if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));",
+			"await AsyncStorage.removeItem(draftKey);",
+		].join("\n\t\t\t\t\t"));
 		expect(composer).toContain("listeners.add(restore);");
 		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text, references);");
 	});

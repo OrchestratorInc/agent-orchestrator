@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useLatestCallback } from "../../hooks/useStable";
 import { apiErrorCode } from "../../lib/api-client";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { SideChatTabs, SideChatsState } from "../../lib/side-chats";
 import { useUiStore } from "../../stores/ui-store";
+import { HideLiveStartup } from "./ChatTimelineItems";
 import type { useIndependentSideChats } from "./IndependentSideChats";
 
 export function useSideChatSurface(
@@ -99,6 +100,6 @@ export function useSideChatSurface(
 		attachToSide,
 		working: sideChats.sides.some((side) => side.hasWork),
 		openSideInspector,
-		panel: container && !unavailable ? createPortal(sideChats.panel, container) : onTabsChange ? sideChats.closeDialog : null,
+		panel: container && !unavailable ? createPortal(createElement(HideLiveStartup.Provider, { value: false }, sideChats.panel), container) : onTabsChange ? sideChats.closeDialog : null,
 	};
 }

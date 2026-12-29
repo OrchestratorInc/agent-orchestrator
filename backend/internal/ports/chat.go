@@ -28,6 +28,10 @@ import (
 // Errors a Chat driver returns. They map to stable API error codes, so a client
 // can tell "this harness cannot do Chat" from "Codex is not logged in".
 var (
+	// ErrChatControllerHandoff and ErrNotChatMode refuse new Chat input
+	// before acceptance, so the sender can retry after an interface switch.
+	ErrChatControllerHandoff = errors.New("chat controller is switching interfaces")
+	ErrNotChatMode           = errors.New("session is not in chat mode")
 	// ErrChatUnsupported means the harness has no Chat driver at all.
 	ErrChatUnsupported = errors.New("chat mode unsupported for harness")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
@@ -551,7 +555,8 @@ type ChatContent struct {
 	// Internal distinguishes AO-owned prompt context from a user attachment.
 	// Public request DTOs never expose this bit; it is durable so edit/retry and
 	// snapshot reconstruction can hide only content AO actually synthesized.
-	Internal bool `json:"internal,omitempty"`
+	Internal    bool `json:"internal,omitempty"`
+	StagedImage bool `json:"stagedImage,omitempty"`
 }
 
 // IsInternalReplayContent reports whether content is AO's reconstructed-history
@@ -562,6 +567,9 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	// UploadedFiles marks a multipart request whose temporary file leases
+	// are settled separately from its steer idempotency record.
+	UploadedFiles   bool   `json:"-"`
 	ExpectedOwnerID string `json:"-"`
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time
@@ -621,6 +629,7 @@ type ChatUserMessage struct {
 // PromptSender is who wrote a session's opening prompt: another session's agent, an
 // automation run, or the user when it is empty.
 type PromptSender struct {
+	Content         []ChatContent
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
@@ -631,6 +640,8 @@ type PromptSender struct {
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
+	ClientMessageID string
+	Content         []ChatContent
 	ExpectedOwnerID string `json:"-"`
 	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.

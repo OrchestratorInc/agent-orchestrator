@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
-import { daemonTurnIds, opensWithDigestMarker, shownWakeItems } from "./background-turns";
+import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { daemonTurnIds, shownWakeItems } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -26,10 +27,11 @@ describe("daemonTurnIds", () => {
 			results("digest"), said("marked", "digest", "[digest] Filed."),
 			results("running"), said("streaming", "running", "Usage is up"),
 			lead("wake"), said("wake-reply", "wake", "Merged."),
+			lead("tracked", { text: "Why you woke: Research finished.\nWake key: wk_1\n\nThe user doesn't see this message or your subagents." }), step("tracked", 2), said("tracked-reply", "tracked", "Usage is up."),
 		];
-		const turns: ConversationTurn[] = [...["answered", "silent", "narrated", "digest", "wake"].map((id) => ({ id, state: "completed" as const, requestedAt: "" })), { id: "running", state: "running", requestedAt: "" }];
+		const turns: ConversationTurn[] = [...["answered", "silent", "narrated", "digest", "wake", "tracked"].map((id) => ({ id, state: "completed" as const, requestedAt: "" })), { id: "running", state: "running", requestedAt: "" }];
 		const daemon = daemonTurnIds({ items, turns });
-		expect([...daemon].sort()).toEqual(["digest", "narrated", "running", "silent", "wake"]);
+		expect([...daemon].sort()).toEqual(["digest", "narrated", "running", "silent", "tracked", "wake"]);
 		const answered = [step("answered", 2), answer];
 		expect(shownWakeItems(answered, { state: "completed" }, daemon)).toBe(answered);
 		expect(shownWakeItems(items.slice(5, 8), { state: "completed" }, daemon)).toEqual([]);
@@ -42,12 +44,12 @@ describe("replies marked for the digest", () => {
 	});
 
 	it("reads the marker at the start, in any case and inside Markdown, and a streaming start that may become it", () => {
-		for (const text of ["[digest] Passed.", "  [Digest]", "**[digest]** Passed.", "> [DIGEST] Passed.", "\n- `[digest]` Passed."]) expect(opensWithDigestMarker(text)).toBe(true);
-		for (const text of ["See [digest] below.", "Digest: passed.", "[PR #12](https://github.com/o/r/pull/12) passed.", ""]) expect(opensWithDigestMarker(text)).toBe(false);
-		expect(opensWithDigestMarker("[dig", true)).toBe(true);
-		expect(opensWithDigestMarker("[dig")).toBe(false);
-		expect(opensWithDigestMarker("[PR", true)).toBe(false);
-		expect(opensWithDigestMarker("", true)).toBe(false);
+		for (const text of ["[digest] Passed.", "  [Digest]", "**[digest]** Passed.", "> [DIGEST] Passed.", "\n- `[digest]` Passed."]) expect(opensWithHiddenTag(text)).toBe(true);
+		for (const text of ["See [digest] below.", "Digest: passed.", "[PR #12](https://github.com/o/r/pull/12) passed.", ""]) expect(opensWithHiddenTag(text)).toBe(false);
+		expect(opensWithHiddenTag("[dig", true)).toBe(true);
+		expect(opensWithHiddenTag("[dig")).toBe(false);
+		expect(opensWithHiddenTag("[PR", true)).toBe(false);
+		expect(opensWithHiddenTag("", true)).toBe(false);
 	});
 
 	it("never shows one, even in a turn the chat otherwise shows whole", () => {
@@ -100,5 +102,40 @@ describe("a wake the user's message joined", () => {
 	it("keeps the wake hidden when an agent's message joined it", () => {
 		const agent = { ...steer, detail: { ...steer.detail, senderSessionId: "proj-7" } };
 		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);
+	});
+});
+
+describe("a wake's reply tags", () => {
+	const act = (id: string, sequence: number, extra: Partial<ConversationActivity>): ConversationActivity => ({
+		kind: "activity", id, turnId: "wake", sequence, revision: 0, activityKind: "system", status: "completed", summary: "", createdAt: "2026-12-20T00:00:01Z", ...extra,
+	});
+	const say = (id: string, sequence: number, text: string): ConversationMessage => ({
+		kind: "message", id, turnId: "wake", sequence, revision: 0, role: "assistant", origin: "provider", streaming: false, createdAt: "2026-12-20T00:00:01Z", text,
+	});
+	const told = (text: string) => act("told", 9, { summary: text, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text } } });
+	const answer = (text: string) => act("ask", 2, { activityKind: "mcp_tool", summary: "ao: ask_user", detail: { content: [{ type: "content", content: { type: "text", text } }] } as ConversationActivity["detail"] });
+	const unanswered = answer("The user has not answered yet. The question stays open in their chat.");
+	const card = act("card", 3, { activityKind: "user_input", status: "resolved", summary: "Merge now?" });
+	const shown = (items: Parameters<typeof shownWakeItems>[0]) =>
+		shownWakeItems(items, { state: "completed" }, new Set(["wake"])).map((item) => (item.kind === "message" && item.role === "assistant" ? item.text : item.id));
+
+	it("never show, and silent hides the reply", () => {
+		expect(withoutWakeTag("**[Now]** Ready.")).toBe("Ready.");
+		expect(withoutWakeTag("See [now] below.")).toBe("See [now] below.");
+		expect(withoutWakeTag("[now](https://x.dev) is live.")).toBe("[now](https://x.dev) is live.");
+		expect(opensWithHiddenTag("[silent] Still running.")).toBe(true);
+		expect(opensWithHiddenTag("[now] Ready.")).toBe(false);
+		expect(shown([lead("wake"), answer("The user answered:\n- Merge now? Yes"), card, say("r", 4, "[now] Merged."), told("Merged.")])).toEqual(["wake-lead", "ask", "card", "Merged."]);
+		expect(shown([lead("wake"), answer("The user answered:\n- Merge now? No"), card, say("r", 4, "[silent] Nothing else.")])).toEqual(["wake-lead", "ask", "card"]);
+	});
+
+	it("leave a question left open to its card, even once it is answered, and still show what the daemon told", () => {
+		expect(openQuestionAt([unanswered, card])).toBe(2);
+		expect(shown([lead("wake"), unanswered, card, say("r", 4, "Should I merge now?")])).toEqual(["wake-lead", "ask", "card"]);
+		expect(shown([lead("wake"), unanswered, card, say("r", 4, "[now] The docs PR is merged."), told("The docs PR is merged.")])).toEqual(["wake-lead", "ask", "card", "told"]);
+		const steer = act("steer", 3.5, { summary: "Status?", detail: { event: "steer", origin: "human", text: "Status?" } });
+		expect(shown([lead("wake"), unanswered, card, steer, say("r", 4, "All green.")])).toContain("All green.");
+		const annotation = act("steer", 3.5, { summary: "Fix this", detail: { event: "steer", origin: "automation", authoredByUser: true, text: "Fix this" } });
+		expect(shown([lead("wake"), unanswered, card, annotation, say("r", 4, "Fixed.")])).toContain("Fixed.");
 	});
 });

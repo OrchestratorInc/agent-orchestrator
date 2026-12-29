@@ -36,6 +36,10 @@ export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = 
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
 }
 
+export function useChatAttachmentSource() {
+	return useContext(ChatImageSourceContext);
+}
+
 export function ChatImageSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
 	const source = useContext(ChatImageSourceContext);
 	const value = useMemo(() => (source && sessionId ? { ...source, sessionId, artifacts: undefined, artifactsLoaded: false, cloud: undefined } : source), [source, sessionId]);

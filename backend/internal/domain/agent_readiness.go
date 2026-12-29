@@ -277,6 +277,12 @@ func displayAccountText(value string, maxRunes int) string {
 	return value
 }
 
+// HarnessSessionUsage summarizes retained sessions for ranking harnesses.
+type HarnessSessionUsage struct {
+	Count      int
+	LastUsedAt time.Time
+}
+
 // AgentReadinessSnapshot is the daemon-owned readiness view for one harness.
 // EffectiveReadiness is always derived when a snapshot is read.
 type AgentReadinessSnapshot struct {

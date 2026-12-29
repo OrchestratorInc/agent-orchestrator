@@ -81,11 +81,12 @@ SET attempts = attempts + 1
 WHERE id = sqlc.arg(id);
 
 -- name: ListOpenOrchestratorPRWatches :many
--- The watches to poll: not matched yet, in orchestrators that are not archived and still have PR Watch.
+-- The watches to look at: not matched yet, in orchestrators that are not archived and still have PR Watch. A needs_user
+-- watch does not need PR Watch: Orchestrator sets it on workers' PRs, and it outlives the worker.
 SELECT f.* FROM orchestrator_follow_ups AS f
 JOIN projects AS p ON p.id = f.project_id
 WHERE f.status = 'open' AND f.target_kind = 'pr' AND f.due_at IS NULL AND p.archived_at IS NULL
-  AND json_extract(NULLIF(p.config, ''), '$.identity.prWatch') = 1
+  AND (f.match_event = 'needs_user' OR json_extract(NULLIF(p.config, ''), '$.identity.prWatch') = 1)
 ORDER BY f.created_at, f.id;
 
 -- name: ListAllOpenOrchestratorPRWatches :many
@@ -118,3 +119,62 @@ WHERE id = sqlc.arg(id);
 UPDATE orchestrator_follow_ups
 SET fired_turn_id = sqlc.arg(fired_turn_id)
 WHERE kind = 'event_watch' AND fired_report_id IN (sqlc.slice(report_ids));
+
+-- name: ListWorkerTrackedPRs :many
+-- PRs live workers track, as the SCM observer discovers them. Merged and closed ones count only while a watch waits on them.
+SELECT sqlc.embed(pr), s.id AS worker_id, s.activity_state,
+    CAST(s.auto_inject_ci OR s.auto_inject_review AS BOOLEAN) AS handled
+FROM pr
+JOIN sessions AS s ON s.id = pr.session_id
+LEFT JOIN projects AS p ON p.id = s.project_id
+WHERE s.is_terminated = 0 AND s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
+  AND (pr.pr_state NOT IN ('merged', 'closed') OR EXISTS (
+      SELECT 1 FROM orchestrator_follow_ups AS f
+      WHERE f.status = 'open' AND f.target_kind = 'pr'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+  ))
+ORDER BY pr.url;
+
+-- name: ListNeedsUserPRWatches :many
+-- Every needs_user watch on a PR in one project, oldest first, whatever became of it.
+SELECT * FROM orchestrator_follow_ups
+WHERE project_id = sqlc.arg(project_id) AND target_kind = 'pr' AND match_event = 'needs_user'
+  AND lower(related_ref) = lower(sqlc.arg(related_ref))
+ORDER BY created_at, id;
+
+-- name: SetOrchestratorFollowUpInstruction :one
+UPDATE orchestrator_follow_ups
+SET instruction = sqlc.arg(instruction)
+WHERE id = sqlc.arg(id) AND status = 'open'
+RETURNING *;
+
+-- name: ListWorkerPRsWithoutWatch :many
+-- Open PRs an orchestrator's workers are fixing that no open needs_user watch of that orchestrator follows. A worker the
+-- user started themselves, and a hidden routine worker, never wake the orchestrator by themselves. A PR whose worker ended
+-- or released it stays listed after its watch fired, unless the watch was canceled or GitHub no longer showed the PR.
+SELECT pr.url, p.id AS project_id, CAST((
+    SELECT o.id FROM sessions AS o
+    WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0
+    ORDER BY o.created_at DESC LIMIT 1
+) AS TEXT) AS orchestrator_id
+FROM pr
+JOIN sessions AS s ON s.id = pr.session_id
+JOIN projects AS p ON p.id = s.project_id
+WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
+  AND pr.pr_state NOT IN ('merged', 'closed')
+  AND s.started_by_user = 0 AND s.requested_output != 'routine'
+  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review)) OR (
+      SELECT f.status = 'fired' AND COALESCE(json_extract(NULLIF(f.pr_seen, ''), '$.needs.worked'), 0) = 1
+        AND COALESCE(json_extract(NULLIF(f.pr_seen, ''), '$.misses'), 0) = 0
+      FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+      ORDER BY f.created_at DESC, f.id DESC LIMIT 1
+  ))
+  AND EXISTS (SELECT 1 FROM sessions AS o WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0)
+  AND NOT EXISTS (
+      SELECT 1 FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.status = 'open' AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+  )
+ORDER BY pr.url;

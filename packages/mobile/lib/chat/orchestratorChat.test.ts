@@ -109,8 +109,11 @@ describe("orchestratorV2Items", () => {
 		const plumbed = message("user", "automation", note, "t5");
 		const aside = message("assistant", "provider", "Checking the guide.", "t5");
 		const help = activity("command", { command: "ao report --help" }, "t5");
-		const items = [results, read, answer, quiet, nothing, narrated, narration, reread, running, partial, plumbed, aside];
-		const turns = [turn("t1"), turn("t2"), turn("t3"), turn("t4", { state: "running" }), turn("t5")];
+		const tracked = message("user", "automation", "Why you woke: Research finished.\nWake key: wk_1\n\nThe user doesn't see this message or your subagents.", "t6");
+		const tool = activity("mcp_tool", {}, "t6", "ao: session_read");
+		const told = message("assistant", "provider", "Usage is up.", "t6");
+		const items = [results, read, answer, quiet, nothing, narrated, narration, reread, running, partial, plumbed, aside, tracked, tool, told];
+		const turns = [turn("t1"), turn("t2"), turn("t3"), turn("t4", { state: "running" }), turn("t5"), turn("t6")];
 		expect(ids(orchestratorV2Items(items, turns, true, [...items, help]))).toEqual(ids([read, answer]));
 	});
 	it("never shows a reply marked for the digest, whoever opened its turn", () => {
@@ -274,6 +277,37 @@ describe("orchestratorV2Items", () => {
 		expect(ids(orchestratorV2Items([greeting, hello], [turn("t1")]))).toEqual(ids([hello]));
 		const started = activity("system", { event: "context.reset" }, "t1");
 		expect(ids(orchestratorV2Items([started, greeting, hello], [turn("t1", { hasEventPrompt: true })]))).toEqual(ids([started, hello]));
+	});
+});
+
+describe("a wake's reply tags", () => {
+	const wake = () => message("user", "daemon", "Why you woke: a worker is done.", "t");
+	const card = () => activity("user_input", { question: "Merge now?" }, "t");
+	const ask = (text: string) => activity("mcp_tool", { content: [{ type: "content", content: { type: "text", text } }] } as ConversationActivity["detail"], "t", "ao: ask_user");
+	const said = (text: string) => message("assistant", "provider", text, "t");
+	// The chat leaves tool rows out of what it draws and passes them apart.
+	const shown = (all: ConversationItem[]) =>
+		orchestratorV2Items(all.filter((item) => item.kind !== "activity" || item.activityKind !== "mcp_tool"), [turn("t")], true, all)
+			.map((item) => (item.kind === "message" ? item.text : item.id));
+
+	it("never show, and silent hides the reply", () => {
+		const asked = card();
+		expect(shown([wake(), ask("The user answered: Yes"), asked, said("[now] Merged."), tell("t", "Merged.")])).toEqual([asked.id, "Merged."]);
+		expect(shown([wake(), ask("The user answered: No"), asked, said("[silent] Nothing else.")])).toEqual([asked.id]);
+	});
+	it("leave a question left open to its card, and still show what the daemon told", () => {
+		const open = "The user has not answered yet. The question stays open in their chat.";
+		const asked = card();
+		const told = tell("t", "The docs PR is merged.");
+		expect(shown([wake(), ask(open), asked, said("Should I merge now?")])).toEqual([asked.id]);
+		expect(shown([wake(), ask(open), asked, said("[now] The docs PR is merged."), told])).toEqual([asked.id, told.id]);
+		expect(shown([wake(), ask(open), asked, activity("system", { event: "steer", text: "Status?" }, "t"), said("All green.")])).toContain("All green.");
+		const shared = activity("system", { event: "steer", origin: "automation", authoredByUser: true, senderDisplayName: "QA", text: "Fix this" }, "t");
+		expect(shown([wake(), ask(open), asked, shared, said("Fixed.")])).toContain("Fixed.");
+		// The chat leaves the answer out of what it draws too.
+		const answer = activity("system", { event: "steer", origin: "human", text: "Yes", clientMessageId: "input-answer:q1" }, "t");
+		const all = [wake(), ask(open), asked, answer, said("Merging it.")];
+		expect(orchestratorV2Items(all.filter((item) => item !== answer && item !== all[1]), [turn("t")], true, all)).toContain(all[4]);
 	});
 });
 

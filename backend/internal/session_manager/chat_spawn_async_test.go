@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -169,7 +170,7 @@ func TestSpawnAsyncChatNamesTheCallingSessionAsTheBriefsSender(t *testing.T) {
 			if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
 				t.Fatalf("spawn: %v", err)
 			}
-			if got := launcher.queuedSenders; !slices.Equal(got, []ports.PromptSender{tc.want}) {
+			if got := launcher.queuedSenders; !reflect.DeepEqual(got, []ports.PromptSender{tc.want}) {
 				t.Fatalf("queued brief senders = %+v, want [%+v]", got, tc.want)
 			}
 		})

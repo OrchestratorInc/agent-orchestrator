@@ -7,7 +7,7 @@ import { LOCAL_HOST } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import { sessionScmSummaryQueryOptions, type SessionPRSummary } from "./useSessionScmSummary";
 import { useSettings } from "./useSettings";
-import { canonicalPRUrl, prRepositoryFromUrl, samePRUrl, sessionPRLookup, sessionPRDisplaySummaries } from "../lib/pr-display";
+import { canonicalPRUrl, prRepositoryFromUrl, samePRUrl, sessionPRClaimants, sessionPRLookup, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { queryClient } from "../lib/query-client";
 
 export type PullRequestPreview = components["schemas"]["PRPreviewResponse"];
@@ -15,6 +15,7 @@ export type PullRequestPreview = components["schemas"]["PRPreviewResponse"];
 // The daemon keeps a read for two minutes; a chat open longer rereads on hover.
 const PR_PREVIEW_STALE_MS = 2 * 60_000;
 const PR_PREVIEW_CACHE_MS = 30 * 60_000;
+const NO_CLAIMANTS: WorkspaceSession[] = [];
 
 export const ChatPROwners = createContext<ReturnType<typeof useChatPROwners> | undefined>(undefined);
 
@@ -25,22 +26,24 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 	const [merges, setMerges] = useState<{ scope: string; urls: Map<string, number> }>();
 	const merged = merges?.scope === scope ? merges.urls : undefined;
 	const { findPR } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
+	const claimants = useMemo(() => sessionPRClaimants(current, sessions), [current, sessions]);
 	return useMemo(() => ({
 		findPR, baseUrl, merged,
+		claimantsOf: (url: string) => claimants.get(canonicalPRUrl(url) ?? url) ?? NO_CLAIMANTS,
 		rememberMerge(key: string, number: number) {
 			setMerges((previous) => {
 				const urls = previous?.scope === scope ? previous.urls : undefined;
 				return urls?.has(key) ? previous : { scope, urls: new Map(urls).set(key, number) };
 			});
 		},
-	}), [findPR, baseUrl, merged, scope]);
+	}), [findPR, claimants, baseUrl, merged, scope]);
 }
 
 export function pullRequestPreviewQueryKey(url: string) {
 	return ["pr-preview", canonicalPRUrl(url) ?? url] as const;
 }
 
-function pullRequestPreviewQueryOptions(url: string) {
+export function pullRequestPreviewQueryOptions(url: string) {
 	const queryKey = pullRequestPreviewQueryKey(url);
 	return {
 		queryKey,
