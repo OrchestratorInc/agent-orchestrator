@@ -392,6 +392,24 @@ describe("loadOlderCloudChatEvents", () => {
 		expect(history(queryClient)).toMatchObject({ recentPending: false, recentUnread: true, loadingOlder: false });
 	});
 
+	it("gives up on the half hour when a second rate limit would hold it past two minutes", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const queryClient = seeded();
+		const cp = client();
+		const limited = new CloudCpError("slow down", { status: 429, retryAfterMs: 110_000 });
+		cp.listChatEvents.mockImplementationOnce(() => new Promise((_, reject) => { setTimeout(() => reject(limited), 90_000); })).mockRejectedValueOnce(limited);
+		void loadCloudChatHistory(queryClient, cp, ORG, SESSION).catch(() => undefined);
+		await expect(loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true })).rejects.toBe(limited);
+		const again = expect(loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true })).rejects.toBe(limited);
+		await vi.advanceTimersByTimeAsync(89_000);
+		expect(history(queryClient)).toMatchObject({ recentPending: true, loadingOlder: true });
+		await vi.advanceTimersByTimeAsync(3_000);
+		expect(history(queryClient)).toMatchObject({ recentPending: false, recentUnread: true, loadingOlder: false });
+		await again;
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(2);
+	});
+
 	it("asks for no older page after a sign-out during a rate limit", async () => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });

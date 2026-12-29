@@ -7,6 +7,7 @@ import { useCloudScriptRuns } from "../../hooks/useCloudScriptRuns";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionScmSummary } from "../../hooks/useSessionScmSummary";
 import { aoBridge } from "../../lib/bridge";
+import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./CloudSessionChatSurface";
 
@@ -220,6 +221,21 @@ describe("CloudSessionChatSurface event stream", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
 		expect(queryClient.getQueryData<{ sequence: number }[]>(queryKey)?.at(-1)?.sequence).toBe(4);
 		view.unmount();
+	});
+
+	it("reads a refused chat again only once it is reopened", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		cloudMocks.listChatEvents.mockRejectedValue(new CloudCpError("no access", { status: 403 }));
+		const queryClient = new QueryClient();
+		const show = () => render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+		const view = show();
+		await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+		expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(1);
+		view.unmount();
+		const reopened = show();
+		await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+		expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(2);
+		reopened.unmount();
 	});
 
 	it("streams events into the chat's list", async () => {

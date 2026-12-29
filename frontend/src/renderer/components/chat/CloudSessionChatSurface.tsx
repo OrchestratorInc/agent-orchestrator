@@ -61,7 +61,7 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, cloudChatHistoryPartial, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, cloudChatHistoryPartial, loadCloudChatHistory, loadOlderCloudChatEvents, isCloudChatRefusal, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
@@ -630,6 +630,8 @@ const STREAM_OPEN_OVERLAP_MS = 30_000;
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
 export const CHAT_EVENTS_FALLBACK_POLL_MS = 1_000;
+/** How often one read of them is tried again before it shows as failed. */
+const CHAT_EVENTS_RETRIES = 3;
 // Kept where the chat reads it; other readers prefetch with the same lifetime.
 export { CHAT_EVENTS_CACHE_MS };
 
@@ -1850,8 +1852,10 @@ export function CloudSessionChatSurface({
 		// catches what a dropped or not-yet-open stream missed. An open stream
 		// counts from the moment it opens, so an idle chat slows down at once.
 		// A chat with no history yet takes nothing from the stream, so a failed
-		// first read is tried again soon.
-		refetchInterval: (query) => streaming && query.state.data !== undefined ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
+		// first read is tried again soon. A refused one waits for the chat to
+		// reopen, its stream to reconnect or a message to be sent.
+		retry: (failures, error) => !isCloudChatRefusal(error) && failures < CHAT_EVENTS_RETRIES,
+		refetchInterval: (query) => isCloudChatRefusal(query.state.error) ? false : streaming && query.state.data !== undefined ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});
