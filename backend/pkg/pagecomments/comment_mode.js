@@ -29,7 +29,7 @@ function createCommentMode(notify, zoomOf) {
     var pinButtons = new Map();
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
     // Quotes and paths apart: page text may read like a path.
-    var picks = new Map(), elementPicks = new Map(), pendingRange = null, pendingQuote = null, dismissedQuote = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false, selectPressControl = false;
+    var picks = new Map(), elementPicks = new Map(), pendingRange = null, pendingQuote = null, dismissedRange = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false, selectPressControl = false;
     // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
     var scrollPending = false;
     function commentUi(node) {
@@ -270,9 +270,12 @@ function createCommentMode(notify, zoomOf) {
     function stale(target) {
       return target.nodeType ? !target.isConnected : target.collapsed || !target.startContainer.isConnected;
     }
+    function sameRange(a, b) {
+      return a && b && a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+    }
     function applyPending(quote) {
-      if (quote === null && pendingQuote !== null && !picking && select) dismissedQuote = pendingQuote;
-      else if (quote !== null) dismissedQuote = null;
+      if (quote === null && pendingRange && !picking && select && !pressing) dismissedRange = pendingRange;
+      else if (quote !== null) dismissedRange = null;
       pendingQuote = quote;
       var target = quote === null ? undefined : picks.get(quote);
       if (target && stale(target)) target = undefined;
@@ -324,11 +327,11 @@ function createCommentMode(notify, zoomOf) {
         if (picking) clearSelection();
         return;
       }
-      if (!picking && dismissedQuote !== null && text === dismissedQuote) return;
       var pick = range.cloneRange();
       // A drag may begin at the end of the block before the text it quotes.
       pick.setStart(quoted.first.node, quoted.first.offset);
       if (quoted.cut) pick.setEnd(quoted.cut.node, quoted.cut.offset);
+      if (!picking && dismissedRange && (sameRange(range, dismissedRange) || sameRange(pick, dismissedRange))) return;
       remember(text, pick);
       if (picking) clearSelection();
       pendingRange = pick;
@@ -523,7 +526,7 @@ function createCommentMode(notify, zoomOf) {
       if (!picking && !select) {
         pressing = false;
         selectPressControl = false;
-        dismissedQuote = null;
+        dismissedRange = null;
       }
       // A selection made before comment mode is not one to comment on.
       if (picking && !wasPicking) clearSelection();
@@ -586,7 +589,7 @@ function createCommentMode(notify, zoomOf) {
           if (type === "mousedown") {
             if (!primary(e)) return;
             pressing = true;
-            dismissedQuote = null;
+            dismissedRange = null;
             selectPressControl = inControl(e.target);
             if (pendingQuote !== null || picked !== null) notify("ao/commentDismiss", {});
           } else if (type === "mouseup" && primary(e)) {
@@ -640,7 +643,7 @@ function createCommentMode(notify, zoomOf) {
     ["focus", "focusin", "blur", "focusout", "selectionchange"].forEach(function (type) {
       document.addEventListener(type, function (e) {
         if (!picking) {
-          if (type === "selectionchange" && select) dismissedQuote = null;
+          if (type === "selectionchange" && select) dismissedRange = null;
           return;
         }
         if (commentUi(e.target)) return;
