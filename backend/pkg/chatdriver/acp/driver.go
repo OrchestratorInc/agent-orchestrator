@@ -1054,9 +1054,10 @@ func (d *Driver) recordMissingSession(ctx context.Context, conv *conversation, l
 }
 
 // locateTranscript gives up after transcriptLocateTimeout: file system calls
-// ignore the context, and the caller still has a failed resume to report.
+// ignore the context, and the caller still has a failed resume to report. A
+// hosted agent may run on another computer, so AO does not look for it here.
 func (d *Driver) locateTranscript(ctx context.Context, cfg LaunchConfig) ports.ChatTranscriptLocation {
-	if d.cfg.LocateTranscript == nil {
+	if d.cfg.LocateTranscript == nil || d.host != nil {
 		return ports.ChatTranscriptUnknown
 	}
 	ctx, cancel := context.WithTimeout(ctx, transcriptLocateTimeout)
