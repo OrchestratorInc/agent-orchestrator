@@ -467,6 +467,34 @@ describe("portable inspector presentations", () => {
     expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
   });
 
+  it("gives a merged PR's badge and timeline marker the merged colour", () => {
+    const card = (state: "merged" | "closed") => (
+      <InspectorPullRequestCardView
+        countNounLabel={(count, noun) => `${count} ${noun}s`}
+        externalLink={ExternalLink}
+        openLabel="Open PR #12"
+        pr={{
+          additions: 4,
+          card: { primary: { key: "lifecycle", label: "done", links: [], tone: "passive" }, supporting: [] },
+          changedFiles: 2,
+          deletions: 1,
+          href: "https://example.com/pull/12",
+          number: 12,
+          provider: "github",
+          state,
+          stateLabel: state,
+        }}
+      />
+    );
+    const { rerender } = render(card("merged"));
+    expect(screen.getByText("merged")).toHaveClass("text-status-merged");
+    expect(screen.getByText("+4")).toHaveClass("text-success");
+    rerender(card("closed"));
+    expect(screen.getByText("closed")).toHaveClass("text-error");
+    rerender(<InspectorActivityTimelineView events={[{ content: "Merged", timestamp: null, tone: "merged" }]} />);
+    expect(screen.getByTestId("inspector-timeline-event").firstElementChild).toHaveClass("bg-status-merged");
+  });
+
   it("renders timeline events with current-state marker treatment", () => {
     render(
       <InspectorActivityTimelineView

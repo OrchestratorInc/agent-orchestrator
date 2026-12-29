@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { createWrappedStatsCache } from "./wrapped-cache";
 import { readWrappedSnapshot } from "./wrapped-stats";
 
 let dir: string;
@@ -22,6 +23,7 @@ beforeEach(() => {
 		create table conversations (id text, session_id text, current_session_id text);
 		create table conversation_activities (id text, conversation_id text, turn_id text, kind text, created_at text);
 		create table pr (url text, session_id text, provider text, host text, author text, additions integer, is_merged integer, created_at_provider text, merged_at_provider text, state_changed_at text);
+		create table session_transfers (session_id text, dest_host_id text, dest_session_id text);
 		create table scm_viewer_logins (scope text, login text collate nocase);
 		create table session_artifacts (session_id text, created_at text);
 		create table usage_bindings (id integer, session_id text);
@@ -43,6 +45,7 @@ beforeEach(() => {
 			('merged-in-app', 'mine', 'github', 'github.com', 'Me', 5, 1, '2026-06-10 12:00:00 +0000 UTC', null, '2026-06-12 12:00:00 +0000 UTC'),
 			('teammate', 'agents', 'github', 'github.com', 'them', 1000, 1, '2026-06-10 12:00:00 +0000 UTC', '2026-06-11 12:00:00 +0000 UTC', '2026-06-11 12:00:00 +0000 UTC');
 		insert into scm_viewer_logins values ('github', 'me');
+		insert into session_transfers values ('mine', 'studio', 's-9');
 		insert into usage_bindings values (1, 'mine');
 		insert into model_usage_events values (1, 'opus', 100, 50, 10, 0, '2026-06-10 12:00:00 +0000 UTC');
 		insert into deleted_session_account_usage values ('2026-06-01', 'opus', 200, 100, 20, 0), ('2025-06-01', 'opus', 9000, 0, 0, 0);
@@ -54,6 +57,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 it("counts the person's own pull requests, including ones merged in the app", () => {
 	expect(readWrappedSnapshot(file, 2026).stats).toMatchObject({ prs: 2, prs_merged: 2, prs_mine: true, additions: 15 });
+	expect(readWrappedSnapshot(file, 2026).stats?.links).toEqual({ prs: [["polled", "m"], ["merged-in-app", "m"], ["teammate", ""]], moved: [["studio/s-9", 0]] });
 });
 
 it("counts every linked pull request while the person's login is unknown", () => {
@@ -68,4 +72,14 @@ it("leaves helpers out of sessions, keeps deleted sessions' tokens and rates que
 	expect(stats).toMatchObject({ sessions: 2, peak_parallel: 1, agent_hours: 5, asked_you: 2, asked_hours: 1, tokens: 330 });
 	expect(stats?.asked_since).toMatch(/^2026-10-(29|30)$/);
 	expect(stats?.per_session.map((session) => session.u)).toEqual([1, 0]);
+});
+
+it("keeps the command tally when the saved stats are in an older shape, so an update does not rescan every command", async () => {
+	const tally = { year: 2026, zone: "UTC", upTo: 5, upToId: "a5", conversations: [["c1", 3, [["t1", 3]]]] };
+	const saved = path.join(dir, "wrapped-stats.json");
+	writeFileSync(saved, JSON.stringify({ version: 2, db: file, year: 2026, at: 1, stats: { sessions: 9 }, tally }));
+	const worker = path.join(dir, "worker.mjs");
+	writeFileSync(worker, 'import { parentPort, workerData } from "node:worker_threads"; parentPort.postMessage({ stats: { given: workerData.tally }, tally: workerData.tally });');
+	const cache = createWrappedStatsCache({ file: saved, db: file, year: 2026, worker });
+	expect(await cache.stats()).toEqual({ given: tally });
 });

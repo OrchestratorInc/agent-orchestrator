@@ -30,10 +30,12 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 vi.mock("./BotInspector", () => ({ useBotInspector: () => ({ enabled: false }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: () => null }));
 vi.mock("./BotChatReader", () => ({
-	BotChatReader: ({ timelineStart, hideStartup, onSetUp }: { timelineStart?: ReactNode; hideStartup?: boolean; onSetUp?: () => void }) => (
+	BotChatReader: ({ timelineStart, hideStartup, onSetUp }: { timelineStart?: ReactNode; hideStartup?: boolean; onSetUp?: (quiet?: boolean) => void }) => (
 		<>
 			<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
-			{onSetUp ? <button type="button" onClick={onSetUp}>chat has something to read</button> : null}
+			{onSetUp ? <button type="button" onClick={() => onSetUp()}>chat has something to read</button> : null}
+			{onSetUp ? <button type="button" onClick={() => onSetUp(true)}>chat is up with nothing coming</button> : null}
+			{onSetUp ? <button type="button" onClick={() => onSetUp(false)}>chat has its hello</button> : null}
 			<form>
 				<button type="button" data-shortcut-target="model-picker" onKeyDown={state.pickModel}>model</button>
 				<button type="button" data-shortcut-target="dictate" onClick={state.dictate}>dictate</button>
@@ -137,6 +139,17 @@ describe("BotChatSurface", () => {
 		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		expect(readBotSetup("p1")?.starting).toBe(false);
+	});
+
+	it("stands in a plain hello on a host that never says one, until a late one arrives", () => {
+		show(made);
+		fireEvent.click(screen.getByRole("button", { name: "chat is up with nothing coming" }));
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
+		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
+		expect(screen.getByTestId("greeting")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "chat has its hello" }));
+		expect(screen.queryByTestId("greeting")).not.toBeInTheDocument();
 	});
 
 	it("keeps the loader until the chat reports, whatever the last-message poll read", () => {
