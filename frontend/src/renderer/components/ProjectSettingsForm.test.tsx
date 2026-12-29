@@ -2976,6 +2976,24 @@ describe("ProjectSettingsForm", () => {
 		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: undefined }]);
 	});
 
+	it("takes a review card's reviewer whole after settings saved another agent and model", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "agents", true);
+		await chooseOption(await screen.findByRole("button", { name: "Reviewer agent" }), "OpenCode");
+		await chooseCustomModel("Reviewer model", "opencode-model");
+		submitSettings();
+		await waitFor(() => expect(putMock.mock.lastCall?.[1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: { model: "opencode-model" } }]));
+		await screen.findByText("Saved");
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, reviewers: [{ harness: "codex" }] } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("Codex"));
+		await chooseCustomModel("Worker model", "other-worker-model");
+		submitSettings();
+		await waitFor(() => expect(putMock.mock.lastCall![1].body.config.worker.agentConfig.model).toBe("other-worker-model"));
+		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "codex", agentConfig: undefined }]);
+	});
+
 	it("keeps a reviewer a review card saves while an older settings save is finishing", async () => {
 		mockProject(projectForSync());
 		const queryClient = renderSettings("proj-1", [], "pullRequests", true);

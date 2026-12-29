@@ -55,6 +55,11 @@ const roles = ["worker", "orchestrator", "reviewer"] as const;
 /** What a review card in the chat can change while settings are open. */
 const REVIEWER_FIELDS = ["reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
 const REVIEW_FIELDS = ["autoReview", "reviewQuestion", ...REVIEWER_FIELDS] as const;
+const isReviewerField = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
+const changedReviewFields = (previous: ProjectSettingsDraft, next: ProjectSettingsDraft) => {
+	const reviewerChanged = REVIEWER_FIELDS.some((field) => previous[field] !== next[field]);
+	return REVIEW_FIELDS.filter((field) => isReviewerField(field) ? reviewerChanged : previous[field] !== next[field]);
+};
 const pickFields = (values: ProjectSettingsDraft, fields: readonly (keyof ProjectSettingsDraft)[]) => Object.fromEntries(fields.map((field) => [field, values[field]]));
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
@@ -176,15 +181,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	useEffect(() => {
 		const previous = upstreamReviews.current;
 		upstreamReviews.current = initialValues;
-		const changed = REVIEW_FIELDS.filter((field) => previous[field] !== initialValues[field]);
+		const changed = changedReviewFields(previous, initialValues);
 		if (!refreshOrchestratorDefaults || changed.length === 0) return;
 		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
 		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...pickFields(initialValues, fields) });
 		saved.current = JSON.stringify(refreshed(baseline, changed));
-		const isReviewer = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
 		setDraft((current) => {
 			const reviewerEdited = REVIEWER_FIELDS.some((field) => current[field] !== baseline[field]);
-			return refreshed(current, changed.filter((field) => isReviewer(field) ? !reviewerEdited : current[field] === baseline[field]));
+			return refreshed(current, changed.filter((field) => isReviewerField(field) ? !reviewerEdited : current[field] === baseline[field]));
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- the key covers every field read here.
 	}, [upstreamReviewsKey, refreshOrchestratorDefaults]);
@@ -200,7 +204,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		onSuccess: (result, values, started) => {
 			const newerRefresh = refreshOrchestratorDefaults && started !== undefined && started.version !== orchestratorRefreshVersion.current;
 			const latest = upstreamOrchestrator.current;
-			const newerReviews = refreshOrchestratorDefaults && started ? REVIEW_FIELDS.filter((field) => started.reviews[field] !== upstreamReviews.current[field]) : [];
+			const newerReviews = refreshOrchestratorDefaults && started ? changedReviewFields(started.reviews, upstreamReviews.current) : [];
 			const normalized = {
 				...(result.values ?? values),
 				...(newerRefresh ? { orchestratorAgent: latest.agent, orchestratorModel: latest.model } : {}),
