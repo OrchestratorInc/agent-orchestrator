@@ -2496,12 +2496,12 @@ textarea,
 	mask-image: linear-gradient(100deg, transparent 35%, rgb(0 0 0 / calc(var(--working-shimmer) * 100%)) 50%, transparent 65%);
 	mask-repeat: no-repeat;
 	mask-size: 100% 100%;
-	animation: chat-working-sweep 2.4s steps(9) infinite;
+	animation: chat-working-sweep 2.4s steps(9) var(--sweep-delay, 0s) infinite;
 }
 
 .chat-working-sweep > span {
 	display: block;
-	animation: chat-working-sweep-counter 2.4s steps(9) infinite;
+	animation: chat-working-sweep-counter 2.4s steps(9) var(--sweep-delay, 0s) infinite;
 }
 
 .chat-working-sweep > span > span {
@@ -5600,6 +5600,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 	[data-turn-live-row] .chat-bot-row-enter {
 		animation-delay: var(--duration-quick);
+	}
+
+	.chat-bot-words-enter {
+		animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
 	}
 }
 

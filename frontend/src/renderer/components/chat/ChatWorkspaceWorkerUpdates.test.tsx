@@ -20,7 +20,7 @@ import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, OrchestratorMessageDetail } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn, OrchestratorMessageDetail } from "../../types/conversation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -628,6 +628,72 @@ describe("orchestrator worker updates", () => {
 		});
 
 		expect(screen.getByTestId("worker-reports")).toHaveTextContent("1 needs you");
+	});
+
+	const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+	const turn = (id: string, startedAt: string, completedAt: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ id, state: "completed", providerTurnId: `provider-${id}`, requestedAt: startedAt, startedAt, completedAt, ...extra });
+	const renderQueued = (items: ConversationItem[], turns: ConversationTurn[], batchedDeliveries: ConversationSnapshot["batchedDeliveries"] = []) => render(
+		<QueryClientProvider client={new QueryClient()}>
+			<TooltipProvider>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: items.at(-1)!.sequence, items, turns, batchedDeliveries }} sessionRole="orchestrator" onRollback={vi.fn()} />
+			</TooltipProvider>
+		</QueryClientProvider>,
+	);
+	const auditWithTwoReports = (): ConversationItem[] => [
+		{ kind: "message", id: "ask", turnId: "t1", sequence: 10, revision: 0, role: "user", origin: "human", streaming: false, createdAt: at(1), text: "Audit the repo." },
+		{ ...command("t1", 1, "ls"), id: "first", sequence: 11 },
+		{ ...report("t2", 2, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."), id: "r1", sequence: 15 },
+		{ ...command("t1", 3, "git log"), id: "second", sequence: 20 },
+		{ ...report("t3", 3, "[needs_input] [Docs](ao://sessions/proj/proj-10)\nWhich page?"), id: "r2", sequence: 21 },
+		{ ...command("t1", 3, "npm ls"), id: "third", sequence: 22 },
+		{ ...reply("t1", 4, "Audit finished."), sequence: 24 },
+	];
+
+	it("draws reports queued during a turn where each arrived, and the reply to them where that happened", () => {
+		renderQueued(
+			[...auditWithTwoReports(), { ...reply("t2", 5, "Both bugs are logged. Which docs page?"), sequence: 30 }],
+			[turn("t1", at(1), at(4)), turn("t2", at(5), at(5)), turn("t3", at(5), at(5))],
+			[{ turnId: "t3", deliveredWithTurnId: "t2" }],
+		);
+
+		const [done, needsYou] = screen.getAllByRole("button", { name: /^1 Agent Report/ });
+		const worked = screen.getAllByRole("button", { name: /^Worked for/ });
+		expect(follows(worked[0]!, done!)).toBe(true);
+		expect(follows(done!, worked[1]!)).toBe(true);
+		expect(follows(worked[1]!, needsYou!)).toBe(true);
+		expect(follows(needsYou!, screen.getByText("Audit finished."))).toBe(true);
+		expect(follows(screen.getByText("Audit finished."), screen.getByText(/Both bugs are logged/))).toBe(true);
+	});
+
+	it("keeps how a turn that read queued reports failed, after the turn they arrived in", () => {
+		const [ask, ...rest] = auditWithTwoReports();
+		renderQueued(
+			[ask!, spawnRecord("proj-9", "t1", 10.5), ...rest],
+			[turn("t1", at(1), at(4)), turn("t2", at(5), at(5), { state: "failed", errorMessage: "The provider crashed." }), turn("t3", at(5), at(5))],
+			[{ turnId: "t3", deliveredWithTurnId: "t2" }],
+		);
+
+		expect(follows(screen.getByText("Audit finished."), screen.getByText("The provider crashed."))).toBe(true);
+	});
+
+	it("draws a report in the turn that was running when it came, not in a message the user queued before it", () => {
+		renderQueued(
+			[
+				{ kind: "message", id: "ask", turnId: "t1", sequence: 10, revision: 0, role: "user", origin: "human", streaming: false, createdAt: at(1), text: "Audit the repo." },
+				{ ...command("t1", 1, "ls"), id: "first", sequence: 11 },
+				{ kind: "message", id: "queued", turnId: "t2", sequence: 12, revision: 0, role: "user", origin: "human", streaming: false, createdAt: at(2), text: "Also check the docs." },
+				{ ...report("t3", 2, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."), id: "r1", sequence: 13 },
+				{ ...command("t1", 3, "git log"), id: "second", sequence: 20 },
+				{ ...reply("t1", 4, "Audit finished."), sequence: 24 },
+				{ ...reply("t2", 6, "Docs are fine."), sequence: 30 },
+				{ ...reply("t3", 8, "Both bugs are logged."), sequence: 40 },
+			],
+			[turn("t1", at(1), at(4)), turn("t2", at(5), at(6)), turn("t3", at(7), at(8))],
+		);
+
+		const done = screen.getByRole("button", { name: /^1 Agent Report/ });
+		expect(follows(done, screen.getByText("Audit finished."))).toBe(true);
+		expect(follows(screen.getByText("Audit finished."), screen.getByText("Also check the docs."))).toBe(true);
 	});
 
 	it("draws one logo per sender on the reports line", () => {

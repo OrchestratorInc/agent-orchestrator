@@ -6,11 +6,11 @@ import (
 	"strings"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 // Translation from Codex app-server notifications into AO's provider-neutral
@@ -158,7 +158,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 			TurnState:              TurnState(string(p.Turn.Status)),
 		}
 		if p.Turn.Error != nil {
-			ev.Err = ProviderFailure(*p.Turn.Error)
+			ev.Err = providerFailure(*p.Turn.Error, n.DecodeObjectErrors)
 		}
 		return []ports.ChatEvent{ev}
 
@@ -543,13 +543,13 @@ func Normalize(n Notification) []ports.ChatEvent {
 			return []ports.ChatEvent{{
 				Kind:           ports.ChatEventTurnDiff,
 				ProviderTurnID: p.TurnID,
-				Diff:           &ports.ChatTurnDiff{},
+				Diff:           &ports.ChatTurnDiff{UnifiedDiff: p.Diff},
 			}}
 		}
 		ev := ports.ChatEvent{
 			Kind:           ports.ChatEventTurnDiff,
 			ProviderTurnID: p.TurnID,
-			Diff:           &ports.ChatTurnDiff{Files: files},
+			Diff:           &ports.ChatTurnDiff{Files: files, UnifiedDiff: p.Diff},
 		}
 		if truncated {
 			// Carried in Summary because ChatTurnDiff has nowhere to say it, and a
@@ -649,7 +649,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 		var p codexproto.ErrorNotification
 		if err := json.Unmarshal(n.Params, &p); err == nil &&
 			(strings.TrimSpace(p.Error.Message) != "" || p.Error.AdditionalDetails != nil || p.Error.CodexErrorInfo != nil) {
-			failure := ProviderFailure(p.Error)
+			failure := providerFailure(p.Error, n.DecodeObjectErrors)
 			if failure == nil {
 				return nil
 			}
@@ -697,6 +697,10 @@ func Normalize(n Notification) []ports.ChatEvent {
 // ProviderFailure reads why a turn failed. Native reasons distinguish quota exhaustion from throttling and authentication
 // failures even when the provider's display copy does not name the limit.
 func ProviderFailure(turnErr codexproto.TurnError) error {
+	return providerFailure(turnErr, false)
+}
+
+func providerFailure(turnErr codexproto.TurnError, decodeObjects bool) error {
 	detail := ""
 	if turnErr.AdditionalDetails != nil {
 		detail = *turnErr.AdditionalDetails
@@ -705,6 +709,9 @@ func ProviderFailure(turnErr codexproto.TurnError) error {
 	if turnErr.CodexErrorInfo != nil {
 		var reason string
 		_ = json.Unmarshal(*turnErr.CodexErrorInfo, &reason)
+		if decodeObjects {
+			reason = ErrorCode(turnErr.CodexErrorInfo)
+		}
 		switch reason {
 		case "unauthorized":
 			cause = ports.ErrChatAuthRequired
@@ -728,6 +735,24 @@ func ProviderFailure(turnErr codexproto.TurnError) error {
 		return ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause)
 	}
 	return failure
+}
+
+// ErrorCode reads the provider error discriminator.
+func ErrorCode(info *codexproto.CodexErrorInfo) string {
+	if info == nil {
+		return ""
+	}
+	var code string
+	if json.Unmarshal(*info, &code) == nil {
+		return code
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(*info, &object) == nil && len(object) == 1 {
+		for key := range object {
+			return key
+		}
+	}
+	return ""
 }
 
 // TurnIDFallback reads a top-level turnId, which some builds send instead of

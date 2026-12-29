@@ -38,7 +38,7 @@ const shellMocks = vi.hoisted(() => {
 		cloudOrg: { org: undefined as { id: string } | undefined, isLoading: false },
 		sharedCloudLoading: false,
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
-		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string },
+		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string; orchestratorId?: string },
 		routeSearch: {} as Record<string, unknown>,
 		linkedSession: undefined as { sessionId: string; projectId: string; scope: "cloud" | "local" } | undefined,
 		matchRouteTarget: null as string | null,
@@ -1548,6 +1548,28 @@ describe("shell new-session shortcut subscription", () => {
 		const flow = screen.getByTestId("new-task-flow");
 		expect(flow).toHaveAttribute("data-project", "remote-proj");
 		expect(flow).toHaveAttribute("data-host", "host-a");
+	});
+
+	it.each([undefined, "host-a"])("keeps the V2 orchestrator on screen and its machine (%s), not the last project", async (host) => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		shellMocks.state.routeParams = { orchestratorId: "proj-2" };
+		shellMocks.state.matchRouteTarget = "/orchestrators/proj-2";
+		shellMocks.state.routeSearch = host ? { host } : {};
+		await renderShell();
+
+		emitShortcut();
+
+		if (host) {
+			const flow = screen.getByTestId("new-task-flow");
+			expect(flow).toHaveAttribute("data-project", "proj-2");
+			expect(flow).toHaveAttribute("data-host", host);
+			return;
+		}
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-2", host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("routes cloud or provisioning projects through requestNewTask instead of bypassing NewTaskNavigator", async () => {

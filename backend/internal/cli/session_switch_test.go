@@ -33,6 +33,10 @@ type switchCommandCalls struct {
 	restoreBody  string
 	terminated   bool
 	restores     []map[string]any
+	resumes      []usageLimitResume
+	resumeCode   string
+	notMine      string
+	postSwitch   bool
 }
 
 func switchCommandServer(t *testing.T, status int, code string) (*httptest.Server, *switchCommandCalls) {
@@ -66,12 +70,31 @@ func switchCommandServer(t *testing.T, status int, code string) (*httptest.Serve
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			calls.switches = append(calls.switches, in)
 			calls.switched = append(calls.switched, strings.Split(r.URL.Path, "/")[4])
+			if calls.notMine == strings.Split(r.URL.Path, "/")[4] {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"forbidden","code":"NOT_YOUR_WORKER","message":"refused"}`))
+				return
+			}
 			if code != "" {
+				if calls.postSwitch {
+					w.Header().Set("X-AO-Provider-Switched", "1")
+				}
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(`{"error":"conflict","code":"` + code + `","message":"refused"}`))
 				return
 			}
 			_, _ = w.Write([]byte(cmp.Or(calls.switchBody, `{"status":"ok"}`)))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
+			var resume usageLimitResume
+			_ = json.NewDecoder(r.Body).Decode(&resume)
+			calls.resumes = append(calls.resumes, resume)
+			if calls.resumeCode != "" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"conflict","code":"` + calls.resumeCode + `","message":"refused"}`))
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"turnId":"turn-2","state":"queued"}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/send"):
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -512,6 +535,121 @@ func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
 	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "demo-1", "claude-code")
 	if len(calls.restores) != 0 || len(calls.switches) != 1 {
 		t.Fatalf("switches = %v restores = %v, want the daemon's switch only", calls.switches, calls.restores)
+	}
+}
+
+func TestSessionSwitchResume(t *testing.T) {
+	run := func(t *testing.T, status int, code string, setup func(*switchCommandCalls), args ...string) (*switchCommandCalls, string, error) {
+		t.Helper()
+		cfg := setConfigEnv(t)
+		srv, calls := switchCommandServer(t, status, code)
+		setup(calls)
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: func(time.Duration) {}},
+			append([]string{"session", "switch", "demo-1"}, args...)...)
+		return calls, out, err
+	}
+	none := func(*switchCommandCalls) {}
+
+	calls, out, err := run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","message":{"turnId":"turn-2"}}` }, "codex", "--resume", "-m", "Mind the schema.")
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.switches[0]["message"] != nil || len(calls.resumes) != 0 ||
+		len(calls.sends) != 1 || !strings.HasSuffix(calls.sends[0], "] Mind the schema.") || !strings.Contains(out, "resumed the usage-limited request of demo-1\n") {
+		t.Fatalf("another agent: calls = %+v out = %q err = %v", calls, out, err)
+	}
+
+	calls, out, err = run(t, 0, "", func(c *switchCommandCalls) {
+		c.switchBody = `{"status":"ok","message":{"turnId":"turn-2","state":"queued"}}`
+	}, "codex", "--resume", "-m", "Mind the schema.", "--json")
+	if err != nil || strings.Contains(out, `"resumed"`) || len(calls.sends) != 1 {
+		t.Fatalf("another agent with the request queued: calls = %+v out = %q err = %v", calls, out, err)
+	}
+
+	for _, answer := range []string{`{"status":"ok"}`, `{"status":"ok","message":{"state":"unconfirmed"}}`} {
+		calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = answer }, "codex", "--resume", "-m", "Mind the schema.")
+		if err == nil || !strings.Contains(err.Error(), "the resume of its request is unconfirmed") || len(calls.sends) != 0 {
+			t.Fatalf("%s: calls = %+v err = %v", answer, calls, err)
+		}
+	}
+
+	calls, _, err = run(t, http.StatusGatewayTimeout, "SWITCH_STILL_RUNNING", none, "codex", "--resume", "-m", "Mind the schema.")
+	if err == nil || !strings.Contains(err.Error(), "may still have completed and resumed the request") || !strings.Contains(err.Error(), "the chat before") || len(calls.switches) != 1 || len(calls.resumes) != 0 || len(calls.sends) != 0 {
+		t.Fatalf("timed out: calls = %+v err = %v", calls, err)
+	}
+
+	calls, out, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","settingsUpdated":true,"resumed":true}` }, "--model", "opus", "--resume", "-m", "go on")
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.switches[0]["message"] != nil || len(calls.resumes) != 0 || len(calls.sends) != 1 {
+		t.Fatalf("new model: calls = %+v err = %v", calls, err)
+	}
+	if !strings.Contains(out, "updated demo-1 on claude-code: model opus\nresumed the usage-limited request of demo-1\nOrchestrator accepted the message for demo-1") {
+		t.Fatalf("new model: out = %q", out)
+	}
+
+	calls, _, err = run(t, http.StatusConflict, "CHAT_USAGE_LIMIT_NOT_HELD", none, "--model", "opus", "--resume", "-m", "go on")
+	if err == nil || len(calls.resumes) != 0 || len(calls.sends) != 0 {
+		t.Fatalf("new model refused: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.terminated = true }, "--model", "opus", "--resume")
+	if err == nil || !strings.Contains(err.Error(), "ao session restore demo-1") || len(calls.switches)+len(calls.restores)+len(calls.resumes) != 0 {
+		t.Fatalf("ended session: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", none, "--resume")
+	if err != nil || len(calls.switches) != 0 || !slices.Equal(calls.resumes, []usageLimitResume{{Harness: "claude-code"}}) {
+		t.Fatalf("resume alone: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, http.StatusConflict, "PROVIDER_SWITCH_already_active", none, "codex", "--resume")
+	if err != nil || !slices.Equal(calls.resumes, []usageLimitResume{{Harness: "codex"}}) {
+		t.Fatalf("switched meanwhile: calls = %+v err = %v", calls, err)
+	}
+
+	for _, tc := range []struct {
+		code   string
+		status int
+		unsent bool
+	}{
+		{"CHAT_RESUME_QUEUED", http.StatusConflict, true},
+		{"CHAT_RETRY_BUSY", http.StatusConflict, true},
+		{"CHAT_USAGE_LIMIT_NOT_HELD", http.StatusConflict, false},
+		{"INTERNAL", http.StatusInternalServerError, false},
+		{"CHAT_PROVIDER_FAILED", http.StatusBadGateway, false},
+	} {
+		calls, out, err = run(t, tc.status, tc.code, func(c *switchCommandCalls) { c.postSwitch = true }, "codex", "--resume", "-m", "Mind the schema.", "--json")
+		if ExitCode(err) != 1 || !strings.Contains(out, `"outcome": "switched"`) || !strings.Contains(out, `"messageDelivery": "not_sent"`) || strings.Contains(out, `"resumed"`) || len(calls.sends) != 0 {
+			t.Fatalf("%s after the switch: calls = %+v out = %s err = %v", tc.code, calls, out, err)
+		}
+		again, check := strings.Contains(err.Error(), "run ao session switch demo-1 --resume"), strings.Contains(err.Error(), "Check the chat before resuming it or sending it again")
+		if again != tc.unsent || check == tc.unsent {
+			t.Fatalf("%s after the switch: err = %v", tc.code, err)
+		}
+	}
+
+	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.resumeCode = "CHAT_USAGE_LIMIT_NOT_HELD" }, "--resume", "-m", "go on")
+	if err == nil || ExitCode(err) != 1 || len(calls.sends) != 0 {
+		t.Fatalf("nothing to resume: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.resumeCode = "CHAT_INTERFACE_TRANSITION" }, "--resume")
+	if err == nil || len(calls.resumes) != 1 {
+		t.Fatalf("resume during someone else's move: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", none, "codex", "--resume", "--force")
+	if ExitCode(err) != 2 || len(calls.switches) != 0 {
+		t.Fatalf("--resume --force: calls = %+v err = %v", calls, err)
+	}
+}
+
+func TestSessionSwitchFromSkipsSessionsOfOtherOrchestrators(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.sessions = `{"sessions":[{"id":"demo-1","harness":"claude-code"},{"id":"demo-2","harness":"claude-code"}]}`
+	calls.notMine = "demo-2"
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "--from", "claude", "codex")
+	if err != nil || !strings.Contains(out, "skipped demo-2, not one of your workers") || !strings.Contains(out, "switched 1 sessions from claude-code to codex") {
+		t.Fatalf("out = %q err = %v", out, err)
 	}
 }
 
