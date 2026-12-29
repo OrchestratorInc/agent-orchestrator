@@ -99,6 +99,7 @@ import type { CloudCpCreditLedger,
 	CloudCpProjectResponse,
 	CloudCpSessionPullRequestsResponse,
 	CloudCpSessionReviewState,
+	CloudCpTriggerReviewsRequest,
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
 	CloudCpCommandRun,
@@ -196,6 +197,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
+	CloudCpSessionMoveCancelled,
 	CloudCpSessionStartResponse,
 	CloudCpSessionPinResponse,
 	CloudCpSessionAgentUsageLimitResponse,
@@ -209,6 +211,7 @@ import type { CloudCpCreditLedger,
 	CloudCpAcknowledgeInterfaceTransitionNoticeResponse,
 	CloudCpCancelInterfaceTransitionResponse,
 	CloudCpInterfaceTransitionStatusResponse,
+	CloudCpSavedTerminal,
 	CloudCpStartInterfaceTransitionRequest,
 	CloudCpStartInterfaceTransitionResponse,
 	CloudCpWorkspaceDiff,
@@ -457,10 +460,13 @@ export interface CloudCpClient {
 	 * Stops the session's agent, commits its uncommitted work and pushes its
 	 * branch, for an AO daemon's move/import. An export still running after
 	 * about 50 s answers running, with its moveId; moveId waits on that export.
+	 * newMoveId names the export this starts, so a cancel can name it too.
 	 */
-	exportSessionMove(orgId: string, sessionId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories & { moveId?: string; looseFilesId?: string }): Promise<CloudCpMoveExportResult>;
+	exportSessionMove(orgId: string, sessionId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories & { moveId?: string; newMoveId?: string; looseFilesId?: string }): Promise<CloudCpMoveExportResult>;
 	/** Waits on an export exportSessionMove started and answers as it does. */
 	getSessionMoveExport(orgId: string, sessionId: string, moveId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories): Promise<CloudCpMoveExportResult>;
+	/** Ends the move moveId names: a running export stops, and the agent it stopped starts again. */
+	cancelSessionMove(orgId: string, sessionId: string, moveId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionMoveCancelled>;
 	getSessionStart(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionStartResponse>;
 	/** Chat messages across the organization's sessions the caller can see that contain query. */
 	searchChats(orgId: string, query: { query: string; limit?: number }, options?: CloudCpRequestOptions): Promise<CloudCpChatSearchResponse>;
@@ -493,6 +499,8 @@ export interface CloudCpClient {
 	installOrgHarnessVersion(orgId: string, agent: string, expectedVersion: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
 	/** Have the org's new sessions run the AO-tested release of a harness again (org admins). */
 	resetOrgHarnessVersion(orgId: string, agent: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
+	/** The terminal chat a session had before it moved to Chat, with its output when asked for. */
+	getSavedTerminal(orgId: string, sessionId: string, output: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSavedTerminal>;
 	getInterfaceTransition(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpInterfaceTransitionStatusResponse>;
 	startInterfaceTransition(
 		orgId: string,
@@ -652,6 +660,7 @@ export interface CloudCpClient {
 	triggerSessionReviews(
 		orgId: string,
 		sessionId: string,
+		request?: CloudCpTriggerReviewsRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionReviewState>;
 	cancelSessionReviews(
@@ -979,6 +988,7 @@ export interface CloudCpClient {
 		body: CloudCpPutAgentConnectionRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpProviderConnectionResponse>;
+	deleteUserAgentConnection(agent: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
 	/** Model tokens each of the caller's accounts used in a window (when /me reports agentAccounts). Cursor accounts never appear. */
@@ -1554,15 +1564,19 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { query: { repositories: o?.repositories ? "true" : undefined, looseFiles: o?.looseFiles ? "true" : undefined }, signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId, copyArtifacts: "true" }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, newMoveId: o?.newMoveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
 			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined, copyArtifacts: "true" }, signal: o?.signal })),
+		cancelSessionMove: (orgId, sessionId, moveId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/cancel`, { query: { moveId }, signal: o?.signal }),
 		getSessionStart: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/start`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		deleteSessionArtifact: (orgId, sessionId, path, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts?path=${encodeURIComponent(path)}`, { signal: o?.signal }),
+		getSavedTerminal: (orgId, sessionId, output, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/saved-terminal`, { query: { output: output ? "true" : undefined }, signal: o?.signal }),
 		getInterfaceTransition: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition`, { signal: o?.signal }),
 		startInterfaceTransition: (orgId, sessionId, body, o) =>
@@ -1708,8 +1722,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		getSessionReviewState: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),
-		triggerSessionReviews: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/trigger`, { signal: o?.signal }),
+		triggerSessionReviews: (orgId, sessionId, request, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/trigger`, { body: request, signal: o?.signal }),
 		cancelSessionReviews: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/cancel`, { signal: o?.signal }),
 		deleteSession: (orgId, sessionId, o) =>
@@ -2053,6 +2067,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/providers/${seg(agent)}/models`, { signal: o?.signal }),
 		putUserAgentConnection: (agent, body, o) =>
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
+		deleteUserAgentConnection: (agent, o) => requestVoid("DELETE", `/me/providers/${seg(agent)}`, { signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
 		getAgentAccountTokenUsage: (query, o) =>
 			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),

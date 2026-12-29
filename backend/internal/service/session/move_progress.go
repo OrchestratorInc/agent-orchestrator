@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -28,8 +29,10 @@ type cloudMoves struct {
 	runs   sync.Map // move id -> *moveRun
 	cloner MoveCloner
 
-	mu     sync.Mutex
-	clones map[string]*moveClone // by folder and repositories
+	mu       sync.Mutex
+	clones   map[string]*moveClone // by folder and repositories
+	work     []*moveWork
+	starting map[string]bool // move ids whose session starts here now
 }
 
 type moveRun struct {
@@ -109,11 +112,28 @@ const (
 )
 
 type moveClone struct {
-	run     *moveRun
-	ended   chan struct{}
-	endedAt time.Time
-	project projectsvc.Project
-	err     error
+	run       *moveRun
+	askers    map[string]time.Time // when each move last asked for it
+	cancel    context.CancelCauseFunc
+	cancelled bool
+	ended     chan struct{}
+	endedAt   time.Time
+	project   projectsvc.Project
+	err       error
+}
+
+// leave forgets that moveID asked for the clone, and reports whether no other move waits for it.
+func (c *moveClone) leave(moveID string, now time.Time) bool {
+	if _, asked := c.askers[moveID]; !asked {
+		return false
+	}
+	delete(c.askers, moveID)
+	for _, at := range c.askers {
+		if now.Sub(at) < moveCloneAnswer+10*time.Second {
+			return false
+		}
+	}
+	return true
 }
 
 // CloneForMove starts or joins a clone that outlives the request; ended is false while it runs.
@@ -124,20 +144,27 @@ func (s *Service) CloneForMove(ctx context.Context, moveID string, in projectsvc
 	if s.cloudMoves.cloner == nil {
 		return projectsvc.Project{}, false, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot clone for a move")
 	}
-	key, clone := s.moveCloneOf(moveID, in)
-	answer := time.NewTimer(moveCloneAnswer)
-	defer answer.Stop()
-	select {
-	case <-clone.ended:
-		if ctx.Err() == nil {
-			s.forgetMoveClone(key, clone)
+	project, err = cancellable(ctx, s, moveID, func(ctx context.Context) (projectsvc.Project, error) {
+		key, clone, err := s.moveCloneOf(ctx, moveID, in)
+		if err != nil {
+			return projectsvc.Project{}, err
 		}
-		return clone.project, true, clone.err
-	case <-answer.C:
-		return projectsvc.Project{}, false, nil
-	case <-ctx.Done():
-		return projectsvc.Project{}, false, ctx.Err()
-	}
+		answer := time.NewTimer(moveCloneAnswer)
+		defer answer.Stop()
+		select {
+		case <-clone.ended:
+			ended = true
+			if ctx.Err() == nil {
+				s.forgetMoveClone(key, clone)
+			}
+			return clone.project, clone.err
+		case <-answer.C:
+			return projectsvc.Project{}, nil
+		case <-ctx.Done():
+			return projectsvc.Project{}, ctx.Err()
+		}
+	})
+	return project, ended, err
 }
 
 func (s *Service) forgetMoveClone(key string, clone *moveClone) {
@@ -148,7 +175,7 @@ func (s *Service) forgetMoveClone(key string, clone *moveClone) {
 	}
 }
 
-func (s *Service) moveCloneOf(moveID string, in projectsvc.CloneInput) (key string, clone *moveClone) {
+func (s *Service) moveCloneOf(ctx context.Context, moveID string, in projectsvc.CloneInput) (key string, clone *moveClone, err error) {
 	remoteURLs := append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...)
 	key = in.DestinationParent + "\x00" + strings.Join(remoteURLs, "\x00")
 	if in.Name != nil {
@@ -156,30 +183,43 @@ func (s *Service) moveCloneOf(moveID string, in projectsvc.CloneInput) (key stri
 	}
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
+	if errors.Is(context.Cause(ctx), errMoveCancelled) {
+		return "", nil, errMoveCancelled
+	}
 	maps.DeleteFunc(s.cloudMoves.clones, func(_ string, c *moveClone) bool {
 		return !c.endedAt.IsZero() && s.clock().Sub(c.endedAt) > moveCloneKept
 	})
 	clone = s.cloudMoves.clones[key]
-	if clone == nil {
+	if clone == nil || clone.cancelled {
 		labels := make([]string, len(remoteURLs))
 		for i, remoteURL := range remoteURLs {
 			labels[i] = repositoryLabel(remoteURL)
 		}
-		clone = &moveClone{run: newMoveRun(labels), ended: make(chan struct{})}
+		previous := clone
+		clone = &moveClone{run: newMoveRun(labels), askers: map[string]time.Time{}, ended: make(chan struct{})}
+		cloneCtx, cancel := context.WithCancelCause(s.backgroundContext)
+		clone.cancel = cancel
 		if s.cloudMoves.clones == nil {
 			s.cloudMoves.clones = map[string]*moveClone{}
 		}
 		s.cloudMoves.clones[key] = clone
-		go s.runMoveClone(key, clone, in)
+		go func() {
+			if previous != nil {
+				<-previous.ended
+			}
+			s.runMoveClone(cloneCtx, key, clone, in)
+		}()
 	}
 	if clone.endedAt.IsZero() {
+		clone.askers[moveID] = s.clock()
 		s.cloudMoves.runs.Store(moveID, clone.run)
 	}
-	return key, clone
+	return key, clone, nil
 }
 
-func (s *Service) runMoveClone(key string, clone *moveClone, in projectsvc.CloneInput) {
-	ctx, cancel := context.WithTimeout(s.backgroundContext, moveCloneLimit)
+func (s *Service) runMoveClone(ctx context.Context, key string, clone *moveClone, in projectsvc.CloneInput) {
+	defer clone.cancel(nil)
+	ctx, cancel := context.WithTimeout(ctx, moveCloneLimit)
 	defer cancel()
 	clone.project, clone.err = s.cloudMoves.cloner.CloneForMove(ctx, in, func(repository int, progress projectsvc.CloneProgress) {
 		if progress.Done {
@@ -190,13 +230,16 @@ func (s *Service) runMoveClone(key string, clone *moveClone, in projectsvc.Clone
 			repo.Phase, repo.Percent, repo.Bytes, repo.Attempt = progress.Phase, progress.Percent, progress.Bytes, progress.Attempt
 		})
 	})
-	if clone.err != nil {
+	switch {
+	case clone.err != nil && errors.Is(context.Cause(ctx), errMoveCancelled):
+		clone.err = errMoveCancelled
+	case clone.err != nil:
 		s.moveLog().WarnContext(ctx, "move: clone failed", "err", clone.err)
 	}
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
 	clone.endedAt = s.clock()
-	if clone.err == nil {
+	if s.cloudMoves.clones[key] == clone && (clone.err == nil || clone.cancelled) {
 		delete(s.cloudMoves.clones, key)
 	}
 	s.cloudMoves.runs.Range(func(moveID, run any) bool {

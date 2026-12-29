@@ -81,6 +81,7 @@ import type {
   PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
+  SavedTerminal,
   Session,
   SessionArtifactAccess,
   SessionRenderAccess,
@@ -871,6 +872,21 @@ export class CloudClient {
     );
   }
 
+  /** The terminal chat a session had before it moved to Chat, with its output when asked for. */
+  getSavedTerminal(
+    orgId: string,
+    sessionId: string,
+    options: RequestOptions & { output?: boolean } = {},
+  ): Promise<SavedTerminal> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/saved-terminal${options.output ? "?output=true" : ""}`,
+      ),
+      { signal: options.signal },
+    );
+  }
+
   startSessionInterfaceTransition(
     orgId: string,
     sessionId: string,
@@ -1441,7 +1457,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(
@@ -1452,7 +1468,7 @@ export class CloudClient {
 
   putAgentProviderConnection(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     input: PutAgentProviderConnectionInput,
     options: RequestOptions = {},
   ): Promise<{ providerConnection: RedactedProviderConnection }> {
@@ -1471,7 +1487,7 @@ export class CloudClient {
 
   async deleteAgentProviderConnection(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     options: RequestOptions = {},
   ): Promise<void> {
     const response = await this.authorizedFetch(

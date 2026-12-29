@@ -99,7 +99,7 @@ const switchFailure = vi.hoisted(() => ({
 }));
 
 const configState = vi.hoisted(() => ({
-	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined,
+	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined, clearError: vi.fn(),
 }));
 
 const sideMocks = vi.hoisted(() => ({
@@ -243,7 +243,9 @@ vi.mock("./ChatWorkspace", async () => {
 			onRollback,
 			onPromoteQueuedTurn,
 			hostAway,
+			sendBlockedReason,
 		}: {
+			sendBlockedReason?: string;
 			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
@@ -339,6 +341,7 @@ vi.mock("./ChatWorkspace", async () => {
 						Open report link
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
+					<div data-testid="send-blocked">{sendBlockedReason}</div>
 					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
@@ -479,8 +482,8 @@ describe("SessionChatSurface recovery", () => {
 });
 
 describe("SessionChatSurface on a host that missed its checks", () => {
-	const view = (client: QueryClient, missedCheck: boolean) => {
-		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck: true as const } : {}) }];
+	const view = (client: QueryClient, missedCheck?: RemoteHost["missedCheck"]) => {
+		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck } : {}) }];
 		act(() => publishSavedRemoteHosts(hosts));
 		return (
 			<Wrapper client={client}>
@@ -496,18 +499,32 @@ describe("SessionChatSurface on a host that missed its checks", () => {
 		conversationState.snapshot = snapshotFor(session.id);
 		conversationState.refreshError = "Could not load this remote conversation.";
 		const client = new QueryClient();
-		const { rerender } = render(view(client, true));
+		const { rerender } = render(view(client, "silent"));
 		expect(screen.queryByText("Could not load this remote conversation.")).toBeNull();
 		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
-		rerender(view(client, false));
+		rerender(view(client));
 		expect(screen.getByText("Could not load this remote conversation.")).toBeVisible();
 		expect(screen.getByTestId("host-away")).toHaveTextContent("false");
+	});
+
+	it("keeps the chat, says the host is away and holds sends only while its connection is silent", () => {
+		conversationState.snapshot = snapshotFor(session.id);
+		const client = new QueryClient();
+		const { rerender } = render(view(client, "silent"));
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		expect(screen.getByTestId("send-blocked")).toHaveTextContent("Your message stays here");
+		expect(screen.getByText(`Rendered ${session.id}`)).toBeVisible();
+		rerender(view(client, "answering"));
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
+		rerender(view(client));
+		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
 	});
 
 	it("shows the reconnecting page, not an error, for a chat with nothing kept", () => {
 		conversationState.snapshot = undefined;
 		conversationState.error = "Failed to fetch";
-		render(view(new QueryClient(), true));
+		render(view(new QueryClient(), "silent"));
 		expect(screen.getByRole("heading", { name: "Reconnecting to Air…" })).toBeVisible();
 		expect(screen.queryByText("Failed to fetch")).toBeNull();
 	});
@@ -1651,6 +1668,23 @@ describe("SessionChatSurface search reveal", () => {
 		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-2"));
 		expect(screen.getByTestId("annotation-text")).toHaveTextContent("timeout");
 		expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
+	});
+
+	it("only brings the chat forward for a docked request, which a chat loaded earlier may not hold yet", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onSelectChat = vi.fn();
+		requestSessionSearchReveal("sess-1", { messageId: "ask-1", text: "", docked: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} onSelectChat={onSelectChat} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(onSelectChat).toHaveBeenCalled());
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky" }));
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "ask-2", text: "", docked: true }));
+		expect(onSelectChat).toHaveBeenCalledTimes(3);
+		expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1");
 	});
 
 	// A match on another machine is keyed by host and id. This machine's open

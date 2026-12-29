@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -26,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // These run against a real SQLite store rather than a mock, because the point is
@@ -3241,8 +3241,17 @@ type harness struct {
 	reconciled   []domain.SessionID
 	reconcileErr error
 
+	interruptHookMu sync.Mutex
+	interruptHooks  []domain.SessionID
+
 	clockMu sync.Mutex
 	clock   time.Time
+}
+
+func (h *harness) interruptHookSessions() []domain.SessionID {
+	h.interruptHookMu.Lock()
+	defer h.interruptHookMu.Unlock()
+	return append([]domain.SessionID(nil), h.interruptHooks...)
 }
 
 // advance moves the injected clock. Needed where an ordering rule is expressed in
@@ -3363,6 +3372,11 @@ func newHarnessInWorkspace(
 		},
 		RecheckAccount: func(domain.SessionID, domain.AgentHarness) {
 			h.accountRechecks.Add(1)
+		},
+		OnInterrupt: func(id domain.SessionID) {
+			h.interruptHookMu.Lock()
+			h.interruptHooks = append(h.interruptHooks, id)
+			h.interruptHookMu.Unlock()
 		},
 		NewID: func() string {
 			counterMu.Lock()
@@ -7985,6 +7999,44 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 }
 
+func TestBlockedReportIsAskedInAnIdleChatUntilAMessageSettlesIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ask := func(report string) string {
+		t.Helper()
+		if err := h.svc.AskReport(ctx, testSession, report, "Need the staging API key."); err != nil {
+			t.Fatal(err)
+		}
+		return domain.ReportQuestionPrefix + report
+	}
+	open := func() (ids []string) {
+		pending, err := h.st.ListProjectPendingInteractions(ctx, testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range pending {
+			ids = append(ids, item.RequestID)
+		}
+		return ids
+	}
+	first := ask("rpt_1")
+	if !hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") || !slices.Equal(open(), []string{first}) {
+		t.Fatalf("signals = %v, open = %v", h.activity.snapshot(), open())
+	}
+	var asMessage *ports.ChatInputAnswerMessage
+	err := h.ctrl.ResolveInput(ctx, first, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "It is in 1Password"}})
+	if !errors.As(err, &asMessage) || asMessage.Text != "It is in 1Password" {
+		t.Fatalf("answer = %v, want it returned as the next message", err)
+	}
+	ask("rpt_2")
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "Use the mock instead", ClientMessageID: "from-orchestrator", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatal(err)
+	}
+	if left := open(); len(left) != 0 {
+		t.Fatalf("the orchestrator unblocked it, but %v is still open", left)
+	}
+}
+
 func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -8062,6 +8114,77 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	})
 }
 
+func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
+	agentStopped := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
+	agentRunning := &liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: newFakeConversation()}}
+	for name, restarted := range map[string]ports.ChatConversation{"agent kept running": agentRunning, "agent stopped too": agentStopped} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			ctx := context.Background()
+			signals := &recordingActivity{}
+			var ids atomic.Int32
+			start := func(conv ports.ChatConversation, providerConversationID string) (*chatsvc.Service, *chatsvc.Controller) {
+				svc := chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st, Activity: signals, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+					Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("ask-restart-%d", ids.Add(1)) },
+				})
+				t.Cleanup(func() { svc.StopAll(ctx) })
+				controller, err := svc.Start(ctx, chatsvc.StartConfig{
+					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+					WorkspacePath: t.TempDir(), ProviderConversationID: providerConversationID,
+				})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				return svc, controller
+			}
+			provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+			first, controller := start(provider, "")
+			if _, err := first.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "ask-restart"}); err != nil {
+				t.Fatal(err)
+			}
+			open, err := controller.AskQuestions(ctx, []askuser.Question{{Question: "Which first?"}, {Question: "Which next?"}}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+				return s.Turns[0].State == domain.TurnStateCompleted && len(s.Activities) == 1 && s.Activities[0].TurnID == s.Turns[0].ID
+			})
+			if restarted == ports.ChatConversation(agentStopped) {
+				err = first.TerminateAll(ctx)
+			} else {
+				first.StopAll(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, _, err := st.GetSession(ctx, testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.Metadata.ProviderConversationID = provider.ProviderConversationID()
+			if err := st.UpdateSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			asked := countActivitySignals(signals.snapshot(), domain.ActivityWaitingInput, "chat.input.requested")
+
+			_, controller = start(restarted, provider.ProviderConversationID())
+			if got := countActivitySignals(signals.snapshot(), domain.ActivityWaitingInput, "chat.input.requested"); got != asked+1 {
+				t.Fatalf("the restart reported the open question %d times, want once", got-asked)
+			}
+			answer := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Tests", "question_1": "Docs"}}
+			var asMessage *ports.ChatInputAnswerMessage
+			if err := controller.ResolveInput(ctx, open.RequestID, answer); !errors.As(err, &asMessage) || asMessage.Text != "Which first? Tests\nWhich next? Docs" {
+				t.Fatalf("answer after the restart = %v, want it returned as the next message", err)
+			}
+			if err := controller.ResolveInput(ctx, open.RequestID, answer); errors.As(err, &asMessage) {
+				t.Fatal("the answer went out twice")
+			}
+		})
+	}
+}
+
 func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -8109,6 +8232,9 @@ func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	}
 	if len(kept) != 2 || !strings.Contains(kept[0].Text, "Ask again") || kept[1].Text != "keep me" || !kept[1].AuthoredByUser {
 		t.Fatalf("kept %+v; want the closed question and the queued message", kept)
+	}
+	if open, err := h.st.HasPendingConversationInteractions(ctx, h.ctrl.ConversationID()); err != nil || open {
+		t.Fatalf("question open after the move took its note = %v, %v", open, err)
 	}
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "late", ClientMessageID: "c3"}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
 		t.Fatalf("send while the move stops the chat = %v", err)

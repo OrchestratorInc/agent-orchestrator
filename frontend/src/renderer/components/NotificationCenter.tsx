@@ -2,10 +2,10 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { AppLink } from "./AppLink";
 import { CloudMark } from "./CloudMark";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
 	AtSign,
@@ -44,8 +44,8 @@ import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts"
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
-import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST, parseRefKey, refKey, sessionUiKey, type HostId } from "../lib/hosts";
@@ -71,7 +71,6 @@ import { useNotificationBellRing } from "../lib/notification-bell-anchor";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
-	isShownInSession,
 	isNotificationAllowed,
 	remoteNotificationSource,
 	type NotificationPreferences,
@@ -96,7 +95,7 @@ import { useCloudNotifications } from "../hooks/useCloudNotifications";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
-import type { CloudCpNotification } from "../lib/cloud-cp/types";
+import type { CloudCpNotification, CloudCpSession } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
@@ -359,10 +358,19 @@ function NotificationWorkspaceState({
 	return <>{children({ retryWorkspace, loadedRemoteSessionIds, sessionMeta, sessionsReady, terminatedIds, workspaceError: workspaceError || remoteWorkspaces.failedHostIds.length > 0 })}</>;
 }
 
-/** Whether a session's agent is in front of the person: its own surface shows and Settings does not cover it. */
-function agentOnScreen(uiSessionId: string): boolean {
-	const { settingsModal, visibleTerminalKindBySession } = useUiStore.getState();
-	return settingsModal === null && visibleTerminalKindBySession[uiSessionId] === "worker";
+type ShellRoute = { hostId?: string; sessionId?: string; orchestratorId?: string; orchestratorHost?: string };
+
+/** Whether a session is the one open in front of the person, its own page or its orchestrator's, with Settings not covering it. */
+function sessionOpen(queryClient: QueryClient, route: ShellRoute, sessionId: string | undefined, hostId?: string): boolean {
+	if (!sessionId || useUiStore.getState().settingsModal !== null) return false;
+	if (route.sessionId) return route.sessionId === sessionId && route.hostId === hostId;
+	if (!route.orchestratorId || route.orchestratorHost !== hostId) return false;
+	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? (hostId ? cachedRemoteWorkspaces(queryClient, hostId) : undefined);
+	const workspace = workspaces?.find((item) => item.id === route.orchestratorId);
+	if (workspace?.sessions.some((session) => session.id === sessionId && isOrchestratorSession(session))) return true;
+	if (hostId) return false;
+	return queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }).some(([, sessions]) => Array.isArray(sessions) &&
+		sessions.some((session) => session.id === sessionId && session.projectId === route.orchestratorId && session.kind === "orchestrator"));
 }
 
 export function NotificationRuntime() {
@@ -409,25 +417,19 @@ export function NotificationRuntime() {
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
 	) : 0;
-	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string };
-	const routeRef = useRef(params);
-	routeRef.current = params;
+	const params = useParams({ strict: false }) as ShellRoute;
+	const orchestratorHost: unknown = useSearch({ strict: false, select: (search) => (search as { host?: unknown }).host });
+	const route: ShellRoute = { ...params, orchestratorHost: typeof orchestratorHost === "string" ? orchestratorHost : undefined };
+	const routeRef = useRef(route);
+	routeRef.current = route;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
 	const remoteUnreadPageBoundary = useRef(new Map<HostId, { createdAt: bigint; id: string }>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
 	const seenCloudIds = useRef<{ scope: string; ids: Set<string> } | undefined>(undefined);
 	const shownCloudNotifications = useRef(new Map<string, CloudCpNotification>());
 
-	// Being on the session route is not the same as watching the agent: its pane
-	// renders one terminal at a time, so a shell or reviewer tab hides the agent
-	// while the route is unchanged. Only report the session whose agent terminal
-	// is the one on screen. Read the store imperatively — this feeds a getter for
-	// the long-lived SSE connection, which needs the current value, not a render.
-	const getVisibleAgentSessionId = useCallback(() => {
-		const { hostId, sessionId } = routeRef.current;
-		if (!sessionId || hostId) return undefined;
-		return agentOnScreen(sessionId) ? sessionId : undefined;
-	}, []);
+	// Read imperatively: the long-lived SSE connection needs the current route, not a render.
+	const isSessionOpen = useCallback((sessionId: string) => sessionOpen(queryClient, routeRef.current, sessionId), [queryClient]);
 
 	// The transport lives as long as the shell, so it reads the latest opener.
 	// Pressing a toast opens the session it is about, even for a PR event (the
@@ -448,12 +450,12 @@ export function NotificationRuntime() {
 			})
 			.catch(() => undefined);
 	}, [queryClient]);
-	// A notification also shows as a toast as it arrives, unless it is the on-screen agent asking for input (the OS rule, `watched`).
-	const onArrived = useCallback((notification: NotificationDTO, watched: boolean) => {
-		if (watched || !notificationsRevampEnabled(useUiStore.getState())) return;
+	// A notification also shows as a popup as it arrives, unless its session is open or the OS already showed it.
+	const onArrived = useCallback((notification: NotificationDTO, alerted: boolean) => {
+		if (alerted || !notificationsRevampEnabled(useUiStore.getState()) || !shouldAlert(notification.type, "local")) return;
 		const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId);
 		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification), () => readLocalFromToast(notification.id));
-	}, [queryClient, readLocalFromToast]);
+	}, [queryClient, readLocalFromToast, shouldAlert]);
 	const shouldAlertLocal = useCallback(
 		(notification: NotificationDTO) => shouldAlert(notification.type, "local"),
 		[shouldAlert],
@@ -470,10 +472,18 @@ export function NotificationRuntime() {
 			.filter(isLocalNotificationToastKey));
 	}, []);
 	useEffect(
-		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal, onArrived, onRemoved).connect(),
-		[getVisibleAgentSessionId, onArrived, onRemoved, queryClient, shouldAlertLocal],
+		() => createNotificationsTransport(queryClient, isSessionOpen, shouldAlertLocal, onArrived, onRemoved).connect(),
+		[isSessionOpen, onArrived, onRemoved, queryClient, shouldAlertLocal],
 	);
+	const remoteClears = useRef(new Map<HostId, number>());
+	const remoteDeleted = useRef(new Set<string>());
 	useEffect(() => connectRemoteNotificationStreams(queryClient, (hostId, removed) => {
+		if (removed.kind === "deleted") {
+			remoteDeleted.current.add(notificationKey(hostId, removed.id));
+			if (remoteDeleted.current.size > 512) remoteDeleted.current.delete(remoteDeleted.current.values().next().value!);
+		} else {
+			remoteClears.current.set(hostId, (remoteClears.current.get(hostId) ?? 0) + 1);
+		}
 		if (removed.kind === "deleted") {
 			dismissNotificationToasts([remoteNotificationToastKey(hostId, removed.id)]);
 			return;
@@ -518,21 +528,29 @@ export function NotificationRuntime() {
 				if (shownRemoteNotifications.current.size > 256) {
 					shownRemoteNotifications.current.delete(shownRemoteNotifications.current.keys().next().value!);
 				}
-				const { hostId, sessionId } = routeRef.current;
-				const watched = isShownInSession(notification.type) && hostId === host.hostId &&
-					sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
-					agentOnScreen(sessionUiKey(sessionId, hostId));
+				const watched = sessionOpen(queryClient, routeRef.current, notification.sessionId, host.hostId) &&
+					document.visibilityState === "visible" && document.hasFocus();
+				const remoteHostId = host.hostId;
+				const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId, { hostId: remoteHostId });
+				const clears = remoteClears.current.get(remoteHostId) ?? 0;
+				const showPopup = () => {
+					if ((remoteClears.current.get(remoteHostId) ?? 0) !== clears || remoteDeleted.current.has(notificationKey(remoteHostId, notification.id)) ||
+						!shouldAlert(notification.type, remoteNotificationSource(remoteHostId))) return;
+					showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
+						() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
+				};
 				void aoBridge.notifications.show({
 					id,
 					title: `${host.label}: ${notification.title}`,
 					body: notification.body || undefined,
 					type: notification.type,
 					watched,
+					alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
+				}).then((shown) => {
+					if (!watched && !shown?.toasted) showPopup();
+				}, () => {
+					if (!watched) showPopup();
 				});
-				const remoteHostId = host.hostId;
-				const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId, { hostId: remoteHostId });
-				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
-					() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
 			}
 			for (const id of currentIds) {
 				previousIds.delete(id);
@@ -579,26 +597,34 @@ export function NotificationRuntime() {
 			if (shownCloudNotifications.current.size > 256) {
 				shownCloudNotifications.current.delete(shownCloudNotifications.current.keys().next().value!);
 			}
-			const { hostId, sessionId } = routeRef.current;
-			const watched = isShownInSession(notification.type) && !hostId && Boolean(sessionId) &&
-				sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
-				agentOnScreen(sessionUiKey(sessionId!));
+			const watched = sessionOpen(queryClient, routeRef.current, notification.sessionId) &&
+				document.visibilityState === "visible" && document.hasFocus();
+			// Without a project there is nowhere to go, so the card only announces it.
+			const { sessionId: cloudSessionId, projectId: cloudProjectId } = notification;
+			const cloudNotificationId = notification.id;
+			const provider = sessionProvider(queryClient, cloudSessionId, { cloud: true });
+			const identity = cloudIdentityRef.current;
+			const showPopup = () => {
+				if (cloudIdentityRef.current !== identity || !shouldAlert(notification.type, "cloud") ||
+					!cloudItemsRef.current.some((item) => item.id === cloudNotificationId)) return;
+				showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
+					recordManualWorkerOpen(cloudSessionId);
+					void captureRendererEvent("ao.notifications.opened", { target: "session" });
+					navigateToSessionRef.current(cloudProjectId, cloudSessionId);
+				} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
+			};
 			void aoBridge.notifications.show({
 				id,
 				title: notification.title,
 				body: notification.body || undefined,
 				type: notification.type,
 				watched,
+				alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
+			}).then((shown) => {
+				if (!watched && !shown?.toasted) showPopup();
+			}, () => {
+				if (!watched) showPopup();
 			});
-			// Without a project there is nowhere to go, so the card only announces it.
-			const { sessionId: cloudSessionId, projectId: cloudProjectId } = notification;
-			const cloudNotificationId = notification.id;
-			const provider = sessionProvider(queryClient, cloudSessionId, { cloud: true });
-			if (!watched) showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
-				recordManualWorkerOpen(cloudSessionId);
-				void captureRendererEvent("ao.notifications.opened", { target: "session" });
-				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
-			} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
 		}
 	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
 

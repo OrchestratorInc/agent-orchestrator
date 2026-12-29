@@ -774,7 +774,7 @@ describe("SessionArtifactsView", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(document.querySelector("iframe")).toHaveAttribute("src", "http://ao-inline-artifact.sess-1.localhost/report.html");
-		expect(document.querySelector("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+		expect(document.querySelector("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-same-origin");
 		expect(screen.getByTestId("artifact-view").parentElement).toHaveClass("hidden");
 		// Page and source are a single choice in the file's name menu.
 		await userEvent.click(screen.getByRole("button", { name: "report.html" }));

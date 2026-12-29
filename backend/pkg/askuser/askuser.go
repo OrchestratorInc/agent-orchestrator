@@ -5,6 +5,7 @@
 package askuser
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -63,6 +64,8 @@ type Question struct {
 	Header      string   `json:"header,omitempty"`
 	Options     []Option `json:"options,omitempty"`
 	MultiSelect bool     `json:"multiSelect,omitempty"`
+	// OwnAnswerLabel replaces "Something else" on the box the user can write in. Agents cannot set it.
+	OwnAnswerLabel string `json:"-"`
 }
 
 // Request is the tool's arguments.
@@ -99,7 +102,7 @@ func InputSchema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"question":    text("The full question, ending with a question mark."),
-			"header":      text("Optional: a very short label for the question, such as Next step."),
+			"header":      text("A few words that name the problem or decision, such as \"Disk is full: clear old build files?\". The user sees only this in lists and notifications."),
 			"options":     map[string]any{"type": "array", "maxItems": MaxOptions, "items": option, "description": "2 to 4 choices. Leave out for an open question."},
 			"multiSelect": map[string]any{"type": "boolean", "description": "Let the user pick more than one option."},
 		},
@@ -166,6 +169,9 @@ func Form(questions []Question) (string, map[string]any) {
 		property := map[string]any{"type": "string", "title": title, "description": question.Question}
 		if len(question.Options) == 0 {
 			property["title"] = "Answer"
+			if question.Header != "" {
+				property["title"] = question.Header
+			}
 			required = append(required, id)
 			properties[id] = property
 			continue
@@ -185,13 +191,38 @@ func Form(questions []Question) (string, map[string]any) {
 			property["oneOf"] = choices
 		}
 		properties[id] = property
+		mark := map[string]any{"questionId": id, "isCustomAnswer": true}
+		if question.OwnAnswerLabel != "" {
+			mark["label"] = question.OwnAnswerLabel
+		}
 		properties[id+"_custom"] = map[string]any{
 			"type": "string", "title": "Other",
-			"_meta": map[string]any{customAnswerMetaKey: map[string]any{"questionId": id, "isCustomAnswer": true}},
+			"_meta": map[string]any{customAnswerMetaKey: mark},
 		}
 	}
 	schema := map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	return questions[0].Question, schema
+}
+
+// FormQuestions reads the question texts back from a form's JSON schema.
+func FormQuestions(schema []byte) []Question {
+	var form struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if json.Unmarshal(schema, &form) != nil {
+		return nil
+	}
+	var out []Question
+	for index := range MaxQuestions {
+		field, ok := form.Properties[fieldID(index)]
+		if !ok {
+			break
+		}
+		out = append(out, Question{Question: field.Description})
+	}
+	return out
 }
 
 // Answers reads each question's picks and written answer from the form's content.

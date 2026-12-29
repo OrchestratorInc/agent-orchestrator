@@ -463,7 +463,11 @@ func actionableUsageLimitTurn(ctx context.Context, turns Store, source domain.Co
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil {
 		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
-	return validateUsageLimitRetry(ctx, turns, store, source, false)
+	err := validateUsageLimitRetry(ctx, turns, store, source)
+	if errors.Is(err, ErrTurnRunning) {
+		return errors.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
+	}
+	return err
 }
 
 func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
@@ -485,8 +489,8 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
-	var err error
-	if limit := source.UsageLimit; limit != nil && !limit.AutoResume {
+	prompt, err := s.store.RetryPrompt(ctx, source.ConversationID, source.ID)
+	if limit := source.UsageLimit; err == nil && prompt.Origin == domain.MessageOriginHuman && limit != nil && !limit.AutoResume {
 		if limit.ResetsAt == nil {
 			err = s.resolveTurnUsageLimitReset(ctx, source, h.sourceAccount)
 		}

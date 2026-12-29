@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
-vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("../orchestrator/v2Setting", () => ({ useOrchestratorV2: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 const announce = vi.hoisted(() => vi.fn());
 vi.mock("react-native", () => ({
@@ -224,6 +224,11 @@ describe("over a request card", () => {
 		expect(retry).toHaveLength(1);
 		await act(async () => { retry[0].props.onPress(); });
 		expect(onRetryMachine).toHaveBeenCalledOnce();
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={down} onRetryMachine={onRetryMachine} retryingMachine />); });
+		const checking = roundButton("Checking connection");
+		expect(checking).toHaveLength(1);
+		expect(checking[0].props.accessibilityState).toEqual({ disabled: true, busy: true });
+		expect(roundButton("Retry connection")).toHaveLength(0);
 	});
 
 	it("has nothing to retry while reconnecting, and nothing to say when live", async () => {

@@ -5,6 +5,7 @@ import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { Feather } from "../icons";
+import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -110,7 +111,7 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 							onPress={() => void change(folder.path, () => backend.addRepo(projectId, folder.path))}
 						/>
 					))}
-					{loading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading repos" /></View> : null}
+					{loading ? <View style={styles.loading}><LoadingState label="Loading repos" /></View> : null}
 					{config && !loading && !foldersError && offered.length === 0 ? <Text style={styles.empty}>No other repos found on this machine</Text> : null}
 					{foldersError ? <Text accessibilityRole="alert" style={styles.error}>{foldersError}</Text> : null}
 				</View>

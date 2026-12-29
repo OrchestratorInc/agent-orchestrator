@@ -402,6 +402,18 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
 	});
 
+	it("shows Orchestrator V2 right after Appearance without Developer mode, off by default", async () => {
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) =>
+			(path === "/api/v1/settings" ? { data: { orchestratorMode: "v1" } } : { data: undefined }) as never);
+		renderForm("general");
+		const toggle = await screen.findByRole("switch", { name: "Orchestrator V2" });
+		get.mockRestore();
+		expect(toggle).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Developer mode" })).not.toBeChecked();
+		const section = toggle.closest("section");
+		expect(section?.previousElementSibling).toContainElement(screen.getByRole("heading", { name: "Appearance" }));
+	});
+
 	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
 		const user = userEvent.setup();
 		renderForm("general");

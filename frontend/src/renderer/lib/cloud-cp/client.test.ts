@@ -420,7 +420,7 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/settings");
 		expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PATCH", body: JSON.stringify({ config: { autoReview: false } }) }));
 		const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
-		expect(headers.get("X-AO-Client-Agents")).toBe("claude-code,codex,cursor,opencode,agy");
+		expect(headers.get("X-AO-Client-Agents")).toBe("claude-code,codex,cursor,opencode,agy,grok");
 		expect(headers.get("Authorization")).toBe("Bearer token");
 		expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("X-AO-Client-Agents")).toBe(false);
 	});
@@ -977,6 +977,15 @@ describe("move export", () => {
 		expect([calls[1]?.[0], calls[1]?.[1].method]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1?copyArtifacts=true", "GET"]);
 		await client.exportSessionMove("org", "s", { moveId: "exp-1" }).catch(() => undefined);
 		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1&copyArtifacts=true");
+	});
+
+	it("asks for an export under an id of its own, and cancels the move that id names", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ branchMayBePushed: true, agentStopped: false }, 200));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.exportSessionMove("org", "s", { newMoveId: "exp-1" });
+		expect(await client.cancelSessionMove("org", "s", "exp-1")).toEqual({ branchMayBePushed: true, agentStopped: false });
+		const url = "https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move";
+		expect((fetchImpl.mock.calls as Array<[string, RequestInit]>).map(([to, init]) => [init.method, to])).toEqual([["POST", `${url}/export?newMoveId=exp-1&copyArtifacts=true`], ["POST", `${url}/cancel?moveId=exp-1`]]);
 	});
 
 	it("keeps a timed-out export's details", async () => {

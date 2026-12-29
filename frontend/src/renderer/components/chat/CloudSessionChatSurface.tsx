@@ -1,3 +1,4 @@
+import { chatSinceMove } from "../../lib/bot-chat";
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
@@ -14,7 +15,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -109,7 +110,8 @@ import type { SharedPerson } from "../../lib/person-color";
 import { flushSync } from "react-dom";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
 import type { ComposerMentionSource } from "./ChatComposer";
-import { mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, type ComposerMention } from "../../lib/cloud-mentions";
+import type { ComposerBot } from "./botMentions";
+import { eventMentions, mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, type ComposerMention } from "../../lib/cloud-mentions";
 import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/cloud-notifications";
 import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
@@ -1046,6 +1048,27 @@ export function cloudMessageBody(text: string, display?: { text: string; content
 	return { text, ...(display.text ? { displayText: display.text } : {}), content: display.content };
 }
 
+/** A composer message as Cloud sends it: the agent's text with quotes and captures inlined, its files as ids, and how the transcript shows it. */
+export function cloudComposerMessage(
+	text: string,
+	displayText: string | undefined,
+	excerpts: readonly ChatDraftExcerptReference[] | undefined,
+	fileReferences: readonly ChatFileReference[] | undefined,
+	snapshot: Pick<ConversationSnapshot, "items">,
+): { sentText: string; displayText: string; attachmentIds: string[]; content: ConversationContentSummary[] } {
+	const numbered = excerpts?.some(ref => ref.snapshot?.referenceFormat === "numbered-v1") || fileReferences?.some(ref => ref.referenceFormat === "numbered-v1");
+	const message = numbered
+		? cloudMessageAttachments(displayText ?? text, displayText, [])
+		: cloudMessageAttachments(text, displayText, fileReferences);
+	const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	return {
+		sentText: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
+		displayText: message.displayText,
+		attachmentIds: message.attachmentIds,
+		content: cloudAnnotationContent(excerpts, fileReferences),
+	};
+}
+
 /** The quoted messages and file captures a Cloud message attaches, as the content blocks a local message keeps for them. */
 export function cloudAnnotationContent(excerpts: readonly ChatDraftExcerptReference[] = [], fileReferences: readonly ChatFileReference[] = []): ConversationContentSummary[] {
 	return [
@@ -1064,6 +1087,18 @@ export function cloudAnnotationContent(excerpts: readonly ChatDraftExcerptRefere
 		}),
 		...fileReferences.map((reference) => ({ type: "file_reference", fileReference: reference, annotationId: reference.id, annotationOrder: reference.order })),
 	].sort((a, b) => (a.annotationOrder ?? 0) - (b.annotationOrder ?? 0));
+}
+
+/** A queued message's quotes as a steer row reads them, under excerpt.reference. */
+function steerContent(content: readonly ConversationContentSummary[] | undefined): ConversationContentSummary[] | undefined {
+	if (!content?.length) return undefined;
+	return content.map((block) => block.type !== "excerpt" ? block : {
+		type: "excerpt", text: block.text,
+		excerpt: { selectedText: block.text, reference: {
+			id: block.annotationId, order: block.annotationOrder, conversationId: block.sourceConversationId,
+			messageId: block.sourceMessageId, revision: block.sourceRevision, text: block.text, comment: block.comment, snapshot: block.snapshot,
+		} },
+	});
 }
 
 function latestLoginCandidate(snapshot: ConversationSnapshot) {
@@ -1202,6 +1237,8 @@ export function toSnapshot(
 					item.detail.clientMessageId = sentId;
 				}
 				if (!item.detail.pending) delete item.detail.queuedTurnId;
+				const content = steerContent(item.detail.content as ConversationContentSummary[] | undefined);
+				if (content) item.detail.content = content;
 			}
 		}
 		if (shown) items.push(shown);
@@ -1366,6 +1403,8 @@ export function CloudSessionChatSurface({
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
 	itemFilter,
+	arrival,
+	movedAt,
 	welcomeHeading,
 	welcomeLead,
 	welcomePrompts,
@@ -1390,6 +1429,10 @@ export function CloudSessionChatSurface({
 	 * the ordinary session chat.
 	 */
 	itemFilter?: (items: ConversationItem[]) => ConversationItem[];
+	/** The chat is still moving out of its terminal: what is sent waits for this and goes once it is here. */
+	arrival?: () => Promise<void>;
+	/** When this chat left its terminal: it shows only what came after. */
+	movedAt?: string;
 	welcomeHeading?: string;
 	welcomeLead?: ReactNode;
 	welcomePrompts?: boolean;
@@ -1976,7 +2019,7 @@ export function CloudSessionChatSurface({
 		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
+		resumeCloudSession(client, cloud.orgId, session.id, { baseUrl, userId }).catch((error: unknown) => {
 			if (!active || !(error instanceof CloudCpError)) return;
 			// A session deleted under this view says so, and a plan's usage limit
 			// shows in the limit nudge; any other refusal leaves the session's own
@@ -1986,7 +2029,7 @@ export function CloudSessionChatSurface({
 			if (pause) setWakePlanPause({ sessionId: session.id, pause });
 		});
 		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	}, [baseUrl, client, cloud?.orgId, ready, session.id, planHeld, userId]);
 	// The refusal was this pause's: once the session is seen running again, a
 	// later pause (idle, say) is not the plan's.
 	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
@@ -2501,13 +2544,23 @@ export function CloudSessionChatSurface({
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
 	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow]);
+	// A queued message steered into the running turn (the queue's Steer). The
+	// control plane records the request and its outcome on the queued turn's
+	// events, so the chat reads them back after a remount: the message shows as
+	// steering until the agent takes it, and back in the queue, with the reason,
+	// when it does not. Without queued-steer the queue offers no Steer: a
+	// control plane that cannot record it would leave the message queued.
+	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
-	const shownSnapshot = useMemo(
-		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
-		[itemFilter, snapshot],
-	);
+	// A reply with quotes steers as a message steered in from the queue, which needs queued-steer.
+	const sinceMove = useMemo(() => (movedAt ? chatSinceMove(snapshot.items, movedAt) : undefined), [movedAt, snapshot.items]);
+	const shownSnapshot = useMemo(() => {
+		const steerable = queuedSteerOffered ? { ...snapshot, supportsSteerExcerpts: true } : snapshot;
+		if (arrival) return { ...steerable, items: [] };
+		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
+	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
 	// Read before the filter drops the prompts that mark them.
-	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot) : undefined), [itemFilter, snapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot, cloud?.orchestratorV2 === true) : undefined), [cloud?.orchestratorV2, itemFilter, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
@@ -2784,7 +2837,7 @@ export function CloudSessionChatSurface({
 			const key = clientMessageId ?? crypto.randomUUID();
 			const composerEpoch = leaseRef.current.epoch;
 			const held = heldSequence(session.id);
-			showSend({ clientMessageId: key, kind: "steer", payload: { turnId: workerTurn.id, text, ...(mentions?.length ? { mentions } : {}) } });
+			showSend({ clientMessageId: key, kind: "steer", payload: { turnId: workerTurn.id, text, ...(mentions?.length ? { mentions: eventMentions(mentions) } : {}) } });
 			let accepted;
 			try {
 				accepted = await client.steerTurn(cloud.orgId, session.id, workerTurn.id, {
@@ -2812,13 +2865,6 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
-	// A queued message steered into the running turn (the queue's Steer). The
-	// control plane records the request and its outcome on the queued turn's
-	// events, so the chat reads them back after a remount: the message shows as
-	// steering until the agent takes it, and back in the queue, with the reason,
-	// when it does not. Without queued-steer the queue offers no Steer: a
-	// control plane that cannot record it would leave the message queued.
-	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	const continueOffered = offering.features.includes(TURN_CONTINUE_FEATURE) && !readOnly && session.isTerminated !== true;
 	// One id per stopped turn until the control plane answers, so a click after an unanswered Continue cannot send it twice.
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number }>(undefined);
@@ -2895,7 +2941,7 @@ export function CloudSessionChatSurface({
 		})));
 		showSend({
 			clientMessageId, kind: "message", ...(preview.steer ? { steerInto: workerTurn?.id } : {}),
-			payload: { text: preview.text, attachments, ...(preview.mentions?.length ? { mentions: preview.mentions } : {}) },
+			payload: { text: preview.text, attachments, ...(preview.mentions?.length ? { mentions: eventMentions(preview.mentions) } : {}) },
 		});
 		return () => settleSend(cloud?.orgId, session.id, clientMessageId);
 	};
@@ -3208,7 +3254,8 @@ export function CloudSessionChatSurface({
 		enabled: mentionsOn && settledMentionQuery !== undefined,
 		staleTime: 30_000,
 		retry: false,
-		placeholderData: (previous) => previous,
+		// Another chat's list never stands in for this one's: it can offer this chat's own orchestrator.
+		placeholderData: (previous, query) => query?.queryKey[2] === (cloud?.orgId ?? "") && query.queryKey[3] === session.id ? previous : undefined,
 		queryFn: ({ signal }) => probeCloudInbox(baseUrl, () =>
 			client.listMentionCandidates(cloud?.orgId ?? "", session.id, { q: (settledMentionQuery ?? "").trim(), limit: 20 }, { signal })),
 	});
@@ -3218,6 +3265,11 @@ export function CloudSessionChatSurface({
 		workspaceName: activeOrg?.id === cloud?.orgId ? mentionWorkspaceName(activeOrg?.displayName) : undefined,
 		selfUserId: me,
 	} : undefined, [activeOrg?.displayName, activeOrg?.id, cloud?.orgId, me, mentionCandidates.data, mentionsOn]);
+	// The organization's other Cloud orchestrators this person can write to; never this computer's or another machine's.
+	const composerBots = useMemo<ComposerBot[] | undefined>(() => {
+		const orchestrators = mentionsOn && offering.features.includes(ORCHESTRATOR_MENTIONS_FEATURE) ? mentionCandidates.data?.orchestrators : undefined;
+		return orchestrators?.length ? orchestrators.map(({ projectId, name, look }) => ({ id: projectId, name, look })) : undefined;
+	}, [mentionCandidates.data?.orchestrators, mentionsOn, offering.features]);
 	// A chip naming this person, or a team a mention reached them through, is tinted.
 	// Read from the cache: the shell's bell is the inbox's one fetching observer.
 	const inbox = useCachedQueryData<CloudCpNotificationListResponse>(cloudInboxQueryKey(baseUrl, userId), true);
@@ -3423,7 +3475,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
-			hasOlder={history?.hasOlder}
+			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
@@ -3517,10 +3569,10 @@ export function CloudSessionChatSurface({
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
 			busy={send.isPending}
-			controllerTransitioning={controllerTransitioning}
+			controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 			newWorkDisabled={newWorkDisabled}
 			accountMoving={accountMoving}
-			accountMoveQueues={accountMoveQueues}
+			accountMoveQueues={accountMoveQueues || Boolean(arrival)}
 			commandError={commandFailure ? commandFailure.summary : modelsError}
 			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
@@ -3632,31 +3684,46 @@ export function CloudSessionChatSurface({
 					return sent;
 				});
 			} : undefined}
-			onSteer={workerTurn && collaboration?.steer !== "none" && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
+			// A message for another agent is not guidance for the running turn, so it queues.
+			onSteer={workerTurn && collaboration?.steer !== "none" && snapshot.capabilities?.includes("steer") && !pendingSwitch ? (text, attachments, clientMessageId, recoverOnly, mentions, excerpts) => {
 				const files = splitCloudAttachmentReferences(text);
-				if (files.attachmentIds.length
-					? queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)
-					: !attachments?.length && quotesComment(files.text)) {
-					// A steer cannot carry files or the quotesOthers mark: it goes as a message, then is steered in from the queue.
+				const filesSteerable = !files.attachmentIds.length || offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE);
+				// A steer cannot carry quotes or the quotesOthers mark either.
+				const quoted = Boolean(excerpts?.length) || (!files.attachmentIds.length && !attachments?.length && quotesComment(files.text));
+				const steersFromQueue = !mentions?.some((mention) => mention.kind === "bot") && (files.attachmentIds.length > 0 || quoted) && queuedSteerOffered && filesSteerable;
+				// Nor does a steer reach a mentioned orchestrator: the message waits its turn here and goes to them now.
+				const namesOrchestrator = Boolean(mentions?.some((mention) => mention.kind === "bot"));
+				if (steersFromQueue || quoted || namesOrchestrator) {
+					// Sent as a message, which carries its files and quotes, then steered in from the queue: a steer
+					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+					// A quote that cannot be steered so is queued with the message rather than dropped.
 					const composerEpoch = leaseRef.current.epoch;
 					const key = clientMessageId ?? crypto.randomUUID();
+					const message = cloudComposerMessage(text, text, excerpts, [], snapshot);
+					const display = message.content.length ? { text: message.displayText, content: message.content } : undefined;
 					showSend({
-						clientMessageId: key, kind: "message", ...(queuedSteerOffered ? { steerInto: workerTurn.id } : {}),
-						payload: { text: files.text, ...(files.attachmentIds.length ? { attachments: sentCloudAttachments(text, files.attachmentIds) } : {}), ...(mentions?.length ? { mentions } : {}) },
+						clientMessageId: key, kind: "message", ...(steersFromQueue ? { steerInto: workerTurn.id } : {}),
+						payload: {
+							...cloudMessageBody(message.sentText, display),
+							...(message.attachmentIds.length ? { attachments: sentCloudAttachments(text, message.attachmentIds) } : {}),
+							...(mentions?.length ? { mentions: eventMentions(mentions) } : {}),
+						},
 					});
 					return send.mutateAsync({
-						sessionId: session.id, orgId: cloud?.orgId, text: files.text, attachmentIds: files.attachmentIds, clientMessageId: key, mentions,
+						sessionId: session.id, orgId: cloud?.orgId, text: message.sentText, attachmentIds: message.attachmentIds, clientMessageId: key, mentions,
+						...(display ? { display } : {}),
 					}).then((sent) => {
 						if (!queuedSteerOffered || conversationOf.current.session.id !== session.id) {
 							settleSend(cloud?.orgId, session.id, key, { steerInto: undefined });
 							return { status: "accepted" as const };
 						}
-						const queuedTurnId = eventTurnID(sent.event);
+						const queuedTurnId = steersFromQueue ? eventTurnID(sent.event) : undefined;
 						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
-						return { status: "accepted" as const, queuedTurnId };
+						return { status: "accepted" as const, ...(queuedTurnId ? { queuedTurnId } : {}) };
 					}, (error: unknown) => {
 						const reason = refusedSendReason(error);
-						if (reason === undefined) throw error;
+						// A first attempt's refusal sent nothing; a retry's may follow one that did.
+						if (recoverOnly || reason === undefined) throw error;
 						// The composer says why, so the chat does not say it too.
 						send.reset();
 						return { status: "not-accepted" as const, reason };
@@ -3714,21 +3781,16 @@ export function CloudSessionChatSurface({
 				// worker writes the real paths: no reference reaches the agent or the
 				// transcript. New attachments share one numbered reference section;
 				// prepared legacy payloads retain their original formatting.
-				const numbered = excerpts?.some(ref => ref.snapshot?.referenceFormat === "numbered-v1") || fileReferences?.some(ref => ref.referenceFormat === "numbered-v1");
-				const message = numbered
-					? cloudMessageAttachments(displayText ?? text, displayText, [])
-					: cloudMessageAttachments(text, displayText, fileReferences);
-				const content = cloudAnnotationContent(excerpts, fileReferences);
-				const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+				const message = cloudComposerMessage(text, displayText, excerpts, fileReferences, snapshot);
+				const { content, sentText } = message;
 				// The session this send targets: a retry after it must not follow a later switch.
 				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
-				const sentText = message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText;
 				showSend({
 					clientMessageId, kind: "message",
 					payload: {
 						...cloudMessageBody(sentText, content.length ? { text: message.displayText, content } : undefined),
 						...(message.attachmentIds.length ? { attachments: sentCloudAttachments(displayText ?? text, message.attachmentIds) } : {}),
-						...(mentions?.length ? { mentions } : {}),
+						...(mentions?.length ? { mentions: eventMentions(mentions) } : {}),
 					},
 				});
 				const unsent = (error: unknown) => {
@@ -3752,7 +3814,8 @@ export function CloudSessionChatSurface({
 				};
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
-				const deliver = () => {
+				const deliver = async () => {
+					if (arrival) await arrival();
 					if (!pendingSwitch) {
 						return sendMessage().then((sent) => {
 							const gate = retryGate.current;
@@ -3820,6 +3883,7 @@ export function CloudSessionChatSurface({
 			annotationNavigationRequest={annotationNavigation.request}
 			onAnnotationNavigationHandled={annotationNavigation.handled}
 			composerMentions={composerMentions}
+			composerBots={composerBots}
 			sidePane={asidePane}
 			focusMessage={chatMentionFocus}
 			onFocusMessageDone={onMentionFocusDone}

@@ -100,6 +100,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
+						flushStorage: () => undefined,
 						openChromeExtensions: async () => undefined,
 						scanImportFolder: async ({ path }: { path: string }) => ({ path, repos: [] }),
 						checkAncestorRepo: async () => undefined,
@@ -187,6 +188,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -215,6 +217,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				cloudMove: {
 					uploadArtifacts: async () => ({ left: [] }),
 					downloadArtifacts: async () => ({ files: [], left: [] }),
+					cancelArtifacts: () => undefined,
 					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
@@ -321,6 +324,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
@@ -1239,6 +1244,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
+						flushStorage: () => undefined,
 						openChromeExtensions: async () => undefined,
 						scanImportFolder: async ({ path }: { path: string }) => ({ path, repos: [] }),
 						checkAncestorRepo: async () => undefined,
@@ -1322,6 +1328,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -1350,6 +1357,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				cloudMove: {
 					uploadArtifacts: async () => ({ left: [] }),
 					downloadArtifacts: async () => ({ files: [], left: [] }),
+					cancelArtifacts: () => undefined,
 					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
@@ -1456,6 +1464,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
