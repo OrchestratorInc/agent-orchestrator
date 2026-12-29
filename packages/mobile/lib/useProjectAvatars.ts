@@ -16,6 +16,8 @@ import { useApp } from "./store";
 /** Project key -> its last picture URL. */
 const URLS_KEY = "ao.projectAvatarUrls";
 const DIRECTORY = "project-avatars";
+const RETRY_MS = 5_000;
+const MAX_RETRY_MS = 5 * 60_000;
 
 let stored: Record<string, string> | null = null;
 let storedLoad: Promise<void> | null = null;
@@ -79,16 +81,20 @@ function keptFile(url: string): string | undefined {
 	}
 }
 
-/** Fetches the picture to disk, once per launch; a failure keeps the kept file. */
+/** Fetches the picture to disk, once per launch; a failure keeps the kept file, or tries again when there is none. */
 function fetchPicture(url: string) {
 	if (fetchedThisLaunch.has(url)) return;
 	fetchedThisLaunch.add(url);
+	download(url, RETRY_MS);
+}
+
+function download(url: string, retryMs: number) {
 	void (async () => {
 		const dir = directory();
 		const partial = new File(dir, `${avatarFileName(url)}.part`);
 		if (partial.exists) partial.delete();
 		const downloaded = await File.downloadFileAsync(url, partial, { idempotent: true });
-		if (!((downloaded.size ?? 0) > 0)) return downloaded.delete();
+		if (!((downloaded.size ?? 0) > 0)) throw new Error("empty picture");
 		const target = new File(dir, avatarFileName(url));
 		// The same picture as the kept one stays put: replacing it would pull the
 		// file from under a square drawing it. Same bytes, not same size: an
@@ -97,11 +103,12 @@ function fetchPicture(url: string) {
 			downloaded.delete();
 			return;
 		}
-		if (target.exists) target.delete();
-		downloaded.move(target);
+		downloaded.moveSync(target, { overwrite: true });
 		files.set(url, target.uri);
 		notify();
-	})().catch(() => {});
+	})().catch(() => {
+		if (!keptFile(url)) setTimeout(() => download(url, Math.min(retryMs * 2, MAX_RETRY_MS)), retryMs);
+	});
 }
 
 /**
