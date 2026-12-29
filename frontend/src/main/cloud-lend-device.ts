@@ -64,7 +64,7 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 
 	const save = (next: Stored) => {
 		stored = next;
-		writing = writing.then(async () => {
+		writing = writing.catch(() => undefined).then(async () => {
 			await mkdir(deps.dataDir(), { recursive: true, mode: 0o700 });
 			const staging = `${file()}.${process.pid}.tmp`;
 			await writeFile(staging, JSON.stringify(next), { mode: 0o600 });

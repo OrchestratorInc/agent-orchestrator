@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -66,6 +66,16 @@ describe("cloud lend device", () => {
 
 		const refused = await setup({ request: async () => ({ status: 501, body: JSON.stringify({ message: "Local hands is not offered here." }) }) });
 		await expect(refused.device.setScreen(true)).rejects.toThrow("Local hands is not offered here.");
+	});
+
+	it("saves again after a write failed", async () => {
+		const { dir, deps, device } = await setup();
+		deps.dataDir = () => path.join(dir, "file", "below");
+		await writeFile(path.join(dir, "file"), "");
+		await expect(device.setScreen(true)).rejects.toThrow();
+		deps.dataDir = () => dir;
+		await device.setScreen(true);
+		expect(JSON.parse(await readFile(path.join(dir, CLOUD_LEND_FILE), "utf8"))).toMatchObject({ rows: { screen: true } });
 	});
 
 	it("forgets a revoked token and switches the row off", async () => {

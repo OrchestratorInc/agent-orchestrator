@@ -248,11 +248,14 @@ export function startCloudLend(deps: CloudLendDeps) {
 	/** The step whose sign-in the person is doing now. While set, no other step runs. */
 	let signingIn: string | undefined;
 	let socket: LendSocket | undefined;
+	let deviceId = "";
 	let connected = false;
 	let stopped = false;
 	let generation = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let backoff = 1_000;
+
+	const ranOn = (app?: string) => ({ deviceId, name: deps.name(), ...(app ? { app } : {}) });
 
 	const send = (message: unknown) => {
 		if (socket && connected) socket.send(`${JSON.stringify(message)}\n`);
@@ -427,8 +430,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 		throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", message);
 	};
 
-	/** Finds or asks for the grant this step runs under, and checks it covers the step. */
+	/** Finds or asks for the grant this step runs under, checks it covers the step, and counts the step. */
 	const admit = async (call: Call, args: Record<string, unknown>, resolved: Resolved, signal: AbortSignal): Promise<LendGrant> => {
+		if (signal.aborted) throw signal.reason;
 		const { app, names, button } = resolved;
 		const step = describeStep(call.tool, args, button);
 		let grant = sessionGrant(call.session.id);
@@ -475,6 +479,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}, signal));
 			if (!allowed) throw new LendRefusal("denied", "LOCAL_CONFIRMATION_DENIED", "The person didn't confirm this step.");
 		}
+		if (!live(grant)) throw new LendRefusal("failed", "LOCAL_STOPPED", "The grant ended while the person was asked.");
+		grant.stepsUsed += 1;
+		if (grant.once) grant.state = "ended";
+		reportGrant(grant);
 		return grant;
 	};
 
@@ -518,7 +526,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			.map((image) => ({ mediaType: image.mimeType === "image/jpeg" ? "image/jpeg" : "image/png", data: image.data as string }));
 		let result: unknown = answer.stepError ? { result: answer.result, stepError: answer.stepError } : answer.result ?? {};
 		if (JSON.stringify(result).length > MAX_RESULT_BYTES) result = { truncated: true, message: "The step's output was over 1 MiB." };
-		return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name(), ...(app ? { app } : {}) }, result, images };
+		return { callId: call.callId, status: "ok", ranOn: ranOn(app), result, images };
 	};
 
 	const filterWindows = (raw: unknown, grant: LendGrant): unknown => {
@@ -556,19 +564,16 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (call.tool === "tools") {
 				const offered = await Promise.race([deps.computerUse("tools", "cloud", undefined, signal), aborted]);
 				const tools = Array.isArray(offered) ? offered.filter((tool) => LEND_TOOLS.has(String((tool as { name?: unknown })?.name))) : [];
-				return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name() }, result: { tools: [...tools, SIGN_IN_TOOL] } };
+				return { callId: call.callId, status: "ok", ranOn: ranOn(), result: { tools: [...tools, SIGN_IN_TOOL] } };
 			}
 			if (signingIn) throw new LendRefusal("paused", "LOCAL_SIGN_IN", "The person is signing in on this computer. Try again when they're done.");
 			if (call.tool === SIGN_IN_TOOL.name) {
 				const result = await signIn(call, args, signal);
-				return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name() }, result };
+				return { callId: call.callId, status: "ok", ranOn: ranOn(), result };
 			}
 			const resolved = await Promise.race([resolveCall(call, args, signal), aborted]);
 			app = resolved.app;
 			const grant = await Promise.race([oneAtATime(call.session.id, () => admit(call, args, resolved, signal)), aborted]);
-			grant.stepsUsed += 1;
-			if (grant.once) grant.state = "ended";
-			reportGrant(grant);
 			const raw = await Promise.race([
 				deps.computerUse("call", "cloud", { tool: call.tool, arguments: args, sessionId: `cloud-${call.session.id}` }, signal),
 				aborted,
@@ -583,7 +588,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 				: new LendRefusal("failed", (error as { code?: string })?.code || "LOCAL_STEP_FAILED", (error as Error)?.message || "The step failed.");
 			return {
 				callId: call.callId, status: refusal.status,
-				ranOn: { deviceId: "", name: deps.name(), ...(app ? { app } : {}) },
+				ranOn: ranOn(app),
 				error: { code: refusal.code, message: refusal.message },
 			};
 		} finally {
@@ -625,17 +630,27 @@ export function startCloudLend(deps: CloudLendDeps) {
 		}
 	};
 
+	const cancelReconnect = () => {
+		clearTimeout(retry);
+		retry = undefined;
+	};
+
 	const scheduleReconnect = () => {
 		if (stopped || retry) return;
-		retry = setTimeout(() => {
-			retry = undefined;
-			void connect();
-		}, backoff);
+		retry = setTimeout(connect, backoff);
 		backoff = Math.min(backoff * 2, 30_000);
 	};
 
-	const connect = async () => {
+	const connect = () => {
+		cancelReconnect();
 		const mine = ++generation;
+		dial(mine).catch((error: unknown) => {
+			deps.log?.("[cloud-lend] could not connect", error);
+			if (mine === generation) scheduleReconnect();
+		});
+	};
+
+	const dial = async (mine: number) => {
 		if (stopped || !deps.rows().screen) return;
 		const [base, device] = await Promise.all([deps.controlPlane(), deps.device()]);
 		if (mine !== generation || stopped || !deps.rows().screen) return;
@@ -644,6 +659,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 		const opened = deps.connect(url.toString(), { authorization: `Bearer ${device.token}` });
 		socket = opened;
+		deviceId = device.deviceId;
 		opened.on("open", () => {
 			if (socket !== opened) return;
 			connected = true;
@@ -685,7 +701,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		});
 	};
 
-	void connect();
+	connect();
 
 	return {
 		/** Rows or sign-in changed: reconnect, or stop lending. */
@@ -693,6 +709,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (!deps.rows().screen) {
 				stopAll(`${deps.name()} stopped lending its screen.`);
 				generation++;
+				cancelReconnect();
+				backoff = 1_000;
 				socket?.close(1000, "rows off");
 				socket = undefined;
 				connected = false;
@@ -703,7 +721,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 				send({ type: "rows", rows: deps.rows() });
 				return;
 			}
-			if (!socket) void connect();
+			if (!socket) connect();
 		},
 		/** The menu-bar Stop: ends every grant and fails the steps in flight. */
 		stopUse() {
@@ -712,7 +730,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		grants: () => [...grants.values()],
 		dispose() {
 			stopped = true;
-			if (retry) clearTimeout(retry);
+			cancelReconnect();
 			stopAll(`${deps.name()} stopped lending its screen.`);
 			socket?.close(1000, "quit");
 			socket = undefined;

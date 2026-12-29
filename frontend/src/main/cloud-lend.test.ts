@@ -119,7 +119,7 @@ describe("cloud lend", () => {
 		const socket = await open();
 		const first = await step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
 		expect(cards[0]).toMatchObject({ kind: "grant", app: "Simulator", sensitive: false, why: "The simulator only runs on the Mac.", task: "fix the iOS build" });
-		expect(first).toMatchObject({ status: "ok", ranOn: { name: "Work MacBook", app: "Simulator" }, images: [{ mediaType: "image/png", data: "iVBORw0K" }] });
+		expect(first).toMatchObject({ status: "ok", ranOn: { deviceId: "d1", name: "Work MacBook", app: "Simulator" }, images: [{ mediaType: "image/png", data: "iVBORw0K" }] });
 		expect(socket.ofType("progress").map((m) => m.state)).toEqual(["waiting_for_person", "running"]);
 		const grant = socket.ofType("grant").at(-1)?.grant as { scope: { apps: string[] }; stepsUsed: number; stepBudget: number };
 		expect(grant).toMatchObject({ scope: { apps: ["Simulator"] }, stepsUsed: 1, stepBudget: STEP_BUDGET, endsWithTurn: true });
@@ -181,6 +181,30 @@ describe("cloud lend", () => {
 		await step(socket, "c1", "click", { pid: 7 });
 		await step(socket, "c2", "click", { pid: 7 });
 		expect(cards.filter((card) => card.kind === "grant")).toHaveLength(2);
+	});
+
+	it("asks for each of two steps sent together when the person allows once", async () => {
+		const { open, step, cards } = setup({ answer: "once" });
+		const socket = await open();
+		await Promise.all([step(socket, "c1", "click", { pid: 7 }), step(socket, "c2", "click", { pid: 7 })]);
+		expect(cards.map((card) => card.kind)).toEqual(["grant", "grant"]);
+	});
+
+	it("never asks for a step cancelled while it waited for another step's answer", async () => {
+		const { open, step, deps } = setup();
+		let answer: (choice: GrantChoice) => void = () => undefined;
+		deps.ask = vi.fn(() => new Promise<GrantChoice>((resolve) => { answer = resolve; }));
+		const socket = await open();
+		const first = step(socket, "c1", "click", { pid: 7 });
+		await vi.waitFor(() => expect(deps.ask).toHaveBeenCalledTimes(1));
+		const second = step(socket, "c2", "click", { pid: 7 });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		socket.receive({ type: "cancel", callId: "c2" });
+		expect(await second).toMatchObject({ status: "failed" });
+		answer("deny");
+		await first;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(deps.ask).toHaveBeenCalledTimes(1);
 	});
 
 	it("a 15-minute grant expires, and a turn's end ends a task grant", async () => {
@@ -253,6 +277,31 @@ describe("cloud lend", () => {
 		expect(socket.ofType("result")[0].result).toMatchObject({ error: { code: "LOCAL_STOPPED" } });
 		expect(harness.lend.grants()).toHaveLength(0);
 		expect(harness.calls.filter((call) => (call.body as { tool?: string })?.tool === "click")).toHaveLength(0);
+	});
+
+	it("keeps one connection when the switch goes off and on while it waits to reconnect", async () => {
+		vi.useFakeTimers();
+		try {
+			const { lend, sockets, setRows, deps } = setup();
+			await vi.advanceTimersByTimeAsync(0);
+			sockets[0].emit("open");
+			sockets[0].emit("close", 1006, Buffer.from(""));
+			setRows({ screen: false, browser: false });
+			lend.update();
+			setRows({ screen: true, browser: false });
+			lend.update();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(sockets).toHaveLength(2);
+
+			deps.controlPlane = async () => { throw new Error("no address yet"); };
+			sockets[1].emit("close", 1006, Buffer.from(""));
+			await vi.advanceTimersByTimeAsync(1_000);
+			deps.controlPlane = async () => "https://cloud.example";
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(sockets).toHaveLength(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("forgets the token when AO Cloud revokes it, and doesn't fight a replacing copy", async () => {
@@ -331,8 +380,17 @@ describe("window scope", () => {
 		await step(socket, "c1", "click", { pid: 7 });
 		const unnamed = await step(socket, "c2", "press_key", { key: "a" });
 		expect(unnamed).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
-		const byName = await step(socket, "c3", "run_steps", { app: "Mail", steps: [{ click: { x: 1, y: 1 } }] });
-		expect(byName.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		for (const [index, args] of [
+			{ app: "Mail", steps: [{ click: { x: 1, y: 1 } }] },
+			{ steps: [] },
+			{ steps: [{ wait_for: { text: "Inbox" } }], observe: { include_screenshot: true } },
+			{ pid: 7, window_id: 1, steps: [{ wait_for: { pid: 9, window_id: 2, text: "Inbox" } }] },
+			{ pid: 7, window_id: 1, steps: [{ click: { element_index: 3, target: { element_index: 2 } } }] },
+			{ pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:3", target: { element_token: "s5:2" } } }] },
+		].entries()) {
+			const refused = await step(socket, `batch-${index}`, "run_steps", args);
+			expect(refused.error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		}
 		expect(ran(calls, "press_key")).toHaveLength(0);
 		expect(ran(calls, "run_steps")).toHaveLength(0);
 	});

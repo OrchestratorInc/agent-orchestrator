@@ -16,7 +16,9 @@ let absentUntil = 0;
 export function ComputerRequestBanner({ sessionId }: { sessionId?: string }) {
 	const { client, status, account } = useCloud();
 	const router = useRouter();
-	const watching = useIsFocused() && useForeground() && status === "ready";
+	const focused = useIsFocused();
+	const foreground = useForeground();
+	const watching = focused && foreground && status === "ready";
 	const accountId = account?.id;
 	const [listed, setListed] = useState<{ accountId?: string; requests: ComputerRequest[] }>();
 

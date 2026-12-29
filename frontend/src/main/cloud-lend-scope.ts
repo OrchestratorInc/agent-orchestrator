@@ -91,14 +91,22 @@ function windowOf(args: Record<string, unknown>, where: string): WindowRef | und
 	return { pid: pids[0], windowId: windowIds[0] };
 }
 
-function tokenOf(args: Record<string, unknown>): string | undefined {
-	const target = record(args.target);
-	const token = args.element_token ?? target.element_token;
+/** An element argument, in args or its target; refused when the two disagree. */
+function elementArg(args: Record<string, unknown>, key: string, where: string): unknown {
+	const values = [args[key], record(args.target)[key]].filter((value) => value !== undefined && value !== null);
+	if (new Set(values.map((value) => String(value).trim())).size > 1) {
+		throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: the ${key} in target differs from the one beside it.`);
+	}
+	return values[0];
+}
+
+function tokenOf(args: Record<string, unknown>, where: string): string | undefined {
+	const token = elementArg(args, "element_token", where);
 	return typeof token === "string" && token.trim() ? token.trim() : undefined;
 }
 
-function indexOf(args: Record<string, unknown>): number | undefined {
-	const value = args.element_index ?? record(args.target).element_index;
+function indexOf(args: Record<string, unknown>, where: string): number | undefined {
+	const value = elementArg(args, "element_index", where);
 	const index = typeof value === "string" ? Number(value) : value;
 	return typeof index === "number" && Number.isInteger(index) ? index : undefined;
 }
@@ -142,7 +150,7 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 	const action = (stepName: string, stepArgs: Record<string, unknown>, batch: WindowRef | undefined, where: string): LendAction => {
 		const own = windowOf(stepArgs, where);
 		if (own) windows.push(own);
-		const token = tokenOf(stepArgs);
+		const token = tokenOf(stepArgs, where);
 		if (token) {
 			const snapshot = tokenSnapshot(token);
 			if (!snapshot) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: ${token} isn't an element_token from a window read.`);
@@ -152,7 +160,7 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 		if (!window && !token) {
 			throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: name the window's pid and window_id (from list_windows), or an element_token from get_window_state.`);
 		}
-		return { tool: stepName, args: stepArgs, window, token, index: indexOf(stepArgs) };
+		return { tool: stepName, args: stepArgs, window, token, index: indexOf(stepArgs, where) };
 	};
 	if (tool !== "run_steps") return { actions: [action(tool, args, undefined, tool)], windows, tokens };
 
@@ -167,7 +175,12 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 	}
 	const steps = Array.isArray(args.steps) ? args.steps : [];
 	const actions = steps.flatMap((raw, index) => {
-		const { name, args: given } = stepAction(record(raw));
+		const step = record(raw);
+		for (const key of ["wait_for", "expect"]) {
+			const own = windowOf(record(step[key]), `run_steps step ${index + 1} ${key}`);
+			if (own) windows.push(own);
+		}
+		const { name, args: given } = stepAction(step);
 		if (!name) return [];
 		const { tool: runsAs, args: stepArgs } = stepTool(name, given);
 		const where = `run_steps step ${index + 1} (${name})`;
@@ -176,6 +189,9 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 		}
 		return [action(runsAs, stepArgs, batch, where)];
 	});
+	if (!windows.length && !tokens.length) {
+		throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "run_steps: name the window's pid and window_id (from list_windows).");
+	}
 	return { actions, windows, tokens };
 }
 
