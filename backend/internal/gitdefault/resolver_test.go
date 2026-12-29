@@ -472,3 +472,29 @@ func TestResolveSkipsGHCredentialRetryForNonGitHubRemote(t *testing.T) {
 		t.Fatalf("ls-remote calls = %d, want 1 (no gh retry for non-GitHub remote)", lsRemoteCalls)
 	}
 }
+
+func TestRefreshAndResolveKeepCachedHeadWhenFollowRemoteHeadIsNever(t *testing.T) {
+	origin, repo := remoteRepo(t, "main")
+	runGit(t, origin, "branch", "dev")
+	runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/dev")
+	runGit(t, repo, "config", "remote.origin.followRemoteHEAD", "never")
+
+	resolver := New("", nil)
+	ctx := context.Background()
+	if err := resolver.RefreshRemoteHead(ctx, ctx, repo); err != nil {
+		t.Fatalf("RefreshRemoteHead: %v", err)
+	}
+	if got := gitOutput(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+		t.Fatalf("after refresh, cached remote HEAD = %q, want refs/remotes/origin/main", got)
+	}
+	resolution, err := resolver.Resolve(ctx, ctx, repo)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolution.Branch != "main" || resolution.Source != SourceCachedRemoteHead {
+		t.Fatalf("resolution = %#v, want cached main", resolution)
+	}
+	if got := gitOutput(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+		t.Fatalf("after resolve, cached remote HEAD = %q, want refs/remotes/origin/main", got)
+	}
+}
