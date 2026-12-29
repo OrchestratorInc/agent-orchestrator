@@ -409,3 +409,41 @@ func TestTrackListsASavedFileBeyondTheWalkLimitOnceRegistered(t *testing.T) {
 		t.Fatalf("the first of %d files listed lacks the saved one", len(files))
 	}
 }
+
+type renameOnRegisterStore struct {
+	versionStore
+	rename func()
+}
+
+func (s renameOnRegisterStore) RegisterSavedSessionArtifacts(ctx context.Context, id domain.SessionID, at time.Time) error {
+	s.rename()
+	return s.versionStore.RegisterSavedSessionArtifacts(ctx, id, at)
+}
+
+func TestRenameWhileRegisteringASavedFileKeepsTheArtifact(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("draft.html", "report")
+	h.write("shot.png", "shot")
+	h.tick()
+	h.tick()
+	before := h.register("draft.html")
+	if err := h.store.MarkSessionArtifactSaved(h.ctx, h.sess.ID, domain.SessionArtifactRegistration{Path: "shot.png"}, h.sess.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	h.cap.store = renameOnRegisterStore{h.store, func() { h.rename("draft.html", "report.html") }}
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := h.cap.Track(h.ctx, h.sess, rows)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("Track = %+v, %v", files, err)
+	}
+	for _, file := range files {
+		if !file.Registered || (file.Path == "report.html" && file.ID != before.ID) {
+			t.Fatalf("file = %+v, want it registered and report.html to keep ID %s", file, before.ID)
+		}
+	}
+}

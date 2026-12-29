@@ -255,6 +255,10 @@ func (c *Capturer) scanAll(ctx context.Context, sess domain.SessionRecord) ([]do
 func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
 	c.trackMu.Lock()
 	defer c.trackMu.Unlock()
+	return c.trackLocked(ctx, sess, rows)
+}
+
+func (c *Capturer) trackLocked(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	observation, err := sessionartifacts.Observe(ctx, dir, sessionartifacts.RegisteredPaths(rows))
 	if err != nil {
@@ -281,10 +285,7 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 	if err != nil {
 		return files, nil //nolint:nilerr // registered; the next read lists them so
 	}
-	if again, err := sessionartifacts.Observe(ctx, dir, sessionartifacts.RegisteredPaths(updated)); err == nil {
-		observation = again
-	}
-	return observation.Apply(updated), nil
+	return c.trackLocked(ctx, sess, updated)
 }
 
 // Registering a saved file while nothing else is registered would hide every other file.
