@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -583,12 +584,18 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// The review and chat services and the hook route start before the SCM
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
+	var cancelBrowserSession atomic.Pointer[browsersvc.Service]
 	createdPRs := &createdPRClaimer{}
 	orchestratorAlerts := orchestratorNotifications{store: store, settings: settingsSvc}
 	notificationWriter.SetOrchestratorWaiting(orchestratorAlerts.waiting)
 	chatSvc := chatsvc.New(chatsvc.Options{
-		PRChanged:           reviewRefresher.RequestSessionRefresh,
-		PRCreated:           createdPRs.ClaimCreatedPRs,
+		PRChanged: reviewRefresher.RequestSessionRefresh,
+		PRCreated: createdPRs.ClaimCreatedPRs,
+		OnInterrupt: func(sessionID domain.SessionID) {
+			if svc := cancelBrowserSession.Load(); svc != nil {
+				svc.CancelSession(sessionID)
+			}
+		},
 		Notify:              notificationWriter.Notify,
 		ResolveNotification: notificationWriter.Resolve,
 		RepliesNotify:       settingsSvc.NotificationsRevampEnabled,
@@ -1052,6 +1059,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
+	scriptsAvailable := func() bool {
+		status := browserBroker.Status()
+		return !status.Connected || status.RunAvailable
+	}
+	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, scriptsAvailable)
 	sessMgr.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	sessionSvc.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
@@ -1307,6 +1319,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
 		getSession:   store.GetSession,
 		sideByHostID: chatSvc.SideByHostID,
+		scriptsOn:    settingsSvc.BrowserScriptsEnabled,
 		backgroundCI: settingsSvc.BackgroundCIEnabled,
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
@@ -1369,6 +1382,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	browserService.UseLender(lender)
+	browserService.UseScriptsSetting(settingsSvc.BrowserScriptsEnabled)
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
@@ -1380,6 +1394,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		browserService.UseChrome(chrome.broker, chrome.targets, log)
 		browserChrome = chrome
 	}
+	cancelBrowserSession.Store(browserService)
 	browserLive := httpd.NewBrowserLiveHub(browserStreamBroker, sessionSvc, func() bool {
 		state, err := mobilebridge.Load(bs.ConfigPath)
 		return err == nil && state.Enabled && state.BrowserRemoteAccess
@@ -1751,6 +1766,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
+		ActiveWorkers: func(ctx context.Context) ([]string, error) {
+			ids, err := sessMgr.ActiveWorkerIDs(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]string, len(ids))
+			for i, id := range ids {
+				out[i] = string(id)
+			}
+			return out, nil
+		},
 
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
@@ -1828,6 +1854,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		TaskStatus:         taskStatus,
 		Settings:           settingsSvc,
 		ClaudeInChrome:     chromeStatus,
+		ScriptsAvailable:   scriptsAvailable,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
@@ -2203,7 +2230,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 	})
 
-	shutdownFields := map[string]any{"stopAgents": srv.StopAgentsRequested()}
+	shutdownFields := map[string]any{
+		"stopAgents":       srv.StopAgentsRequested(),
+		"forceStopWorkers": srv.ForceStopWorkersRequested(),
+	}
 	if cause := context.Cause(ctx); cause != nil && ctx.Err() != nil {
 		shutdownFields["cause"] = "signal"
 		shutdownFields["signal"] = cause.Error()
@@ -2271,18 +2301,42 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
 	chatStopTimeout := cfg.ShutdownTimeout
-	if srv.StopAgentsRequested() {
+	if srv.StopAgentsRequested() || srv.ForceStopWorkersRequested() || srv.ExplicitStopRequested() {
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
 	}
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
-	if srv.StopAgentsRequested() {
+	switch {
+	case srv.ForceStopWorkersRequested():
+		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
+			pid, startedAt, ok := persistenthost.HostPIDWithStart(cfg.DataDir, string(id))
+			if !ok {
+				return ports.ProcessRoot{}, false
+			}
+			return ports.ProcessRoot{PID: pid, StartedBy: startedAt}, true
+		}); err != nil {
+			log.Error("force stop worker shutdown", "err", err)
+		}
+		if err := sessMgr.StopOrchestratorsForQuit(chatStopCtx); err != nil {
+			log.Error("force stop orchestrator shutdown", "err", err)
+		}
+		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
+			log.Error("force stop chat shutdown", "err", err)
+		}
+	case srv.StopAgentsRequested():
 		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
 			log.Error("desktop quit agent shutdown", "err", err)
 		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("desktop quit chat shutdown", "err", err)
 		}
-	} else {
+	case srv.ExplicitStopRequested():
+		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
+			log.Error("daemon stop agent shutdown", "err", err)
+		}
+		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
+			log.Error("daemon stop chat shutdown", "err", err)
+		}
+	default:
 		chatSvc.StopAll(chatStopCtx)
 	}
 	chatCancel()
@@ -2797,6 +2851,7 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 type aoMCPDeps struct {
 	getSession   func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	sideByHostID func(hostID string) (domain.SideConversation, bool)
+	scriptsOn    func(ctx context.Context) bool
 	backgroundCI func(ctx context.Context) bool
 }
 
@@ -2812,6 +2867,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 		return mcpserver.SessionConfig{
 			SessionID:          callerID,
 			SideConversationID: sideConversationID,
+			BrowserScriptsOff:  deps.scriptsOn != nil && !deps.scriptsOn(lookupCtx),
 			BackgroundCI:       deps.backgroundCI != nil && deps.backgroundCI(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,

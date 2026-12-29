@@ -169,6 +169,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
+	browserHandoff,
 	pullRequestPanelSessions,
 	headerActions,
 	sessionTabAction,
@@ -276,6 +277,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
+	/** The browser handoff tab, shown at the composer's top-right beside background work. */
+	browserHandoff?: ReactNode;
 	/** A bot's chat: the sessions whose PRs open in this chat's own right sidebar. */
 	pullRequestPanelSessions?: readonly WorkspaceSession[];
 	headerActions?: ReactNode;
@@ -1287,7 +1290,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const composerNotice = useMemo(
 		() => (
 			<>
-				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<div className="chat-composer-top-row">
+					<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+					{browserHandoff}
+				</div>
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
 				{showPendingModelSwitchBar ? (
 					<PendingModelSwitchNotice
@@ -1325,6 +1331,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			session,
 			hostId,
 			openBackgroundTask,
+			browserHandoff,
 			newWorkDisabled,
 			savedCopy,
 			showPendingModelSwitchBar,

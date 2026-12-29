@@ -228,6 +228,31 @@ func TestBrowserBoundaryCannotForgeNativeOrMobileTrust(t *testing.T) {
 	}
 }
 
+// The desktop sends every browser_run fetch() with these headers and never with
+// an Origin (frontend/src/main/browser-host/script-fetch.ts).
+func TestDaemonRefusesBrowserScriptFetch(t *testing.T) {
+	shells := &boundaryShells{}
+	stopped := false
+	router := NewRouterWithControl(config.Config{AllowedOrigins: []string{"app://renderer"}}, discardLogger(), nil,
+		APIDeps{ShellTerminals: shells}, ControlDeps{RequestShutdown: func() { stopped = true }})
+	for _, target := range []string{"GET /api/v1/settings", "GET /api/v1/sessions", "POST /api/v1/sessions", "PATCH /api/v1/sessions/other-1", "POST /api/v1/shell-terminals", "PATCH /api/v1/settings/browser-scripts", "POST /shutdown"} {
+		method, path, _ := strings.Cut(target, " ")
+		for _, host := range []string{"127.0.0.1:3001", "localhost:3001", "[::1]:3001"} {
+			req := httptest.NewRequest(method, "http://"+host+path, nil)
+			req.Header.Set("Sec-Fetch-Mode", "cors")
+			req.Header.Set("Sec-Fetch-Site", "none")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "ORIGIN_FORBIDDEN") {
+				t.Errorf("%s on %s = %d %s", target, host, w.Code, w.Body.String())
+			}
+		}
+	}
+	if stopped || shells.opened.Load() != 0 {
+		t.Fatalf("a refused request still ran: stopped=%v shells=%d", stopped, shells.opened.Load())
+	}
+}
+
 func TestBrowserBoundaryMobileCredentialsAndPreviewCookie(t *testing.T) {
 	state := &authState{}
 	state.setHash(mobilebridge.HashPassword("test-password"))
