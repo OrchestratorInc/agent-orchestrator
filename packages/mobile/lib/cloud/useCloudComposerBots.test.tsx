@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import type { ComposerBot } from "../chat/botMentions";
+import { createCloudClient } from "./client";
 import { useCloudComposerBots } from "./useCloudComposerBots";
 
 describe("the orchestrators a Cloud chat can mention", () => {
@@ -31,6 +32,25 @@ describe("the orchestrators a Cloud chat can mention", () => {
 		expect(bots).toBeUndefined();
 		await show("none");
 		expect(bots).toBeUndefined();
+		await act(async () => renderer!.unmount());
+	});
+
+	it("are all of them, not only the first", async () => {
+		const orchestrators = ["Atlas", "Nova"].map((name) => ({ projectId: `p-${name}`, name, look: "violet" }));
+		// Cloud lists as many as the request's limit, which is 10 when it names none.
+		const fetch = (async (url: string) => new Response(
+			JSON.stringify({ people: [], teams: [], orchestrators: orchestrators.slice(0, Number(new URL(url).searchParams.get("limit") ?? 10)) }),
+			{ status: 200, headers: { "Content-Type": "application/json" } },
+		)) as unknown as typeof globalThis.fetch;
+		const client = createCloudClient({ baseUrl: "https://api.example.test/", getToken: async () => "token", newKey: () => "key", fetch });
+		let bots: readonly ComposerBot[] | undefined;
+		function Chat() {
+			bots = useCloudComposerBots(client, "org", "chat", true);
+			return null;
+		}
+		let renderer: ReactTestRenderer | undefined;
+		await act(async () => { renderer = create(<Chat />); });
+		await vi.waitFor(() => expect(bots).toEqual(orchestrators));
 		await act(async () => renderer!.unmount());
 	});
 });

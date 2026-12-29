@@ -42,23 +42,27 @@ export function MentionChip({ kind, name, look, tinted, className, ...props }: {
 	);
 }
 
-/** Text with the people and teams it names drawn as chips; the rest as `renderText` draws it. */
+/** A sent orchestrator mention. Its look comes from the workspace list, which only these chips ask for. */
+function OrchestratorMentionChip({ projectId, name }: { projectId: string; name: string }) {
+	const workspaces = useChatLinkWorkspaces();
+	return <MentionChip kind="bot" name={name} look={workspaces.find((workspace) => workspace.id === projectId)?.identity?.color} />;
+}
+
+/** Text with the people, teams and orchestrators it names drawn as chips; the rest as `renderText` draws it. */
 export function MentionedText({ text, mentions, renderText }: {
 	text: string;
 	mentions: readonly { kind: "person" | "team" | "orchestrator"; id: string; name: string }[];
 	renderText?: (text: string) => ReactNode;
 }) {
 	const tint = useContext(MentionTintContext);
-	const workspaces = useChatLinkWorkspaces();
 	return splitByMentions(text, mentions).map((part, index) => typeof part === "string"
 		? <Fragment key={index}>{renderText ? renderText(part) : part}</Fragment>
-		: (
+		: part.kind === "orchestrator" ? <OrchestratorMentionChip key={index} projectId={part.id} name={part.name} /> : (
 			<MentionChip
 				key={index}
-				kind={part.kind === "orchestrator" ? "bot" : part.kind}
+				kind={part.kind}
 				name={part.name}
-				look={part.kind === "orchestrator" ? workspaces.find((workspace) => workspace.id === part.id)?.identity?.color : undefined}
-				tinted={part.kind === "person" ? part.id === tint.userId : part.kind === "team" && tint.teamIds?.has(part.id) === true}
+				tinted={part.kind === "person" ? part.id === tint.userId : tint.teamIds?.has(part.id) === true}
 			/>
 		));
 }

@@ -6253,8 +6253,8 @@ paths:
             the caller can't write in its chat), `orchestrator_paused`,
             `orchestrator_self` (this chat's own), `too_many_orchestrators`
             (more than 5) or `orchestrator_not_here` (a steer, a comment, a
-            message with attachments, a continuation or an agent switch, or a
-            service key). Nothing is appended.
+            message with attachments or a continuation, or a service key).
+            Nothing is appended.
           $ref: "#/components/responses/ValidationError"
         "429":
           description: >-
@@ -18620,7 +18620,7 @@ components:
         who can open it can open this session too, and an answer's text comes
         back only when everyone who can open this session can open the other
         chat. It opens no aside and notifies nobody. At most 5 in one message,
-        and not together with attachments, a continuation or an agent switch.
+        and not together with attachments or a continuation.
       properties:
         kind:
           type: string
