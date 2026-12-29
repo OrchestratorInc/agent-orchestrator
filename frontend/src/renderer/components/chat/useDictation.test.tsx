@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../../shared/dictation";
-import { setDictationLanguage, setDictationSmartFormatting } from "../../lib/dictation-preferences";
+import { setDictationLanguage, setDictationRemoveFillers } from "../../lib/dictation-preferences";
 import { useDictation } from "./useDictation";
 
 const sound = vi.hoisted(() => ({ play: vi.fn() }));
@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	setDictationSmartFormatting(true);
+	setDictationRemoveFillers(true);
 	setDictationLanguage(null);
 	bridge.listeners.clear();
 });
@@ -78,10 +78,10 @@ describe("dictation completion before submission", () => {
 
 	it("formats the final wording but not the words still being recognized", () => {
 		const { target } = record();
-		emit({ type: "text", text: "um first, fix the parser" });
-		expect(target.onText).toHaveBeenLastCalledWith("um first, fix the parser");
-		emit({ type: "end", text: "Um, first, fix the parser. Second, run the tests." });
-		expect(target.onText).toHaveBeenLastCalledWith("1. Fix the parser\n2. Run the tests");
+		emit({ type: "text", text: "um fix the parser" });
+		expect(target.onText).toHaveBeenLastCalledWith("um fix the parser");
+		emit({ type: "end", text: "Um, fix the parser. New line. Run the tests.", language: "en" });
+		expect(target.onText).toHaveBeenLastCalledWith("Fix the parser.\nRun the tests.");
 	});
 
 	it("formats for the recognizer's language, not the saved one", () => {
@@ -91,10 +91,10 @@ describe("dictation completion before submission", () => {
 		expect(target.onText).toHaveBeenLastCalledWith("Um die Datei zu öffnen, klicken Sie hier.");
 	});
 
-	it("keeps the recognizer's wording when smart formatting is off", () => {
-		setDictationSmartFormatting(false);
+	it("keeps the recognizer's wording when filler removal is off", () => {
+		setDictationRemoveFillers(false);
 		const { target } = record();
-		emit({ type: "end", text: "Um, fix the parser." });
+		emit({ type: "end", text: "Um, fix the parser.", language: "en" });
 		expect(target.onText).toHaveBeenLastCalledWith("Um, fix the parser.");
 	});
 

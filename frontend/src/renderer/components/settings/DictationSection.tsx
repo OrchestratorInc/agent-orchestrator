@@ -11,14 +11,14 @@ import {
 	dictationLanguagePreference,
 	dictationMicrophoneId,
 	dictationMode,
-	dictationSmartFormattingEnabled,
+	dictationRemoveFillersEnabled,
 	dictationStopAfterSilenceMs,
 	dictationStreamingEnabled,
 	migrateDictationLanguage,
 	setDictationLanguage,
 	setDictationMicrophone,
 	setDictationMode,
-	setDictationSmartFormatting,
+	setDictationRemoveFillers,
 	setDictationStopAfterSilence,
 	setDictationStreaming,
 	type DictationMode,
@@ -57,7 +57,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const settingsModal = useUiStore((state) => state.settingsModal);
 	const [mode, setMode] = useState<DictationMode>(dictationMode);
 	const [streaming, setStreaming] = useState(dictationStreamingEnabled);
-	const [smartFormatting, setSmartFormatting] = useState(dictationSmartFormattingEnabled);
+	const [removeFillers, setRemoveFillers] = useState(dictationRemoveFillersEnabled);
 	const [silence, setSilence] = useState(dictationStopAfterSilenceMs);
 	const [microphone, setMicrophone] = useState<string>(dictationMicrophoneId() ?? "default");
 	const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
@@ -411,13 +411,13 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 						}}
 					/>
 				</SettingsRow>
-				<SettingsRow label={t("dictation.smartFormatting")} description={t("dictation.smartFormattingDescription")}>
+				<SettingsRow label={t("dictation.removeFillers")} description={t("dictation.removeFillersDescription")}>
 					<Switch
-						aria-label={t("dictation.smartFormatting")}
-						checked={smartFormatting}
+						aria-label={t("dictation.removeFillers")}
+						checked={removeFillers}
 						onCheckedChange={(value) => {
-							setSmartFormatting(value);
-							setDictationSmartFormatting(value);
+							setRemoveFillers(value);
+							setDictationRemoveFillers(value);
 						}}
 					/>
 				</SettingsRow>
