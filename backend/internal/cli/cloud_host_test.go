@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type cloudFakeEvent struct {
@@ -124,7 +126,23 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := cloudFakeRequest{method: r.Method, path: path, key: r.Header.Get("Idempotency-Key")}
-	_ = json.NewDecoder(r.Body).Decode(&req.body)
+	if messagefiles.IsUpload(r) {
+		files, err := messagefiles.Open(r)
+		if err != nil || json.Unmarshal(files.Request, &req.body) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := files.Receive(r.Context(), func(f messagefiles.File, src io.Reader) error {
+			data, err := io.ReadAll(src)
+			req.body[f.Name] = string(data)
+			return err
+		}); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	} else {
+		_ = json.NewDecoder(r.Body).Decode(&req.body)
+	}
 	f.requests = append(f.requests, req)
 	if f.extra != nil && f.extra(w, r, path, req.body) {
 		return
@@ -776,6 +794,23 @@ func TestCloudLongRunningTurnStaysRunning(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	wantOutput(t, out, `"status": "running"`)
+}
+
+func TestCloudSendFiles(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	f.reject401 = 1
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("launch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "send", "s1", "--attach", path, "--client-message-id", "launch-notes"); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/messages")
+	if len(sent) != 1 || sent[0].body["notes.txt"] != "launch" || sent[0].key != "launch-notes" {
+		t.Fatalf("sent = %+v", sent)
+	}
 }
 
 func TestCloudSendAndWait(t *testing.T) {

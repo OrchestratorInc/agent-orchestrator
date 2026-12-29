@@ -9,7 +9,9 @@
 //
 // notify(method, params) posts to the host; zoomOf() is the page's own zoom
 // (the bootstrap scales the page; a page the host zooms from outside is at 1).
-// It returns { apply(comments), picking() }.
+// It returns { apply(comments), picking() }, and for a page others look at too
+// { selectedText(), quotedRange(quote, occurrence), boxOf(rect) }, and for text
+// editing { pathOf(element) }.
 function createCommentMode(notify, zoomOf) {
     // Comments on a local artifact page, for the artifact viewer only (it asks
     // through host-context-changed). In comment mode the element under the
@@ -686,8 +688,32 @@ function createCommentMode(notify, zoomOf) {
         attributes: true, attributeFilter: ["class", "style", "hidden", "open"],
       });
     }
+    function eachMatch(quote, visit) {
+      var index = pageTextIndex(), wanted = withoutSpace(quote);
+      if (!wanted) return null;
+      for (var start = index.text.indexOf(wanted), turn = 0; start >= 0; start = index.text.indexOf(wanted, start + 1), turn++) {
+        if (visit(index.at[start], turn)) return { turn: turn, range: rangeAt(index, start, wanted.length) };
+      }
+      return null;
+    }
+    // The page's selected text and which match of it that is, or null.
+    function selectedText() {
+      var range = picking ? null : pageSelection();
+      if (!range) return null;
+      var cut = rangeText(range, 1200), quote = cut.text.replace(/\s+/g, " ").trim();
+      var match = quote && eachMatch(quote, function (at) { return at[0] === cut.first.node && at[1] === cut.first.offset; });
+      return match ? { quote: quote, occurrence: match.turn } : null;
+    }
+    function quotedRange(quote, occurrence) {
+      var match = eachMatch(quote, function (_, turn) { return turn === occurrence; });
+      return match && match.range;
+    }
   return {
     apply: applyComments,
     picking: function () { return picking; },
+    selectedText: selectedText,
+    quotedRange: quotedRange,
+    boxOf: boxOf,
+    pathOf: pathOf,
   };
 }

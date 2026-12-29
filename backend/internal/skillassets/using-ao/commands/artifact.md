@@ -70,6 +70,10 @@ ao artifact add report.html
 A later round on the same thread or topic is a revision, not a new deliverable,
 even when it covers a new detail. Do not write a new file and register it.
 
+- The user can edit an HTML page's text in the viewer, so the file may differ
+  from what you last wrote. Read it again before you change it, and keep their
+  wording. Write visible text as plain HTML, not from a script: only text in the
+  markup can be edited there.
 - Edit or overwrite the existing artifact. To retitle it for the latest state,
   rename it with `mv` to an unused name, for example
   `mv draft-report.html q3-report.html`. Moving it onto another artifact's path

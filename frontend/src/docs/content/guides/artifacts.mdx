@@ -29,9 +29,11 @@ To delete several at once, choose **Select**, pick the artifacts, then **Delete*
 
 Open an artifact to see it in the viewer. HTML pages render on their own isolated origin, and links you click open in the session's Browser tab. Markdown, text, images, video, and PDF files open in the viewer with zoom and find.
 
+To change wording on your own HTML page, choose **Edit text on the page** in the viewer's header, then click any text and type. Press Enter or click elsewhere to save, or Escape to cancel. In text that keeps its line breaks, such as code, Enter starts a new line and Ctrl+Enter (Cmd+Enter on macOS) saves. Ctrl+Z (Cmd+Z on macOS) undoes the last saved edit. Text that a script on the page writes can't be changed this way, and this works for sessions on this machine only.
+
 **Open in session** jumps to the session that made it. The artifact's menu offers **Publish**, **Show in** your file manager, **Open in browser**, **Copy contents** (or **Copy as Markdown**), **Download**, and **Delete artifact**. For your own Markdown and HTML files it also offers **Add to GitHub issue**. **Comments** lets you comment on part of a file and **Send to agent** delivers the thread to the agent that made it.
 
-Orchestrator records a new version each time the agent edits or overwrites a registered file. Open **Version history** to view an earlier version, then choose **Restore this version** to bring it back. Renaming a registered file keeps its history and share link.
+Orchestrator records a new version each time you or the agent edits or overwrites a registered file. Open **Version history** to view an earlier version, then choose **Restore this version** to bring it back. Renaming a registered file keeps its history and share link.
 
 ## Publish a link
 
@@ -50,7 +52,7 @@ An agent can publish a private link with `ao artifact share <path>` only when yo
 
 Archiving a session asks whether to **Also delete** its artifacts. Leave it unchecked to keep them: they stay on the Artifacts page after the session is archived, and stay there after an archived session is deleted for good. They can't be edited, and comments on them don't go to an agent. A kept artifact whose session is gone offers **Start a session with this** to continue from it.
 
-Checking **Also delete** removes the files and the other files in their folder, and stops their published links.
+Checking **Also delete** removes the artifacts it counts, with their saved versions, and stops their published links; the other files in their folder stay. For an Orchestrator Cloud session, or a session on a computer running an older version, it removes the whole folder. If only files the Artifacts page does not list are left, such as a `.git` folder, the session stays archived until you delete it, whatever **Delete archived sessions** is set to. If an archive is interrupted partway, see [Troubleshooting](/troubleshooting) to get its files back.
 
 ## From the CLI
 

@@ -184,7 +184,7 @@ export function ThreadRow({ row, selected, onOpen }: { row: CloudCpCommentThread
 			) : null}
 			<span className="col-span-2 mt-1 flex items-center gap-2 text-caption text-muted-foreground">
 				<span className="flex -space-x-1" data-thread-participants="">
-					{row.participants.slice(0, 3).map((person) => <PersonAvatar className="ring-2 ring-background" key={person.userId} name={person.name} size="sm" />)}
+					{row.participants.slice(0, 3).map((person) => <PersonAvatar avatarUrl={person.avatarUrl} className="ring-2 ring-background" key={person.userId} name={person.name} size="sm" />)}
 				</span>
 				<span className="tabular-nums">{t("comment.count", { count: row.commentCount })}</span>
 				{row.sentToAgentAt ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-thread-sent="">{t("threads.sentToAgent")}</span> : null}

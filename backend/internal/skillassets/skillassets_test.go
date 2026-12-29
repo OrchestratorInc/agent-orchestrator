@@ -437,6 +437,25 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 	}
 }
 
+func TestEmbeddedFolderGuidanceOrganizesSessionsDirectly(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"using-ao/commands/folder.md", "It is not a feature request: do it yourself, right away. Don't start a worker, open an issue or change code for it."},
+		{"using-ao/commands/folder.md", `"Here", "these" and "my sessions" mean your own list`},
+		{"using-ao/commands/folder.md", "belongs to another orchestrator or another computer, you can't change it from here. Say so"},
+		{"using-ao/commands/folder.md", "Only when the user asks. Never make, fill, rename or delete folders on your own."},
+		{"using-ao/orchestrator-v2.md", "do it yourself right away, never through a worker"},
+		{"using-ao/SKILL.md", "do it yourself, not as a code change"},
+	} {
+		body, err := files.ReadFile(tc.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.path, err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(body)), " "), tc.want) {
+			t.Errorf("%s is missing %q", tc.path, tc.want)
+		}
+	}
+}
+
 func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
 	body, err := files.ReadFile("using-ao/orchestrator-v2.md")
 	if err != nil {

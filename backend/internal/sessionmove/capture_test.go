@@ -156,9 +156,7 @@ func TestCaptureSparseCheckout(t *testing.T) {
 	if len(c.Changes) != 1 || c.Changes[0].Path != "src/b.go" || c.Changes[0].Status != 'M' {
 		t.Fatalf("changes = %+v, want only src/b.go", c.Changes)
 	}
-	if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
-		t.Fatal(err)
-	}
+	pushAndSettle(t, f.src, c)
 	if got := g(t, f.src, "status", "--porcelain"); got != "" {
 		t.Fatalf("status after push:\n%s", got)
 	}
