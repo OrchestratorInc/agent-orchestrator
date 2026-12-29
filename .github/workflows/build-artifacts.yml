@@ -390,14 +390,16 @@ jobs:
             const fs = require("node:fs");
             const path = require("node:path");
             const dir = ".vite/build";
-            // Preload bundles never contain the engine and keep their sources for Sentry.
-            const maps = fs.readdirSync(dir).filter((f) => f.endsWith(".js.map") && !f.includes("preload"));
+            // Only these may keep their sources, for Sentry, and only without engine code in them.
+            const preloads = ["preload.js.map", "annotate-preload.js.map", "privacy-guide-preload.js.map"];
+            const maps = fs.readdirSync(dir).filter((f) => f.endsWith(".js.map"));
             if (maps.length === 0) {
               console.error("::error::Expected hidden source maps in .vite/build for published build.");
               process.exit(1);
             }
             for (const file of maps) {
               const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+              if (preloads.includes(file) && !parsed.sources.some((s) => s.includes("browser-engine"))) continue;
               if (Array.isArray(parsed.sourcesContent) && parsed.sourcesContent.some((s) => typeof s === "string" && s.length > 0)) {
                 console.error(`::error::Source map ${path.join(dir, file)} embeds sourcesContent while private browser engine is bundled.`);
                 process.exit(1);
