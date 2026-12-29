@@ -1,9 +1,9 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { shouldPoll } from "../appStatePoll";
 import { userFacingError } from "../connectionError";
-import type { FileRead, WorkspaceFileDetail, WorkspaceManifest } from "./api";
+import type { WorkspaceFileDetail, WorkspaceManifest } from "./api";
 import type { FilesBackend } from "./backend";
 
 /**
@@ -84,32 +84,23 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 	return { manifest, loading: loading && !manifest, error, refreshing, refresh };
 }
 
-export function useWorkspaceFile(backend: Pick<FilesBackend, "file"> | null, sessionId: string, path: string, read: FileRead, fingerprint: string) {
-	const file = useMemo(() => ({ backend, sessionId, path, read }), [backend, sessionId, path, read]);
-	const [result, setResult] = useState<{ file: typeof file; detail?: WorkspaceFileDetail; error?: string }>();
-	const reading = useRef<AbortController | null>(null);
+export function useWorkspaceFile(readFile: () => Promise<WorkspaceFileDetail | undefined>, fingerprint: string) {
+	const [result, setResult] = useState<{ readFile: typeof readFile; detail?: WorkspaceFileDetail; error?: string }>();
 	const load = useCallback(async (quiet = false) => {
-		const { backend, sessionId, path, read } = file;
 		if (!quiet) setResult(undefined);
-		if (!backend || !path) return;
-		reading.current?.abort();
-		const controller = new AbortController();
-		reading.current = controller;
 		try {
-			const detail = await backend.file(sessionId, path, read, controller.signal);
-			if (!controller.signal.aborted) setResult({ file, detail });
+			const detail = await readFile();
+			if (detail) setResult({ readFile, detail });
 		} catch (cause) {
-			if (controller.signal.aborted) return;
 			const error = userFacingError(cause, "Couldn't open this file.");
-			setResult((previous) => previous?.file === file && previous.detail ? previous : { file, error });
+			setResult((previous) => previous?.readFile === readFile && previous.detail ? previous : { readFile, error });
 		}
-	}, [file]);
+	}, [readFile]);
 
 	const seenFingerprint = useRef("");
 	useEffect(() => {
 		seenFingerprint.current = "";
 		void load();
-		return () => reading.current?.abort();
 	}, [load]);
 	useEffect(() => {
 		if (!fingerprint) return;
@@ -118,6 +109,6 @@ export function useWorkspaceFile(backend: Pick<FilesBackend, "file"> | null, ses
 		if (previous && previous !== fingerprint) void load(true);
 	}, [fingerprint, load]);
 
-	const shown = result?.file === file ? result : undefined;
+	const shown = result?.readFile === readFile ? result : undefined;
 	return { detail: shown?.detail ?? null, loading: !shown, error: shown?.error, load };
 }
