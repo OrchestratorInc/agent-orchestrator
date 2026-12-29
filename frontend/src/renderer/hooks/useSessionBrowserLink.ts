@@ -70,9 +70,9 @@ export function useSessionBrowserLink(
 				// A remote host also serves a session's own preview pages only to that session's Browser.
 				const hostLocal = isHostLocalWebLink(url);
 				const unreachable = hostLocal && isBeside(viewed) &&
-					(cloud || viewed?.session.cloud || viewed?.session.hostId !== hostId || (hostId && isSessionPreviewLink(url)));
+					(viewed?.session.cloud || viewed?.session.hostId !== hostId || (hostId && isSessionPreviewLink(url)));
 				if (!viewed || !sessionIsActive(viewed.session) || unreachable) {
-					if (hostLocal && (hostId || cloud)) linkFailed();
+					if (hostLocal && hostId) linkFailed();
 					else void openLinkInSystemBrowser(url);
 					return;
 				}
@@ -97,6 +97,11 @@ export function useSessionBrowserLink(
 					}
 				})();
 			};
+			// A Cloud session's localhost is its sandbox's, which no Browser on this computer reaches.
+			if (cloud && isHostLocalWebLink(uri)) {
+				linkFailed();
+				return;
+			}
 			if (webLink && (beside || !active || (cloud && !openInBrowser))) {
 				openInViewedBrowser(uri);
 				return;

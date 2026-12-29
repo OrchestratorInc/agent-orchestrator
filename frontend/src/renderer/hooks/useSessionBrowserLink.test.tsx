@@ -111,6 +111,24 @@ describe("useSessionBrowserLink", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
+	it("never opens a Cloud session's localhost link on this computer", () => {
+		useUiStore.setState({ globalToast: null });
+		const cloudSession = { ...session, cloud: { orgId: "org-1" } } as WorkspaceSession;
+		const openInBrowser = vi.fn(async (_uri: string) => undefined);
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={new QueryClient()}>
+				<ViewedSessionBrowserContext.Provider value={{ current: { session: cloudSession, openLink: openInBrowser } }}>{children}</ViewedSessionBrowserContext.Provider>
+			</QueryClientProvider>
+		);
+		for (const opener of [undefined, openInBrowser]) {
+			const { result } = renderHook(() => useSessionBrowserLink(cloudSession, opener), { wrapper });
+			act(() => result.current("http://localhost:3000/"));
+			expect(useUiStore.getState().globalToast).not.toBeNull();
+			act(() => useUiStore.setState({ globalToast: null }));
+		}
+		expect(openInBrowser).not.toHaveBeenCalled();
+	});
+
 	describe("in a session shown beside the viewed one", () => {
 		const viewed = { id: "viewed-1", status: "working" } as WorkspaceSession;
 
