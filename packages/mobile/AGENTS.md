@@ -11,7 +11,7 @@ npx vitest run lib/<file>.test.ts
 npm test
 ```
 
-CI runs the last two whole-package commands on Node 20.
+Use Node 24 for typecheck and the full mobile suite to match [mobile CI](../../.github/workflows/mobile.yml).
 
 ## Rules
 
