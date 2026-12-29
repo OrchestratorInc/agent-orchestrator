@@ -7439,13 +7439,14 @@ paths:
         Open the private window for a sign-in the agent asked for (state
         asked): a second desktop on the session's machine, run by a user of
         its own, whose screen, keys, clipboard and files the agent's user
-        cannot read. The answer comes at once with state opening; the window
+        cannot read. A program the agent installed or built can still read
+        what is typed into it (warning untrusted_program). The answer comes at once with state opening; the window
         can be watched and used once the state is open. One window is open in
         a session at a time (409 sign_in_window_open). 409 SESSION_PAUSED when
         the session is paused, and 409 sign_in_not_allowed once somebody else
-        has taken part in the session or while a reviewer works in it. Only
-        the person who
-        started the session may call this and the operations below; anyone
+        has taken part in the session or in an orchestrator above it, or while
+        a reviewer works in it. Only the person who started the session may
+        call this and the operations below; anyone
         else gets 404.
       responses:
         "202":
@@ -15844,7 +15845,9 @@ components:
             agent can act as them there. powerful_account: the account can
             reach much more, such as email, a cloud console, a code host or a
             payment dashboard. untrusted_program: the agent installed or built
-            this program, so it can read what is typed into it.
+            this program, so it can read what is typed into it. Its sign-in is
+            never saved: finish with save gives it to this session only, with
+            notSaved failed.
             orchestrator_account: this is Orchestrator itself, whose full
             account could approve the agent's own requests; use a test
             account. A client shows nothing for a value it does not know.
@@ -15865,7 +15868,9 @@ components:
             one computer. keeps_password: the program wrote the typed password
             or code into its files, where the agent could read it, so AO asks
             the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO
-            could not store it.
+            could not store it, or does not save such a sign-in, as for the
+            warning untrusted_program or when another saved sign-in keeps its
+            login in the same place.
         problem:
           type: string
           description: >-
