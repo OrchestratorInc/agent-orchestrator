@@ -148,22 +148,27 @@ type orchestratorV2Marker interface {
 // nothing to mark, and that is recorded too. A failure is retried on the next
 // call. The orchestrator then greets the user.
 func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.ProjectID, sess domain.Session) {
-	marker, ok := s.store.(orchestratorV2Marker)
-	if !ok {
+	project, err := s.requireProject(ctx, projectID)
+	if err != nil {
 		return
 	}
-	project, err := s.requireProject(ctx, projectID)
-	if err != nil || (project.Config.Identity != nil && project.Config.Identity.V2Marked) {
-		return
+	if empty, due := s.writeOrchestratorV2Marker(ctx, project, sess); due {
+		s.greetMovedOrchestrator(ctx, project, sess, empty)
+	}
+}
+
+// writeOrchestratorV2Marker writes the line unless the project has it. It reports whether the chat was
+// empty, and whether this stay in V2 still owes its greeting.
+func (s *Service) writeOrchestratorV2Marker(ctx context.Context, project domain.ProjectRecord, sess domain.Session) (empty, due bool) {
+	marker, ok := s.store.(orchestratorV2Marker)
+	if !ok || project.Config.Identity != nil && project.Config.Identity.V2Marked {
+		return false, false
 	}
 	conversation, err := marker.ConversationForSession(ctx, sess.ID)
-	if err == nil || errors.Is(err, domain.ErrNoConversation) {
-		empty := conversation.LatestSequence == 0
-		defer func() { s.greetMovedOrchestrator(ctx, project, sess, empty) }()
-	}
+	empty, due = conversation.LatestSequence == 0, err == nil || errors.Is(err, domain.ErrNoConversation)
 	if err != nil {
 		// Not written yet (the orchestrator is still starting); ask again next time.
-		return
+		return empty, due
 	}
 	if conversation.LatestSequence > 0 {
 		detail, _ := json.Marshal(map[string]string{"event": domain.OrchestratorV2Event})
@@ -176,14 +181,15 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 			ProviderItemID: domain.OrchestratorMarkerProviderItemID(domain.OrchestratorV2ProviderItemID, conversation.LatestSequence),
 		}, s.now()); err != nil {
 			if s.logger != nil {
-				s.logger.Warn("ensure-chat: write the V1 → V2 marker", "project", projectID, "err", err)
+				s.logger.Warn("ensure-chat: write the V1 → V2 marker", "project", project.ID, "err", err)
 			}
-			return
+			return empty, due
 		}
 	}
 	if _, err := marker.MarkProjectOrchestratorV2(ctx, project.ID); err != nil && s.logger != nil {
-		s.logger.Warn("ensure-chat: record the V1 → V2 marker", "project", projectID, "err", err)
+		s.logger.Warn("ensure-chat: record the V1 → V2 marker", "project", project.ID, "err", err)
 	}
+	return empty, due
 }
 
 // orchestratorV1Marker writes a conversation's "V2 → V1" marker and clears

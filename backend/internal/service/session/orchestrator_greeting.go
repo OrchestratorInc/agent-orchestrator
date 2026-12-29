@@ -67,7 +67,9 @@ func (s *Service) greetReturningOrchestrator(ctx context.Context, sess domain.Se
 		return
 	}
 	project, ok, err := s.store.GetProject(ctx, string(sess.ProjectID))
-	if err == nil && ok {
+	if err == nil && ok && s.greets(ctx, project, sess) {
+		// A restore greets before the chat is ready, and the greeting belongs below the switch line.
+		s.writeOrchestratorV2Marker(ctx, project, sess)
 		s.greetOrchestrator(ctx, project, sess, false)
 	}
 }

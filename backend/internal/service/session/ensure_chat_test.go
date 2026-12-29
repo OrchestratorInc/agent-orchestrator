@@ -721,6 +721,24 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 	}
 }
 
+// An ended orchestrator greets as it is restored, before its chat is ready, and the switch line still comes first.
+func TestReturningOrchestratorMarksTheMoveToV2BeforeItGreets(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: true}}}
+	store := &orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 1)}
+	svc := &Service{manager: c, store: store}
+	sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	for mode, want := range map[domain.OrchestratorMode]int{domain.OrchestratorModeV1: 0, domain.OrchestratorModeV2: 1} {
+		store.written = nil
+		svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+		svc.greetReturningOrchestrator(t.Context(), sess)
+		if len(store.written) != want {
+			t.Fatalf("%s: switch lines = %d, want %d", mode, len(store.written), want)
+		}
+	}
+}
+
 type racedResumeCommander struct {
 	*greetingCommander
 	resume func(context.Context) (sessionmanager.RestoreResult, error)
