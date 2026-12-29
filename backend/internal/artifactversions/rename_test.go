@@ -441,7 +441,7 @@ func TestRenameWhileRegisteringASavedFileKeepsTheArtifact(t *testing.T) {
 	if err != nil || len(files) != 2 || files[0].Path != "report.html" || files[1].Path != "shot.png" {
 		t.Fatalf("Track = %+v, %v, want report.html and shot.png", files, err)
 	}
-	if files[0].ID != before.ID || !files[0].Registered || !files[1].Registered {
-		t.Fatalf("files = %+v, want both registered and report.html to keep ID %s", files, before.ID)
+	if files[0].ID != before.ID || !files[0].Registered || !files[1].Registered || !slices.Equal(files[0].PreviousPaths, []string{"draft.html"}) {
+		t.Fatalf("files = %+v, want both registered and report.html to keep ID %s and its old path", files, before.ID)
 	}
 }
