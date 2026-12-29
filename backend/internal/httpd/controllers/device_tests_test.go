@@ -1,6 +1,8 @@
 package controllers_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,22 +25,51 @@ import (
 
 type routerFakePlatform struct {
 	runResult devicetest.Result
-	buildPath string
+	mu        sync.Mutex
+	gate      chan struct{}
 }
 
 func (f *routerFakePlatform) Available(_ context.Context) error { return nil }
 
-func (f *routerFakePlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	if f.buildPath != "" {
-		return f.buildPath, nil
-	}
-	return "/builds/" + buildRef, nil
+func (f *routerFakePlatform) VerifyBuild(_ context.Context, localName string) (devicetest.BuildPaths, error) {
+	return devicetest.BuildPaths{
+		ArchivePath:  "/builds/" + localName + ".zip",
+		AppPath:      "/builds/" + localName + "/app.apk",
+		TestPath:     "/builds/" + localName + "/test.apk",
+		ExtractedDir: "/builds/" + localName,
+	}, nil
 }
 
-func (f *routerFakePlatform) Install(_ context.Context, _, _ string) error { return nil }
+func (f *routerFakePlatform) Install(_ context.Context, _ string, _ devicetest.BuildPaths) error {
+	return nil
+}
 
-func (f *routerFakePlatform) RunTest(_ context.Context, _, _ string) (devicetest.Result, error) {
+func (f *routerFakePlatform) RunTest(ctx context.Context, _, _ string, _ devicetest.BuildPaths) (devicetest.Result, error) {
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		case <-ctx.Done():
+			return devicetest.Result{}, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.runResult, nil
+}
+
+func makeControllerTestZip(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, content := range files {
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Write(content)
+	}
+	w.Close()
+	return buf.Bytes()
 }
 
 func deviceTestRouter(runner *devicetest.Runner) http.Handler {
@@ -137,24 +169,42 @@ func TestDeviceTestControllerPollMissingRequestId(t *testing.T) {
 }
 
 func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
-	apkContent := []byte("trusted-apk-artifact-content")
-	h := sha256.Sum256(apkContent)
+	zipContent := makeControllerTestZip(t, map[string][]byte{
+		"app.apk":  []byte("trusted-app"),
+		"test.apk": []byte("trusted-test"),
+	})
+	h := sha256.Sum256(zipContent)
 	digest := "sha256:" + hex.EncodeToString(h[:])
 
 	artifactServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer artifactServer.Close()
 
 	buildDir := t.TempDir()
-	android := &devicetest.AndroidPlatform{BuildDir: buildDir}
+	fakeADB := filepath.Join(t.TempDir(), "adb")
+	os.WriteFile(fakeADB, []byte(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    version) echo "Android Debug Bridge version 1.0.41"; exit 0 ;;
+    install) echo "Success"; exit 0 ;;
+    instrument)
+      echo "OK (1 test)"
+      echo ""
+      echo "INSTRUMENTATION_CODE: -1"
+      exit 0 ;;
+  esac
+done
+`), 0o755)
+
+	android := &devicetest.AndroidPlatform{BuildDir: buildDir, ADBPath: fakeADB}
 	runner := devicetest.NewRunner(android, nil)
 	srvURL, _ := url.Parse(artifactServer.URL)
 	runner.TrustedArtifactHost = srvURL.Host
 	runner.HTTPClient = artifactServer.Client()
 	handler := deviceTestRouter(runner)
 
-	body := `{"requestId":"00000000-0000-0000-0000-000000000104","platform":"android","buildRef":"pr-99-abc","buildDigest":"` + digest + `","buildURL":"` + artifactServer.URL + `/builds/pr-99-abc.apk","testPlan":"com.example.test/InstrumentationTestRunner","deviceId":"serial-FIRST"}`
+	body := `{"requestId":"00000000-0000-0000-0000-000000000104","platform":"android","buildRef":"pr-99-abc","buildDigest":"` + digest + `","buildURL":"` + artifactServer.URL + `/builds/pr-99-abc.zip","testPlan":"com.example.test/InstrumentationTestRunner","deviceId":"serial-FIRST"}`
 	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -164,13 +214,14 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 		t.Fatalf("first-run dispatch: status = %d, want 202; body = %s", rec.Code, rec.Body.String())
 	}
 
-	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000104.apk")
-	data, err := os.ReadFile(artifact)
-	if err != nil {
-		t.Fatalf("artifact not provisioned at %s: %v", artifact, err)
+	localName := "build-00000000-0000-0000-0000-000000000104"
+	appAPK := filepath.Join(buildDir, localName, "app.apk")
+	if _, err := os.Stat(appAPK); err != nil {
+		t.Fatalf("app APK not extracted at %s: %v", appAPK, err)
 	}
-	if string(data) != string(apkContent) {
-		t.Fatal("artifact content mismatch")
+	testAPK := filepath.Join(buildDir, localName, "test.apk")
+	if _, err := os.Stat(testAPK); err != nil {
+		t.Fatalf("test APK not extracted at %s: %v", testAPK, err)
 	}
 
 	for i := 0; i < 100; i++ {
@@ -190,14 +241,20 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 	if status.Result == nil {
 		t.Fatal("expected result")
 	}
+	if !status.Result.Passed {
+		t.Fatalf("expected pass, got: %+v", status.Result)
+	}
 }
 
 func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
-	apkContent := []byte("real-artifact")
+	zipContent := makeControllerTestZip(t, map[string][]byte{
+		"app.apk":  []byte("real-app"),
+		"test.apk": []byte("real-test"),
+	})
 	wrongDigest := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 	artifactServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(apkContent)
+		w.Write(zipContent)
 	}))
 	defer artifactServer.Close()
 
@@ -209,7 +266,7 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	runner.HTTPClient = artifactServer.Client()
 	handler := deviceTestRouter(runner)
 
-	body := `{"requestId":"00000000-0000-0000-0000-000000000105","platform":"android","buildRef":"bad-ref","buildDigest":"` + wrongDigest + `","buildURL":"` + artifactServer.URL + `/builds/bad-ref.apk","testPlan":"com.test/runner","deviceId":"serial-X"}`
+	body := `{"requestId":"00000000-0000-0000-0000-000000000105","platform":"android","buildRef":"bad-ref","buildDigest":"` + wrongDigest + `","buildURL":"` + artifactServer.URL + `/builds/bad-ref.zip","testPlan":"com.test/runner","deviceId":"serial-X"}`
 	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -218,7 +275,140 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	if rec.Code < 400 {
 		t.Fatalf("digest mismatch should fail: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if _, err := os.Stat(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000105.apk")); err == nil {
+	if _, err := os.Stat(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000105.zip")); err == nil {
 		t.Fatal("mismatched artifact should have been cleaned up")
 	}
+}
+
+func TestDeviceTestControllerCancelInFlight(t *testing.T) {
+	gate := make(chan struct{})
+	android := &routerFakePlatform{
+		runResult: devicetest.Result{Passed: true, Summary: "ok"},
+		gate:      gate,
+	}
+	runner := devicetest.NewRunner(android, nil)
+	handler := deviceTestRouter(runner)
+
+	startBody := `{"requestId":"00000000-0000-0000-0000-000000000201","platform":"android","buildRef":"b","testPlan":"com.test/runner","deviceId":"serial-X"}`
+	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(startBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	cancelBody := `{"action":"cancel","requestId":"00000000-0000-0000-0000-000000000201"}`
+	req = httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(cancelBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var status devicetest.Status
+	json.Unmarshal(rec.Body.Bytes(), &status)
+	if !status.Cancelled {
+		t.Fatal("cancel response must include cancelled=true")
+	}
+	if !status.Running {
+		t.Fatal("in-flight cancel should still report running")
+	}
+	close(gate)
+}
+
+func TestDeviceTestControllerCancelAfterCompletion(t *testing.T) {
+	android := &routerFakePlatform{
+		runResult: devicetest.Result{Passed: true, Summary: "all passed"},
+	}
+	runner := devicetest.NewRunner(android, nil)
+	handler := deviceTestRouter(runner)
+
+	startBody := `{"requestId":"00000000-0000-0000-0000-000000000202","platform":"android","buildRef":"b","testPlan":"com.test/runner","deviceId":"serial-X"}`
+	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(startBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	for i := 0; i < 100; i++ {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/device-tests?requestId=00000000-0000-0000-0000-000000000202", nil)
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancelBody := `{"action":"cancel","requestId":"00000000-0000-0000-0000-000000000202"}`
+	req = httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(cancelBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel after completion: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var status devicetest.Status
+	json.Unmarshal(rec.Body.Bytes(), &status)
+	if !status.Cancelled {
+		t.Fatal("cancel response must include cancelled=true")
+	}
+	if status.Result == nil {
+		t.Fatal("cancel after completion should include the result")
+	}
+	if !status.Result.Passed {
+		t.Fatalf("result should still be passed, got: %+v", status.Result)
+	}
+}
+
+func TestDeviceTestControllerCancelUnknownRequest(t *testing.T) {
+	runner := devicetest.NewRunner(&routerFakePlatform{}, nil)
+	handler := deviceTestRouter(runner)
+
+	cancelBody := `{"action":"cancel","requestId":"00000000-0000-0000-0000-000000000203"}`
+	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(cancelBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel unknown: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var status devicetest.Status
+	json.Unmarshal(rec.Body.Bytes(), &status)
+	if !status.Cancelled {
+		t.Fatal("cancel unknown should return cancelled=true")
+	}
+}
+
+func TestDeviceTestControllerCancelRetryStillCancelled(t *testing.T) {
+	gate := make(chan struct{})
+	android := &routerFakePlatform{
+		runResult: devicetest.Result{Passed: false, Summary: "cancelled"},
+		gate:      gate,
+	}
+	runner := devicetest.NewRunner(android, nil)
+	handler := deviceTestRouter(runner)
+
+	startBody := `{"requestId":"00000000-0000-0000-0000-000000000204","platform":"android","buildRef":"b","testPlan":"com.test/runner","deviceId":"serial-X"}`
+	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(startBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	cancelBody := `{"action":"cancel","requestId":"00000000-0000-0000-0000-000000000204"}`
+	for i := 0; i < 3; i++ {
+		req = httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(cancelBody))
+		req.Header.Set("Content-Type", "application/json")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("retry cancel %d: status = %d", i, rec.Code)
+		}
+		var status devicetest.Status
+		json.Unmarshal(rec.Body.Bytes(), &status)
+		if !status.Cancelled {
+			t.Fatalf("retry cancel %d: expected cancelled=true", i)
+		}
+	}
+	close(gate)
 }

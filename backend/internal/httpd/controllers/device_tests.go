@@ -46,7 +46,13 @@ func (c *DeviceTestsController) handle(w http.ResponseWriter, r *http.Request) {
 		if action.RequestID != "" {
 			c.Runner.CancelTest(action.RequestID)
 		}
-		envelope.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
+		status, err := c.Runner.PollTest(r.Context(), action.RequestID)
+		if err != nil {
+			envelope.WriteJSON(w, http.StatusOK, devicetest.Status{Cancelled: true})
+			return
+		}
+		status.Cancelled = true
+		envelope.WriteJSON(w, http.StatusOK, status)
 		return
 	}
 
