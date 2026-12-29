@@ -98,8 +98,12 @@ export function versionAuthor(version: ArtifactVersionSummary, fallbackHarness?:
  * pages written for AO expect. The page's own CSS overrides it. A test reads
  * the Go constant and fails when the two drift apart.
  */
-export const BASE_PAGE_CSS = "html{font:14px/1.5 var(--font-sans);color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased}body{margin:0}pre,code,kbd,samp{font-family:var(--font-mono)}html{scrollbar-width:none}html::-webkit-scrollbar{display:none}"
+export const BASE_PAGE_CSS = "html{font:14px/1.5 var(--font-sans);color:var(--foreground);-webkit-font-smoothing:antialiased}body{margin:0}pre,code,kbd,samp{font-family:var(--font-mono)}html{scrollbar-width:none}html::-webkit-scrollbar{display:none}"
 	+ ":root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}";
+
+export const THEME_CANVAS_CSS = "html{background:var(--background)}";
+const PAGE_NOT_STYLE = /<script\b.*?<\/script\b[^>]*>|\/\*.*?\*\/|<!--.*?--!?>/gis;
+const PAGE_CANVAS = /(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#][^\s,{}<>+~:[.#]*|\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*\s*(?:,[^{}<>]*)?\{(?:[^{}]*[;\s])?background(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'](?:[^"']*[;\s])?background|class\s*=\s*["'][^"']*\bbg-)/is;
 
 // A BOM, whitespace and comments may precede the doctype.
 const LEADING_DOCTYPE = /^\uFEFF?(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
@@ -114,7 +118,8 @@ const PAGE_VIEWPORT = /<meta\s(?:[^>]*?\s)?name\s*=\s*(?:"viewport"|'viewport'|v
  * and the daemon only writes this in for the current file.
  */
 export function versionPageHtml(content: string, theme: RenderTheme): string {
-	const head = `<style id="ao-theme">${renderThemeRule(theme)}</style><style>${BASE_PAGE_CSS}</style>`
+	const canvas = PAGE_CANVAS.test(content.replace(PAGE_NOT_STYLE, " ")) ? "" : THEME_CANVAS_CSS;
+	const head = `<style id="ao-theme">${renderThemeRule(theme)}</style><style>${BASE_PAGE_CSS}${canvas}</style>`
 		+ (PAGE_VIEWPORT.test(content) ? "" : '<meta name="viewport" content="width=device-width, initial-scale=1">');
 	const doctype = LEADING_DOCTYPE.exec(content);
 	return doctype ? doctype[0] + head + content.slice(doctype[0].length) : `<!doctype html>${head}${content}`;

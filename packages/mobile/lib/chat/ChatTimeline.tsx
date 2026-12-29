@@ -102,9 +102,10 @@ import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { ReaderOpens, useDisclosure } from "./disclosure";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
-import { askedAndAnswered, givenAnswers, questionEnding, questionInChat, questionSuperseded } from "./orchestratorQuestion";
+import { askedAndAnswered, givenAnswers, questionEnding, questionInChat } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
+import { withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
 import { useContentFloor } from "./contentFloor";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
@@ -662,21 +663,20 @@ function Timeline({
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
-		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
+		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on || orchestrator.botReplies);
 		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
 		// A reaction shows on its message's bubble; one that brought worker reports stays for those.
 		const readable = orchestrator.v2 || orchestrator.hadOrchestrator ? said.filter((item) => !reactionOf(item) || (item.kind === "message" && piggybackedUpdates(item).length > 0)) : said;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.on, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.on, orchestrator.botReplies, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
 	const firstNewId = useMemo(() => visit && firstNewReplyId(beforeOrchestrator ? items.filter((item) => !beforeOrchestrator.has(item.id)) : items, visit), [beforeOrchestrator, items, visit]);
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
-	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
 	const queuedAnswersRef = useRef<ReadonlySet<string>>(new Set());
 	const queuedAnswers = useMemo(() => {
 		const next = queuedAnswerRequestIds(snapshot, sentTurnId);
@@ -685,7 +685,7 @@ function Timeline({
 		queuedAnswersRef.current = next;
 		return next;
 	}, [snapshot, sentTurnId]);
-	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
+	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -1673,7 +1673,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
 		const workersId = [...items].reverse().find(startedWorkerOf)?.id;
 		const ended = Boolean(partition?.settled) && group.endsTurn !== false;
-		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
+		// As on the desktop, a turn that ends on a question has no reply to copy under its card.
+		const sinceQuestion = said.slice(said.findLastIndex((item) => item.kind === "activity" && item.activityKind === "user_input") + 1);
+		const reply = sinceQuestion.reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
 		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" && tail.text !== "" }) : undefined;
@@ -1765,7 +1767,8 @@ function StartupStatus({ startup }: { startup: TimelineStartup }) {
  */
 function AssistantReply({ message, conversationId, completed, above, below }: { message: ConversationMessage; conversationId: string; completed: boolean } & Joins) {
 	// What the agent has written so far, newer than `message` while only its text grows.
-	const written = useLiveReplyText(message);
+	const live = useLiveReplyText(message);
+	const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;
 	const text = usePacedReply(message.id, written, message.streaming);
 	const revealing = text.length < written.length;
 	const quotable = completed && !message.streaming && !revealing;
@@ -1818,7 +1821,7 @@ const TimelineItem = memo(function TimelineItem({
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
 	// In a V2 orchestrator's turns the person's bubbles take its colour, under white text.
-	const { on: orchestratorOn, tint: orchestratorTint } = useOrchestratorChat();
+	const { on: orchestratorOn, botReplies, tint: orchestratorTint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
 	const tint = inOrchestratorTurn ? orchestratorTint : undefined;
 	const question = useContext(OrchestratorQuestionContext);
@@ -1896,7 +1899,7 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "user_input") {
-		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} superseded={question.superseded} onResolve={question.onResolve} /></View>;
+		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></View>;
 		if (question && item.status === "pending") return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;
@@ -1909,7 +1912,7 @@ const TimelineItem = memo(function TimelineItem({
 		return <ProviderSwitchMarker activity={item} />;
 	}
 	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} conversationId={conversationId} above={above} below={below} />;
-	const botReply = orchestratorOn ? botReplyOf(item) : undefined;
+	const botReply = orchestratorOn || botReplies ? botReplyOf(item) : undefined;
 	if (botReply) return <BotReplyRow reply={botReply} createdAt={item.createdAt} />;
 	const era = orchestratorOn ? orchestratorEraMarker(item) : undefined;
 	if (era) return <OrchestratorEraMarker era={era} />;
@@ -2124,20 +2127,23 @@ function StagedAttachment({ name, source, tileSize }: { name: string; source?: A
 	// The failure belongs to the load that failed, so a reconnect to another address
 	// or a rotated password retries on its own; tapping the chip retries in place.
 	const [failedLoad, setFailedLoad] = useState<AttachmentImageSource>();
+	const [retryLoad, setRetryLoad] = useState<AttachmentImageSource>();
 	const [viewerOpen, setViewerOpen] = useState(false);
 	if (!source) {
 		return <View style={styles.attachmentChip}><Feather name="file-text" size={iconSize.xs} color={t.textTertiary} /><Text numberOfLines={1} style={styles.attachmentName}>{name}</Text></View>;
 	}
 	if (!isSameAttachmentLoad(failedLoad, source)) {
+		const retrying = isSameAttachmentLoad(retryLoad, source);
 		// Cover-cropping a square reads as a deliberate thumbnail; the viewer shows the whole image.
 		return <>
-			<Pressable accessibilityRole="imagebutton" accessibilityLabel={`Open ${name}`} onPress={() => setViewerOpen(true)} android_ripple={tileFeedback.android_ripple} style={({ pressed }) => [styles.attachmentTile, { width: tileSize, height: tileSize }, pressed && tileFeedback.pressed]}>
-				<Image accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [source] : source} resizeMode="cover" onError={() => setFailedLoad(source)} style={styles.attachmentTileImage} />
+			<Pressable disabled={retrying} accessibilityState={{ busy: retrying }} accessibilityRole="imagebutton" accessibilityLabel={`Open ${name}`} onPress={() => setViewerOpen(true)} android_ripple={tileFeedback.android_ripple} style={({ pressed }) => [styles.attachmentTile, { width: tileSize, height: tileSize }, pressed && tileFeedback.pressed]}>
+				<Image accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [source] : source} resizeMode="cover" onLoadEnd={retrying ? () => setRetryLoad(undefined) : undefined} onError={() => setFailedLoad(source)} style={styles.attachmentTileImage} />
+				{retrying ? <Spinner style={StyleSheet.absoluteFill} size={iconSize.sm} /> : null}
 			</Pressable>
 			<ImageViewer visible={viewerOpen} name={name} source={source} onClose={() => setViewerOpen(false)} />
 		</>;
 	}
-	return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${name}`} hitSlop={space.md} onPress={() => setFailedLoad(undefined)} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
+	return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${name}`} hitSlop={space.md} onPress={() => { setRetryLoad(source); setFailedLoad(undefined); }} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
 		<AppSymbol name="refresh" size={iconSize.xs} color={t.textTertiary} />
 		<Text numberOfLines={1} style={styles.attachmentName}>{name}</Text>
 		<Text style={styles.attachmentRetry}>Tap to retry</Text>

@@ -1280,7 +1280,13 @@ SELECT sqlc.embed(conversation_turns),
            WHERE event.turn_id = conversation_turns.id
              AND event.conversation_id = conversation_turns.conversation_id
              AND event.role = 'user' AND event.origin = 'automation'
-       ) AS has_event_prompt
+       ) AS has_event_prompt,
+       EXISTS (
+           SELECT 1 FROM conversation_messages AS unauthored
+           WHERE unauthored.turn_id = conversation_turns.id
+             AND unauthored.conversation_id = conversation_turns.conversation_id
+             AND unauthored.role = 'user' AND unauthored.origin = 'automation' AND unauthored.authored_by_user = 0
+       ) AS has_unauthored_prompt
 FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
@@ -1709,7 +1715,7 @@ WHERE id = sqlc.arg(id)
 -- name: SetConversationProviderInputText :execrows
 UPDATE conversation_turns
 SET provider_input_text = ?
-WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = '';
+WHERE id = ? AND (state = 'queued' OR (state IN ('running', 'completed') AND provider_input_text = ''));
 
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
@@ -2083,11 +2089,13 @@ WHERE conversation_id = ? AND kind = 'approval' AND status = 'pending';
 
 -- A structured input request is held by an in-memory provider RPC just like an
 -- approval. If that controller disappears, the old card must stop accepting
--- answers because there is no longer a provider call to receive one.
+-- answers because there is no longer a provider call to receive one. Requests
+-- whose id starts with kept_prefix need no provider call and stay open.
 -- name: FailPendingConversationInputs :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND kind = 'user_input' AND status = 'pending';
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_id = sqlc.arg(conversation_id) AND kind = 'user_input' AND status = 'pending'
+  AND (CAST(sqlc.arg(kept_prefix) AS TEXT) = '' OR instr(request_id, CAST(sqlc.arg(kept_prefix) AS TEXT)) <> 1);
 
 -- A project conversation can move to a new orchestrator while the old provider
 -- stream is still closing. Settle only requests owned by turns from that old
@@ -2098,6 +2106,7 @@ SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at
 WHERE conversation_activities.conversation_id = sqlc.arg(target_conversation_id)
   AND kind IN ('approval', 'user_input')
   AND status = 'pending'
+  AND instr(request_id, 'ao-ask-') <> 1
   AND turn_id IN (
     SELECT id
     FROM conversation_turns
@@ -2314,6 +2323,43 @@ JOIN page_budget AS budget ON conversation_activities.id = budget.id
 WHERE budget.total_bytes <= CAST(sqlc.arg(page_bytes) AS INTEGER) OR budget.row_position = 1
 ORDER BY budget.sequence DESC;
 
+-- Open questions older than a page: a page that stops short of them still
+-- carries them, so a client knows what the chat waits on.
+-- name: SelectOpenConversationQuestions :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_activities.* FROM conversation_activities
+JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_activities.kind = 'user_input'
+  AND conversation_activities.status = 'pending'
+  AND conversation_activities.sequence > sqlc.arg(after_sequence)
+  AND conversation_activities.sequence < sqlc.arg(before_sequence)
+  AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+  AND (conversation_activities.turn_id IS NULL OR conversation_activities.turn_id NOT IN (
+      SELECT discarded.id FROM conversation_turns AS discarded
+      WHERE discarded.conversation_id = sqlc.arg(conversation_id)
+        AND (
+          discarded.rolled_back_at IS NOT NULL
+          OR discarded.state = 'cancelled'
+        )
+  ))
+ORDER BY conversation_activities.sequence DESC
+LIMIT 10;
+
 -- Push a provider thread title into the session label, without ever overwriting a
 -- name a person chose.
 --
@@ -2446,14 +2492,19 @@ LIMIT 1;
 UPDATE conversation_turns
 SET usage_limit_resets_at = COALESCE(sqlc.narg(resets_at), usage_limit_resets_at),
     usage_limit_auto_resume = sqlc.arg(enabled),
+    usage_limit_arm_version = usage_limit_arm_version + 1,
+    usage_limit_requires_verification = MAX(usage_limit_requires_verification, CAST(sqlc.arg(requires_verification) AS INTEGER)),
     usage_limit_resume_error = sqlc.arg(resume_error)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id);
 
--- name: PostponeConversationTurnAutoResume :execrows
+-- name: UpdateArmedConversationTurn :execrows
 UPDATE conversation_turns
-SET usage_limit_resets_at = sqlc.arg(resets_at)
+SET usage_limit_resets_at = COALESCE(sqlc.narg(resets_at), usage_limit_resets_at),
+    usage_limit_auto_resume = sqlc.arg(enabled),
+    usage_limit_requires_verification = sqlc.arg(requires_verification),
+    usage_limit_resume_error = sqlc.arg(resume_error)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
-  AND usage_limit_auto_resume = 1;
+  AND usage_limit_auto_resume = 1 AND usage_limit_arm_version = sqlc.arg(arm_version);
 
 -- name: SetConversationTurnUsageLimitReset :execrows
 UPDATE conversation_turns
@@ -2465,14 +2516,16 @@ WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
 -- Consent and its due deadline are checked in the transaction creating a retry.
 -- name: ConsumeConversationTurnAutoResume :execrows
 UPDATE conversation_turns
-SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
+SET usage_limit_auto_resume = 0, usage_limit_resume_error = '', usage_limit_requires_verification = 0
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND handled_by_session_id = sqlc.arg(session_id)
   AND state = 'failed' AND rolled_back_at IS NULL
-  AND usage_limit_auto_resume = 1 AND usage_limit_resets_at <= sqlc.arg(now);
+  AND usage_limit_auto_resume = 1 AND usage_limit_resets_at <= sqlc.arg(now)
+  AND usage_limit_arm_version = sqlc.arg(arm_version) AND usage_limit_requires_verification = 0;
 
 -- name: SelectSupersededArmedEventTurn :one
-SELECT armed.id, armed.usage_limit_resets_at FROM conversation_turns AS armed
+SELECT armed.id, armed.usage_limit_resets_at, armed.usage_limit_requires_verification, armed.usage_limit_arm_version
+FROM conversation_turns AS armed
 JOIN conversation_turns AS newer ON newer.id = sqlc.arg(newer_id)
 WHERE armed.id = (
     SELECT previous.id FROM conversation_turns AS previous
@@ -2506,7 +2559,7 @@ WHERE conversation_id = sqlc.arg(conversation_id)
 
 -- Prompt eligibility must survive the original message falling outside a page.
 -- name: SelectConversationPromptOrigins :many
-SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin
+SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin, authored_by_user
 FROM conversation_messages
 WHERE conversation_id = sqlc.arg(conversation_id)
   AND turn_id IS NOT NULL AND role = 'user' AND origin IN ('human', 'automation');

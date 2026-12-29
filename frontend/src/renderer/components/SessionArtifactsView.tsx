@@ -1,4 +1,5 @@
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
+import { trackOpenArtifact } from "../lib/open-artifact";
 import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -22,14 +23,16 @@ import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ART
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
+import { officeKind } from "../lib/office-files";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
 import type { PublishedFile } from "../lib/published-revision";
 import { cn } from "../lib/utils";
+import { quotesComment } from "../lib/worker-message";
 import { useUiStore, type RememberedArtifactsView, type ScrollPosition } from "../stores/ui-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
@@ -53,6 +56,7 @@ import { ArtifactFileView } from "./ArtifactFileView";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
+import { ArtifactPageTextEditor } from "./ArtifactPageTextEditor";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -518,6 +522,7 @@ function ArtifactViewerBody({
 	noFeedback = false,
 	publishedFile,
 	publishedSlug = null,
+	publishedWithoutComments = false,
 	save,
 	sendMessage,
 	sessionId,
@@ -553,6 +558,8 @@ function ArtifactViewerBody({
 	noFeedback?: boolean;
 	/** The file's published link, whose threads its comments are. */
 	publishedSlug?: string | null;
+	/** The file is published on a link that takes no comments. */
+	publishedWithoutComments?: boolean;
 	/** The file as the Publish button names it. */
 	publishedFile: PublishedFile;
 	/** Sends feedback to a cloud session's worker. */
@@ -609,6 +616,7 @@ function ArtifactViewerBody({
 						canSend={canSend}
 						noFeedback={noFeedback}
 						publishedSlug={publishedSlug}
+						publishedWithoutComments={publishedWithoutComments}
 						commentsElsewhere={showingPage}
 						save={save}
 						sendMessage={sendMessage}
@@ -639,18 +647,22 @@ function ArtifactViewerBody({
 							{remotePage ? (
 								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 							) : (
-								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
+								<ArtifactPageTextEditor enabled={!readOnly && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES} key={page} path={artifact.path} rawUrl={artifact.rawUrl} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost}>
+									{(revision) => <ArtifactPageFrame owner={{ sessionId, path: artifact.path }} revision={revision} src={page} title={artifact.name} />}
+								</ArtifactPageTextEditor>
 							)}
 						</ArtifactPageFeedback>
 					</ArtifactZoomContext.Provider>
 				) : null}
 				{previewing ? (
+					<ArtifactZoomContext.Provider value={zoomController}>
 					<ArtifactVersionPreview
 						active={active}
 						artifactOrigin={artifactOrigin}
 						cloud={cloudVersions}
 						hostId={hostId}
 						onBack={() => onPreviewVersion(null)}
+						pageUrl={remotePage ? undefined : page}
 						onRestore={readOnly ? undefined : () => {
 							if (previewVersion !== null) restore.mutate({ version: previewVersion }, { onSuccess: () => onPreviewVersion(null) });
 						}}
@@ -661,6 +673,7 @@ function ArtifactViewerBody({
 						sessionId={sessionId}
 						version={previewVersion}
 					/>
+					</ArtifactZoomContext.Provider>
 				) : null}
 			</div>
 		</div>
@@ -875,7 +888,7 @@ export function SessionArtifactsView({
 	// A cloud session's worker gets feedback from the control plane, not the daemon.
 	const sendCloudFeedback = useCallback(async (message: string) => {
 		if (!cloudOrgId) throw new Error(t("files.feedbackError"));
-		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message });
+		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message }, { quotesOthers: quotesComment(message) });
 	}, [cloudClient, cloudOrgId, session.id, t]);
 	const dockSend = useMemo(() => (cloud ? sendCloudFeedback : daemonSessionSender(session.id, hostId, t("remote.sendFailed"))), [cloud, hostId, sendCloudFeedback, session.id, t]);
 
@@ -1024,6 +1037,16 @@ export function SessionArtifactsView({
 		untilListed.current = false;
 		if (!listed && selectedPath !== null && selectedPath !== awaitedPath) setSelectedPath(null);
 	}, [awaitedPath, listPending, listed, selectedPath]);
+	const inPanel = active && !onClose;
+	const shownPath = listed?.path ?? (selectedPath === awaitedPath ? selectedPath : null);
+	useEffect(() => {
+		if (!inPanel) return;
+		if (shownPath === null) {
+			useUiStore.getState().setArtifactsUnseen(uiKey, false);
+			return;
+		}
+		return trackOpenArtifact(uiKey, shownPath);
+	}, [inPanel, shownPath, uiKey]);
 	// An open cloud file keeps the URL it opened with while the access prefix
 	// is refreshed, so the refresh does not reload it.
 	const pinned = usePinnedArtifactUrl(cloud ? cloudRoot : undefined, cloud ? listed?.path : undefined, listed?.updatedAt);
@@ -1048,9 +1071,16 @@ export function SessionArtifactsView({
 		setSelectedPath(artifact.path);
 	};
 	// Each file shown counts as an open, for the composer's and palette's Recently opened.
+	const openedKey = selected ? savedArtifactKey({ id: selected.id, sessionId: session.id, path: selected.path, hostId: hostId && hostId !== LOCAL_HOST ? hostId : undefined }) : undefined;
+	// One that drops out of a failed list and comes back was not opened again.
+	const recordedOpen = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (selectedPath) recordArtifactOpened(artifactKey({ sessionId: session.id, path: selectedPath, hostId: hostId && hostId !== LOCAL_HOST ? hostId : undefined }));
-	}, [selectedPath, session.id, hostId]);
+		if (selectedPath === null) recordedOpen.current = undefined;
+		else if (openedKey && openedKey !== recordedOpen.current) {
+			recordedOpen.current = openedKey;
+			recordArtifactOpened(openedKey);
+		}
+	}, [openedKey, selectedPath]);
 	// Follow a requested file before it appears in the list too: the stream's
 	// ready event rereads files written before the view opened, and later file
 	// changes refresh the list so the pending path can resolve.
@@ -1158,7 +1188,7 @@ export function SessionArtifactsView({
 							<ChevronLeft aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					)}
-					<ArtifactActionsMenu artifact={selected} viewingHistoricalVersion={previewVersion !== null} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} notesPathShared={artifactRenameContext(selected, listedPaths).pathShared} session={session}>
+					<ArtifactActionsMenu artifact={selected} viewingHistoricalVersion={previewVersion !== null} previewVersion={previewVersion} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} notesPathShared={artifactRenameContext(selected, listedPaths).pathShared} session={session}>
 						<ArtifactViewMenuItems
 							fileActions={fileMenuActions}
 							history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
@@ -1273,6 +1303,7 @@ export function SessionArtifactsView({
 							noFeedback={noFeedback}
 							publishedFile={publishedFile}
 							publishedSlug={commentsSlug}
+							publishedWithoutComments={shareOwner && !commentsKind && Boolean(publishedUrl)}
 							save={cloud && owner && !archived ? saveCloudArtifact : undefined}
 							sendMessage={cloud ? sendCloudFeedback : undefined}
 							sessionId={session.id}
@@ -1343,7 +1374,7 @@ export function SessionArtifactsView({
 									session={session}
 									iconOnly
 									variant="sidebar"
-									onEdit={() => { setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
+									onEdit={archived || officeKind(artifact.path) || artifact.size > MAX_ARTIFACT_TEXT_BYTES ? undefined : () => { setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
 									className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
 								/>}
 							/>

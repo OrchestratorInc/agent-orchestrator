@@ -79,6 +79,8 @@ var plans = []Plan{
 func perplexityLoginPlan() Plan {
 	p := plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity")
 	p.ConnectCommand = "perplexity connect"
+	p.nativeShowsApproval = true
+	p.loginURLRules = []loginURLRule{{host: "www.perplexity.ai", pathPrefix: "/api/oauth2/authorize", requiredQuery: []string{"client_id", "state", "poll_key"}}}
 	return p
 }
 

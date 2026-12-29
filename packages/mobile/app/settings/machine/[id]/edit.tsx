@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -42,7 +43,7 @@ export default function MachineEditScreen() {
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			{machine === undefined ? (
-				<View style={[styles.screen, styles.center]}><Spinner size="large" accessibilityLabel="Loading machine" /></View>
+				<View style={[styles.screen, styles.center]}><LoadingState label="Loading machine" /></View>
 			) : machine === null ? (
 				<EmptyState icon="disconnected" title="Machine not found" message="This machine is no longer paired with this phone." />
 			) : (

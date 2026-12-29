@@ -234,9 +234,22 @@ For CLI setup, ask your coding agent to “set up Orchestrator” and give it [o
 
 The desktop app bundles the `ao` CLI and links it to your `PATH` on first launch when it can. On macOS, the bundled executable is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` if you installed the app in Applications. See [where to find `ao`](https://docs.orchestrator.inc/installation/#where-ao-is) for other installs.
 
-Outside an Orchestrator session, run `ao setup --json` from the repository to check your tools and register the project.
+On macOS and Linux, you can install `ao` without the desktop app.
 
-To start one worker, just like **New task** on the board, run `ao task start "<brief>" --worker --wait` from the repository. Replace `<brief>` with your task. `--wait` confirms startup. Omit `--worker` to send the task to the project’s orchestrator, which can split it among workers.
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+The installer puts the CLI under `~/.ao/host` and creates `~/.local/bin/ao` unless another program already uses that path. If `~/.local/bin` is missing from your `PATH` or another `ao` takes precedence, use the full path the installer prints in place of `ao` below.
+
+Outside an Orchestrator session, run these commands from your repository. Wait for setup to succeed before starting the task, and replace the example with your own brief.
+
+```bash
+ao setup --json
+ao task start "Fix the flaky login test" --worker --wait
+```
+
+`ao setup` starts or reuses the daemon, checks your tools, selects an agent and registers the project. Like **New task** on the board, `--worker` sends the brief directly to one worker. Omit `--worker` to send it to the project’s orchestrator, which can split it among workers. `--wait` confirms startup.
 
 If you switch repositories inside an Orchestrator session, `AO_PROJECT_ID` takes precedence over the current directory. To target the new repository, run `ao setup --path /absolute/path/to/repo --json` as shown in `install.md`. Then add `--project <project-id>` to `ao task start`, using the `project.id` from the setup output.
 

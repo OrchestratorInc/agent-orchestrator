@@ -8,7 +8,7 @@ import { heldArtifactNoteIds } from "../chat/ArtifactNotesCards";
 import { cn } from "../../lib/utils";
 import type { ArtifactCommentThread } from "../../../shared/artifact-comments";
 import { selectionToolbarClass } from "../../lib/selection-toolbar";
-import { useArtifactCommentsStore, type LocalArtifactThread, type PendingArtifactComment } from "../../stores/artifact-comments-store";
+import { threadNoteText, useArtifactCommentsStore, type LocalArtifactThread, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { ArtifactCommentChatContext, ThreadView, type ArtifactCommentChat, type ArtifactThreadActions, type Viewer } from "./ArtifactCommentsPanel";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -91,6 +91,7 @@ const LOCAL_VIEWER: Viewer = { userId: "local", isOwner: true };
 /** An unpublished file's thread in the published threads' shape, so it is drawn the same way. */
 export function localThreadAsShared(thread: LocalArtifactThread, you: string): ArtifactCommentThread {
 	const author = { id: LOCAL_VIEWER.userId, name: "" };
+	const sentAt = thread.sent && thread.sent.text === threadNoteText(thread) ? thread.sent.at : null;
 	return {
 		id: thread.id,
 		version: 0,
@@ -100,8 +101,8 @@ export function localThreadAsShared(thread: LocalArtifactThread, you: string): A
 		updatedAt: thread.resolvedAt ?? thread.createdAt,
 		resolvedBy: thread.resolvedAt ? { id: LOCAL_VIEWER.userId, name: you } : null,
 		resolvedAt: thread.resolvedAt ?? null,
-		sentToAgentAt: null,
-		sentToAgentCount: 0,
+		sentToAgentAt: sentAt,
+		sentToAgentCount: sentAt ? 1 : 0,
 		comments: thread.comments.map((comment) => ({
 			id: comment.id, threadId: thread.id, author, clientId: comment.id, body: comment.body,
 			createdAt: comment.createdAt, editedAt: comment.editedAt ?? null, deleted: false,
@@ -119,7 +120,7 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 	const threadId = comment.id;
 	const local = queue.threads.find((thread) => thread.id === threadId);
 	// A published file's thread still only on this computer is this computer's own.
-	const onlyHere = Boolean(queue.published?.onlyHere.has(threadId));
+	const onlyHere = queue.publishedWithoutComments || Boolean(queue.published?.onlyHere.has(threadId));
 	const published = onlyHere ? null : queue.published;
 	const you = t("artifactComments.you");
 	const thread = useMemo(() => (published ? published.thread(threadId) ?? null : local ? localThreadAsShared(local, you) : null), [local, published, threadId, you]);
