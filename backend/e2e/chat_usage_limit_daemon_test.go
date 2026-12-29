@@ -500,7 +500,13 @@ func (f *usageLimitDaemonFixture) awaitScheduledLimit(t *testing.T, session, tur
 			DisplayStatus string `json:"displayStatus"`
 		} `json:"session"`
 	}
-	f.daemon.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &card)
+	for time.Now().Before(deadline) {
+		f.daemon.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &card)
+		if card.Session.DisplayStatus == "Usage limit" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if card.Session.DisplayStatus != "Usage limit" {
 		t.Fatalf("card status = %q, want Usage limit", card.Session.DisplayStatus)
 	}
