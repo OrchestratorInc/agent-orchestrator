@@ -6130,14 +6130,14 @@ describe("release candidate channel", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const h = await rcHarness("0.15.10");
-    for (const response of [
-      () => Promise.reject(new Error("net::ERR_CONNECTION_RESET")),
-      () => Promise.resolve(new Response("unavailable", { status: 503 })),
-      () => Promise.resolve(Response.json({ message: "invalid list" })),
-    ]) {
+    for (const [response, kind] of [
+      [() => Promise.reject(new Error("net::ERR_CONNECTION_RESET")), "unreachable"],
+      [() => Promise.resolve(new Response("unavailable", { status: 503 })), "unavailable"],
+      [() => Promise.resolve(Response.json({ message: "invalid list" })), "unreadable-feed"],
+    ] as const) {
       fetchMock.mockImplementation(response);
       await h.module.checkForUpdatesNow(stateDir, { requestId: "rc-check" });
-      expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "rc-check" });
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "rc-check", errorInfo: { kind, phase: "check" } });
       expect(h.autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     }
     expect(h.module.getUpdateStatus()).toMatchObject({ errorInfo: { kind: "unreadable-feed", phase: "check" } });
