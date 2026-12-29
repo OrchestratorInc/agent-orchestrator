@@ -211,7 +211,7 @@ export function ComputerUsePreview({
 		const current = drag.current;
 		const card = cardRef.current;
 		if (!current || !card) return;
-		if ((event.buttons & 1) === 0) {
+		if (!current.moved && (event.buttons & 1) === 0) {
 			drag.current = null;
 			return;
 		}
