@@ -24,6 +24,7 @@ import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./people
 import { CLOUD_HOST_ID } from "./mapping";
 import { useNotificationPreferences } from "../notificationPreferences";
 import { withDeadline } from "../request";
+import { keepUnchanged } from "../keepUnchanged";
 import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
 export type CloudStatus = "loading" | "signed-out" | "connecting" | "ready" | "error";
@@ -304,7 +305,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			}
 			projectsRef.current = next;
 			live.current.projects = true;
-			setProjects(next);
+			setProjects((current) => keepUnchanged(current, next));
 			setProjectsLoaded(true);
 			setProjectsError(null);
 			return true;
@@ -583,10 +584,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const sub = AppState.addEventListener("change", (next) => {
 			if (!shouldPoll(next)) return;
 			tick();
+			// Projects change rarely, so they are read on return and not on the timer.
+			if (next === "active") void refreshProjects();
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshPeople, refreshSessions, refreshShared, status, watchers]);
+	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
 
 	const refreshSessionsRef = useRef(refreshSessions);
 	refreshSessionsRef.current = refreshSessions;

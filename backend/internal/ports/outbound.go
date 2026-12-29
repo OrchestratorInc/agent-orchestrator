@@ -4,12 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+// InRemovedCloudSandbox reports whether the removed Cloud sandbox made the worktree at path.
+func InRemovedCloudSandbox(path string) bool {
+	return strings.Contains(filepath.ToSlash(path), "/.orchestrator-sandbox/")
+}
 
 // PRWriter records the PR facts a PR observation carries. The pr table's own DB
 // triggers emit the CDC; this just writes the rows.
@@ -561,10 +568,8 @@ var (
 	// ErrWorkspaceBranchInvalid reports the requested branch name is not a valid
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
-	// ErrWalledHarness refuses a walled session for an agent other than Claude.
-	ErrWalledHarness = errors.New("walled sessions run only Claude")
-	// ErrWalledUnsupported refuses what would run a walled session outside the wall.
-	ErrWalledUnsupported = errors.New("a session a Cloud agent started walled off runs only as a Claude worker in Chat, in a single-repository project")
+	// ErrCloudSandboxRemoved refuses to continue a session outside the removed Cloud sandbox it ran in.
+	ErrCloudSandboxRemoved = errors.New("this session ran in a sandbox that Orchestrator no longer has, so it can't continue; start a new session")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
 	// it holds uncommitted changes or untracked files. Teardown is never
 	// forced; callers treat the workspace as intentionally preserved.
@@ -712,8 +717,6 @@ type WorkspaceConfig struct {
 	// StartPoint creates a fresh branch at this commit instead of the base
 	// branch. Session forks use it to start at the source's HEAD.
 	StartPoint string
-	// Walled places the worktree in the sandbox's folder.
-	Walled bool
 }
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.

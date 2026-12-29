@@ -128,7 +128,7 @@ it("routes installer, login, readiness, terminal, and cleanup to the selected ho
 	const localGetCount = vi.mocked(apiClient.GET).mock.calls.length;
 	const localPostCount = vi.mocked(apiClient.POST).mock.calls.length;
 	await act(async () => { await disconnectHost("box-a"); });
-	expect(screen.getByRole("alert")).toHaveTextContent("Host is offline");
+	expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host");
 	expect(screen.queryByText("Codex")).not.toBeInTheDocument();
 	expect(vi.mocked(apiClient.GET).mock.calls).toHaveLength(localGetCount);
 	expect(vi.mocked(apiClient.POST).mock.calls).toHaveLength(localPostCount);

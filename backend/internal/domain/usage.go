@@ -421,7 +421,12 @@ type SessionMemoryProcess struct {
 	PPID       int
 	RSSBytes   uint64
 	CPUPercent float64
-	Command    string
+	// GPUPercent is the process's share of one GPU since the sample instant;
+	// meaningful only when GPUMeasured, which some platforms cannot provide.
+	GPUPercent     float64
+	GPUMeasured    bool
+	GPUMemoryBytes uint64
+	Command        string
 }
 
 // SessionMemory is the resident memory of one live session's process tree,
@@ -434,8 +439,15 @@ type SessionMemory struct {
 	// CPUPercent is the tree's share of one core since the previous sample;
 	// zero on the first sample, when there is nothing to compare against.
 	CPUPercent float64
-	SampledAt  time.Time
-	Processes  []SessionMemoryProcess
+	// GPUPercent sums the tree's measured per-process GPU shares; zero and
+	// GPUMeasured false where the platform reports no per-process GPU use.
+	// GPUMeasured stays true with a zero share where per-process utilization
+	// is measurable and the tree simply used none of the GPU.
+	GPUPercent     float64
+	GPUMeasured    bool
+	GPUMemoryBytes uint64
+	SampledAt      time.Time
+	Processes      []SessionMemoryProcess
 }
 
 // SystemMemory is the host's headroom at sample time: RAM, swap, swapping
@@ -461,6 +473,21 @@ type SystemMemory struct {
 	// CPUMeasured is false when there was no earlier sample to measure
 	// against, so CPUPercent's zero means "unknown", not "idle".
 	CPUMeasured bool
+	// GPUSupported reports a machine-wide GPU reading from this platform;
+	// per-process GPU use may still be unavailable (GPUMeasured on rows).
+	GPUSupported bool
+	// GPUPerProcessSupported reports the collector can attribute GPU
+	// utilization to processes; false where it reports only the device
+	// (macOS ioreg) or the collector is unavailable.
+	GPUPerProcessSupported bool
+	// GPUPercent is the GPU's busy share at sample time, 0..100; summed
+	// across devices where the host has more than one.
+	GPUPercent float64
+	// GPUUsedBytes and GPUTotalBytes are device memory where the platform
+	// reports them; zero total means unknown, not a deviceless machine.
+	GPUUsedBytes  uint64
+	GPUTotalBytes uint64
+	GPUName       string
 	// PressureRaw is the kernel's memory-pressure figure (PSI some avg10, or
 	// 100 minus available percent where PSI is missing); PressureSource
 	// names which. Clients turn it into fine / tight-soon / tight.
@@ -479,7 +506,14 @@ type AppMemory struct {
 	// CPUMeasured is false when there was no earlier sample to measure
 	// against, so CPUPercent's zero means "unknown", not "idle".
 	CPUMeasured bool
-	Own         SessionMemory
+	// GPUPercent sums measured per-process GPU shares across everything AO
+	// runs; GPUMeasured is false where no per-process GPU reading exists,
+	// and true with a zero share where per-process utilization is measurable
+	// even though no AO process is using the GPU.
+	GPUPercent     float64
+	GPUMeasured    bool
+	GPUMemoryBytes uint64
+	Own            SessionMemory
 	// Reviewers is memory held by live reviewer panes that outlive (or never
 	// had) a session row of their own — ownership lives on the review record
 	// instead. Kept separate from Own and from ListMemory's per-session rows
