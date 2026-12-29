@@ -27,8 +27,8 @@ const REQUIRED_FIELDS: { project: RequiredFields<WorkspaceSummary>; session: Req
 	pullRequest: { url: "string", number: "number", state: "string", ci: "string", review: "string", mergeability: "string", reviewComments: "boolean", updatedAt: "string" },
 };
 
-function isComplete(row: object | null, fields: Record<string, string>): boolean {
-	return row !== null && Object.entries(fields).every(([field, kind]) => {
+function isComplete(row: unknown, fields: Record<string, string>): boolean {
+	return typeof row === "object" && row !== null && Object.entries(fields).every(([field, kind]) => {
 		const value: unknown = Reflect.get(row, field);
 		return kind === "array" ? Array.isArray(value) : value !== null && typeof value === kind;
 	});

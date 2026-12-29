@@ -205,6 +205,7 @@ describe("useSidebarLists", () => {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as SidebarSnapshot;
 		Reflect.set(saved.workspaces[0].sessions[0], "fieldNoLongerUsed", true);
 		Reflect.deleteProperty(saved.workspaces[0].sessions[0].prs[1], "mergeability");
+		saved.workspaces[0].sessions[0].prs.push("https://git.test/3" as never);
 		localStorage.setItem(key, JSON.stringify(saved));
 		const { result } = open(nothing);
 		expect(rows(result.current)).toBe("web web-1 infra infra-1");
