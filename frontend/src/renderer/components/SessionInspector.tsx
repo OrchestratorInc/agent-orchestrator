@@ -316,7 +316,7 @@ export const SessionInspector = memo(function SessionInspector({
 	artifactRequest?: ArtifactOpenRequest | null;
 	onArtifactRequestConsumed?: (key: number) => void;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
-	onOpenFiles?: () => void;
+	onOpenFiles?: (options?: { keepSelection?: boolean }) => void;
 	/** The host pins `filesView` to the open tab, so the review gets a Changes tab beside Files. */
 	changesTab?: boolean;
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
@@ -504,7 +504,7 @@ export const SessionInspector = memo(function SessionInspector({
 		for (const item of sideItems ?? []) tabs.set(`sideChat:${item.id}`, item);
 		return tabs;
 	}, [sideItems]);
-	const setView = useCallback((target: InspectorView) => {
+	const setView = useCallback((target: InspectorView, keepSelection = false) => {
 		const side = sideTabs.get(target);
 		side?.select();
 		const next = side ? "sideChat" : target;
@@ -519,9 +519,10 @@ export const SessionInspector = memo(function SessionInspector({
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
 		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
-		if (next === changesView) onOpenFiles?.();
+		if (next === changesView) onOpenFiles?.({ keepSelection });
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
 	}, [sideTabs, artifactRequest, browserView, changesView, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
+	const switchTab = useCallback((target: InspectorView) => setView(target, true), [setView]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView(changesView), [changesView, setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
@@ -1170,7 +1171,7 @@ export const SessionInspector = memo(function SessionInspector({
 			const ids = tabs.map((tab) => tab.id);
 			if (ids.length < 2) return;
 			const index = ids.indexOf(selectedTab);
-			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+			switchTab(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
 		},
 		close: () => handleCloseTab(selectedTab),
 		reopen: () => {
@@ -1474,7 +1475,7 @@ export const SessionInspector = memo(function SessionInspector({
 								if (item.id === "pullRequests" && session && (keepSubmenu || sidebarPRs.length > 0)) {
 									return <PullRequestsSubmenu key={item.id} {...submenu} onOpen={openSessionPullRequest} prs={sidebarPRs} session={session} />;
 								}
-								if (item.id === "files" && onOpenReviewFile && (keepSubmenu || (item.count && menuFiles?.length))) {
+								if (item.id === changesView && onOpenReviewFile && (keepSubmenu || (item.count && menuFiles?.length))) {
 									return <ChangedFilesSubmenu key={item.id} {...submenu} files={menuFiles} onOpen={(path) => onOpenReviewFile?.({ path })} />;
 								}
 								if (item.id === "browser" && modularBrowserTabs && browserView && (keepSubmenu || browserView.closedTabs.length > 0)) {
@@ -1493,7 +1494,7 @@ export const SessionInspector = memo(function SessionInspector({
 				)}
 				onReorderTabs={handleReorderTabs}
 				onTabDragStart={startSidebarTabDrag}
-				onViewChange={setView}
+				onViewChange={switchTab}
 				prView={
 					session && shownPRUrl && shownPRSession ? (
 						<PRTabPane

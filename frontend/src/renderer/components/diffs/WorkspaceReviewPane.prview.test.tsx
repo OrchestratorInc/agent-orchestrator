@@ -297,7 +297,7 @@ describe("WorkspaceReviewPane PR threads and view options", () => {
 		show();
 		const bar = within(await screen.findByTestId("review-summary"));
 		await userEvent.click(bar.getByRole("button", { name: "0 of 1 viewed" }));
-		const list = within(bar.getByRole("list", { name: "Changed files" }));
+		const list = within(screen.getByRole("list", { name: "Changed files" }));
 		await userEvent.click(list.getByRole("checkbox"));
 		expect(bar.getByRole("button", { name: "1 of 1 viewed" })).toBeInTheDocument();
 		await userEvent.click(list.getByTitle("main.go"));

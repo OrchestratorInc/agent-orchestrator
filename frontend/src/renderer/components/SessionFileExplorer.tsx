@@ -192,7 +192,7 @@ function SessionFileExplorerContent({
 		},
 	});
 	const branch = review.target.branch;
- const filterKey=`${uiKey}:${branchKey(branch)}`;
+ const filterKey=`${uiKey}:${branchKey(branch)}:${mode ?? ""}`;
  useEffect(()=>setFilter(filtersBySource.current.get(filterKey) ?? ""),[filterKey]);
 	// Browsing and file opening preserve this review source.
 	const onOtherBranch = branch.kind !== "checked_out";

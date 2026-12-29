@@ -3847,11 +3847,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		warmSessionArtifactPreviews(sessionForPrewarmRef.current, queryClient, hostId);
 	}, [hostId, queryClient, session?.id, sessionArtifactFiles, sessionOutputType]);
 
-	const handleOpenFiles = useCallback(() => {
+	const handleOpenFiles = useCallback((options?: { keepSelection?: boolean }) => {
 		markFileViewerPerformance("files-click");
 		// Opens on the checked-out branch's default review: its uncommitted
-		// changes, or its commits when the worktree is clean.
-		resetFilesSelection(uiSessionId);
+		// changes, or its commits when the worktree is clean. Switching back to
+		// the open tab keeps what was picked there.
+		if (!options?.keepSelection) resetFilesSelection(uiSessionId);
 		prepareFilesInspector();
 		void queryClient.prefetchQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId));
 	}, [filesHostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
