@@ -44,7 +44,7 @@ export function useCloudTerminalNotice(session: WorkspaceSession): { notice?: Te
 				throw error;
 			});
 			const shownInChat = queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence;
-			if (shownInChat) settle(sessionId, "other", shownInChat);
+			if (shownInChat) settle(sessionId, "chat", shownInChat);
 			const held = queryClient.getQueryData<TerminalNoticeLog>(queryKey) ?? EMPTY_LOG;
 			return {
 				events: mergeTerminalNoticeEvents(held.events, page.events),

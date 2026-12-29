@@ -30,6 +30,8 @@ export interface TerminalNoticeLog {
 export interface SettledTerminalNotices {
 	waiting?: number;
 	other?: number;
+	/** The newest event the session's Chat showed, turn failures included. */
+	chat?: number;
 }
 
 type ActivityState = NonNullable<WorkspaceSession["activity"]>["state"] | undefined;
@@ -81,12 +83,12 @@ export function currentTerminalNotices({ events, historyThrough }: TerminalNotic
 	let waiting: TerminalNotice | undefined;
 	let other: { notice: TerminalNotice; code: unknown } | undefined;
 	for (const event of events) {
-		if (event.type === "chat.turn_completed" || event.type === "chat.turn_interrupted") waiting = undefined;
+		if (event.type === "chat.turn_completed" || event.type === "chat.turn_interrupted" || event.type === "chat.turn_aborted") waiting = undefined;
 		const code = (event.payload as { code?: unknown } | null)?.code;
 		// Read back from history, a failure the conversation has moved past is old news.
 		if (event.type === "chat.user_message" && event.sequence <= historyThrough && other?.code !== "terminal_message_not_delivered") other = undefined;
 		const notice = noticeOf(event);
-		if (!notice) continue;
+		if (!notice || (notice.kind === "failed" && notice.sequence <= (settled.chat ?? 0))) continue;
 		if (notice.kind === "waiting") {
 			waiting = notice;
 			continue;
@@ -100,13 +102,16 @@ export function currentTerminalNotices({ events, historyThrough }: TerminalNotic
 	return shown.sort((a, b) => b.sequence - a.sequence);
 }
 
-/** No event says a waiting message was delivered: the agent working again after the notice does. */
+function agentAsks(state: ActivityState): boolean {
+	return state === "waiting_input" || state === "blocked";
+}
+
+/** No event says a waiting message was delivered: the agent moving on without asking anything does. */
 export function deliveredWaitingMessage(before: ActivityState, now: ActivityState): boolean {
-	if (before === now) return false;
-	return now === "active" || now === "exited" || (before === "active" && now === "idle");
+	return before !== now && !agentAsks(now);
 }
 
 /** A waiting notice first seen late, for a session that no longer asks anything. */
 export function waitingNoticeIsOld(notice: TerminalNotice, state: ActivityState): boolean {
-	return state !== "waiting_input" && state !== "blocked" && !isFresh(notice.createdAt);
+	return !agentAsks(state) && !isFresh(notice.createdAt);
 }

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudChatEventsKey } from "../lib/cloud-chat-history";
 import { CloudCpError } from "../lib/cloud-cp";
 import { useTerminalNoticeStore } from "../stores/terminal-notice-store";
 import type { WorkspaceSession } from "../types/workspace";
@@ -30,10 +31,11 @@ const waiting = (sequence: number, createdAt?: string) => notice(sequence, "term
 const notDelivered = (sequence: number, createdAt?: string) => notice(sequence, "terminal_message_not_delivered", NOT_DELIVERED, createdAt);
 const LONG_AGO = "2026-12-01T00:00:00Z";
 
-async function open(state: State, history: unknown[] = []) {
+async function open(state: State, history: unknown[] = [], chatEvents?: unknown[]) {
 	mocks.subscribe.mockReset().mockImplementation(() => new Promise<void>(() => undefined));
 	mocks.listChatEvents.mockResolvedValue({ events: history, hasMore: false, nextAfter: 0, hasOlder: false });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	if (chatEvents) queryClient.setQueryData(cloudChatEventsKey("org-1", "session-1"), chatEvents);
 	const tree = (next: State) => <QueryClientProvider client={queryClient}><CloudTerminalNotice session={session(next)} shown /></QueryClientProvider>;
 	const view = render(tree(state));
 	await waitFor(() => expect(mocks.subscribe).toHaveBeenCalled());
@@ -99,11 +101,29 @@ describe("CloudTerminalNotice", () => {
 	it("shows why a queued turn failed, and drops it from history once the conversation went on", async () => {
 		const failed = event(5, "chat.turn_aborted", { turnId: "turn-1", attempt: 1, error: "The file could not be read." });
 		const view = await open("idle");
-		view.send(failed);
+		view.send(waiting(4), failed);
 		await waitFor(() => expect(strip()).toHaveTextContent("The file could not be read."));
+		await userEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(strip()).toBeNull();
 		view.unmount();
+		useTerminalNoticeStore.setState({ settled: {} });
 		await open("idle", [failed, event(6, "chat.user_message", { text: "next" })]);
 		expect(strip()).toBeNull();
+	});
+
+	it("hides waiting when the agent finished between two reads of its state", async () => {
+		const view = await open("blocked");
+		view.send(waiting(5));
+		await waitFor(() => expect(strip()).toHaveTextContent(WAITING));
+		view.activity("idle");
+		expect(strip()).toBeNull();
+	});
+
+	it("after a visit to Chat drops only the turn failure Chat showed", async () => {
+		const lost = notDelivered(5);
+		const failed = event(6, "chat.turn_aborted", { error: "Shown in Chat." });
+		await open("idle", [lost, failed], [lost, failed]);
+		await waitFor(() => expect(strip()).toHaveTextContent(NOT_DELIVERED));
 	});
 
 	it("shows nothing for a plan pause, an unknown code or a notice without text", async () => {
