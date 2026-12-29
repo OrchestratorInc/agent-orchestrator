@@ -281,3 +281,25 @@ diff --git a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift b/node_
 
    @Field
    var videoExportPreset: VideoExportPreset = .passthrough
+diff --git a/node_modules/expo-image-picker/ios/MediaHandler.swift b/node_modules/expo-image-picker/ios/MediaHandler.swift
+--- a/node_modules/expo-image-picker/ios/MediaHandler.swift
++++ b/node_modules/expo-image-picker/ios/MediaHandler.swift
+@@ -186,10 +186,17 @@
+
+     // If fast copy path failed or was not available because of the props
+     // use slow path (existing implementation)
+-    let rawData = try await itemProvider.loadImageDataRepresentation()
++    let rawData: Data
++    do {
++      rawData = try await itemProvider.loadImageDataRepresentation()
++    } catch let error as FailedToReadImageException {
++      guard options.localSelectionToken != nil && !Task.isCancelled else { throw error }
++      return AssetInfo()
++    }
+
+     guard let image = UIImage(data: rawData) else {
++      if options.localSelectionToken != nil && !Task.isCancelled { return AssetInfo() }
+       throw Exception(name: "FailedCreatingUIImage", description: "")
+     }
+
+     let (imageData, fileExtension) = try ImageUtils.readDataAndFileExtension(
