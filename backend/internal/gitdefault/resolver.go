@@ -79,8 +79,15 @@ func New(binary string, run Runner) *Resolver {
 	return &Resolver{binary: binary, run: run, lookPath: exec.LookPath}
 }
 
-func (r *Resolver) EmptyCloneBranch(ctx context.Context, repo string) string {
-	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)")
+// UnbornCloneBranch returns the source branch while it and the tracking refs are absent, ignoring other local branches.
+func (r *Resolver) UnbornCloneBranch(ctx context.Context, repo string) string {
+	head, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "HEAD")
+	ref := strings.TrimSpace(string(head))
+	branch, ok := strings.CutPrefix(ref, "refs/heads/")
+	if err != nil || !ok || branch == "" {
+		return ""
+	}
+	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", ref, "refs/remotes")
 	if err != nil || len(refs) != 0 {
 		return ""
 	}
@@ -88,12 +95,26 @@ func (r *Resolver) EmptyCloneBranch(ctx context.Context, repo string) string {
 	if err != nil || strings.TrimSpace(string(origin)) == "" {
 		return ""
 	}
-	head, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "HEAD")
-	branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "refs/heads/")
-	if err != nil || !ok {
-		return ""
-	}
 	return branch
+}
+
+// CheckUnbornClone verifies that Git can create a worktree before registration.
+func (r *Resolver) CheckUnbornClone(ctx context.Context, repo string) error {
+	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes")
+	if err != nil {
+		return err
+	}
+	if len(refs) != 0 {
+		return nil
+	}
+	if r.UnbornCloneBranch(ctx, repo) == "" {
+		return errors.New("cannot resolve the unborn branch and origin")
+	}
+	help, _ := r.run(ctx, r.binary, "-C", repo, "worktree", "add", "-h")
+	if !strings.Contains(string(help), "--orphan") && !strings.Contains(string(help), "--[no-]orphan") {
+		return errors.New("empty clones need Git with worktree add --orphan support (Git 2.42 or newer) on this machine")
+	}
+	return nil
 }
 
 // RecordInitialBranch records the branch AO is about to give its first commit.

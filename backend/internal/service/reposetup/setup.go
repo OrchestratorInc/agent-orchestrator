@@ -378,8 +378,8 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 			return RepoCheck{}, facts, errors.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
 		}
 		if facts.Kind == FolderUnborn && facts.OriginURL != "" {
-			if gitdefault.New("git", nil).EmptyCloneBranch(ctx, facts.Path) == "" {
-				return RepoCheck{}, facts, errors.Errorf("%w: cannot resolve the current branch", ErrFolderNotInitable)
+			if err := gitdefault.New("git", nil).CheckUnbornClone(ctx, facts.Path); err != nil {
+				return RepoCheck{}, facts, errors.Errorf("%w: %w", ErrFolderNotInitable, err)
 			}
 			check.Ready = true
 			return check, facts, nil

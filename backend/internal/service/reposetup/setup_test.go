@@ -714,4 +714,12 @@ func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
 	if runGit(t, path, "remote", "get-url", "origin") != origin || runGit(t, path, "for-each-ref") != "" {
 		t.Fatal("setup changed origin or created a ref")
 	}
+	seed := t.TempDir()
+	runGit(t, seed, "init", "-b", "trunk")
+	runGit(t, seed, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Existing history")
+	runGit(t, path, "fetch", seed, "trunk:refs/remotes/origin/trunk")
+	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready || len(check.Gaps) != 0 {
+		t.Fatalf("after fetching = %+v, %v", check, err)
+	}
+	assertStagingUntouched(t, path)
 }

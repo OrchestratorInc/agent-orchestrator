@@ -285,11 +285,10 @@ func validateWorkspaceChild(ctx context.Context, child string) error {
 	} else if strings.TrimSpace(out) == "true" {
 		return apierr.Invalid("WORKSPACE_CHILD_BARE", "Workspace child repositories must not be bare repositories", map[string]any{"path": child})
 	}
-	if _, err := gitOutput(ctx, child, "rev-parse", "--verify", "HEAD"); err != nil && gitdefault.New("git", nil).EmptyCloneBranch(ctx, child) == "" {
-		return apierr.Invalid("WORKSPACE_CHILD_UNBORN", "Workspace child repositories need a commit or an empty clone with an origin", map[string]any{
-			"path":         child,
-			"suggestedFix": "Check the current branch and the origin remote before registering the workspace.",
-		})
+	if _, err := gitOutput(ctx, child, "rev-parse", "--verify", "HEAD"); err != nil {
+		if err := gitdefault.New("git", nil).CheckUnbornClone(ctx, child); err != nil {
+			return apierr.Invalid("WORKSPACE_CHILD_UNBORN", err.Error(), map[string]any{"path": child})
+		}
 	}
 	if origin := resolveGitOriginURL(child); origin == "" {
 		return apierr.Invalid("WORKSPACE_CHILD_ORIGIN_REQUIRED", "Workspace child repositories must have an origin remote configured", map[string]any{
@@ -434,7 +433,7 @@ func resolveWorkspaceChildDefaultBranch(ctx context.Context, child string) strin
 	if out, err := gitOutput(ctx, child, "config", "--local", "--get", gitdefault.ManagedDefaultConfigKey); err == nil {
 		return strings.TrimSpace(out)
 	}
-	return gitdefault.New("git", nil).EmptyCloneBranch(ctx, child)
+	return gitdefault.New("git", nil).UnbornCloneBranch(ctx, child)
 }
 
 func guardNoGitlinks(ctx context.Context, repo string) error {
