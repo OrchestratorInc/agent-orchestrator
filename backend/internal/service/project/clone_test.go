@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func TestCloneRepositoryNameDecodesURLPathOnce(t *testing.T) {
@@ -83,9 +84,9 @@ func TestTransientCloneFailure(t *testing.T) {
 }
 
 func TestPublishCloneRetriesSharingViolationOnly(t *testing.T) {
-	oldRename, oldRetryable := renameClone, cloneRenameRetryable
+	oldRename, oldStat, oldRetryable, oldBackoff := renameClone, statClone, cloneRenameRetryable, cloneRenameBackoff
 	t.Cleanup(func() {
-		renameClone, cloneRenameRetryable = oldRename, oldRetryable
+		renameClone, statClone, cloneRenameRetryable, cloneRenameBackoff = oldRename, oldStat, oldRetryable, oldBackoff
 	})
 	sharing := errors.New("sharing violation")
 	cloneRenameRetryable = func(err error) bool { return errors.Is(err, sharing) }
@@ -148,5 +149,42 @@ func TestPublishCloneRetriesSharingViolationOnly(t *testing.T) {
 	err := publishPreparedClone(ctx, deniedFrom, filepath.Join(parent, "cancelled-repo"))
 	if !errors.Is(err, context.Canceled) || blocked != 1 || time.Since(start) > 200*time.Millisecond {
 		t.Fatalf("cancelled publish: err=%v calls=%d elapsed=%s", err, blocked, time.Since(start))
+	}
+
+	cloneRenameBackoff = 0
+	for i := 0; i < 30; i++ {
+		readyCtx, readyCancel := context.WithCancel(context.Background())
+		readyCalls := 0
+		renameClone = func(string, string) error {
+			readyCalls++
+			readyCancel()
+			return sharing
+		}
+		readyErr := publishPreparedClone(readyCtx, deniedFrom, filepath.Join(parent, "ready-cancel"))
+		readyCancel()
+		if !errors.Is(readyErr, context.Canceled) || readyCalls != 1 {
+			t.Fatalf("cancelled wait %d: err=%v calls=%d, want one rename then cancellation", i, readyErr, readyCalls)
+		}
+	}
+
+	statClone = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
+	inspected := 0
+	renameClone = func(string, string) error {
+		inspected++
+		return nil
+	}
+	inspectErr := publishPreparedClone(context.Background(), deniedFrom, filepath.Join(parent, "hidden-repo"))
+	if !errors.Is(inspectErr, errCloneDestinationUnavailable) || inspected != 0 {
+		t.Fatalf("destination inspect: err=%v renames=%d, want an unavailable destination and no rename", inspectErr, inspected)
+	}
+	wantPublishCode(t, publishCloneError(inspectErr, filepath.Join(parent, "hidden-repo")), "CLONE_DESTINATION_UNAVAILABLE")
+	wantPublishCode(t, publishCloneError(os.ErrPermission, filepath.Join(parent, "hidden-repo")), "CLONE_DESTINATION_EXISTS")
+}
+
+func wantPublishCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var got *apierr.Error
+	if !errors.As(err, &got) || got.Code != code {
+		t.Fatalf("publish error = %v, want code %s", err, code)
 	}
 }

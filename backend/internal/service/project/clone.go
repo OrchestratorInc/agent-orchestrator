@@ -607,10 +607,7 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 		if ctx.Err() != nil {
 			return ClonePreparationResult{}, apierr.Invalid("GIT_CLONE_CANCELLED", "Repository cloning was cancelled.", nil)
 		}
-		if errors.Is(err, errClonePublishBusy) {
-			return ClonePreparationResult{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "Orchestrator could not move the finished clone into place. Try again.", map[string]any{"path": target})
-		}
-		return ClonePreparationResult{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "The clone destination became unavailable before the repository could be created.", map[string]any{"path": target})
+		return ClonePreparationResult{}, publishCloneError(err, target)
 	}
 	cleanupPath = target
 	cleanupPath = ""
@@ -634,13 +631,15 @@ func transientCloneFailure(output string) bool {
 }
 
 var (
-	renameClone                 = os.Rename
-	cloneRenameRetryable        = isCloneRenameRetryable
-	cloneRenameAttempts         = 8
-	cloneRenameBackoff          = 25 * time.Millisecond
-	cloneRenameBackoffCap       = 200 * time.Millisecond
-	errCloneDestinationOccupied = errors.New("clone destination occupied")
-	errClonePublishBusy         = errors.New("clone publish busy")
+	renameClone                    = os.Rename
+	statClone                      = os.Lstat
+	cloneRenameRetryable           = isCloneRenameRetryable
+	cloneRenameAttempts            = 8
+	cloneRenameBackoff             = 25 * time.Millisecond
+	cloneRenameBackoffCap          = 200 * time.Millisecond
+	errCloneDestinationOccupied    = errors.New("clone destination occupied")
+	errCloneDestinationUnavailable = errors.New("clone destination unavailable")
+	errClonePublishBusy            = errors.New("clone publish busy")
 )
 
 // publishPreparedClone moves a finished clone into place. A Windows sharing
@@ -664,13 +663,14 @@ func publishPreparedClone(ctx context.Context, from, to string) error {
 			if backoff *= 2; backoff > cloneRenameBackoffCap {
 				backoff = cloneRenameBackoffCap
 			}
-		} else if err := ctx.Err(); err != nil {
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := os.Lstat(to); err == nil {
+		if _, err := statClone(to); err == nil {
 			return errCloneDestinationOccupied
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return errors.Join(errCloneDestinationUnavailable, err)
 		}
 		err := renameClone(from, to)
 		if err == nil {
@@ -685,6 +685,17 @@ func publishPreparedClone(ctx context.Context, from, to string) error {
 		return ctx.Err()
 	}
 	return errors.Join(errClonePublishBusy, last)
+}
+
+func publishCloneError(err error, path string) error {
+	details := map[string]any{"path": path}
+	if errors.Is(err, errClonePublishBusy) {
+		return apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "Orchestrator could not move the finished clone into place. Try again.", details)
+	}
+	if errors.Is(err, errCloneDestinationUnavailable) {
+		return apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "The clone destination could not be inspected.", details)
+	}
+	return apierr.Conflict("CLONE_DESTINATION_EXISTS", "The clone destination became unavailable before the repository could be created.", details)
 }
 
 func newClonePreparationID() (string, error) {
