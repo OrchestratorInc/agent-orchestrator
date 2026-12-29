@@ -178,7 +178,8 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { providerConnectionsKey, providerConnectionsQueryKey } from "../hooks/useProviderConnections";
 import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
-import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
+import { invalidateAgentModelCatalogs } from "../hooks/useAgentModelsQuery";
+import { cacheAgentModels, clearCachedAgentModels, readCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
@@ -330,6 +331,213 @@ afterEach(() => {
 	h.nextAgent = undefined;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
 	clearCachedAgentModels("codex");
+});
+
+describe.each(["opencode", "opencode-v2"])("Local OpenCode discovery (%s)", (agent) => {
+	const model = "vendor/other";
+	const preferences = () => window.localStorage.getItem("ao.taskComposer.preferences.v1");
+	const picker = () => screen.getByRole("button", { name: "Model" });
+	const effort = () => screen.getByRole("button", { name: "Effort" });
+	const makeClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	function open(client: QueryClient) {
+		const view = render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Inspect this project" } });
+		return view;
+	}
+	function fixture() {
+		const client = makeClient();
+		const probes: { signal: AbortSignal; reply: (efforts: string[]) => void; fail: () => void }[] = [];
+		const catalog = {
+			agentId: agent, selectionMode: "catalog", customModelEntry: "direct", allowCustom: true,
+			source: "acp", stale: false, fetchedAt: "2026-12-29T01:00:00Z",
+			models: [{ id: "vendor/base", label: "Base", isDefault: true }, { id: model, label: "Other" }],
+		};
+		h.agentCatalog = { agents: [agentReadiness(agent, "OpenCode")] };
+		h.get.mockImplementation(async (path: string, init: { signal: AbortSignal }) => {
+			if (path.endsWith("/efforts")) {
+				const response = Promise.withResolvers<unknown>();
+				probes.push({
+					signal: init.signal,
+					reply: (efforts) => response.resolve({ data: { efforts } }),
+					fail: () => response.resolve({ error: { code: "MODEL_EFFORT_PROBE_FAILED", message: "timeout" } }),
+				});
+				return response.promise;
+			}
+			if (path.includes("/models")) return { data: structuredClone(catalog) };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: [agent] } };
+			return { data: { status: "ok", project: { agent, config: {} } } };
+		});
+		h.post.mockResolvedValue({ data: { workerId: "worker-1" } });
+		return { client, probes, catalog };
+	}
+	async function selectOther() {
+		await waitFor(() => expect(picker()).toHaveTextContent("Base"));
+		await userEvent.click(picker());
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Other" }));
+	}
+	async function chooseLevel(name: string) {
+		await userEvent.click(effort());
+		await userEvent.click(await screen.findByRole("menuitemradio", { name }));
+	}
+	async function launch(level: string) {
+		await waitForTaskReady();
+		fireEvent.click(startTask());
+		await waitFor(() => expect(delegated()).toHaveLength(1));
+		expect(delegated()[0]).toMatchObject({ model, effort: level });
+	}
+	afterEach(() => clearCachedAgentModels(agent));
+
+	it("retires completed and pending probes on A → B → A even with identical catalog timestamps", async () => {
+		const { client, probes } = fixture();
+		open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["low", "medium", "high"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Medium"));
+		await waitForTaskReady();
+		act(() => { void invalidateAgentModelCatalogs(client, agent); });
+		await waitFor(() => expect(probes).toHaveLength(2));
+		await waitFor(() => expect(startTask()).toBeDisabled());
+		expect(screen.queryByRole("button", { name: "Effort" })).toBeNull();
+		act(() => { void invalidateAgentModelCatalogs(client, agent); });
+		await waitFor(() => expect(probes).toHaveLength(3));
+		expect(probes[1].signal.aborted).toBe(true);
+		await act(async () => probes[2].reply(["low"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Low"));
+		await act(async () => probes[1].reply(["high"]));
+		expect(probes).toHaveLength(3);
+		await launch("low");
+	});
+
+	it("rechecks the same ID on rediscovery, ignores late replies and blocks a removed pick", async () => {
+		const { client, catalog, probes } = fixture();
+		open(client);
+		await selectOther();
+		const rediscover = () => act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", agent] }); });
+		await rediscover();
+		expect(probes).toHaveLength(1);
+		catalog.fetchedAt = "2026-12-29T01:01:00Z";
+		await rediscover();
+		await waitFor(() => expect(probes).toHaveLength(2));
+		expect(probes[0].signal.aborted).toBe(true);
+		await act(async () => probes[0].reply(["high"]));
+		expect(startTask()).toBeDisabled();
+		await act(async () => probes[1].reply(["low"]));
+		await waitForTaskReady();
+		catalog.models.pop();
+		await rediscover();
+		await screen.findByText(/selected model is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(delegated()).toEqual([]);
+		await userEvent.click(picker());
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Base" }));
+		await waitForTaskReady();
+		expect(probes).toHaveLength(2);
+	});
+
+	it("keeps a valid nondefault launch across restart and requires correction after failed then low-only discovery", async () => {
+		const { client, probes } = fixture();
+		const first = open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["low", "medium", "high"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Medium"));
+		await chooseLevel("High");
+		await launch("high");
+		await waitFor(() => expect(preferences()).toContain('"high"'));
+		const saved = preferences();
+		expect(readCachedAgentModels(agent, "")?.models[1]).toEqual({ id: model, label: "Other" });
+		first.unmount();
+		client.clear();
+		h.post.mockClear();
+		open(makeClient());
+		await waitFor(() => expect(probes).toHaveLength(2));
+		expect(startTask()).toBeDisabled();
+		await act(async () => probes[1].fail());
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		fireEvent.click(retry);
+		await waitFor(() => expect(probes).toHaveLength(3));
+		await act(async () => probes[2].reply(["low"]));
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(effort()).toHaveTextContent("High");
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		expect(delegated()).toEqual([]);
+		await chooseLevel("Low");
+		await launch("low");
+	});
+
+	it("holds an explicit choice on same-ID rediscovery until the user accepts an advertised level", async () => {
+		const { client, probes, catalog } = fixture();
+		open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["low", "medium", "high"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Medium"));
+		await chooseLevel("High");
+		Object.assign(catalog.models[1], { efforts: ["low"] });
+		await act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", agent] }); });
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(effort()).toHaveTextContent("High");
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBeNull();
+		expect(probes).toHaveLength(1);
+		await chooseLevel("Low");
+		await launch("low");
+	});
+
+	it("does not substitute the default for a removed saved model after restart", async () => {
+		const { client, probes, catalog } = fixture();
+		const saved = JSON.stringify({ "proj-1": { lastAgent: agent, agents: { [agent]: { model, mode: "", effort: "high" } } } });
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", saved);
+		catalog.models.pop();
+		open(client);
+		await screen.findByText(/selected model is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		expect(probes).toEqual([]);
+	});
+
+	it("does not automatically retry a launch after discovery removed its model", async () => {
+		const { client, probes, catalog } = fixture();
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") {
+				return { error: { code: "MODEL_CAPABILITIES_UNAVAILABLE", message: "Refresh required" } };
+			}
+			if (path.endsWith("/models/refresh")) {
+				return { data: { ...catalog, fetchedAt: "2026-12-29T01:03:00Z", models: catalog.models.slice(0, 1) } };
+			}
+			return { data: {} };
+		});
+		open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["high"]));
+		await waitForTaskReady();
+		fireEvent.click(startTask());
+		await screen.findByText(/couldn't confirm|selected model is unavailable/i);
+		expect(delegated()).toHaveLength(1);
+		expect(preferences()).toBeNull();
+		expect(startTask()).toBeDisabled();
+	});
+
+	it("preserves an unknown default's effort but blocks a confirmed empty list until cleared", async () => {
+		const { client, catalog, probes } = fixture();
+		const saved = JSON.stringify({ "proj-1": { lastAgent: agent, agents: { [agent]: { model: "vendor/base", mode: "", effort: "high" } } } });
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", saved);
+		open(client);
+		await waitFor(() => expect(effort()).toHaveTextContent("High"));
+		await waitForTaskReady();
+		expect(preferences()).toBe(saved);
+		Object.assign(catalog.models[0], { efforts: [] });
+		await act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", agent] }); });
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		await userEvent.click(effort());
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear effort" }));
+		await waitForTaskReady();
+		expect(probes).toEqual([]);
+		expect(preferences()).toBe(saved);
+	});
 });
 
 describe("TaskComposer", () => {
