@@ -401,7 +401,15 @@ func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
 	if login == "" || login == s.observedClaudeLogin {
 		return
 	}
-	s.revalidateChangedInputs(agentID, "", cached.BinaryVersion)
+	changed, err := s.modelCatalogInputsChanged(ctx, agentID, "", cached.BinaryVersion)
+	if err != nil {
+		return
+	}
+	if changed {
+		if _, err := s.revalidateModels(ctx, agentID, ""); err != nil {
+			return
+		}
+	}
 	s.observedClaudeLogin = login
 }
 
@@ -737,7 +745,11 @@ func (s *Service) checkCatalogInputsInBackground(agentID, projectID, fingerprint
 	s.inputCheckMu.Unlock()
 	go func() {
 		current := fingerprint
-		if s.ctx.Err() == nil && s.modelCatalogInputsChanged(s.ctx, agentID, projectID, fingerprint) {
+		changed := false
+		if s.ctx.Err() == nil {
+			changed, _ = s.modelCatalogInputsChanged(s.ctx, agentID, projectID, fingerprint)
+		}
+		if changed {
 			_, _ = s.revalidateModels(s.ctx, agentID, projectID)
 			if cached, ok, err := s.cachedCatalog(s.ctx, agentID, projectID); err == nil && ok {
 				current = cached.BinaryVersion
@@ -754,15 +766,15 @@ func (s *Service) revalidateChangedInputs(agentID, projectID, cachedFingerprint 
 	if s.ctx.Err() != nil {
 		return
 	}
-	if s.modelCatalogInputsChanged(s.ctx, agentID, projectID, cachedFingerprint) {
+	if changed, _ := s.modelCatalogInputsChanged(s.ctx, agentID, projectID, cachedFingerprint); changed {
 		_, _ = s.revalidateModels(s.ctx, agentID, projectID)
 	}
 }
 
-func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projectID, cachedFingerprint string) bool {
+func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projectID, cachedFingerprint string) (bool, error) {
 	item, ok := s.agent(agentID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	var binary string
 	if resolver, ok := item.Agent.(ports.AgentBinaryResolver); ok {
@@ -771,15 +783,15 @@ func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projec
 		resolved, err := resolver.ResolveBinary(ctx)
 		lock.Unlock()
 		if err != nil {
-			return false
+			return false, err
 		}
 		binary = resolved
 	}
 	request, err := s.modelDiscoveryRequest(ctx, agentID, projectID, binary)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return s.discoverer.CatalogFingerprint(ctx, request) != cachedFingerprint
+	return s.discoverer.CatalogFingerprint(ctx, request) != cachedFingerprint, nil
 }
 
 // credentialScopePrefix marks a model-catalog scope that is not a project but a
