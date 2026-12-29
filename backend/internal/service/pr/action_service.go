@@ -443,17 +443,10 @@ func (s *ActionService) Dequeue(ctx context.Context, prID, prURL string) (Dequeu
 		return DequeueResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
-	observations, err := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{ref})
+	fresh, err := s.fetchPullRequestForMerge(ctx, ref)
 	if err != nil {
-		if errors.Is(err, ports.ErrSCMNotFound) {
-			return DequeueResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
-		}
-		return DequeueResult{}, errors.Errorf("refresh pull request before leaving the merge queue: %w", err)
+		return DequeueResult{}, err
 	}
-	if len(observations) != 1 || !observations[0].Fetched || observations[0].PR.Number != ref.Number {
-		return DequeueResult{}, ErrPRNotFound
-	}
-	fresh := observations[0]
 	if fresh.PR.MergeQueue == nil {
 		// Clear a stale entry, but only on a branch that has a queue: the
 		// write also marks the branch as merging through one.
@@ -663,11 +656,14 @@ func (s *ActionService) fetchMergeReadiness(ctx context.Context, ref ports.SCMPR
 
 func (s *ActionService) fetchPullRequestForMerge(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {
 	observations, err := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{ref})
+	if err == nil && len(observations) == 1 {
+		err = observations[0].Error
+	}
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
 			return ports.SCMObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return ports.SCMObservation{}, errors.Errorf("refresh pull request before merge: %w", err)
+		return ports.SCMObservation{}, errors.Errorf("refresh pull request before merge or queue change: %w", err)
 	}
 	if len(observations) != 1 || !observations[0].Fetched || observations[0].PR.Number != ref.Number {
 		return ports.SCMObservation{}, ErrPRNotFound

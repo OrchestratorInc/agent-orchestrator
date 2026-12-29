@@ -237,6 +237,17 @@ func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, che
 	if err := q.RecordWorkerPRUsage(ctx, gen.RecordWorkerPRUsageParams{PRURL: pr.URL, ExportAllowed: exportAllowed}); err != nil {
 		slog.Warn("record worker pr usage failed", "error", err)
 	}
+	if pr.SupersededCancellationIDs != nil {
+		ids, err := json.Marshal(pr.SupersededCancellationIDs)
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteSupersededCancellations(ctx, gen.DeleteSupersededCancellationsParams{
+			PRURL: pr.URL, CommitHash: pr.HeadSHA, JobIds: string(ids),
+		}); err != nil {
+			return err
+		}
+	}
 	// The table has one row per PR, job name, and head. If two workflows use
 	// the same job name, retain an actionable check (and its link) over a
 	// passing sibling; the next all-passing observation replaces it normally.

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,9 +25,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 var (
@@ -2276,6 +2281,85 @@ func TestPoll_PartialReviewRefreshUsesMergeMode(t *testing.T) {
 	}
 	if store.writes[0].pr.ReviewHash != reviewSemanticHash(review) {
 		t.Fatalf("review hash = %q, want partial hash %q", store.writes[0].pr.ReviewHash, reviewSemanticHash(review))
+	}
+}
+
+func TestApplyObservationRetiresSupersededMatrixCancellation(t *testing.T) {
+	ctx := t.Context()
+	type object = map[string]any
+	job := func(id, run int, name, result string) object {
+		return object{"__typename": "CheckRun", "name": name, "databaseId": id, "status": "COMPLETED", "conclusion": result,
+			"checkSuite": object{"workflowRun": object{"workflow": object{"databaseId": 51}, "event": "pull_request", "runNumber": run, "runAttempt": 1}}}
+	}
+	fetch := func(t *testing.T, jobs ...object) ports.SCMObservation {
+		t.Helper()
+		contexts := object{"nodes": jobs, "pageInfo": object{"hasNextPage": false}}
+		commit := object{"oid": "sha1", "statusCheckRollup": object{"state": "FAILURE", "contexts": contexts}}
+		pr := object{"number": 1, "url": testObs(1).PR.URL, "state": "OPEN", "headRefOid": "sha1", "commits": object{"nodes": []object{{"commit": commit}}}}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(object{"data": object{"pr0": object{"pullRequest": pr}}})
+		}))
+		defer server.Close()
+		provider, err := github.NewProvider(github.ProviderOptions{HTTPClient: server.Client(), GraphQLURL: server.URL, RESTBase: server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := provider.FetchPullRequests(ctx, []ports.SCMPRRef{{Repo: testRepo, Number: 1}})
+		if err != nil || len(rows) != 1 || !rows[0].Fetched {
+			t.Fatalf("fetch = %+v, %v", rows, err)
+		}
+		return rows[0]
+	}
+	for _, result := range []string{"SUCCESS", "FAILURE"} {
+		t.Run(result, func(t *testing.T) {
+			db := sqlitetest.MustOpen(t)
+			now := time.Now().UTC()
+			if err := db.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := db.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFake, Activity: domain.Activity{State: domain.ActivityActive}, CreatedAt: now, UpdatedAt: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			observer := New(nil, db, &fakeLifecycle{}, Config{})
+			subj := &subject{session: rec, repo: testRepo, known: knownPR(1), hasPR: true}
+			apply := func(obs ports.SCMObservation) {
+				t.Helper()
+				if got := observer.applyObservation(ctx, ctx, ctx, subj, obs, ports.ReviewWritePreserve, persistenceOptions{preserveLocalCIHash: obs.CI.Partial}, now); got != dispatchApplied {
+					t.Fatalf("apply = %v", got)
+				}
+			}
+			old := job(301, 10, "matrix", "CANCELLED")
+			old["isRequired"] = false
+			initial := job(301, 10, "matrix", "CANCELLED")
+			if result == "FAILURE" {
+				initial["status"], initial["conclusion"] = "QUEUED", nil
+			}
+			apply(fetch(t, initial, job(304, 10, "other", "SUCCESS")))
+			replacement := fetch(t, old, job(302, 11, "matrix (linux)", "SUCCESS"), job(303, 11, "matrix (macos)", result))
+			partial := replacement
+			partial.CI.Partial = true
+			partial.PR.Title = "updated"
+			apply(partial)
+			checks, err := db.ListChecks(ctx, subj.known.URL)
+			if err != nil || !slices.ContainsFunc(checks, func(c domain.PullRequestCheck) bool { return c.Details == "301" }) {
+				t.Fatalf("partial read lost cancellation: %+v, %v", checks, err)
+			}
+			apply(replacement)
+			checks, err = db.ListChecks(ctx, subj.known.URL)
+			if err != nil || len(checks) != 3 || checks[0].Details != "302" || checks[1].Details != "303" || checks[2].Details != "304" {
+				t.Fatalf("stored checks = %+v, %v, want 302, 303 and unrelated 304", checks, err)
+			}
+			prs, err := session.NewWithDeps(session.Deps{Store: db}).ListPRSummaries(ctx, rec.ID)
+			if err != nil || len(prs) != 1 || len(prs[0].CI.Checks) != 3 {
+				t.Fatalf("summaries = %+v, %v", prs, err)
+			}
+			ci := prs[0].CI
+			if result == "SUCCESS" && (ci.State != domain.CIPassing || len(ci.FailingChecks) != 0) ||
+				result == "FAILURE" && (ci.State != domain.CIFailing || len(ci.FailingChecks) != 1 || ci.FailingChecks[0].Name != "matrix (macos)") {
+				t.Fatalf("unexpected CI summary: %+v", ci)
+			}
+		})
 	}
 }
 

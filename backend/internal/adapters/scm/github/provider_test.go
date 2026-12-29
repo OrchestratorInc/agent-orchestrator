@@ -1315,7 +1315,7 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 			}}},
 		}},
 	}
-	checks := scmChecksFromGraphQL(pr)
+	checks, _ := scmChecksFromGraphQL(pr)
 	if len(checks) != 2 {
 		t.Fatalf("checks = %d, want 2: %+v", len(checks), checks)
 	}
@@ -2465,6 +2465,30 @@ func TestFetchPullRequestsFetchesRemainingCheckContexts(t *testing.T) {
 	}
 	if len(obs[0].CI.Checks) != 2 || len(obs[0].CI.FailedChecks) != 1 || obs[0].CI.FailedChecks[0].Name != "hidden-fail" {
 		t.Fatalf("checks not completed from fallback: %#v failed=%#v", obs[0].CI.Checks, obs[0].CI.FailedChecks)
+	}
+}
+
+func TestCheckRollupForDifferentHeadIsUnreadable(t *testing.T) {
+	fake := newFakeGH(t)
+	var moved map[string]any
+	fx := basePRFixture().prData(func(pr map[string]any) {
+		pr["headRefOid"] = "new-head"
+		moved = pr
+	})
+	fx.install(t, fake)
+	p := newProviderForTest(t, fake)
+	if obs, err := p.Observe(ctx(), fx.prURL()); err == nil || obs.Fetched {
+		t.Errorf("detail accepted another head: %+v, %v", obs, err)
+	}
+	if got := watchedPR(moved).CI; got != "" {
+		t.Errorf("watch accepted another head: %s", got)
+	}
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"pr0": map[string]any{"pullRequest": moved}}})
+	})
+	rows, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: detailsTestRepo, Number: 42}})
+	if err != nil || len(rows) != 1 || rows[0].Fetched || rows[0].Error == nil {
+		t.Errorf("expected a per-PR read error, got %+v, %v", rows, err)
 	}
 }
 

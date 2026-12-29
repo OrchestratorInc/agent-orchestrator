@@ -192,6 +192,20 @@ func TestActionServiceMerge_EnqueueSurvivesALocalWriteFailure(t *testing.T) {
 	}
 }
 
+func TestInconsistentCheckHeadBlocksQueueActionsWithoutReportingMissingPR(t *testing.T) {
+	pr, scm, queue := queueFixture()
+	readErr := errors.New("inconsistent commit across check pages")
+	scm.observation = ports.SCMObservation{Error: readErr}
+	svc := queueService(pr, scm, queue, nil)
+	_, mergeErr := svc.Merge(t.Context(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
+	_, dequeueErr := svc.Dequeue(t.Context(), "42", pr.URL)
+	for _, err := range []error{mergeErr, dequeueErr} {
+		if !errors.Is(err, readErr) || errors.Is(err, ErrPRNotFound) {
+			t.Errorf("expected a transient check read error, got %v", err)
+		}
+	}
+}
+
 func TestActionServiceDequeue(t *testing.T) {
 	pr, scm, queue := queueFixture()
 	scm.observation.PR.MergeQueue = &domain.MergeQueueEntry{State: domain.MergeQueueQueued, Position: 2}

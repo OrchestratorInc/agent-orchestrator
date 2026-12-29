@@ -169,6 +169,9 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 	if err != nil {
 		return out, scmObserveError(err)
 	}
+	if checkHeadMismatch(gq) {
+		return out, errInconsistentCheckHead
+	}
 	if pageInfoHasMore(statusContexts(gq)) {
 		ref := ports.SCMPRRef{
 			Repo:   ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: repo, Repo: owner + "/" + repo},

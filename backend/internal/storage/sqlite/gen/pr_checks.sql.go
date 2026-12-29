@@ -12,6 +12,23 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const deleteSupersededCancellations = `-- name: DeleteSupersededCancellations :exec
+DELETE FROM pr_checks
+WHERE pr_url = ? AND commit_hash = ?
+  AND details IN (SELECT value FROM json_each(CAST(?3 AS TEXT)))
+`
+
+type DeleteSupersededCancellationsParams struct {
+	PRURL      string
+	CommitHash string
+	JobIds     string
+}
+
+func (q *Queries) DeleteSupersededCancellations(ctx context.Context, arg DeleteSupersededCancellationsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSupersededCancellations, arg.PRURL, arg.CommitHash, arg.JobIds)
+	return err
+}
+
 const listChecksByPR = `-- name: ListChecksByPR :many
 SELECT pr_url, name, commit_hash, status, url, log_tail, created_at, conclusion, details
 FROM pr_checks WHERE pr_url = ? ORDER BY name, created_at

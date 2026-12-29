@@ -11,3 +11,8 @@ ON CONFLICT (pr_url, name, commit_hash) DO UPDATE SET
 -- name: ListChecksByPR :many
 SELECT pr_url, name, commit_hash, status, url, log_tail, created_at, conclusion, details
 FROM pr_checks WHERE pr_url = ? ORDER BY name, created_at;
+
+-- name: DeleteSupersededCancellations :exec
+DELETE FROM pr_checks
+WHERE pr_url = ? AND commit_hash = ?
+  AND details IN (SELECT value FROM json_each(CAST(sqlc.arg(job_ids) AS TEXT)));

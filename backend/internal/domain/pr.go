@@ -144,6 +144,8 @@ type PullRequest struct {
 	// observation did not carry details, and the stored ones are left as they
 	// are. Reads load stored details separately.
 	Details *PullRequestDetails
+
+	SupersededCancellationIDs *[]string `json:"-"`
 }
 
 // MergeQueueState is where a queued pull request stands, in GitHub's

@@ -190,6 +190,9 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	case str(pr["mergeable"]) == "MERGEABLE" && (str(pr["mergeStateStatus"]) == "CLEAN" || str(pr["mergeStateStatus"]) == "HAS_HOOKS"):
 		out.Needs.Merge = prwatch.MergeMergeable
 	}
+	if checkHeadMismatch(pr) {
+		return out
+	}
 	roll := statusRollup(pr)
 	if roll == nil {
 		// GitHub has no rollup for a head commit without any status or check.

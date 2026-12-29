@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci"
 )
 
 const scmBatchCheckContextLimit = 100
@@ -398,13 +399,15 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 		var readErr error
 		if pr == nil {
 			readErr = errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number)
+		} else if checkHeadMismatch(pr) {
+			readErr = errInconsistentCheckHead
 		} else if scmContextsPaginated(pr) {
 			readErr = p.fetchRemainingCheckContexts(ctx, ref, pr)
-			if readErr != nil && !errors.Is(readErr, errInconsistentCheckHead) {
-				return nil, readErr
-			}
 		}
 		if readErr != nil {
+			if pr != nil && !errors.Is(readErr, errInconsistentCheckHead) {
+				return nil, readErr
+			}
 			out[i] = ports.SCMObservation{
 				Fetched:  false,
 				Provider: ref.Repo.Provider,
@@ -764,7 +767,7 @@ func emptyCommitChecks(pr map[string]any) bool {
 }
 
 func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMObservation {
-	checks := scmChecksFromGraphQL(pr)
+	checks, superseded := scmChecksFromGraphQL(pr)
 	ci := string(scmCISummary(pr))
 	failed := failedSCMChecks(checks, ci == string(domain.CIFailing))
 	prURL := firstNonEmpty(str(pr["url"]), ref.URL)
@@ -822,13 +825,14 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 			ClosedAtProvider:         parseGitHubTime(str(pr["closedAt"])),
 		},
 		CI: ports.SCMCIObservation{
-			Summary:           ci,
-			Finished:          string(ciSummaryFromRollup(statusRollup(pr), true)),
-			NoChecks:          emptyCommitChecks(pr),
-			HeadSHA:           firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)),
-			Checks:            checks,
-			FailedChecks:      failed,
-			FailedFingerprint: githubFailedFingerprint(firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)), failed),
+			Summary:                   ci,
+			Finished:                  string(ciSummaryFromRollup(statusRollup(pr), true)),
+			NoChecks:                  emptyCommitChecks(pr),
+			HeadSHA:                   firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)),
+			Checks:                    checks,
+			SupersededCancellationIDs: superseded,
+			FailedChecks:              failed,
+			FailedFingerprint:         githubFailedFingerprint(firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)), failed),
 		},
 		Review: ports.SCMReviewObservation{Decision: review},
 	}
@@ -858,12 +862,26 @@ func scmContextsPaginated(pr map[string]any) bool {
 	return pageInfoHasMore(statusContexts(pr))
 }
 
-func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
-	roll := statusRollup(pr)
-	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
-	out := make([]ports.SCMCheckObservation, 0, len(rawNodes))
-	for _, n := range rawNodes {
+func scmChecksFromGraphQL(pr map[string]any) ([]ports.SCMCheckObservation, []string) {
+	contexts := statusContexts(pr)
+	raw := nodes(contexts["nodes"])
+	checks := ciChecks(raw)
+	current := githubci.Current(checks)
+	page, _ := contexts["pageInfo"].(map[string]any)
+	head := latestCommitOID(pr)
+	complete := page["hasNextPage"] == false && head != "" && head == str(pr["headRefOid"])
+	var superseded []string
+	out := make([]ports.SCMCheckObservation, 0, len(current))
+	for i, n := range raw {
+		if len(current) == 0 || current[0] != i {
+			if complete && checks[i].State == domain.PRCheckCancelled && n["isRequired"] == false && str(checkWorkflowRun(n)["event"]) == "pull_request" {
+				if id := int64(num(n["databaseId"])); id > 0 {
+					superseded = append(superseded, strconv.FormatInt(id, 10))
+				}
+			}
+			continue
+		}
+		current = current[1:]
 		typ := str(n["__typename"])
 		var ch ports.SCMCheckObservation
 		switch typ {
@@ -890,7 +908,8 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 		}
 		out = append(out, ch)
 	}
-	return out
+	slices.Sort(superseded)
+	return out, superseded
 }
 
 func failedSCMChecks(checks []ports.SCMCheckObservation, ciFailing bool) []ports.SCMCheckObservation {
@@ -1353,6 +1372,11 @@ func authorAvatarURL(v any) string {
 func mergeCommitOID(pr map[string]any) string {
 	mc, _ := pr["mergeCommit"].(map[string]any)
 	return str(mc["oid"])
+}
+
+func checkHeadMismatch(pr map[string]any) bool {
+	head, commit := str(pr["headRefOid"]), latestCommitOID(pr)
+	return head != "" && commit != "" && head != commit
 }
 
 func latestCommitOID(pr map[string]any) string {
