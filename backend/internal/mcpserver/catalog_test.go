@@ -1476,10 +1476,11 @@ func TestReviewTriggerPassesThePullRequestURL(t *testing.T) {
 		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
 		"POST /api/v1/sessions/ao-2/reviews/trigger": fixed(201, `{"created":true,"reviews":[],"runs":[]}`),
 	})
-	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9"}); isError {
+	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9", "agent": "codex", "model": "gpt-6.3-astra", "instructions": "Recovery"}); isError {
 		t.Fatalf("review_trigger failed: %s", text)
 	}
-	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) {
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) || !strings.Contains(body, `"harness":"codex"`) ||
+		!strings.Contains(body, `"agentConfig":{"model":"gpt-6.3-astra"}`) || !strings.Contains(body, `"instructions":"Recovery"`) {
 		t.Fatalf("body = %s", body)
 	}
 }

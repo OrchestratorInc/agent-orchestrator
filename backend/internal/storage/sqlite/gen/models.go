@@ -927,6 +927,8 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	ReviewerEffort          string
+	Instructions            string
 }
 
 type ScmViewerLogin struct {

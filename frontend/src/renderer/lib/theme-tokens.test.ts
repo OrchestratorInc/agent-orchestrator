@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { contrastRatio } from "./theme-color";
+import { contrastRatio, overlay, withAlpha } from "./theme-color";
 import { THEMES } from "./theme-palettes";
 import { buildThemeStylesheet, deriveThemeTokens } from "./theme-tokens";
 
@@ -90,6 +90,28 @@ describe("theme tokens", () => {
 		const dialog = resolve("var(--color-bg-import-modal)");
 		expect(field).not.toBe("var(--color-bg-import-card)");
 		expect(field).not.toBe(dialog);
+	});
+
+	it("keeps merged readable as text on every surface that carries it, and leaves passing purples alone", () => {
+		for (const theme of THEMES) {
+			for (const mode of ["dark", "light"] as const) {
+				const p = theme[mode];
+				const tokens = deriveThemeTokens(p, mode);
+				const merged = tokens["--color-status-merged"];
+				const [row, panel] = mode === "dark" ? [p.bg, p.sidebar] : [p.sidebar, p.bg];
+				const worst = (color: string) => Math.min(...[
+					p.panel, p.element, tokens["--popover"], row,
+					overlay(withAlpha(p.text, mode === "dark" ? 0.11 : 0.07), row),
+					overlay(withAlpha(color, 0.15), panel),
+				].map((surface) => contrastRatio(color, surface)));
+				expect(worst(merged), `${theme.id}/${mode}`).toBeGreaterThanOrEqual(4.5);
+				if (worst(p.purple) >= 4.5) expect(merged, `${theme.id}/${mode}`).toBe(p.purple);
+			}
+		}
+		// Orchestrate's own values are written out in tokens.css.
+		expect([...tokensCss.matchAll(/--color-status-merged: (#\w+);/g)].map((match) => match[1])).toEqual(
+			(["dark", "light"] as const).map((mode) => deriveThemeTokens(THEMES[0][mode], mode)["--color-status-merged"]),
+		);
 	});
 
 	it("resolves every derived value to a concrete hex color for xterm", () => {
