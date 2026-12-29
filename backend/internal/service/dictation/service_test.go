@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,6 +83,25 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 		t.Fatal("opened second recording")
 	}
 }
+func TestModelDownloadsIgnoreTheUsersHuggingFaceToken(t *testing.T) {
+	t.Setenv("HF_TOKEN", "expired")
+	t.Setenv("HF_HUB_DISABLE_IMPLICIT_TOKEN", "0")
+	s := New(t.TempDir())
+	defer s.Close()
+	disabled := false
+	for _, entry := range s.env(false) {
+		switch entry {
+		case "HF_HUB_DISABLE_IMPLICIT_TOKEN=0":
+			disabled = false
+		case "HF_HUB_DISABLE_IMPLICIT_TOKEN=1":
+			disabled = true
+		}
+	}
+	if !disabled {
+		t.Fatal("public model downloads send the user's Hugging Face token")
+	}
+}
+
 func TestPartialInstallationIsNotReady(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
@@ -307,6 +327,25 @@ func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 		if m.LanguageControl != wants {
 			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
 		}
+	}
+}
+
+func TestStatusReportsPhononLanguages(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	wants := map[string]int{"phonon-2.5": 25, "phonon-2.5-en": 1}
+	for _, m := range statusForTest(t, s).Models {
+		want, ok := wants[m.ID]
+		if !ok {
+			continue
+		}
+		delete(wants, m.ID)
+		if len(m.Languages) != want || !slices.Contains(m.Languages, "en") || slices.Contains(m.Languages, "hi") {
+			t.Fatalf("%s languages = %v, want %d with English and without Hindi", m.ID, m.Languages, want)
+		}
+	}
+	if len(wants) > 0 {
+		t.Fatalf("status is missing %v", wants)
 	}
 }
 

@@ -14,6 +14,7 @@ import { AgentAccountsPanel } from "../AgentAccountsSection";
 import { KeyWarning } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { installStage, showsInstallProgress, type HarnessDetails } from "./describe-harness";
+import { GrokPlanLimits } from "./GrokPlanLimits";
 import { HarnessAuthTerminalPanel } from "./HarnessAuthTerminalPanel";
 import { HarnessInstallProgress, useInstallJustFinished } from "./HarnessInstallProgress";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestamp } from "./harness-ui";
@@ -170,6 +171,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 				{isInstalled && authPlan?.logoutCommand && authPlan.available && (details.authStatus === "authorized" || details.authStatus === "configured") ? <Button type="button" size="sm" variant="secondary" disabled={details.busy || authWorkflowActive} onClick={onLogout}><LogOut aria-hidden="true" />{t("settings.harness.logout")}</Button> : null}
 			</HarnessDetailRow>}
 			{loginPanel}
+			{isInstalled && details.agentId === "grok" ? <GrokPlanLimits hostId={hostId} /> : null}
 		</HarnessDetailGroup> : null}
 		{savedKeys}
 		{accountProvider ? <AgentAccountsPanel provider={accountProvider} hostId={hostId} loginMethods={authPlan?.methods} customEndpoint={isInstalled ? authPlan?.customEndpoint : undefined} signInBlocked={Boolean(loginPanel || rowAuthWorkflow)} cliLoginPanel={loginPanel || rowAuthWorkflow ? <>{loginPanel}{rowAuthWorkflow ? <div className="px-3 py-2.5">{authTerminal}</div> : null}</> : undefined} cliLogin={{
@@ -180,6 +182,8 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		}} /> : null}
 		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
 		{details.perplexityNotConnected && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{hostId ? t(details.canConnect ? "settings.harness.perplexityConnectHintRemote" : "settings.harness.perplexityNotConnectedHintRemote", { host: labelForHost(hostId) ?? hostId }) : t(details.canConnect ? "settings.harness.perplexityConnectHint" : "settings.harness.perplexityNotConnectedHint")}</p> : null}
+		{details.perplexityFolderMissing && !authBusy ? <p className="-mt-3 text-xs text-muted-foreground">{t("settings.harness.perplexityFolderMissingHint")}</p> : null}
+		{authPlan?.connectCommand && (loginPanel || rowAuthWorkflow?.action === "login" || (details.needsLogin && !authBusy)) ? <p className="-mt-3 text-xs text-muted-foreground">{hostId ? t("settings.harness.perplexityConnectAccessRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectAccess")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}

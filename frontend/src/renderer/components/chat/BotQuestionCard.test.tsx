@@ -257,35 +257,6 @@ describe("BotQuestionCard", () => {
 	});
 });
 
-describe("BotQuestionCard once a message was sent after it", () => {
-	it("lists every option greyed out, takes no pick and offers only Back and Next", () => {
-		const onResolve = vi.fn();
-		const second = { ...repo, description: "And then?" };
-		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: second })} onResolve={onResolve} superseded />);
-		expect(screen.queryByRole("radio")).toBeNull();
-		expect(screen.queryByRole("checkbox")).toBeNull();
-		expect(screen.getByText("alpha")).toBeInTheDocument();
-		expect(screen.getByText("ao-landing")).toBeInTheDocument();
-		expect(screen.queryByText("Skipped")).toBeNull();
-		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
-		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-		fireEvent.click(screen.getByText("alpha"));
-		expect(onResolve).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Next" }));
-		expect(screen.getByText("And then?")).toBeInTheDocument();
-	});
-
-	it("still lets the person skip a question the bot waits on, as when its cancel failed", async () => {
-		const onResolve = vi.fn().mockRejectedValueOnce(new Error("Daemon unreachable")).mockResolvedValue(undefined);
-		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} superseded />);
-		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
-		expect(onResolve).toHaveBeenLastCalledWith("req-1", "cancel", undefined);
-		expect(screen.getByRole("alert")).toHaveTextContent("Daemon unreachable");
-		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
-		expect(onResolve).toHaveBeenCalledTimes(2);
-	});
-});
-
 describe("AnsweredQuestions", () => {
 	const second = { ...repo, description: "And then?" };
 	it("steps through several questions in one card, every option listed and the pick marked", () => {

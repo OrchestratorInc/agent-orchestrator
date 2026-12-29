@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const openjarvisMigrationVersion = 20261227120000004
+const openjarvisMigrationVersion = 20261229120000004
 
 func TestMigrationAllowsOpenJarvisAndReversesSchema(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 20261224060000000)
