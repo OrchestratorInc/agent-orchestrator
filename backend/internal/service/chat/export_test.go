@@ -91,11 +91,6 @@ func (c *Controller) QueuedSwitchDeferred() bool {
 	return c.queuedSwitchDeferred
 }
 
-// HandoffActive reports whether a handoff fence has been installed.
-func (c *Controller) HandoffActive() bool {
-	return c.handoffActive()
-}
-
 // HoldProviderSwitch keeps a session's agent switches waiting until it is released.
 func (s *Service) HoldProviderSwitch(id domain.SessionID) (release func(), err error) {
 	return s.lockProviderSwitch(context.Background(), id)

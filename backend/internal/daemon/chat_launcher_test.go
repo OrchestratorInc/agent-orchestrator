@@ -85,35 +85,3 @@ func TestChatLauncherQueuedBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T)
 		t.Fatal("an orchestrator's brief must still be delivered and queued as the user's task")
 	}
 }
-
-func TestChatLauncherForwardsDrainFence(t *testing.T) {
-	store := sqlitetest.MustOpen(t)
-	created, err := store.CreateSession(context.Background(), domain.SessionRecord{
-		Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var launcher any = chatLauncher{svc: chatsvc.New(chatsvc.Options{Sessions: store})}
-	pending, ok := launcher.(interface{ ChatDrainPending(domain.SessionID) bool })
-	if !ok {
-		t.Fatal("chatLauncher does not forward ChatDrainPending")
-	}
-	if pending.ChatDrainPending(created.ID) {
-		t.Fatal("expected false with no controller")
-	}
-	fence, ok := launcher.(interface {
-		WithChatDrainFence(domain.SessionID, func() (bool, error)) (bool, error)
-	})
-	if !ok {
-		t.Fatal("chatLauncher does not forward WithChatDrainFence")
-	}
-	ran := false
-	got, err := fence.WithChatDrainFence(created.ID, func() (bool, error) {
-		ran = true
-		return true, nil
-	})
-	if err != nil || !got || !ran {
-		t.Fatalf("WithChatDrainFence = (%v, %v) ran=%v, want (true, nil) ran=true", got, err, ran)
-	}
-}

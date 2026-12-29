@@ -1009,48 +1009,6 @@ func TestPromoteQueuedTurnWithNothingRunningSendsItAsTheNextTurn(t *testing.T) {
 	})
 }
 
-func TestPromoteQueuedTurnWithNothingRunningBatchesHeldMessages(t *testing.T) {
-	h, provider := steerHarness(t)
-	ctx := context.Background()
-	texts := []string{"use the staging DB", "and skip the migration", "then open a PR"}
-	var firstID string
-	for i, text := range texts {
-		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-			Text: text, ClientMessageID: fmt.Sprintf("queued-batch-%d", i), Origin: domain.MessageOriginHuman,
-		})
-		if err != nil {
-			t.Fatalf("queue %q: %v", text, err)
-		}
-		if i == 0 {
-			firstID = queued.ID
-		}
-	}
-	failSteerHarnessTurn(t, h, provider)
-	for _, text := range texts {
-		assertTurnStaysQueued(t, h, text)
-	}
-
-	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, firstID)
-	if err != nil {
-		t.Fatalf("PromoteQueuedTurn: %v", err)
-	}
-	if result.SourceTurnID != firstID {
-		t.Fatalf("SourceTurnID = %q, want %q", result.SourceTurnID, firstID)
-	}
-	got := provider.sentTexts()
-	if len(got) != 2 {
-		t.Fatalf("provider received %d prompts (%v), want the failed turn and one combined batch", len(got), got)
-	}
-	for _, text := range texts {
-		if !strings.Contains(got[1], text) {
-			t.Fatalf("combined prompt %q missing %q", got[1], text)
-		}
-	}
-	if _, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID()); !errors.Is(err, domain.ErrNoQueuedTurn) {
-		t.Fatalf("NextQueuedTurn = %v, want ErrNoQueuedTurn after batch promotion", err)
-	}
-}
-
 // Starting the queue sends its earliest message, so a later one cannot jump it.
 func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
 	h, provider := steerHarness(t)
@@ -1216,9 +1174,6 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PromoteQueuedTurn: %v", err)
 		}
-		if !h.svc.ChatDrainPending(testSession) {
-			t.Fatal("expected ChatDrainPending while promoted turn waits for stop cleanup")
-		}
 		if result.SourceTurnID != queued.ID || result.ProviderTurnID != "" {
 			t.Fatalf("result = %+v, want the message accepted and not yet sent", result)
 		}
@@ -1232,8 +1187,7 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning &&
-			!h.svc.ChatDrainPending(testSession) &&
-			len(provider.sentTexts()) == 2
+			len(provider.sentTexts()) >= 2
 	})
 	if got := provider.sentTexts(); len(got) != 2 || got[1] != "after the stop" {
 		t.Fatalf("provider received %v, want the message once after the cleanup", got)
@@ -1265,194 +1219,6 @@ func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {
 	}
 	if calls := provider.steers(); len(calls) != 0 {
 		t.Fatalf("provider steers = %+v, want none", calls)
-	}
-}
-
-type releaseHookStore struct {
-	*store.Store
-	mu             sync.Mutex
-	onStarted      func()
-	separateCalled bool
-}
-
-func (s *releaseHookStore) ReleaseConversationQueue(ctx context.Context, conversationID string) error {
-	s.mu.Lock()
-	s.separateCalled = true
-	s.mu.Unlock()
-	return s.Store.ReleaseConversationQueue(ctx, conversationID)
-}
-
-func (s *releaseHookStore) ReleaseQueueAndClaimQueuedBatch(ctx context.Context, conversationID, expectedFirstTurnID string, limit int, now time.Time) ([]domain.QueuedTurn, error) {
-	batch, err := s.Store.ReleaseQueueAndClaimQueuedBatch(ctx, conversationID, expectedFirstTurnID, limit, now)
-	if err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	hook := s.onStarted
-	s.onStarted = nil
-	s.mu.Unlock()
-	if hook != nil {
-		hook()
-	}
-	return batch, nil
-}
-
-func TestPromoteQueuedTurnFencesConcurrentFailureBetweenReleaseAndClaim(t *testing.T) {
-	const usageLimitErr = "You've hit your usage limit."
-	for _, tc := range []struct {
-		name       string
-		promote    bool
-		wantFailed bool
-	}{
-		{name: "unpromoted held message stays exempt", promote: false, wantFailed: true},
-		{name: "promoted message starts atomically and stays fenced", promote: true, wantFailed: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var hookStore *releaseHookStore
-			h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
-				hookStore = &releaseHookStore{Store: st}
-				return hookStore
-			})
-			ctx := context.Background()
-			queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-				Text: "queued behind failure", ClientMessageID: "queued-held", Origin: domain.MessageOriginHuman,
-			})
-			if err != nil {
-				t.Fatalf("queue: %v", err)
-			}
-			now := h.now()
-			provider.emit(ports.ChatEvent{
-				Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
-				TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitErr),
-				UsageLimitResetsAt: now.Add(time.Hour),
-			})
-			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				if turnStateByText(t, s)["do the long thing"] != domain.TurnStateFailed {
-					return false
-				}
-				sess, ok, err := h.st.GetSession(ctx, testSession)
-				return err == nil && ok && sess.Activity.State == domain.ActivityIdle
-			})
-			if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), now.Add(time.Minute)); err != nil || !held {
-				t.Fatalf("expected held queue: held=%v err=%v", held, err)
-			}
-			if _, err := h.st.CreateAutomation(ctx, domain.Automation{
-				ID: "automation-promote", ProjectID: testProject, DisplayName: "Daily", Prompt: "Review",
-				Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
-				NextRunAt: now.Add(24 * time.Hour), CreatedAt: now, UpdatedAt: now,
-			}); err != nil {
-				t.Fatal(err)
-			}
-			runID := domain.AutomationRunID("run-promote")
-			if _, _, err := h.st.CreateAutomationRun(ctx, domain.AutomationRun{
-				ID: runID, AutomationID: "automation-promote", ScheduledFor: now,
-				Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok, err := h.st.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute)); err != nil || !ok {
-				t.Fatalf("claim ok=%v err=%v", ok, err)
-			}
-			if ok, err := h.st.MarkAutomationRunRunning(ctx, runID, testSession, now); err != nil || !ok {
-				t.Fatalf("mark running ok=%v err=%v", ok, err)
-			}
-			if !tc.promote {
-				_, failed, err := h.st.FailAutomationRunIfTurnFailed(ctx, runID, testSession, false, now.Add(time.Minute), nil)
-				if err != nil {
-					t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
-				}
-				if failed != tc.wantFailed {
-					t.Fatalf("failed=%v, want %v", failed, tc.wantFailed)
-				}
-				return
-			}
-			var (
-				called     bool
-				hookFailed bool
-				hookErr    error
-			)
-			hookStore.mu.Lock()
-			hookStore.onStarted = func() {
-				called = true
-				_, hookFailed, hookErr = h.st.FailAutomationRunIfTurnFailed(ctx, runID, testSession, false, now.Add(time.Minute), nil)
-			}
-			hookStore.mu.Unlock()
-			if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
-				t.Fatalf("PromoteQueuedTurn: %v", err)
-			}
-			hookStore.mu.Lock()
-			separate := hookStore.separateCalled
-			hookStore.mu.Unlock()
-			if separate {
-				t.Fatal("immediate promotion called ReleaseConversationQueue separately")
-			}
-			if !called || hookErr != nil || hookFailed != tc.wantFailed {
-				t.Fatalf("hook called=%v failed=%v err=%v, want called=true failed=%v err=nil", called, hookFailed, hookErr, tc.wantFailed)
-			}
-			run, ok, err := h.st.GetAutomationRun(ctx, runID)
-			if err != nil || !ok || run.Status != domain.AutomationRunRunning {
-				t.Fatalf("run=%+v ok=%v err=%v, want still running", run, ok, err)
-			}
-			if got := provider.sentTexts(); len(got) != 2 || got[1] != "queued behind failure" {
-				t.Fatalf("provider received %v, want promoted message dispatched", got)
-			}
-		})
-	}
-}
-
-type nextQueuedHookStore struct {
-	*store.Store
-	mu     sync.Mutex
-	onNext func()
-}
-
-func (s *nextQueuedHookStore) NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error) {
-	turn, err := s.Store.NextQueuedTurn(ctx, conversationID)
-	s.mu.Lock()
-	hook := s.onNext
-	s.onNext = nil
-	s.mu.Unlock()
-	if hook != nil {
-		hook()
-	}
-	return turn, err
-}
-
-func TestPromoteQueuedTurnRejectsForcedHandoffAfterInitialCheck(t *testing.T) {
-	var hookStore *nextQueuedHookStore
-	h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
-		hookStore = &nextQueuedHookStore{Store: st}
-		return hookStore
-	})
-	ctx := context.Background()
-	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-		Text: "do not dispatch", ClientMessageID: "queued-handoff", Origin: domain.MessageOriginHuman,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	failSteerHarnessTurn(t, h, provider)
-	handoffDone := make(chan struct{})
-	hookStore.mu.Lock()
-	hookStore.onNext = func() {
-		go func() {
-			defer close(handoffDone)
-			_, _ = h.ctrl.BeginForcedBranchHandoff(ctx)
-		}()
-		deadline := time.Now().Add(2 * time.Second)
-		for !h.ctrl.HandoffActive() && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
-	}
-	hookStore.mu.Unlock()
-
-	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrControllerHandoff) {
-		t.Fatalf("PromoteQueuedTurn = %v, want ErrControllerHandoff", err)
-	}
-	<-handoffDone
-	h.ctrl.AbortHandoff()
-	if got := provider.sentTexts(); len(got) != 1 {
-		t.Fatalf("provider received %v, want queued message fenced by forced handoff", got)
 	}
 }
 

@@ -1,8 +1,8 @@
 import { SESSION_LINK } from "./automationMessages";
 import type { ConversationItem } from "./types";
 
-/** Another orchestrator on the same machine that a V2 orchestrator's chat can mention. */
-export type ComposerBot = { projectId: string; name: string; look: string };
+/** Another orchestrator that this chat can mention, by a `name` no other in the list has. `sharedName` is the one it goes by when others go by it too. */
+export type ComposerBot = { projectId: string; name: string; look: string; sharedName?: string };
 export type BotMention = { projectId: string; name: string };
 
 export const BOT_MENTION_FILES_COPY = "Files and quotes cannot be shared with another orchestrator yet. Remove them, or remove the mention.";
@@ -52,6 +52,33 @@ export function mentionedBots(text: string, bots: readonly ComposerBot[] = []): 
 	return found.sort((a, b) => a.at - b.at).map(({ mention }) => mention);
 }
 
+/** How a shared name's own words end: the start of the orchestrator's project id. */
+export const PROJECT_MARK = / \([0-9a-f]{8}\)/gi;
+
+/**
+ * The words in `text` that can't tell which orchestrator is meant: a name that
+ * several go by, or one picked from the list (an older draft's) that has left it,
+ * which must not reach the one now listed by the plain name.
+ */
+export function ambiguousMention(text: string, bots: readonly ComposerBot[] = []): string | undefined {
+	const listed = new Set(bots.map((bot) => bot.name.toLowerCase()));
+	const lower = text.toLowerCase();
+	const marked = ({ name, projectId }: ComposerBot) => {
+		const words = new Set<string>();
+		const opening = `@${name.toLowerCase()} (`;
+		for (let at = lower.indexOf(opening); at >= 0; at = lower.indexOf(opening, at + 1)) {
+			const from = at + opening.length - 2;
+			const mark = lower.slice(from, from + " (3f2a91bc)".length);
+			if (mark.search(PROJECT_MARK) === 0 && !projectId.toLowerCase().startsWith(mark.slice(2, -1))) words.add(name + mark);
+		}
+		return [...words];
+	};
+	const unsure = bots.flatMap((bot) => [...(bot.sharedName ? [bot.sharedName] : []), ...marked(bot)])
+		.filter((name) => !listed.has(name.toLowerCase()))
+		.map((name) => ({ projectId: "", name, look: "" }));
+	return unsure.length ? mentionedBots(text, [...bots, ...unsure]).find((mention) => !mention.projectId)?.name : undefined;
+}
+
 export function rankComposerBots(bots: readonly ComposerBot[], query: string): ComposerBot[] {
 	const needle = query.trim().toLowerCase();
 	const starts = (bot: ComposerBot) => bot.name.toLowerCase().startsWith(needle);
@@ -70,6 +97,8 @@ export type BotReply = {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
+	private?: boolean;
 };
 
 export function botReplyOf(item: ConversationItem): BotReply | undefined {

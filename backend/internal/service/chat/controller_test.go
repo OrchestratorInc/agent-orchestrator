@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -26,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // These run against a real SQLite store rather than a mock, because the point is
@@ -3241,8 +3241,17 @@ type harness struct {
 	reconciled   []domain.SessionID
 	reconcileErr error
 
+	interruptHookMu sync.Mutex
+	interruptHooks  []domain.SessionID
+
 	clockMu sync.Mutex
 	clock   time.Time
+}
+
+func (h *harness) interruptHookSessions() []domain.SessionID {
+	h.interruptHookMu.Lock()
+	defer h.interruptHookMu.Unlock()
+	return append([]domain.SessionID(nil), h.interruptHooks...)
 }
 
 // advance moves the injected clock. Needed where an ordering rule is expressed in
@@ -3363,6 +3372,11 @@ func newHarnessInWorkspace(
 		},
 		RecheckAccount: func(domain.SessionID, domain.AgentHarness) {
 			h.accountRechecks.Add(1)
+		},
+		OnInterrupt: func(id domain.SessionID) {
+			h.interruptHookMu.Lock()
+			h.interruptHooks = append(h.interruptHooks, id)
+			h.interruptHookMu.Unlock()
 		},
 		NewID: func() string {
 			counterMu.Lock()
@@ -7982,6 +7996,44 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
+	}
+}
+
+func TestBlockedReportIsAskedInAnIdleChatUntilAMessageSettlesIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ask := func(report string) string {
+		t.Helper()
+		if err := h.svc.AskReport(ctx, testSession, report, "Need the staging API key."); err != nil {
+			t.Fatal(err)
+		}
+		return domain.ReportQuestionPrefix + report
+	}
+	open := func() (ids []string) {
+		pending, err := h.st.ListProjectPendingInteractions(ctx, testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range pending {
+			ids = append(ids, item.RequestID)
+		}
+		return ids
+	}
+	first := ask("rpt_1")
+	if !hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") || !slices.Equal(open(), []string{first}) {
+		t.Fatalf("signals = %v, open = %v", h.activity.snapshot(), open())
+	}
+	var asMessage *ports.ChatInputAnswerMessage
+	err := h.ctrl.ResolveInput(ctx, first, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "It is in 1Password"}})
+	if !errors.As(err, &asMessage) || asMessage.Text != "It is in 1Password" {
+		t.Fatalf("answer = %v, want it returned as the next message", err)
+	}
+	ask("rpt_2")
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "Use the mock instead", ClientMessageID: "from-orchestrator", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatal(err)
+	}
+	if left := open(); len(left) != 0 {
+		t.Fatalf("the orchestrator unblocked it, but %v is still open", left)
 	}
 }
 

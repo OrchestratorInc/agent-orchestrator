@@ -62,33 +62,6 @@ type ChatLauncher interface {
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error
 }
 
-type chatDrainPendingChecker interface {
-	ChatDrainPending(domain.SessionID) bool
-}
-
-type chatDrainFence interface {
-	WithChatDrainFence(domain.SessionID, func() (bool, error)) (bool, error)
-}
-
-// ChatDrainPending reports whether an accepted queued-turn start or deferred
-// drain is still waiting to dispatch this session's chat queue.
-func (m *Manager) ChatDrainPending(id domain.SessionID) bool {
-	checker, ok := m.chat.(chatDrainPendingChecker)
-	return ok && checker.ChatDrainPending(id)
-}
-
-// WithChatDrainFence runs fn under chat's drain fence when supported so a
-// deferred Send Now cannot release a queue hold between check and write.
-func (m *Manager) WithChatDrainFence(id domain.SessionID, fn func() (bool, error)) (bool, error) {
-	if fence, ok := m.chat.(chatDrainFence); ok {
-		return fence.WithChatDrainFence(id, fn)
-	}
-	if m.ChatDrainPending(id) {
-		return false, nil
-	}
-	return fn()
-}
-
 type chatEnvironmentPreflighter interface {
 	PreflightChatWithEnv(context.Context, domain.AgentHarness, ports.PermissionMode, map[string]string) error
 }
@@ -558,6 +531,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envComputerUse] = "1"
 		serverEnv[envComputerUseTarget] = target
 	}
+	if scripts := m.browserScripts.Load(); scripts != nil && !scripts.enabled(ctx) {
+		serverEnv[envBrowserScripts] = "0"
+	}
 	if m.backgroundCIEnabled(ctx) {
 		serverEnv[envBackgroundCI] = "1"
 	}
@@ -790,7 +766,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 
 	// Recomputed rather than persisted, matching the terminal path: a restored
 	// session keeps its standing instructions across the relaunch.
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	systemPrompt, err := m.buildSystemPrompt(withPromptHarness(ctx, rec.Harness), rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}

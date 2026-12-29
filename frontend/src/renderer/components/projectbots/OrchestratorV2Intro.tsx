@@ -15,49 +15,50 @@ import {
 import { BotCast } from "./BotCast";
 
 /**
- * Shown when the Orchestrator V2 switch turns on: the bots, and an example of
- * what they do. Got it keeps V2; Not now turns it back off. Escape only closes
- * it, leaving V2 on.
+ * Asks before Orchestrator V2 turns on: the bots, an example of what they do,
+ * and what else switches with this app. Only Turn on V2 turns it on; any other
+ * way of closing it does what Not now does.
  */
-export function OrchestratorV2Intro({ open, onOpenChange, onContinue, onNotNow }: {
+export function OrchestratorV2Intro({ open, saving, failed, onTurnOn, onNotNow, onDismiss }: {
 	open: boolean;
-	onOpenChange: (open: boolean) => void;
-	/** Got it. Without it, Got it only closes. */
-	onContinue?: () => void;
-	/** Not now: back to V1. Without it, the button is left out. */
-	onNotNow?: () => void;
+	saving: boolean;
+	failed: boolean;
+	onTurnOn: () => void;
+	onNotNow: () => void;
+	onDismiss: () => void;
 }) {
 	const { t } = useTranslation();
-	const gotIt = useRef<HTMLButtonElement>(null);
-	// The switch opens it from code, with no trigger for Radix to return focus to.
+	const content = useRef<HTMLDivElement>(null);
+	// It opens from code, with no trigger for Radix to return focus to.
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
+		<Dialog open={open} onOpenChange={(next) => { if (!next && !saving) onDismiss(); }}>
 			<DialogContent
+				ref={content}
 				className={settingsDialogContentClass}
 				data-dialog-layout="confirm"
 				data-dialog-size="wide"
 				showCloseButton={false}
-				// It opens on Got it, so Enter keeps what the switch just turned on.
+				// The offer can open while someone types: with no button focused, Enter or Space answers nothing.
 				onOpenAutoFocus={(event) => {
 					event.preventDefault();
-					gotIt.current?.focus();
+					content.current?.focus();
 				}}
 				onCloseAutoFocus={restoreFocusOnClose}
 			>
 				<BotCast />
 				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0")}>
 					<DialogTitle>{t("projectBots.intro.title")}</DialogTitle>
-					<DialogDescription className="text-settings-muted">{t("projectBots.intro.description")}</DialogDescription>
+					<DialogDescription className="text-muted-foreground">{t("projectBots.intro.description")}</DialogDescription>
+					<p className="text-control text-muted-foreground">{t("projectBots.intro.alsoSwitches")}</p>
+					{failed ? <p className="text-xs text-error" role="alert">{t("settings.orchestratorModeSaveFailed")}</p> : null}
 				</div>
 				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "border-t-0")}>
-					{onNotNow ? (
-						<Button type="button" variant="secondary" onClick={onNotNow}>
-							{t("projectBots.intro.notNow")}
-						</Button>
-					) : null}
-					<Button ref={gotIt} type="button" variant="primary" onClick={() => (onContinue ? onContinue() : onOpenChange(false))}>
-						{t("projectBots.intro.gotIt")}
+					<Button type="button" variant="secondary" disabled={saving} onClick={onNotNow}>
+						{t("projectBots.intro.notNow")}
+					</Button>
+					<Button type="button" variant="primary" disabled={saving} onClick={onTurnOn}>
+						{t("projectBots.intro.turnOn")}
 					</Button>
 				</div>
 			</DialogContent>

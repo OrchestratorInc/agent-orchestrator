@@ -31,8 +31,7 @@ type wakeRun struct {
 }
 
 type backgroundWake struct {
-	drain    bool
-	draining bool
+	drain bool
 }
 
 // wakeCallers names the call chain that started a wake, nearest first. Wakes
@@ -363,17 +362,14 @@ func (s *Service) refreshStaleEndpoint(ctx context.Context, id domain.SessionID,
 		source.finishEndpointRefresh(cleanupCtx)
 		return
 	}
-	s.wakeMu.Lock()
 	drain := source.clearEndpointRefreshInFlight()
+	s.wakeMu.Lock()
 	if s.launchStops == nil {
 		s.launchStops = make(map[domain.SessionID]bool)
 	}
 	s.launchStops[id] = true
-	wake := s.registerBackgroundWakeLocked(id, drain)
 	s.wakeMu.Unlock()
-	if wake != nil {
-		go s.runBackgroundWake(id, wake)
-	}
+	s.startBackgroundWakeWithDrain(id, drain)
 }
 
 // RefreshStaleEndpoints triggers endpoint refresh on live main and side providers holding a stale daemon URL.
@@ -1032,89 +1028,76 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 
 func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain bool) {
 	s.wakeMu.Lock()
-	wake := s.registerBackgroundWakeLocked(id, allowDrain)
-	s.wakeMu.Unlock()
-	if wake != nil {
-		go s.runBackgroundWake(id, wake)
-	}
-}
-
-func (s *Service) registerBackgroundWakeLocked(id domain.SessionID, allowDrain bool) *backgroundWake {
 	if existing := s.backgroundWakes[id]; existing != nil {
 		if allowDrain {
 			existing.drain = true
 		}
-		return nil
+		s.wakeMu.Unlock()
+		return
 	}
 	wake := &backgroundWake{drain: allowDrain}
 	if s.backgroundWakes == nil {
 		s.backgroundWakes = make(map[domain.SessionID]*backgroundWake)
 	}
 	s.backgroundWakes[id] = wake
-	return wake
-}
-
-func (s *Service) runBackgroundWake(id domain.SessionID, wake *backgroundWake) {
-	defer func() {
-		s.wakeMu.Lock()
-		if s.backgroundWakes[id] == wake {
-			delete(s.backgroundWakes, id)
-		}
-		s.wakeMu.Unlock()
-	}()
-	ctx := context.Background()
-	if err := s.wakeHibernated(ctx, id); err != nil {
-		// Only daemon shutdown cancels a background wake.
-		if errors.Is(err, context.Canceled) {
-			s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
-			return
-		}
-		if s.stoppedForUpdate(id) {
-			s.log.Warn("chat session could not wake during a harness update; queued messages kept for its resume", "session", id, "err", err)
-			return
-		}
-		if s.versionSwitchFailed(ctx, id, err) {
-			return
-		}
-		if s.stoppedForLaunchChange(id) {
-			s.log.Warn("chat session could not start again after a launch setting change; queued messages kept for its next start", "session", id, "err", err)
-			return
-		}
-		s.log.Warn("chat session could not wake; failing its queued messages", "session", id, "err", err)
-		s.failQueuedTurns(ctx, id, fmt.Sprintf("could not wake the agent: %v", err))
-		return
-	}
-	s.wakeMu.Lock()
-	delete(s.launchStops, id)
 	s.wakeMu.Unlock()
-	if version, switched := s.takeVersionSwitch(id); switched {
-		s.observeVersionSwitch(id, version, "succeeded")
-	}
-	for {
-		s.wakeMu.Lock()
-		drain := wake.drain
-		if !drain {
-			wake.draining = false
+	go func() {
+		defer func() {
+			s.wakeMu.Lock()
 			if s.backgroundWakes[id] == wake {
 				delete(s.backgroundWakes, id)
 			}
 			s.wakeMu.Unlock()
-			return
-		}
-		wake.drain = false
-		wake.draining = true
-		s.wakeMu.Unlock()
-		// A woken session sends everything that waited as one turn.
-		if err := s.drainAll(ctx, id); err != nil {
-			s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
-			captureChatFault(ctx, err, "", "chat_wake", "drain")
-			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))
+		}()
+		ctx := context.Background()
+		if err := s.wakeHibernated(ctx, id); err != nil {
+			// Only daemon shutdown cancels a background wake.
+			if errors.Is(err, context.Canceled) {
+				s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
+			if s.stoppedForUpdate(id) {
+				s.log.Warn("chat session could not wake during a harness update; queued messages kept for its resume", "session", id, "err", err)
+				return
+			}
+			if s.versionSwitchFailed(ctx, id, err) {
+				return
+			}
+			if s.stoppedForLaunchChange(id) {
+				s.log.Warn("chat session could not start again after a launch setting change; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
+			s.log.Warn("chat session could not wake; failing its queued messages", "session", id, "err", err)
+			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not wake the agent: %v", err))
 			return
 		}
 		s.wakeMu.Lock()
-		wake.draining = false
+		delete(s.launchStops, id)
 		s.wakeMu.Unlock()
-	}
+		if version, switched := s.takeVersionSwitch(id); switched {
+			s.observeVersionSwitch(id, version, "succeeded")
+		}
+		for {
+			s.wakeMu.Lock()
+			drain := wake.drain
+			if !drain {
+				if s.backgroundWakes[id] == wake {
+					delete(s.backgroundWakes, id)
+				}
+				s.wakeMu.Unlock()
+				return
+			}
+			wake.drain = false
+			s.wakeMu.Unlock()
+			// A woken session sends everything that waited as one turn.
+			if err := s.drainAll(ctx, id); err != nil {
+				s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
+				captureChatFault(ctx, err, "", "chat_wake", "drain")
+				s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))
+				return
+			}
+		}
+	}()
 }
 
 // ErrChatOpenElsewhere reports a message refused because another Claude Code

@@ -73,6 +73,7 @@ type Service struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	onInterrupt            func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
 	notify                 func(context.Context, ports.NotificationIntent) error
 	resolveNotification    func(context.Context, ports.NotificationResolution) error
@@ -128,7 +129,6 @@ type Service struct {
 	draftGen           uint64
 	draftCleared       func(domain.SessionID)
 	wakeMu             sync.Mutex
-	drainFenceMu       sync.RWMutex
 	waking             map[domain.SessionID]int
 	sendHolds          map[domain.SessionID]chan struct{}
 	wakeRuns           map[domain.SessionID]*wakeRun
@@ -385,6 +385,10 @@ type Options struct {
 	// session's pull request (`gh pr merge`, `git push`), so the SCM observer
 	// can re-read it early. Nil leaves it to the regular poll.
 	PRChanged func(domain.SessionID)
+	// OnInterrupt is called when a confirmed Stop cancels an active session
+	// turn (never on stale/rejected Stop clicks), allowing daemon-owned
+	// per-session work such as in-flight browser commands to cancel immediately.
+	OnInterrupt func(domain.SessionID)
 	// PRCreated is told the pull requests a finished agent command opened
 	// (`gh pr create`, `glab mr create`), so they are attached to the session
 	// without the agent claiming them. It must not block. Nil leaves them to
@@ -449,6 +453,7 @@ func New(opts Options) *Service {
 		onAccountChanged:       opts.OnAccountChanged,
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
+		onInterrupt:            opts.OnInterrupt,
 		prCreated:              opts.PRCreated,
 		notify:                 opts.Notify,
 		resolveNotification:    opts.ResolveNotification,
@@ -1530,8 +1535,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
 	controller := newController(
-		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
-	controller.drainFence = &s.drainFenceMu
+		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onInterrupt, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
@@ -1882,39 +1886,6 @@ func (s *Service) HasLiveChatController(sessionID domain.SessionID) bool {
 	controller := s.controllers[sessionID]
 	s.mu.RUnlock()
 	return controller != nil && controller.State() != ports.ChatControllerStopped
-}
-
-// ChatDrainPending reports whether an accepted queued-turn start or deferred
-// drain is still waiting to dispatch this session's queue.
-func (s *Service) ChatDrainPending(sessionID domain.SessionID) bool {
-	s.mu.RLock()
-	controller := s.controllers[sessionID]
-	s.mu.RUnlock()
-	s.wakeMu.Lock()
-	wake := s.backgroundWakes[sessionID]
-	pending := wake != nil && (wake.drain || wake.draining)
-	if !pending && controller != nil {
-		controller.mu.Lock()
-		pending = controller.deferredDrainPending > 0 ||
-			controller.queuedSwitchAsked ||
-			controller.queuedSwitchDeferred ||
-			(controller.endpointRefreshInFlight && controller.endpointRefreshDrain) ||
-			(controller.pauseDrainForSwitch && controller.deferredDrainForSwitch)
-		controller.mu.Unlock()
-	}
-	s.wakeMu.Unlock()
-	return pending
-}
-
-// WithChatDrainFence runs fn while holding a read fence against deferred
-// queued-turn starts releasing a hold, skipping fn if a drain is already pending.
-func (s *Service) WithChatDrainFence(sessionID domain.SessionID, fn func() (bool, error)) (bool, error) {
-	s.drainFenceMu.RLock()
-	defer s.drainFenceMu.RUnlock()
-	if s.ChatDrainPending(sessionID) {
-		return false, nil
-	}
-	return fn()
 }
 
 // HasLiveControllerForOwner is the typed-owner form used by reviewer chats.
@@ -2444,25 +2415,19 @@ func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.Sessio
 	if cleanup == nil {
 		return controller.InterruptTurn(ctx, turnID)
 	}
-	controller.stopMu.Lock()
+	controller.mu.Lock()
 	controller.stopCleanups++
-	controller.stopMu.Unlock()
+	controller.mu.Unlock()
 	defer func() {
-		controller.stopMu.Lock()
+		controller.mu.Lock()
 		controller.stopCleanups--
-		release := false
-		if controller.stopCleanups == 0 {
-			controller.mu.Lock()
-			if controller.queuedSwitchDeferred {
-				controller.queuedSwitchDeferred = false
-				controller.deferredDrainPending++
-				release = true
-			}
-			controller.mu.Unlock()
-		}
-		controller.stopMu.Unlock()
+		release := controller.stopCleanups == 0 && controller.queuedSwitchDeferred
 		if release {
-			controller.triggerDeferredDrain()
+			controller.queuedSwitchDeferred = false
+		}
+		controller.mu.Unlock()
+		if release {
+			controller.triggerDrain()
 		}
 	}()
 	if err := controller.InterruptTurn(ctx, turnID); err != nil {
@@ -4302,6 +4267,17 @@ func relayedTurnID(turn domain.ConversationTurn, err error) (string, error) {
 
 // StopChat releases a session's controller.
 func (s *Service) StopChat(ctx context.Context, id domain.SessionID) error {
+	return s.Stop(ctx, id)
+}
+
+// ExitChat is StopChat for a session that stays: what an account move left
+// queued behind a usage-limited request is still there when its agent starts again.
+func (s *Service) ExitChat(ctx context.Context, id domain.SessionID) error {
+	if controller, err := s.Controller(id); err == nil {
+		controller.mu.Lock()
+		controller.agentExit = true
+		controller.mu.Unlock()
+	}
 	return s.Stop(ctx, id)
 }
 

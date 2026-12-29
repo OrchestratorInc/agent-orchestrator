@@ -13,7 +13,7 @@ import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey, useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
-import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, offeredCloudAgentProviders } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
 import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
@@ -508,7 +508,11 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
-	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative /> }));
+	const { chatHarnesses } = useCloudOffering();
+	const offered = offeredCloudAgentProviders(chatHarnesses).filter((agent) => role !== "reviewer" || agent !== "grok");
+	const agents = CLOUD_AGENT_PROVIDERS.filter((agent) => offered.includes(agent) || agent === shown).map((agent) => ({
+		value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative />, disabled: !offered.includes(agent),
+	}));
 	const label = role === "orchestrator" ? t("settings.project.defaultOrchestrator") : role === "worker" ? t("settings.project.defaultWorker") : `${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`;
 	return <SettingsOptionMenu aria-label={label}
 		disabled={disabled} value={shown} placeholder={t("settings.cloudProject.sessionSelection")}
@@ -533,6 +537,9 @@ function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft 
 	};
 }
 
+const CLOUD_PROJECT_EFFORTS = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const satisfies readonly CloudProjectRoleDraft["agentConfig"]["effort"][];
+const isCloudProjectEffort = (effort: string): effort is (typeof CLOUD_PROJECT_EFFORTS)[number] => (CLOUD_PROJECT_EFFORTS as readonly string[]).includes(effort);
+
 function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 	const role = (name: "worker" | "orchestrator" | "reviewer"): CloudProjectRoleDraft => {
 		const agent = name === "reviewer" ? values.reviewerHarness : values[`${name}Agent`];
@@ -543,7 +550,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		const provider = agent === "" ? "" : CLOUD_AGENT_PROVIDERS.find((provider) => provider === agent);
 		if (provider === undefined) throw new Error("Unsupported Cloud agent");
 		if (mode !== "" && mode !== "plan" && mode !== "ask") throw new Error("Unsupported Cloud mode");
-		if (effort !== "" && effort !== "low" && effort !== "medium" && effort !== "high" && effort !== "xhigh" && effort !== "max") throw new Error("Unsupported Cloud effort");
+		if (!isCloudProjectEffort(effort)) throw new Error("Unsupported Cloud effort");
 		if (permissions !== "" && permissions !== "default" && permissions !== "auto" && permissions !== "accept-edits" && permissions !== "bypass-permissions") throw new Error("Unsupported Cloud permissions");
 		return { agent: provider, agentConfig: { model, mode, effort, permissions } };
 	};

@@ -199,7 +199,6 @@ type recordingSpawner struct {
 	resumed        []domain.SessionID
 	sent           map[domain.SessionID][]string
 	resumePending  map[domain.SessionID]bool
-	drainPending   map[domain.SessionID]bool
 	clientIDs      []string
 	sentOwner      string
 	sentName       string
@@ -245,10 +244,6 @@ func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.Se
 
 func (s *recordingSpawner) ResumeAfterQuitPending(id domain.SessionID) bool {
 	return s.resumePending[id]
-}
-
-func (s *recordingSpawner) ChatDrainPending(id domain.SessionID) bool {
-	return s.drainPending[id]
 }
 
 func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
@@ -986,7 +981,6 @@ func TestFailedChatTurnSettlesBeforeNextOccurrenceAndRespectsResumePending(t *te
 		activity      domain.ActivityState
 		manual        bool
 		resumePending bool
-		drainPending  bool
 		reconcile     bool
 		wantStatus    domain.AutomationRunStatus
 		wantMsg       string
@@ -998,7 +992,6 @@ func TestFailedChatTurnSettlesBeforeNextOccurrenceAndRespectsResumePending(t *te
 		{name: "fresh orchestrator waits for next occurrence", kind: domain.KindOrchestrator, activity: domain.ActivityIdle, wantStatus: domain.AutomationRunRunning},
 		{name: "crash resume pending fences scheduled worker", kind: domain.KindWorker, activity: domain.ActivityExited, resumePending: true, wantStatus: domain.AutomationRunRunning},
 		{name: "crash resume pending fences exited manual worker", kind: domain.KindWorker, activity: domain.ActivityExited, manual: true, resumePending: true, wantStatus: domain.AutomationRunRunning},
-		{name: "deferred chat drain pending fences scheduled worker", kind: domain.KindWorker, activity: domain.ActivityIdle, drainPending: true, wantStatus: domain.AutomationRunRunning},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newSchedulerStore()
@@ -1021,9 +1014,6 @@ func TestFailedChatTurnSettlesBeforeNextOccurrenceAndRespectsResumePending(t *te
 			spawner := &recordingSpawner{store: store}
 			if tc.resumePending {
 				spawner.resumePending = map[domain.SessionID]bool{sid: true}
-			}
-			if tc.drainPending {
-				spawner.drainPending = map[domain.SessionID]bool{sid: true}
 			}
 			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
 

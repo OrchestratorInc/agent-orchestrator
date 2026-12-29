@@ -112,6 +112,7 @@ type SessionService interface {
 	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error)
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
+	KeepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
 	Cleanup(ctx context.Context, project domain.ProjectID) (sessionsvc.CleanupOutcome, error)
 	Rename(ctx context.Context, id domain.SessionID, displayName string) error
@@ -1203,6 +1204,10 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
+	if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		c.serveInlineArtifactVersion(w, r, id, version)
+		return
+	}
 	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -1495,7 +1500,7 @@ func (c *SessionsController) listWorkspaceFilePaths(w http.ResponseWriter, r *ht
 	if paths.Paths == nil {
 		paths.Paths = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
+	writeJSONWithETag(w, r, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
 }
 
 func (c *SessionsController) getWorkspaceManifest(w http.ResponseWriter, r *http.Request) {

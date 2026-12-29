@@ -55,32 +55,6 @@ func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.
 	return s.manager.SendAutomationPrompt(ctx, id, message, clientMessageID, automationName, ownerID)
 }
 
-func (s automationSessions) SendAutomationPromptState(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) (string, ports.MessageDeliveryState, error) {
-	if sender, ok := s.manager.(interface {
-		SendAutomationPromptState(context.Context, domain.SessionID, string, string, string, string) (string, ports.MessageDeliveryState, error)
-	}); ok {
-		return sender.SendAutomationPromptState(ctx, id, message, clientMessageID, automationName, ownerID)
-	}
-	return "", "", s.manager.SendAutomationPrompt(ctx, id, message, clientMessageID, automationName, ownerID)
-}
-
 func (s automationSessions) ResumeAfterQuitPending(id domain.SessionID) bool {
 	return s.manager != nil && s.manager.ResumeAfterQuitPending(id)
-}
-
-func (s automationSessions) ChatDrainPending(id domain.SessionID) bool {
-	checker, ok := s.manager.(interface{ ChatDrainPending(domain.SessionID) bool })
-	return ok && checker.ChatDrainPending(id)
-}
-
-func (s automationSessions) WithChatDrainFence(id domain.SessionID, fn func() (bool, error)) (bool, error) {
-	if fence, ok := s.manager.(interface {
-		WithChatDrainFence(domain.SessionID, func() (bool, error)) (bool, error)
-	}); ok {
-		return fence.WithChatDrainFence(id, fn)
-	}
-	if s.ChatDrainPending(id) {
-		return false, nil
-	}
-	return fn()
 }

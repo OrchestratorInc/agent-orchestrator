@@ -178,11 +178,18 @@ func TestReviewSubmitAcceptsBodyJSONStringNull(t *testing.T) {
 }
 
 func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
+	batch, err := json.Marshal([]submitReviewItem{{RunID: "run-1", Verdict: "approved"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		stdin string
 		args  []string
 	}{
+		{name: "empty path", args: []string{"--body-json", ""}},
+		{name: "whitespace path", args: []string{"--body-json", " \t "}},
+		{name: "empty path with batch", stdin: string(batch), args: []string{"--reviews", "-", "--body-json="}},
 		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
 		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
 		{name: "bare null", stdin: "null", args: []string{"--body-json", "-"}},
@@ -209,9 +216,13 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 
 			deps := aliveDeps()
 			deps.In = strings.NewReader(tc.stdin)
-			args := append([]string{"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved"}, tc.args...)
-			if _, _, err := executeCLI(t, deps, args...); err == nil {
-				t.Fatal("submit succeeded, want a usage error")
+			args := []string{"review", "submit", "mer-1"}
+			if !slices.Contains(tc.args, "--reviews") {
+				args = append(args, "--run", "run-1", "--verdict", "approved")
+			}
+			_, _, err := executeCLI(t, deps, append(args, tc.args...)...)
+			if got := ExitCode(err); got != 2 {
+				t.Errorf("exit code = %d, want 2 (usage error), err = %v", got, err)
 			}
 			if n := submits.Load(); n != 0 {
 				t.Fatalf("submit reached the daemon %d time(s)", n)
