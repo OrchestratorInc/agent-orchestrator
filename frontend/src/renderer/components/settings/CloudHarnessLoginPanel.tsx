@@ -76,12 +76,18 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
  * control plane refuses another kind, since its sessions were set up for it. */
 export type CloudHarnessLoginAccount = { id: "new" | string; credentialType?: string };
 
+// The credential a browser login produces, per harness.
+// The same on the phone (packages/shared/cloud/agents.ts).
+const BROWSER_LOGIN_CREDENTIAL: Partial<Record<CloudHarness, string>> = Object.fromEntries(
+	Object.entries(CLOUD_BROWSER_SIGN_IN).map(([agent, signIn]) => [agent, signIn.credentialType]),
+);
+
 function loginMethodsFor(agent: CloudHarness, credentialType: string | undefined): readonly LoginMethod[] {
 	const methods = CLOUD_LOGIN_METHODS[agent];
 	if (!credentialType) return methods;
 	if (agent === "codex" && credentialType === "access_token") return [{ value: credentialType, kind: "accessToken" }];
 	const matching = methods.filter((method) =>
-		(method.kind === "browser" ? CLOUD_BROWSER_SIGN_IN[agent]?.credentialType : method.value) === credentialType);
+		(method.kind === "browser" ? BROWSER_LOGIN_CREDENTIAL[agent] : method.value) === credentialType);
 	return matching.length > 0 ? matching : methods;
 }
 
@@ -234,7 +240,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		}
 		// Legacy browser saves have no ID. A later deletion cannot disambiguate concurrent additions.
 		const added = accounts.data?.filter((row) => row.agent === agent && !priorAccountIds.current.has(row.id)
-			&& row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType);
+			&& row.credentialType === BROWSER_LOGIN_CREDENTIAL[agent]);
 		if (added && added.length > 1) savedAccount.current = undefined;
 		return added?.length === 1 && added[0].validationState === "valid" ? added[0] : undefined;
 	};
@@ -333,7 +339,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 				const id = typeof result === "object" && result !== null && "accountId" in result ? result.accountId : undefined;
 				savedAccount.current = typeof id === "string" && ACCOUNT_ID.test(id)
 					&& (account.id === "new" ? !priorAccountIds.current.has(id) : id === account.id)
-					? { id, credentialType: CLOUD_BROWSER_SIGN_IN[agent]?.credentialType }
+					? { id, credentialType: BROWSER_LOGIN_CREDENTIAL[agent] }
 					: undefined;
 			}
 		} catch (err) {
