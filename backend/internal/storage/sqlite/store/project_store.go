@@ -586,6 +586,16 @@ func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *doma
 	return row, updated, err
 }
 
+// HasWorkerReviewerPermissions reports whether a worker whose reviewer SetProjectReviews would replace has a permission
+// mode saved for it.
+func (s *Store) HasWorkerReviewerPermissions(ctx context.Context, id domain.ProjectID) (bool, error) {
+	saved, err := s.qr.HasWorkerReviewerPermissions(ctx, optionalProjectID(id))
+	if err != nil {
+		return false, errors.Errorf("read worker reviewer permissions in %s: %w", id, err)
+	}
+	return saved, nil
+}
+
 // SetProjectInstructions serializes a focused read-modify-write of worker
 // and/or orchestrator instructions so concurrent config updates are preserved.
 func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error) {

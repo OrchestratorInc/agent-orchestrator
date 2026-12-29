@@ -97,6 +97,17 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 	if err := reviews(agent, ""); err != nil {
 		t.Fatalf("an agent's reviewer without a permission mode: %v", err)
 	}
+	worker, err := store.CreateSession(user, domain.SessionRecord{ProjectID: "web", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoInjectCI: true, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionReviewerConfig(user, worker.ID, domain.ReviewerClaudeCode, domain.AgentConfig{Permissions: domain.PermissionModeDefault}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, reviews(agent, ""), "ORCHESTRATOR_ACCESS_USER_ONLY")
+	if _, err := m.SetReviews(agent, "web", project.SetReviewsInput{Ask: true}); err != nil {
+		t.Fatalf("an agent turning the question back on: %v", err)
+	}
 	if err := reviews(user, bypass); err != nil {
 		t.Fatalf("the user's reviewer permission: %v", err)
 	}

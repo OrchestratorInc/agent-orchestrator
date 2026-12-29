@@ -53,7 +53,8 @@ export type ProjectSettingsDraft = {
 
 const roles = ["worker", "orchestrator", "reviewer"] as const;
 /** What a review card in the chat can change while settings are open. */
-const REVIEW_FIELDS = ["autoReview", "reviewQuestion", "reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
+const REVIEWER_FIELDS = ["reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
+const REVIEW_FIELDS = ["autoReview", "reviewQuestion", ...REVIEWER_FIELDS] as const;
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
 	role: ProjectSettingsRole;
@@ -179,7 +180,11 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
 		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...Object.fromEntries(fields.map((field) => [field, initialValues[field]])) });
 		saved.current = JSON.stringify(refreshed(baseline, changed));
-		setDraft((current) => refreshed(current, changed.filter((field) => current[field] === baseline[field])));
+		const isReviewer = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
+		setDraft((current) => {
+			const reviewerEdited = REVIEWER_FIELDS.some((field) => current[field] !== baseline[field]);
+			return refreshed(current, changed.filter((field) => isReviewer(field) ? !reviewerEdited : current[field] === baseline[field]));
+		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- the key covers every field read here.
 	}, [upstreamReviewsKey, refreshOrchestratorDefaults]);
 	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);

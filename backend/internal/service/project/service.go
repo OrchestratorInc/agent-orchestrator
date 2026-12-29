@@ -1573,6 +1573,11 @@ func (m *Service) SetReviews(ctx context.Context, id domain.ProjectID, in SetRev
 	if err := m.refuseAgentAccessChange(ctx, string(id), current.Config.WithReviews(in.Reviewer, ask)); err != nil {
 		return Project{}, err
 	}
+	if in.Reviewer != nil {
+		if err := m.refuseAgentReviewerReplacement(ctx, id); err != nil {
+			return Project{}, err
+		}
+	}
 	row, ok, err := m.store.SetProjectReviews(ctx, string(id), in.Reviewer, ask, m.clock())
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_REVIEWS_UPDATE_FAILED", "Failed to update project reviews")

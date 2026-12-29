@@ -718,6 +718,22 @@ func (q *Queries) GetSessionNumFloor(ctx context.Context, idPrefix string) (int6
 	return max_num, err
 }
 
+const hasWorkerReviewerPermissions = `-- name: HasWorkerReviewerPermissions :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions
+    WHERE project_id = ?1 AND kind = 'worker' AND is_terminated = 0
+      AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+      AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+)
+`
+
+func (q *Queries) HasWorkerReviewerPermissions(ctx context.Context, projectID *domain.ProjectID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerReviewerPermissions, projectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO sessions (
     id, project_id, num, issue_id, kind, harness, reviewer_harness, reviewer_agent_config, auto_review_enabled, display_name,

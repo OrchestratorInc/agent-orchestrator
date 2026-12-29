@@ -593,6 +593,14 @@ UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_age
 WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
   AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1);
 
+-- name: HasWorkerReviewerPermissions :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions
+    WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
+      AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+      AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+);
+
 -- name: SetSessionProvisionedWorkspace :execrows
 -- Publish the worktree the moment it exists, rather than waiting for the
 -- controller commit at the end of an asynchronous start. Until this lands the

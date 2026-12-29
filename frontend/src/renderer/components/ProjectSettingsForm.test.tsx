@@ -2962,6 +2962,20 @@ describe("ProjectSettingsForm", () => {
 		expect(putMock.mock.calls[0][1].body.config).toMatchObject({ reviewQuestionOff: true, autoReview: true, reviewers, workersRequestReview: true });
 	});
 
+	it("keeps a reviewer picked in settings apart from one a review card saves meanwhile", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "agents");
+		const reviewer = await screen.findByRole("button", { name: "Reviewer agent" });
+		await chooseOption(reviewer, "OpenCode");
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, reviewers: [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }] } });
+		await queryClient.invalidateQueries();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: undefined }]);
+	});
+
 	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
 		mockProject(projectForSync());
 		applySelectionMock.mockResolvedValue("target-model");
