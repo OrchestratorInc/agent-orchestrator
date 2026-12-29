@@ -36,6 +36,12 @@ describe("RTF", () => {
 		expect(await rtf(String.raw`{\rtf1\ansicpg932 \'93\'fa\'96\'7b{\*\x\bin3 }}}}ok}`)).toBe("日本ok");
 	});
 
+	it("skips ignored runs with escaped delimiters and nested controls intact", async () => {
+		expect(await rtf(String.raw`{\rtf1{\pict\pngblip aabb\{\}\\cc{\sub dd}\bin2 }x}Hello}`)).toBe("Hello");
+		expect(await rtf(String.raw`{\rtf1{\object\objdata 0011\{\}22\bin1 }}World}`)).toBe("World");
+		expect(await rtf(String.raw`{\rtf1{\pict ${"0a".repeat(40_000)}\}tail}After}`)).toBe("After");
+	});
+
 	it("reads a long multi-byte paragraph whole, and stops at the limit", async () => {
 		const long = bytes(`{\\rtf1\\ansicpg932 x${"\x93\xfa".repeat(70_000)}}`);
 		expect(await readDocumentText(long, "rtf", 3 * LIMIT)).toEqual({ text: `x${"日".repeat(70_000)}`, more: false });
