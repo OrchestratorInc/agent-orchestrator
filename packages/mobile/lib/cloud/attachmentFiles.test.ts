@@ -13,8 +13,11 @@ vi.mock("expo-file-system", () => {
 	class Directory {
 		exists = true;
 		create() {}
+		list() { return [...fixtures.disk.keys()].map((uri) => new File(this, uri.slice("file:///cache/".length))); }
 	}
 	class File {
+		get name() { return this.uri.slice("file:///cache/".length); }
+		info() { return { size: this.size, modificationTime: 0 }; }
 		get exists() { return fixtures.disk.has(this.uri); }
 		get size() { return fixtures.disk.get(this.uri) ?? 0; }
 		uri: string;
@@ -31,9 +34,11 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: "cache" } };
 });
 
+import { LANE_LIMIT } from "../requestLanes";
 import { MessageFileGoneError } from "../chat/messageFiles";
 import { cloudAttachmentSource, downloadStatus } from "./attachmentFiles";
 import { forgetCloudAccountCaches } from "./accountCaches";
+import { forgetCloudAttachments } from "./attachmentCache";
 
 const client = { baseUrl: "https://api.example", attachmentRequest: vi.fn(async () => ({ url: "https://api.example/a", headers: { Authorization: "Bearer t" } })) };
 const file = (id: string) => ({ id, name: "shot.png", mimeType: "image/png", size: 10 });
@@ -89,6 +94,62 @@ describe("a cloud message's file on the phone", () => {
 		finish.resolve();
 		await expect(pending).rejects.toThrow();
 		expect([...fixtures.disk.keys()]).toEqual([next]);
+	});
+
+	it("limits native downloads, cancels the queue on reset and reuses capacity", async () => {
+		const start = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const source = cloudAttachmentSource(client, "a", "org", "s1");
+		const slots = LANE_LIMIT - 2;
+		fixtures.download.mockImplementation(async (_url, destination) => {
+			if (fixtures.download.mock.calls.length === slots) start.resolve();
+			await finish.promise;
+			fixtures.disk.set(destination.uri, 10);
+		});
+		const requests = Promise.allSettled(Array.from({ length: 8 }, (_, i) => source(file(String(i)))));
+		await start.promise;
+		await new Promise((done) => setTimeout(done, 0));
+		forgetCloudAccountCaches();
+		finish.resolve();
+		const results = await requests;
+		expect(fixtures.download).toHaveBeenCalledTimes(slots);
+		expect(results.every((result) => result.status === "rejected")).toBe(true);
+		expect(fixtures.disk.size).toBe(0);
+		const next = await cloudAttachmentSource(client, "b", "org", "s1")(file("new"));
+		expect(fixtures.disk.get(next)).toBe(10);
+	});
+
+	it("removes abandoned partial files and bounds completed cache bytes while a download is active", async () => {
+		const start = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const source = cloudAttachmentSource(client, "a", "org", "s1");
+		const abandoned = "file:///cache/account-pending-abandoned.part";
+		const old = "file:///cache/old.png";
+		fixtures.disk.set(abandoned, 1);
+		fixtures.disk.set(old, 200 * 1024 * 1024);
+		fixtures.download.mockImplementationOnce(async (_url, destination) => {
+			fixtures.disk.set(destination.uri, 10);
+			start.resolve();
+			await finish.promise;
+		});
+		const pending = source(file("active"));
+		await start.promise;
+		const uri = await source(file("completed"));
+		await new Promise((done) => setTimeout(done, 0));
+		finish.resolve();
+		const active = await pending;
+		expect(new Set(fixtures.disk.keys())).toEqual(new Set([active, uri]));
+	});
+
+	it("clears only the signed-out account's copies and removes incomplete transfers", async () => {
+		const first = cloudAttachmentSource(client, "a", "org", "s1");
+		await first(file("one"));
+		const other = await cloudAttachmentSource(client, "b", "org", "s1")(file("one"));
+		fixtures.download.mockImplementationOnce(async (_url, target) => { fixtures.disk.set(target.uri, 3); });
+		await expect(first(file("short"))).rejects.toThrow();
+		expect(fixtures.disk.size).toBe(2);
+		await forgetCloudAttachments("a");
+		expect([...fixtures.disk.keys()]).toEqual([other]);
 	});
 
 	it("cleans up after a rejected move and permits retry", async () => {
