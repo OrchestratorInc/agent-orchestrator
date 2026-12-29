@@ -185,6 +185,9 @@ describe("orchestratorV2Items", () => {
 		const reply = message("assistant", "provider", "Noted.", "t1");
 		const told = tell("t1", "Done.");
 		expect(ids(orchestratorV2Items([work, reply, told], [turn("t1", { hasEventPrompt: true })]))).toEqual(ids([told]));
+		const dots = message("assistant", "provider", "…", "t1");
+		expect(ids(orchestratorV2Items([work, dots], [turn("t1", { hasEventPrompt: true })]))).toEqual([]);
+		expect(ids(orchestratorV2Items([work, dots], [turn("t1", { hasEventPrompt: true, userPrompted: true })]))).toEqual(ids([work, dots]));
 		const report = message("user", "automation", "Reports since your previous turn", "t2");
 		const answer = message("assistant", "provider", "On it.", "t2");
 		expect(ids(orchestratorV2Items([report, answer], [turn("t2", { hasEventPrompt: true, hasHumanPrompt: true })]))).toEqual(ids([answer]));

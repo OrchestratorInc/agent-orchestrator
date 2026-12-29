@@ -131,6 +131,9 @@ describe("a reply of only an ellipsis", () => {
 		const facts = (state: "running" | "completed") => turnFacts([{ id: "you", state, hasHumanPrompt: true, requestedAt: "2026-12-20T00:00:00Z" }]);
 		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, facts("completed"))).toEqual(typed.slice(1));
 		expect(shownWakeItems(typed, undefined, new Set(), false, facts("running"))).toEqual(typed.slice(0, 1));
+		const automation = (userPrompted?: boolean) => turnFacts([{ id: "you", state: "completed", hasEventPrompt: true, userPrompted, requestedAt: "2026-12-20T00:00:00Z" }]);
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, automation(true))).toEqual(typed.slice(1));
+		expect(shownWakeItems(typed.slice(1), { state: "completed" }, new Set(), false, automation())).toEqual([]);
 	});
 
 	it("does not answer the user's message that joined a wake, which keeps its working row until a real reply", () => {

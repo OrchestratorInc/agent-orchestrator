@@ -66,7 +66,7 @@ type TurnFacts = { prompted: ReadonlySet<string>; open: ReadonlySet<string> };
 
 /** The turns the user wrote, whose prompt can be on a page not loaded yet, and the ones that have not ended. */
 export const turnFacts = (turns: readonly ConversationTurn[]): TurnFacts => ({
-	prompted: new Set(turns.filter((turn) => turn.hasHumanPrompt && !turn.hasEventPrompt).map((turn) => turn.id)),
+	prompted: new Set(turns.filter((turn) => turn.userPrompted || (turn.hasHumanPrompt && !turn.hasEventPrompt)).map((turn) => turn.id)),
 	open: new Set(turns.filter((turn) => turn.state === "running" || turn.state === "queued").map((turn) => turn.id)),
 });
 

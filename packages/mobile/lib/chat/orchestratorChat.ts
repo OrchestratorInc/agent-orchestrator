@@ -266,7 +266,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			seen.add(item.turnId);
 			// Its prompt can be on a page not loaded yet: the turn says who opened it.
 			const promptLoaded = item.kind === "message" && item.role === "user";
-			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt) daemonTurns.add(item.turnId);
+			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt && !turnById.get(item.turnId)?.userPrompted) daemonTurns.add(item.turnId);
 			if (promptLoaded && isSubagentResults(item)) results.add(item.turnId);
 			if (!promptLoaded) unread.add(item.turnId);
 		} else if (unread.has(item.turnId) && item.kind === "message" && item.role === "user") {
@@ -286,7 +286,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	}
 	const repeatsQuestion = (item: ConversationItem) => Boolean(item.turnId && daemonTurns.has(item.turnId)) && item.kind === "message" && item.role === "assistant" && item.sequence > (asked.get(item.turnId!) ?? Infinity);
 	const writtenTurns = new Set(items.flatMap((item) => (isUserWritten(item) && item.turnId && !daemonTurns.has(item.turnId) ? [item.turnId] : [])));
-	for (const turn of turns) if (turn.hasHumanPrompt && !daemonTurns.has(turn.id)) writtenTurns.add(turn.id);
+	for (const turn of turns) if ((turn.hasHumanPrompt || turn.userPrompted) && !daemonTurns.has(turn.id)) writtenTurns.add(turn.id);
 	const lastSaid = new Map(lastReply);
 	for (const item of items) if (item.turnId && isOrchestratorMessage(item) && !isPlaceholderTell(item)) lastSaid.set(item.turnId, Math.max(item.sequence, lastSaid.get(item.turnId) ?? -1));
 	const open = new Set(turns.filter((turn) => turn.state === "running" || turn.state === "queued" || turn.savedOpen).map((turn) => turn.id));

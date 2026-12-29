@@ -4289,6 +4289,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			hasRetryAttempt: turn.hasRetryAttempt,
 			hasHumanPrompt: turn.hasHumanPrompt,
 			hasEventPrompt: turn.hasEventPrompt,
+			userPrompted: turn.userPrompted,
 			errorMessage: turn.errorMessage,
 			failureCode: turn.failureCode,
 			usageLimit: turn.usageLimit ? {

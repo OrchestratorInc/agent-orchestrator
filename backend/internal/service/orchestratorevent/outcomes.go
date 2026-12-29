@@ -1452,7 +1452,7 @@ var leadingDots = regexp.MustCompile(`^(?:\s*[*_]*(?:\.{3}|…)[.…]*[*_]*[ \t]
 
 // withoutLeadingDots is what a reply says after paragraphs of only an ellipsis, which an agent can write as a block of its own first.
 func withoutLeadingDots(reply string) string {
-	reply = strings.TrimSpace(reply)
+	reply = strings.TrimSpace(domain.KeepDotsInCode(reply))
 	return strings.TrimSpace(leadingDots.ReplaceAllString(reply, ""))
 }
 

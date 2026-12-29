@@ -1407,6 +1407,8 @@ func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
 		"now, then an ellipsis":    {"[now] …\n\nCI is green.", "", "CI is green.", 0},
 		"ellipsis, then silent":    {"…\n\n[silent] Nothing new.", "", "", 0},
 		"ellipsis, then digest":    {"…\n\n[digest] CI is green.", "", "", 0},
+		"dots as code":             {"    ...\n\nThat line is a placeholder.", "", "`...`", 0},
+		"only dots, as code":       {"\t…", "", "`…`", 0},
 		"opens with an ellipsis":   {"…and CI is green.", "", "…and CI is green.", 0},
 		"text ends in an ellipsis": {"Still deploying…", "", "Still deploying…", 0},
 		"no tag is told":           {"The PR is ready.", "", "The PR is ready.", 0},
