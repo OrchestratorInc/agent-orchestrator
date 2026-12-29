@@ -11608,6 +11608,32 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/push-hold:
+    put:
+      operationId: putPushHold
+      tags: [Push Devices]
+      description: |
+        Holds back pushes of these notification types to the account's phones
+        for 75 seconds, because the person is at a computer whose desktop app
+        shows them. The app renews it while they stay. Types not listed are
+        still pushed, and an empty list ends the hold. A held push is not sent
+        later; the notification stays in the inbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutPushHoldInput"
+      responses:
+        "204":
+          description: Held, or ended.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          description: "`validation_error`: `types` is missing, has more than 100 entries, or holds an invalid type."
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/remote-hosts/{hostId}/address:
     parameters:
       - $ref: "#/components/parameters/RemoteHostId"
@@ -12862,6 +12888,18 @@ components:
           type: string
           maxLength: 200
           description: The phone's name, shown wherever the account lists its devices.
+    PutPushHoldInput:
+      type: object
+      additionalProperties: false
+      required: [types]
+      properties:
+        types:
+          type: array
+          maxItems: 100
+          description: The notification types the desktop app shows.
+          items:
+            type: string
+            pattern: "^[a-z_]{1,64}$"
     RemoteHostAddress:
       type: object
       additionalProperties: false

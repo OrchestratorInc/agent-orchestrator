@@ -603,7 +603,7 @@ if (typeof window !== "undefined") {
 			onImportProgress: () => () => undefined,
 		},
 		attention: {
-			get: async () => false,
+			get: async () => "away",
 			onChange: () => () => undefined,
 		},
 		notifications: {

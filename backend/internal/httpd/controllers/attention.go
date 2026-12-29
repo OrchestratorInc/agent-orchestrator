@@ -17,7 +17,7 @@ import (
 // AttentionReporter records whether the person is at a desktop, satisfied by
 // *attention.Tracker.
 type AttentionReporter interface {
-	Report(clientID string, attended bool, ttl time.Duration, shows attention.Shows)
+	Report(clientID string, attended, atComputer bool, ttl time.Duration, shows attention.Shows)
 	Forget(clientID string)
 }
 
@@ -31,7 +31,7 @@ const (
 )
 
 // AttentionController owns /attention: a desktop app says whether the person is
-// using it, so this daemon holds back phone pushes the desktop already shows.
+// at its computer, so this daemon holds back phone pushes the desktop already shows.
 type AttentionController struct {
 	Tracker AttentionReporter
 }
@@ -113,7 +113,7 @@ func (c *AttentionController) report(w http.ResponseWriter, r *http.Request) {
 	// Clamp before converting: a huge value would overflow time.Duration into a
 	// short positive lease that slips past the tracker's own cap.
 	ttlSeconds := min(req.TTLSeconds, int(attention.MaxTTL/time.Second))
-	c.Tracker.Report(id, req.Attended, time.Duration(ttlSeconds)*time.Second, shows)
+	c.Tracker.Report(id, req.Attended, req.AtComputer, time.Duration(ttlSeconds)*time.Second, shows)
 	w.WriteHeader(http.StatusNoContent)
 }
 

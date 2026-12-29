@@ -930,6 +930,7 @@ export interface CloudCpClient {
 	listMyNotifications(query?: CloudCpNotificationListQuery, options?: CloudCpRequestOptions): Promise<CloudCpNotificationListResponse>;
 	/** Marks some of the caller's notifications read, in any organization: ids, all, or one session's mentions. */
 	changeMyNotificationState(change: CloudCpMyNotificationStateChange, options?: CloudCpRequestOptions): Promise<{ updated: number }>;
+	holdMyPushes(types: string[], options?: CloudCpRequestOptions): Promise<void>;
 	/** Which notifications alert the caller on the desktop and the phone. */
 	getMyNotificationPreferences(options?: CloudCpRequestOptions): Promise<CloudCpNotificationPreferences>;
 	/** Changes some of them; answers every preference after the change. */
@@ -1993,6 +1994,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		subscribeNotificationEvents,
 		listMyNotifications: (query, o) => requestJson("GET", "/me/notifications", { query: { status: query?.status, limit: query?.limit, cursor: query?.cursor }, signal: o?.signal }),
 		changeMyNotificationState: (change, o) => requestJson("POST", "/me/notifications/state", { body: change, signal: o?.signal }),
+		holdMyPushes: (types, o) => requestVoid("PUT", "/me/push-hold", { body: { types }, signal: o?.signal }),
 		getMyNotificationPreferences: (o) => requestJson("GET", "/me/notification-preferences", { signal: o?.signal }),
 		setMyNotificationPreferences: (change, o) => requestJson("PUT", "/me/notification-preferences", { body: change, signal: o?.signal }),
 		listMentionCandidates: (orgId, sessionId, query, o) =>

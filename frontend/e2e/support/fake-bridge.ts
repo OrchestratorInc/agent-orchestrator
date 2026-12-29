@@ -468,7 +468,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onImportProgress: () => () => undefined,
 				},
 				attention: {
-					get: async () => false,
+					get: async () => "away",
 					onChange: () => () => undefined,
 				},
 				notifications: {
@@ -1605,7 +1605,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onImportProgress: () => () => undefined,
 				},
 				attention: {
-					get: async () => false,
+					get: async () => "away",
 					onChange: () => () => undefined,
 				},
 				notifications: {

@@ -32,8 +32,8 @@ type Sender interface {
 	GetReceipts(ctx context.Context, ids []string) (map[string]Receipt, error)
 }
 
-// Attention reports whether the person is at a desktop app connected to this
-// daemon that shows a notification of the given kind
+// Attention reports whether the person is at a computer whose desktop app is
+// connected to this daemon and shows a notification of the given kind
 // (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
 type Attention interface {
 	Showing(kind string) bool

@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import type { Attention } from "../../shared/attention";
 import { ATTENTION_HEARTBEAT_MS, ATTENTION_REQUEST_TIMEOUT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, withAttentionDeadline, type AttentionNotifications, type AttentionReport, type AttentionTarget } from "./desktop-attention-reporter";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 type Respond = (key: string, body: { attended: boolean }) => number | undefined | Promise<number | undefined>;
 
-function harness(initial = false, respond: Respond = () => 204) {
+function harness(initial: Attention = "away", respond: Respond = () => 204) {
 	const sent: ({ key: string } & AttentionReport)[] = [];
 	// What this desktop shows of each daemon's notifications; absent shows every one.
 	const shows = new Map<string, AttentionNotifications>();
@@ -28,19 +29,19 @@ function harness(initial = false, respond: Respond = () => 204) {
 			applied.push(`${key}:forget`);
 		},
 	});
-	let changeListener: ((attended: boolean) => void) | undefined;
+	let changeListener: ((attention: Attention) => void) | undefined;
 	let targetsListener: (() => void) | undefined;
 	let notificationsListener: (() => void) | undefined;
 	let heartbeat: (() => void) | undefined;
 	let heartbeatMs = 0;
-	let resolveInitial: (value: boolean) => void = () => undefined;
-	const initialAnswer = new Promise<boolean>((resolve) => {
+	let resolveInitial: (value: Attention) => void = () => undefined;
+	const initialAnswer = new Promise<Attention>((resolve) => {
 		resolveInitial = resolve;
 	});
 	targets = [target("local")];
 	const stop = startAttentionReporter({
-		getAttended: () => initialAnswer,
-		onAttendedChange: (listener) => {
+		getAttention: () => initialAnswer,
+		onAttentionChange: (listener) => {
 			changeListener = listener;
 			return () => {
 				changeListener = undefined;
@@ -77,8 +78,8 @@ function harness(initial = false, respond: Respond = () => 204) {
 			resolveInitial(value);
 			await flush();
 		},
-		change: async (attended: boolean) => {
-			changeListener?.(attended);
+		change: async (attention: Attention) => {
+			changeListener?.(attention);
 			await flush();
 		},
 		setTargets: async (keys: string[]) => {
@@ -104,20 +105,20 @@ function harness(initial = false, respond: Respond = () => 204) {
 describe("desktop attention reporter", () => {
 	it("reports the starting state only when attended", async () => {
 		const idle = harness();
-		await idle.answerInitial(false);
+		await idle.answerInitial("away");
 		expect(idle.sent).toEqual([]);
 
 		const present = harness();
-		await present.answerInitial(true);
-		expect(present.sent).toEqual([{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS }]);
+		await present.answerInitial("app");
+		expect(present.sent).toEqual([{ key: "local", attended: true, atComputer: true, ttlSeconds: ATTENTION_TTL_SECONDS }]);
 	});
 
 	it("tells every daemon at once when the person arrives and leaves", async () => {
 		const h = harness();
-		await h.answerInitial(false);
+		await h.answerInitial("away");
 		await h.setTargets(["local", "remote-a", "remote-b"]);
-		await h.change(true);
-		await h.change(false);
+		await h.change("app");
+		await h.change("away");
 		expect(h.sent.map(({ key, attended }) => `${key}:${attended}`)).toEqual([
 			"local:true", "remote-a:true", "remote-b:true",
 			"local:false", "remote-a:false", "remote-b:false",
@@ -126,11 +127,11 @@ describe("desktop attention reporter", () => {
 
 	it("renews the lease on the heartbeat only while attended", async () => {
 		const h = harness();
-		await h.answerInitial(true);
+		await h.answerInitial("app");
 		expect(h.heartbeatMs()).toBe(ATTENTION_HEARTBEAT_MS);
 		await h.beat();
 		expect(h.sent.filter((item) => item.attended)).toHaveLength(2);
-		await h.change(false);
+		await h.change("away");
 		const count = h.sent.length;
 		await h.beat();
 		expect(h.sent).toHaveLength(count);
@@ -138,21 +139,30 @@ describe("desktop attention reporter", () => {
 
 	it("tells a newly connected remote host straight away", async () => {
 		const h = harness();
-		await h.answerInitial(true);
+		await h.answerInitial("app");
 		await h.setTargets(["local", "remote-a"]);
 		expect(h.sent.map((item) => item.key)).toEqual(["local", "remote-a"]);
 	});
 
+	it("keeps the lease, but not as attended, while the person uses another app", async () => {
+		const h = harness();
+		await h.answerInitial("app");
+		await h.change("computer");
+		h.beat();
+		await flush();
+		expect(h.sent.map(({ attended, atComputer }) => [attended, atComputer])).toEqual([[true, true], [false, true], [false, true]]);
+	});
+
 	it("ignores a starting answer that arrives after a change", async () => {
 		const h = harness();
-		await h.change(true);
-		await h.answerInitial(false);
+		await h.change("app");
+		await h.answerInitial("away");
 		expect(h.sent.map((item) => item.attended)).toEqual([true]);
 	});
 
 	it("stops sending to a daemon too old for the route until it reconnects", async () => {
-		const h = harness(true, (key) => (key === "old" ? 404 : 204));
-		await h.answerInitial(true);
+		const h = harness("app", (key) => (key === "old" ? 404 : 204));
+		await h.answerInitial("app");
 		await h.setTargets(["local", "old"]);
 		await h.beat();
 		await h.beat();
@@ -166,7 +176,7 @@ describe("desktop attention reporter", () => {
 
 	it("ends every lease when stopped while attended, and stops listening", async () => {
 		const h = harness();
-		await h.answerInitial(true);
+		await h.answerInitial("app");
 		await h.setTargets(["local", "remote-a"]);
 		h.stop();
 		await flush();
@@ -179,7 +189,7 @@ describe("desktop attention reporter", () => {
 
 	it("does not send leases it never held when stopped", async () => {
 		const h = harness();
-		await h.answerInitial(false);
+		await h.answerInitial("away");
 		h.stop();
 		expect(h.forgot).toEqual([]);
 	});
@@ -190,10 +200,10 @@ describe("desktop attention reporter", () => {
 			release = resolve;
 		});
 		let calls = 0;
-		const h = harness(false, () => (++calls === 1 ? slowFirst : 204));
-		await h.answerInitial(false);
-		await h.change(true);
-		await h.change(false);
+		const h = harness("away", () => (++calls === 1 ? slowFirst : 204));
+		await h.answerInitial("away");
+		await h.change("app");
+		await h.change("away");
 		// The "not attended" waits until the slow "attended" is answered.
 		expect(h.sent.map((item) => item.attended)).toEqual([true]);
 		release(204);
@@ -207,8 +217,8 @@ describe("desktop attention reporter", () => {
 		const slow = new Promise<number>((resolve) => {
 			release = resolve;
 		});
-		const h = harness(true, () => slow);
-		await h.answerInitial(true);
+		const h = harness("app", () => slow);
+		await h.answerInitial("app");
 		h.stop();
 		await flush();
 		expect(h.forgot).toEqual([]);
@@ -224,8 +234,8 @@ describe("desktop attention reporter", () => {
 			releaseOld = resolve;
 		});
 		let remoteCalls = 0;
-		const h = harness(true, (key) => (key === "remote" && ++remoteCalls === 1 ? oldAnswer : 204));
-		await h.answerInitial(true);
+		const h = harness("app", (key) => (key === "remote" && ++remoteCalls === 1 ? oldAnswer : 204));
+		await h.answerInitial("app");
 		await h.setTargets(["local", "remote"]);
 		// The host drops and reconnects (now up to date) while the old request hangs.
 		await h.setTargets(["local"]);
@@ -239,25 +249,25 @@ describe("desktop attention reporter", () => {
 
 	it("says what this desktop shows of each daemon's notifications", async () => {
 		const h = harness();
-		await h.answerInitial(false);
+		await h.answerInitial("away");
 		await h.setTargets(["local", "remote-a"]);
 		await h.setShows("remote-a", { enabled: false, mutedKinds: [] });
 		// Not attended: nothing held, so nothing to update.
 		expect(h.sent).toEqual([]);
-		await h.change(true);
+		await h.change("app");
 		expect(h.sent).toEqual([
-			{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS },
-			{ key: "remote-a", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS, notifications: { enabled: false, mutedKinds: [] } },
+			{ key: "local", attended: true, atComputer: true, ttlSeconds: ATTENTION_TTL_SECONDS },
+			{ key: "remote-a", attended: true, atComputer: true, ttlSeconds: ATTENTION_TTL_SECONDS, notifications: { enabled: false, mutedKinds: [] } },
 		]);
 	});
 
 	it("tells every daemon at once when what the desktop shows changes while attended", async () => {
 		const h = harness();
-		await h.answerInitial(true);
+		await h.answerInitial("app");
 		await h.setShows("local", { enabled: true, mutedKinds: ["pr_merged"] });
 		expect(h.sent).toEqual([
-			{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS },
-			{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS, notifications: { enabled: true, mutedKinds: ["pr_merged"] } },
+			{ key: "local", attended: true, atComputer: true, ttlSeconds: ATTENTION_TTL_SECONDS },
+			{ key: "local", attended: true, atComputer: true, ttlSeconds: ATTENTION_TTL_SECONDS, notifications: { enabled: true, mutedKinds: ["pr_merged"] } },
 		]);
 	});
 });
@@ -289,10 +299,10 @@ describe("withAttentionDeadline", () => {
 
 	it("lets a report queued behind one that timed out go out", async () => {
 		let calls = 0;
-		const h = harness(false, () => (++calls === 1 ? Promise.reject(new Error("attention request timed out")) : 204));
-		await h.answerInitial(false);
-		await h.change(true);
-		await h.change(false);
+		const h = harness("away", () => (++calls === 1 ? Promise.reject(new Error("attention request timed out")) : 204));
+		await h.answerInitial("away");
+		await h.change("app");
+		await h.change("away");
 		await flush();
 		expect(h.sent.map((item) => item.attended)).toEqual([true, false]);
 		expect(h.applied).toEqual(["local:false"]);

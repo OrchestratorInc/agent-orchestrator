@@ -4693,7 +4693,7 @@ func attentionOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodPut, path: "/api/v1/attention/{clientId}", id: "reportAttention", tag: "push",
-			summary:    "Report whether the person is using this desktop app, holding back phone pushes while they are",
+			summary:    "Report whether the person is at this desktop, holding back phone pushes while they are",
 			pathParams: []any{controllers.AttentionClientIDParam{}},
 			reqBody:    controllers.ReportAttentionRequest{},
 			resps: []respUnit{

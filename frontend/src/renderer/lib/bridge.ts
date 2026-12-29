@@ -488,7 +488,7 @@ export const aoBridge: AoBridge =
 			onImportProgress: () => () => undefined,
 		},
 		attention: {
-			get: async () => false,
+			get: async () => "away",
 			onChange: () => () => undefined,
 		},
 		notifications: {

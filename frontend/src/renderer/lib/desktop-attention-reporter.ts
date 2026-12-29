@@ -1,13 +1,14 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { Attention } from "../../shared/attention";
 
 /**
  * Tells every daemon this desktop is connected to (this computer's and each
- * remote host) whether the person is using the app, so each holds back phone
- * pushes the desktop already shows them.
+ * remote host) whether the person is at this computer, and whether they are
+ * using the app, so each holds back phone pushes the desktop already shows them.
  *
- * The daemon keeps an attended lease for ATTENTION_TTL_SECONDS. While attended,
- * it is renewed every ATTENTION_HEARTBEAT_MS; when the person leaves, every
- * daemon is told at once. If the app quits or loses the connection without
+ * The daemon keeps a lease for ATTENTION_TTL_SECONDS. While the person is there,
+ * it is renewed every ATTENTION_HEARTBEAT_MS; when they leave, every daemon is
+ * told at once. If the app quits or loses the connection without
  * saying so, the lease runs out on its own.
  *
  * Each report also says which of that daemon's notifications this desktop
@@ -15,7 +16,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
  * those: one muted here still reaches the phone.
  */
 
-/** How often an attended lease is renewed. */
+/** How often a lease is renewed. */
 export const ATTENTION_HEARTBEAT_MS = 30_000;
 /** How long a lease lasts without renewal; long enough to survive one missed heartbeat. */
 export const ATTENTION_TTL_SECONDS = 75;
@@ -39,7 +40,9 @@ export type AttentionNotifications = {
 };
 
 export type AttentionReport = {
+	/** Using Orchestrator itself. An older daemon knows only this. */
 	attended: boolean;
+	atComputer: boolean;
 	ttlSeconds: number;
 	/** Omitted when the desktop shows every notification. */
 	notifications?: AttentionNotifications;
@@ -57,8 +60,8 @@ export type AttentionTarget = {
 };
 
 export type AttentionReporterDeps = {
-	getAttended: () => Promise<boolean>;
-	onAttendedChange: (listener: (attended: boolean) => void) => () => void;
+	getAttention: () => Promise<Attention>;
+	onAttentionChange: (listener: (attention: Attention) => void) => () => void;
 	targets: () => AttentionTarget[];
 	onTargetsChange: (listener: () => void) => () => void;
 	/** Called when what the desktop shows changes, such as a kind muted in Settings. */
@@ -93,7 +96,7 @@ export async function withAttentionDeadline<T>(
 
 /** Starts reporting; returns a function that stops and ends every lease. */
 export function startAttentionReporter(deps: AttentionReporterDeps): () => void {
-	let attended = false;
+	let attention: Attention = "away";
 	let heardChange = false;
 	let stopped = false;
 	// Daemons that answered as too old. Skipped until they reconnect, so an old
@@ -118,7 +121,7 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 		if (stopped || unsupported.has(target.key)) return;
 		// The body is fixed now, in the order the changes happened.
 		const notifications = target.notifications?.();
-		const body: AttentionReport = { attended, ttlSeconds: ATTENTION_TTL_SECONDS, ...(notifications ? { notifications } : {}) };
+		const body: AttentionReport = { attended: attention === "app", atComputer: attention !== "away", ttlSeconds: ATTENTION_TTL_SECONDS, ...(notifications ? { notifications } : {}) };
 		enqueue(target.key, async (generation) => {
 			const status = await target.report(body);
 			const current = (generations.get(target.key) ?? 0) === generation;
@@ -128,20 +131,20 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 	const reportToAll = () => {
 		for (const target of deps.targets()) reportTo(target);
 	};
-	const setAttended = (next: boolean) => {
-		if (next === attended) return;
-		attended = next;
+	const setAttention = (next: Attention) => {
+		if (next === attention) return;
+		attention = next;
 		reportToAll();
 	};
 
-	const offChange = deps.onAttendedChange((next) => {
+	const offChange = deps.onAttentionChange((next) => {
 		heardChange = true;
-		setAttended(next);
+		setAttention(next);
 	});
-	void deps.getAttended().then(
+	void deps.getAttention().then(
 		(initial) => {
 			// A change event is newer than this answer.
-			if (!heardChange) setAttended(initial);
+			if (!heardChange) setAttention(initial);
 		},
 		() => undefined,
 	);
@@ -156,22 +159,22 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 			tails.delete(key);
 			generations.set(key, (generations.get(key) ?? 0) + 1);
 		}
-		// A daemon newly connected learns at once; one that was attended-reported
+		// A daemon newly connected learns at once; one that was reported to
 		// before is renewed on the next heartbeat.
-		if (attended) for (const target of targets) if (!known.has(target.key)) reportTo(target);
+		if (attention !== "away") for (const target of targets) if (!known.has(target.key)) reportTo(target);
 		known = next;
 	});
 
 	// A daemon holding this desktop's lease learns at once, so a kind just muted
 	// here reaches the phone from the next notification.
 	const offNotifications = deps.onNotificationsChange?.(() => {
-		if (attended) reportToAll();
+		if (attention !== "away") reportToAll();
 	});
 
 	const startTimer = deps.setInterval ?? ((callback, ms) => setInterval(callback, ms));
 	const stopTimer = deps.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));
 	const timer = startTimer(() => {
-		if (attended) reportToAll();
+		if (attention !== "away") reportToAll();
 	}, ATTENTION_HEARTBEAT_MS);
 
 	return () => {
@@ -180,7 +183,7 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 		offChange();
 		offTargets();
 		offNotifications?.();
-		if (attended) {
+		if (attention !== "away") {
 			// Queued behind any report still in flight, so the lease ends last.
 			for (const target of deps.targets()) {
 				if (!unsupported.has(target.key)) enqueue(target.key, async () => void (await target.forget()));

@@ -6951,8 +6951,9 @@ type AttentionClientIDParam struct {
 
 // ReportAttentionRequest is the body of PUT /api/v1/attention/{clientId}.
 type ReportAttentionRequest struct {
-	Attended      bool                    `json:"attended" description:"True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once."`
-	TTLSeconds    int                     `json:"ttlSeconds,omitempty" description:"How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120."`
+	Attended      bool                    `json:"attended" description:"True while the person is using the desktop app: its window is focused and the computer has had recent input."`
+	AtComputer    bool                    `json:"atComputer,omitempty" description:"True while the computer has had recent input, whichever app is in front. Holds back phone pushes without counting as using the desktop app. The lease ends at once when this and attended are both false."`
+	TTLSeconds    int                     `json:"ttlSeconds,omitempty" description:"How long the lease lasts without renewal. Defaults to 75 and is capped at 120."`
 	Notifications *AttentionNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one."`
 
 	attendedPresent bool
@@ -6967,10 +6968,11 @@ type AttentionNotifications struct {
 }
 
 // UnmarshalJSON tells an omitted or null attended from an explicit false, which
-// ends the lease, while keeping the generated API schema non-nullable.
+// can end the lease, while keeping the generated API schema non-nullable.
 func (r *ReportAttentionRequest) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		Attended      *bool                   `json:"attended"`
+		AtComputer    bool                    `json:"atComputer"`
 		TTLSeconds    int                     `json:"ttlSeconds"`
 		Notifications *AttentionNotifications `json:"notifications"`
 	}
@@ -6979,6 +6981,7 @@ func (r *ReportAttentionRequest) UnmarshalJSON(data []byte) error {
 	}
 	r.Attended = wire.Attended != nil && *wire.Attended
 	r.attendedPresent = wire.Attended != nil
+	r.AtComputer = wire.AtComputer
 	r.TTLSeconds = wire.TTLSeconds
 	r.Notifications = wire.Notifications
 	return nil

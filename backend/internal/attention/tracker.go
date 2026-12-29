@@ -1,9 +1,9 @@
-// Package attention tracks whether the person is at a desktop app connected to
-// this daemon, so their phone is not buzzed for a notification the desktop is
-// already showing them.
+// Package attention tracks whether the person is at a computer whose desktop app
+// is connected to this daemon, so their phone is not buzzed for a notification
+// the desktop is already showing them.
 //
-// Each desktop holds a lease it renews while the person is using it (the app is
-// focused and the computer has had recent input). Leases are in memory and
+// Each desktop holds a lease it renews while the computer has had recent input,
+// saying whether the person is using the desktop app itself. Leases are in memory and
 // expire on their own, so a desktop that crashes, sleeps or loses its network
 // stops holding back phone pushes within one TTL. This is the opposite signal to
 // package presence, which tracks which phones have the app open.
@@ -44,12 +44,13 @@ func (s Shows) Kind(kind string) bool {
 }
 
 type lease struct {
-	expires time.Time
-	shows   Shows
+	expires  time.Time
+	attended bool
+	shows    Shows
 }
 
-// Tracker records which desktop clients currently hold an attended lease, and
-// what each shows. It runs no goroutines: expiry is computed when read.
+// Tracker records which desktop clients currently hold a lease, and what each
+// shows. It runs no goroutines: expiry is computed when read.
 type Tracker struct {
 	mu      sync.Mutex
 	clients map[string]lease // client id -> lease
@@ -70,17 +71,18 @@ func (t *Tracker) now() time.Time {
 	return time.Now()
 }
 
-// Report records what clientID says about the person. attended starts or renews
-// its lease for ttl (DefaultTTL when zero or negative, capped at MaxTTL),
-// replacing what it shows; not attended ends it at once, so walking away is
-// never held back by an old lease.
-func (t *Tracker) Report(clientID string, attended bool, ttl time.Duration, shows Shows) {
+// Report records what clientID says about the person: attended is using the
+// desktop app, atComputer is using the computer in any app. Either starts or
+// renews its lease for ttl (DefaultTTL when zero or negative, capped at MaxTTL),
+// replacing what it shows; neither ends it at once, so walking away is never
+// held back by an old lease.
+func (t *Tracker) Report(clientID string, attended, atComputer bool, ttl time.Duration, shows Shows) {
 	if clientID == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !attended {
+	if !attended && !atComputer {
 		delete(t.clients, clientID)
 		return
 	}
@@ -94,15 +96,15 @@ func (t *Tracker) Report(clientID string, attended bool, ttl time.Duration, show
 		t.evictSoonestLocked()
 	}
 	shows.MutedKinds = slices.Clone(shows.MutedKinds)
-	t.clients[clientID] = lease{expires: now.Add(ttl), shows: shows}
+	t.clients[clientID] = lease{expires: now.Add(ttl), attended: attended, shows: shows}
 }
 
 // Forget ends clientID's lease, as when the desktop quits.
 func (t *Tracker) Forget(clientID string) {
-	t.Report(clientID, false, 0, Shows{})
+	t.Report(clientID, false, false, 0, Shows{})
 }
 
-// Showing reports whether a desktop the person is using shows a notification of
+// Showing reports whether a desktop the person is at shows a notification of
 // this kind, so the phone need not.
 func (t *Tracker) Showing(kind string) bool {
 	t.mu.Lock()
@@ -116,12 +118,17 @@ func (t *Tracker) Showing(kind string) bool {
 	return false
 }
 
-// Attended reports whether the person is using any desktop connected to this daemon.
+// Attended reports whether the person is using any desktop app connected to this daemon.
 func (t *Tracker) Attended() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pruneLocked(t.now())
-	return len(t.clients) > 0
+	for _, l := range t.clients {
+		if l.attended {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Tracker) pruneLocked(now time.Time) {

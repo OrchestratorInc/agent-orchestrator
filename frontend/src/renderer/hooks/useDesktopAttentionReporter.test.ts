@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attentionNotifications } from "./useDesktopAttentionReporter";
+import { attentionNotifications, cloudTypesShown } from "./useDesktopAttentionReporter";
 
 const preferences = (enabled: boolean, mutedKinds: string[], mutedSources: string[], loaded = true) => ({
 	enabled,
@@ -31,5 +31,21 @@ describe("attentionNotifications", () => {
 
 	it("claims nothing before the settings load", () => {
 		expect(attentionNotifications(preferences(true, [], [], false), "local", true)).toEqual({ enabled: false, mutedKinds: [] });
+	});
+});
+
+describe("cloudTypesShown", () => {
+	it("leaves out muted kinds, and mentions where Cloud does not offer them", () => {
+		const types = cloudTypesShown(preferences(true, ["agent_completed"], []), true, false);
+		expect(types).toContain("needs_input");
+		expect(types).not.toContain("agent_completed");
+		expect(types).not.toContain("mentioned");
+		expect(cloudTypesShown(preferences(true, ["agent_completed"], []), true, true)).toContain("mentioned");
+	});
+
+	it("claims nothing while notifications are off, Cloud is muted, or the settings have not loaded", () => {
+		expect(cloudTypesShown(preferences(false, [], []), true, true)).toEqual([]);
+		expect(cloudTypesShown(preferences(true, [], ["cloud"]), true, true)).toEqual([]);
+		expect(cloudTypesShown(preferences(true, [], [], false), true, true)).toEqual([]);
 	});
 });

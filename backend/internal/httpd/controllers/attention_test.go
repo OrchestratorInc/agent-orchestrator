@@ -28,7 +28,7 @@ type fakeAttention struct {
 	forgot  []string
 }
 
-func (f *fakeAttention) Report(id string, attended bool, ttl time.Duration, shows attention.Shows) {
+func (f *fakeAttention) Report(id string, attended, _ bool, ttl time.Duration, shows attention.Shows) {
 	f.reports = append(f.reports, attentionReport{id, attended, ttl})
 	f.shows = append(f.shows, shows)
 }
