@@ -56,6 +56,7 @@ type versionStore interface {
 	DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord, replaced func(domain.SessionArtifactRecord) bool) ([]string, error)
 	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
 	ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error
+	RegisterSavedSessionArtifacts(ctx context.Context, id domain.SessionID, registeredAt time.Time) error
 }
 
 // writer says who a captured version is attributed to.
@@ -254,16 +255,31 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 	}
 	changes := observation.Changes(rows, c.now().UTC(), uuid.NewString)
 	keepUnconfirmedFiles(ctx, dir, &changes)
-	if changes.Empty() {
-		return observation.Apply(rows), nil
+	if !changes.Empty() {
+		if err := c.store.ApplySessionArtifactChanges(ctx, sess.ID, changes); err != nil {
+			return observation.Apply(rows), err
+		}
+		if updated, err := c.store.ListSessionArtifacts(ctx, sess.ID); err == nil {
+			rows = updated
+		}
 	}
-	if err := c.store.ApplySessionArtifactChanges(ctx, sess.ID, changes); err != nil {
-		return observation.Apply(rows), err
+	files := observation.Apply(rows)
+	if !savedFilesUnlisted(files, rows) {
+		return files, nil
+	}
+	if err := c.store.RegisterSavedSessionArtifacts(ctx, sess.ID, c.now().UTC()); err != nil {
+		return files, err
 	}
 	if updated, err := c.store.ListSessionArtifacts(ctx, sess.ID); err == nil {
-		rows = updated
+		files = observation.Apply(updated)
 	}
-	return observation.Apply(rows), nil
+	return files, nil
+}
+
+// Registering a saved file while nothing else is registered would hide every other file.
+func savedFilesUnlisted(files []domain.SessionArtifactFile, rows []domain.SessionArtifactRecord) bool {
+	return slices.ContainsFunc(rows, func(row domain.SessionArtifactRecord) bool { return row.SavedAt != nil && row.RegisteredAt == nil }) &&
+		slices.ContainsFunc(files, func(file domain.SessionArtifactFile) bool { return file.Registered })
 }
 
 // keepUnconfirmedFiles leaves gone files' rows as they are while a folder in
