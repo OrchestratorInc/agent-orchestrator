@@ -663,9 +663,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const { isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
 	useEffect(() => {
 		if (!awaitingPR || prListPending || !isInspectorVisible) return;
-		let current = true;
-		void refetchPRList().then(() => { if (current) setCheckedPR(unlistedPR); });
-		return () => { current = false; };
+		// No cleanup: with nothing cached this read makes the list pending again, which would drop its own answer and loop.
+		void refetchPRList().then(() => setCheckedPR(unlistedPR));
 	}, [awaitingPR, isInspectorVisible, prListPending, refetchPRList, unlistedPR]);
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist.
