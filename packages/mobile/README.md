@@ -497,3 +497,11 @@ npm test             # pure state/API/parser regression suite
 npx expo export --platform ios
 npx expo export --platform android
 ```
+
+### Inspect thumbnail work in development
+
+Open a conversation with artifacts in a development build. In the React Native DevTools console, run `globalThis.inspectArtifactFrames()` before scrolling, during a hold and after leaving the screen. Each call returns a new snapshot without paths, IDs or image data. The helper is unavailable in Release.
+
+- Compare `starts` across snapshots in the same JS runtime to count producer starts. A producer can perform multiple network reads or capture attempts.
+- `consumers` counts mounted subscriptions, `delayed` counts pending warm refresh timers, and `running` counts active producers. On a brief warm return the timer should disappear without a new start if the last consumer leaves before the deadline.
+- `retained` counts live previews. `cached` and `bytes` cover the reusable native frames only. Use native profiling for overall memory and a screen recording for first visible pixels.
