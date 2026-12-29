@@ -51,7 +51,7 @@ func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since 
 	for _, m := range messages {
 		entry := domain.ChatEntry{
 			ID: m.ID, TurnID: m.ReplyTurnID, QueuedTurnID: m.TurnID, Running: turnUnfinished(m.TurnState), Sequence: m.Sequence,
-			CreatedAt: m.CreatedAt, Author: domain.ChatEntryAgent, Links: m.LinkedText,
+			OffBranch: m.OffBranch != 0, CreatedAt: m.CreatedAt, Author: domain.ChatEntryAgent, Links: m.LinkedText,
 		}
 		if m.Role == domain.MessageRoleUser {
 			entry.Author, entry.ClientID = domain.ChatEntrySystem, m.ClientMessageID
@@ -80,6 +80,7 @@ func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since 
 		}
 		entry := domain.ChatEntry{
 			ID: a.ID, TurnID: a.ReplyTurnID, QueuedTurnID: a.ReplyTurnID, Running: turnUnfinished(a.TurnState), Sequence: a.Sequence, CreatedAt: a.CreatedAt,
+			OffBranch: a.OffBranch != 0,
 		}
 		if detail.Event == "orchestrator_message" {
 			told := detail.OrchestratorMessage

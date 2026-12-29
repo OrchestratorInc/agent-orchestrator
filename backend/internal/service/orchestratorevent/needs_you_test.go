@@ -95,6 +95,11 @@ func (r *needsRig) tells(text string) string {
 	r.turn(r.home, r.orchestratorID(), turn, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
 	r.says(turn, text)
 	r.settleTurn(r.home, turn, domain.TurnStateCompleted)
+	return r.tellsIn(turn, text)
+}
+
+func (r *needsRig) tellsIn(turn, text string) string {
+	r.t.Helper()
 	detail, err := json.Marshal(map[string]any{"event": "orchestrator_message", "orchestratorMessage": domain.OrchestratorMessage{Kind: domain.OrchestratorMessageTell, Text: text}})
 	r.must(err)
 	id := r.next("tell")
@@ -115,8 +120,8 @@ func (r *needsRig) queues() string {
 	return queued
 }
 
-// joins sends a queued message into the running turn, which answers it and ends.
-func (r *needsRig) joins(queued, turn string) {
+// joins sends a queued message into the running turn, which may answer it and ends.
+func (r *needsRig) joins(queued, turn string, answers ...string) {
 	r.t.Helper()
 	id := r.next("steer")
 	_, err := r.store.ReserveQueuedTurnForPromotion(r.ctx, r.home, queued, r.now)
@@ -125,8 +130,29 @@ func (r *needsRig) joins(queued, turn string) {
 		ID: id, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, ProviderItemID: id,
 		Detail: []byte(`{"event":"steer","origin":"human","clientMessageId":"client-` + queued + `"}`),
 	}, r.now))
-	r.says(turn, "Sure.")
+	for _, answer := range answers {
+		r.says(turn, answer)
+	}
 	r.settleTurn(r.home, turn, domain.TurnStateCompleted)
+}
+
+// wakeJoined is a wake that said text before the user's message joined it, and nothing after.
+func (r *needsRig) wakeJoined(text string) {
+	r.t.Helper()
+	wake := "turn-" + strconv.Itoa(len(r.delivery.sent))
+	r.turn(r.home, r.orchestratorID(), wake, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
+	r.says(wake, text)
+	r.joins(r.queues(), wake)
+}
+
+// forks moves the chat to a new branch that starts before everything said so far.
+func (r *needsRig) forks() {
+	r.t.Helper()
+	chat, err := r.store.ConversationForSession(r.ctx, r.orchestratorID())
+	r.must(err)
+	r.must(r.store.CreateAndActivateConversationBranch(r.ctx, r.orchestratorID(), domain.ConversationBranch{
+		ID: r.next("branch"), ConversationID: r.home, SessionID: r.orchestratorID(), ParentBranchID: chat.ActiveBranchID, ProviderConversationID: "fork",
+	}, "gen", r.now))
 }
 
 func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions ...askuser.Question) string {
@@ -226,7 +252,7 @@ func TestNeedsYouClearsWhenTheUserAnswersInTheChat(t *testing.T) {
 			r.turn(r.home, r.orchestratorID(), wake, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
 			queued := r.queues()
 			r.says(wake, link)
-			r.joins(queued, wake)
+			r.joins(queued, wake, "Sure.")
 			r.user()
 		}},
 		"a reply queued before it was raised again": {chat: func(r *needsRig) {
@@ -234,12 +260,16 @@ func TestNeedsYouClearsWhenTheUserAnswersInTheChat(t *testing.T) {
 			r.says("busy", link)
 			queued := r.queues()
 			r.says("busy", link)
-			r.joins(queued, "busy")
+			r.joins(queued, "busy", "Sure.")
 		}, cleared: true},
-		"another PR whose number starts the same":  {chat: func(r *needsRig) { r.says(r.user(), "See "+workerPRLink+"1."); r.user() }},
-		"the next message after a reply to theirs": {chat: func(r *needsRig) { r.says(r.user(), link); r.user() }, cleared: true},
-		"an unlinked reply in the user's own turn": {chat: func(r *needsRig) { r.says(r.user(), "It is ready."); r.user() }},
-		"a message before anything raised it":      {chat: func(r *needsRig) { r.user() }},
+		"a message that joined a hidden notice":              {chat: func(r *needsRig) { r.wakeJoined(link) }},
+		"the next message after a wake left them its notice": {chat: func(r *needsRig) { r.wakeJoined(link); r.user() }, cleared: true},
+		"a message on a branch without the notice":           {chat: func(r *needsRig) { r.tells(link); r.forks(); r.user() }},
+		"a reaction from before the chat branched":           {chat: func(r *needsRig) { r.user(r.tells(link)); r.forks() }, cleared: true},
+		"another PR whose number starts the same":            {chat: func(r *needsRig) { r.says(r.user(), "See "+workerPRLink+"1."); r.user() }},
+		"the next message after a reply to theirs":           {chat: func(r *needsRig) { r.says(r.user(), link); r.user() }, cleared: true},
+		"an unlinked reply in the user's own turn":           {chat: func(r *needsRig) { r.says(r.user(), "It is ready."); r.user() }},
+		"a message before anything raised it":                {chat: func(r *needsRig) { r.user() }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newNeedsRig(t)
@@ -261,8 +291,17 @@ func TestNeedsYouKeepsAPRWhenAnOlderQueuedMessageJoinsLater(t *testing.T) {
 	queued := r.queues()
 	r.readyToMerge()
 	r.says("busy", "Ready: "+workerPRLink)
-	r.joins(queued, "busy")
+	r.joins(queued, "busy", "Sure.")
 	r.wants("the message was written before the news", domain.NeedsYouMerge)
+}
+
+func TestNeedsYouKeepsAPRWhenTheUsersOwnOlderTurnTellsThemSomething(t *testing.T) {
+	r := newNeedsRig(t)
+	turn := "turn-" + strconv.Itoa(len(r.delivery.sent)+1)
+	r.turn(r.home, r.orchestratorID(), turn, domain.ConversationMessage{Origin: domain.MessageOriginHuman})
+	r.readyToMerge()
+	r.user(r.tellsIn(turn, "The report you asked for is done."))
+	r.wants("the user reacted to something else", domain.NeedsYouMerge)
 }
 
 func TestNeedsYouBringsAClearedPRBackOnlyOnNews(t *testing.T) {
@@ -297,6 +336,23 @@ func TestNeedsYouBringsAClearedPRBackOnlyOnNews(t *testing.T) {
 	r.wants("merged")
 }
 
+func TestNeedsYouGivesNoWaitForWhatAnEndedWatchDidNotSee(t *testing.T) {
+	r := newNeedsRig(t)
+	r.observe(domain.CIFailing, domain.ReviewNone, domain.MergeBlocked)
+	r.look(time.Minute, 0, "the worker fixes its checks")
+	watches, err := r.store.ListOpenPRWatches(r.ctx)
+	r.must(err)
+	for _, watch := range watches {
+		_, err := r.store.CloseOrchestratorFollowUp(r.ctx, watch.ID, domain.FollowUpCanceled, r.now)
+		r.must(err)
+	}
+	r.observe(domain.CIPassing, domain.ReviewApproved, domain.MergeMergeable)
+	r.wants("ready after the watch ended", domain.NeedsYouMerge)
+	if len(watches) == 0 || !r.items()[0].Since.IsZero() {
+		t.Fatalf("watches = %d, since = %v", len(watches), r.items()[0].Since)
+	}
+}
+
 func TestNeedsYouKeepsAPermissionUntilItIsDecided(t *testing.T) {
 	r := newNeedsRig(t)
 	chat := r.chat(r.worker, domain.ConversationScopeSession)
@@ -328,6 +384,9 @@ func TestNeedsYouClearsAQuestion(t *testing.T) {
 	r.must(r.store.ResolveApproval(r.ctx, chat, first, `{}`, r.now))
 	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
 	r.wants("a new question", domain.NeedsYouQuestion)
+	r.asks(chat, domain.ActivityKindUserInput, askuser.Question{Question: "Which disk?"})
+	r.user(r.says(r.user("other"), link+" asks for a zone."))
+	r.wants("a reaction that may be about either", domain.NeedsYouQuestion, domain.NeedsYouQuestion)
 }
 
 func TestNeedsYouShowsABlockedWorkerOnceNothingHandlesIt(t *testing.T) {

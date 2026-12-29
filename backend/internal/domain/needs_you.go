@@ -61,9 +61,11 @@ type ChatEntry struct {
 	TurnID       string
 	QueuedTurnID string
 	Running      bool
-	Sequence     int64
-	CreatedAt    time.Time
-	Author       ChatEntryAuthor
+	// OffBranch is set for one that an edit or a branch switch took out of the chat.
+	OffBranch bool
+	Sequence  int64
+	CreatedAt time.Time
+	Author    ChatEntryAuthor
 	// ClientID names one message of the user in every place it is stored.
 	ClientID string
 	// Links is an orchestrator's text when it may hold a link.

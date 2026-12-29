@@ -51,9 +51,11 @@ type need struct {
 	// source is the news that wakes the orchestrator about it, as wakeSources names it.
 	source string
 	// prLinks and workerLink are how a message names it. A message that also names one of the worker's PRs is about the PR.
-	prLinks     []string
-	workerLink  string
-	workerPRs   []string
+	prLinks    []string
+	workerLink string
+	workerPRs  []string
+	// others are since when the worker's other items wait that only its link names.
+	others      []time.Time
 	askedAt     int64
 	undismissed bool
 	// handled is set while the orchestrator still works on the news.
@@ -122,9 +124,20 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 		}
 	}
 	chat := newChatReading(entries, reports, followUps)
+	linked := map[domain.SessionID][]need{}
+	for _, item := range needs {
+		if item.workerLink != "" {
+			linked[item.SessionID] = append(linked[item.SessionID], item)
+		}
+	}
 	out := []domain.NeedsYouItem{}
 	for _, item := range needs {
 		item.workerPRs = prLinks[item.SessionID]
+		for _, other := range linked[item.SessionID] {
+			if other.ID != item.ID {
+				item.others = append(item.others, other.Since)
+			}
+		}
 		stuck := item.Kind == domain.NeedsYouStuck
 		if item.handled || (stuck && hasOrchestrator && chat.working(item.source)) || chat.dealtWith(item) {
 			continue
@@ -347,6 +360,9 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 	watches := map[string]domain.OrchestratorFollowUp{}
 	for _, f := range followUps {
 		if ref, ok := domain.ParsePRWatchRef(f.RelatedRef); ok && f.ForPR() && f.MatchEvent == domain.PRWatchNeedsUser {
+			if following(watches[ref.Key()]) && !following(f) {
+				continue
+			}
 			watches[ref.Key()] = f
 		}
 	}
@@ -380,7 +396,8 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 		default:
 			return
 		}
-		if watch.ID == "" {
+		// A watch that ended knows only what it saw: not since when a later change waits.
+		if seen := watchSeen(watch).Needs; watch.ID == "" || (!following(watch) && !since.Equal(seen.ReadyAt) && !since.Equal(seen.StuckSince())) {
 			since = time.Time{}
 		}
 		item := workerNeed(rec, kind, pr.URL, pr.Title, since)
@@ -407,7 +424,7 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 		add(t.Stored, watch, now.Seen.Needs)
 	}
 	for key, watch := range watches {
-		if seen[key] || (watch.Status != domain.FollowUpOpen && watch.Status != domain.FollowUpFired) {
+		if seen[key] || !following(watch) {
 			continue
 		}
 		ref, _ := domain.ParsePRWatchRef(watch.RelatedRef)
@@ -420,6 +437,10 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 		}
 	}
 	return out, links, nil
+}
+
+func following(watch domain.OrchestratorFollowUp) bool {
+	return watch.Status == domain.FollowUpOpen || watch.Status == domain.FollowUpFired
 }
 
 func watchSeen(f domain.OrchestratorFollowUp) rules.Seen {
@@ -438,10 +459,12 @@ type chatReading struct {
 	// userFrom is where the user's own message first joined a turn.
 	userFrom map[string]int64
 	running  map[string]bool
+	// kept is the last thing a turn said before the user joined it, by turn, when nothing answered them: the chat shows it once the turn ends.
+	kept map[string]string
 }
 
 func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, followUps []domain.OrchestratorFollowUp) chatReading {
-	c := chatReading{sources: map[string]map[string]bool{}, userFrom: map[string]int64{}, running: map[string]bool{}}
+	c := chatReading{sources: map[string]map[string]bool{}, userFrom: map[string]int64{}, running: map[string]bool{}, kept: map[string]string{}}
 	joined := map[string]string{}
 	sent := map[string]bool{}
 	// A queued message sent into a running turn is stored twice: it answers what was there when written, and joins the turn at its last copy.
@@ -469,6 +492,7 @@ func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, f
 		}
 		c.entries = append(c.entries, e)
 	}
+	c.keepUnanswered()
 	add := func(turn, source string) {
 		if turn == "" {
 			return
@@ -494,6 +518,32 @@ func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, f
 	return c
 }
 
+func (c chatReading) keepUnanswered() {
+	typed, answered := map[string]bool{}, map[string]bool{}
+	for _, e := range c.entries {
+		from, joined := c.userFrom[e.TurnID]
+		switch {
+		case !joined || c.running[e.TurnID]:
+		case e.Author == domain.ChatEntryUser:
+			typed[e.TurnID] = typed[e.TurnID] || !strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix)
+		case e.Author == domain.ChatEntrySystem:
+		case e.Sequence > from:
+			answered[e.TurnID] = true
+		case e.Author == domain.ChatEntryAgent && !isDigest(e):
+			c.kept[e.TurnID] = e.ID
+		}
+	}
+	for turn := range c.kept {
+		if !typed[turn] || answered[turn] {
+			delete(c.kept, turn)
+		}
+	}
+}
+
+func isDigest(e domain.ChatEntry) bool {
+	return strings.HasPrefix(strings.TrimSpace(strings.ToLower(e.Links)), orchestratorv2.DigestMarker)
+}
+
 // working reports whether the orchestrator is still in the turn this news woke it for.
 func (c chatReading) working(source string) bool {
 	for turn := range c.running {
@@ -510,11 +560,11 @@ func (c chatReading) shown(e domain.ChatEntry) bool {
 	if e.Author == domain.ChatEntryTold {
 		return true
 	}
-	if strings.HasPrefix(strings.TrimSpace(strings.ToLower(e.Links)), orchestratorv2.DigestMarker) {
+	if isDigest(e) {
 		return false
 	}
 	from, ok := c.userFrom[e.TurnID]
-	return e.Author == domain.ChatEntryAgent && ok && from < e.Sequence
+	return e.Author == domain.ChatEntryAgent && ok && (from < e.Sequence || c.kept[e.TurnID] == e.ID)
 }
 
 // about reports whether an orchestrator's entry is surely about the item: it links to it, or nothing else woke its turn.
@@ -526,7 +576,7 @@ func (c chatReading) about(item need, e domain.ChatEntry) bool {
 		return true
 	}
 	if item.workerLink != "" && mentions(e.Links, item.workerLink) && !mentions(e.Links, item.workerPRs...) {
-		return true
+		return !slices.ContainsFunc(item.others, func(since time.Time) bool { return since.Before(e.CreatedAt) })
 	}
 	_, joined := c.userFrom[e.TurnID]
 	news := c.sources[e.TurnID]
@@ -544,7 +594,7 @@ func (c chatReading) dealtWith(item need) bool {
 	for i, e := range c.entries {
 		if c.about(item, e) {
 			about[e.ID] = true
-			if raised < 0 && item.askedAt == 0 && c.shown(e) {
+			if raised < 0 && item.askedAt == 0 && !e.OffBranch && c.shown(e) {
 				raised = i
 			}
 		}
@@ -554,19 +604,20 @@ func (c chatReading) dealtWith(item need) bool {
 			return true
 		}
 	}
-	after, turn, since := item.askedAt, "", item.Since
+	after, turn, since, unseen := item.askedAt, "", item.Since, false
 	if raised >= 0 {
-		after, turn, since = c.entries[raised].Sequence, c.entries[raised].TurnID, c.entries[raised].CreatedAt
+		e := c.entries[raised]
+		after, turn, since, unseen = e.Sequence, e.TurnID, e.CreatedAt, c.kept[e.TurnID] == e.ID
 	} else if after == 0 {
 		return false
 	}
 	adjacent := true
 	for _, e := range c.entries {
-		if e.Sequence <= after {
+		if e.Sequence <= after || e.OffBranch {
 			continue
 		}
 		if e.Author == domain.ChatEntryUser {
-			if !adjacent || e.CreatedAt.Before(since) || len(e.Quotes) > 0 || strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix) {
+			if !adjacent || (unseen && e.TurnID == turn) || e.CreatedAt.Before(since) || len(e.Quotes) > 0 || strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix) {
 				continue
 			}
 			return true
@@ -575,7 +626,7 @@ func (c chatReading) dealtWith(item need) bool {
 			continue
 		}
 		if about[e.ID] {
-			adjacent, turn, since = true, e.TurnID, e.CreatedAt
+			adjacent, turn, since, unseen = true, e.TurnID, e.CreatedAt, c.kept[e.TurnID] == e.ID
 		} else if turn == "" || e.TurnID != turn {
 			adjacent = false
 		}

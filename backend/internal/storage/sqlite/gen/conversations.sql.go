@@ -1805,8 +1805,27 @@ func (q *Queries) LatestVisibleUserTurnSettled(ctx context.Context, arg LatestVi
 }
 
 const listChatEntryActivities = `-- name: ListChatEntryActivities :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
 SELECT a.id, CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS reply_turn_id,
-       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, a.sequence, a.detail_json, a.created_at
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, a.sequence, a.detail_json, a.created_at,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM active_path AS path
+           WHERE path.branch_id = a.branch_id AND (path.max_sequence IS NULL OR a.sequence <= path.max_sequence)
+       ) AS INTEGER) AS off_branch
 FROM conversation_activities a
 LEFT JOIN conversation_turns t ON t.id = a.turn_id
 WHERE a.conversation_id = ?1 AND a.kind = 'system'
@@ -1815,6 +1834,9 @@ WHERE a.conversation_id = ?1 AND a.kind = 'system'
   AND (a.created_at >= ?2 OR a.turn_id IN (
       SELECT recent.turn_id FROM conversation_messages recent
       WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
+      UNION
+      SELECT noted.turn_id FROM conversation_activities noted
+      WHERE noted.conversation_id = ?1 AND noted.created_at >= ?2 AND noted.turn_id IS NOT NULL
   ))
 ORDER BY a.sequence
 `
@@ -1831,6 +1853,7 @@ type ListChatEntryActivitiesRow struct {
 	Sequence    int64
 	DetailJson  string
 	CreatedAt   time.Time
+	OffBranch   int64
 }
 
 // The messages of a chat that are stored as activities: the user's own sent into a running turn, and an orchestrator's.
@@ -1850,6 +1873,7 @@ func (q *Queries) ListChatEntryActivities(ctx context.Context, arg ListChatEntry
 			&i.Sequence,
 			&i.DetailJson,
 			&i.CreatedAt,
+			&i.OffBranch,
 		); err != nil {
 			return nil, err
 		}
@@ -1865,12 +1889,31 @@ func (q *Queries) ListChatEntryActivities(ctx context.Context, arg ListChatEntry
 }
 
 const listChatEntryMessages = `-- name: ListChatEntryMessages :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
 SELECT m.id, CAST(COALESCE(m.turn_id, '') AS TEXT) AS turn_id,
        CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS reply_turn_id,
        CAST(COALESCE(t.state, '') AS TEXT) AS turn_state,
        m.sequence, m.role, m.origin, m.sender_session_id, m.authored_by_user, m.client_message_id, m.created_at,
        CAST(CASE WHEN m.role = 'assistant' AND (instr(m.text, '://') > 0 OR instr(m.text, '#') > 0) THEN m.text ELSE '' END AS TEXT) AS linked_text,
-       CAST(CASE WHEN m.role = 'user' AND instr(m.delivery_content_json, '"excerpt"') > 0 THEN m.delivery_content_json ELSE '' END AS TEXT) AS quoted_json
+       CAST(CASE WHEN m.role = 'user' AND instr(m.delivery_content_json, '"excerpt"') > 0 THEN m.delivery_content_json ELSE '' END AS TEXT) AS quoted_json,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM active_path AS path
+           WHERE path.branch_id = m.branch_id AND (path.max_sequence IS NULL OR m.sequence <= path.max_sequence)
+       ) AS INTEGER) AS off_branch
 FROM conversation_messages m
 LEFT JOIN conversation_turns t ON t.id = m.turn_id
 WHERE m.conversation_id = ?1 AND m.role IN ('user', 'assistant')
@@ -1879,6 +1922,9 @@ WHERE m.conversation_id = ?1 AND m.role IN ('user', 'assistant')
   AND (m.created_at >= ?2 OR (t.promoted_to_turn_id IS NOT NULL AND t.completed_at >= ?2) OR m.turn_id IN (
       SELECT recent.turn_id FROM conversation_messages recent
       WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
+      UNION
+      SELECT noted.turn_id FROM conversation_activities noted
+      WHERE noted.conversation_id = ?1 AND noted.created_at >= ?2 AND noted.turn_id IS NOT NULL
   ))
 ORDER BY m.sequence
 `
@@ -1902,6 +1948,7 @@ type ListChatEntryMessagesRow struct {
 	CreatedAt       time.Time
 	LinkedText      string
 	QuotedJson      string
+	OffBranch       int64
 }
 
 // The messages of a chat since a time, with the whole of each turn they are in and those queued before it that joined a
@@ -1929,6 +1976,7 @@ func (q *Queries) ListChatEntryMessages(ctx context.Context, arg ListChatEntryMe
 			&i.CreatedAt,
 			&i.LinkedText,
 			&i.QuotedJson,
+			&i.OffBranch,
 		); err != nil {
 			return nil, err
 		}
