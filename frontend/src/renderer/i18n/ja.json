@@ -7884,6 +7884,7 @@
 	"needsYou.untitled.stuck": "ワーカーが停滞しています",
 	"needsYou.openPR": "{{action}}: プルリクエスト「{{title}}」を開く",
 	"quickDetails.viewAll": "すべて表示",
+	"quickDetails.links": "リンク",
 	"quickDetails.viewUsage": "使用状況を表示",
 	"quickDetails.accountUnavailable": "アカウントを利用できません",
 	"quickDetails.design": "デザイン",

@@ -15205,6 +15205,45 @@ paths:
       summary: Cancel the in-flight turn in a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/links:
+    get:
+      operationId: listSessionConversationLinks
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationLinksResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the web links in a session's visible chat, newest first
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/mcp/enabled:
     post:
       operationId: setSessionConversationMcpServerEnabled
@@ -33526,6 +33565,24 @@ components:
       required:
       - mimeType
       - data
+      type: object
+    ConversationLink:
+      properties:
+        text:
+          type: string
+        url:
+          type: string
+      required:
+      - url
+      type: object
+    ConversationLinksResponse:
+      properties:
+        links:
+          items:
+            $ref: '#/components/schemas/ConversationLink'
+          type: array
+      required:
+      - links
       type: object
     ConversationMCPServerPayload:
       properties:

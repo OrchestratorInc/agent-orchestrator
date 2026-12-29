@@ -189,6 +189,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainChatExcerptTurnMessage":                         "ChatExcerptTurnMessage",
 	"ControllersConversationFindResponse":                  "ConversationFindResponse",
 	"ChatFindOccurrence":                                   "ConversationFindOccurrence",
+	"ControllersConversationLinksResponse":                 "ConversationLinksResponse",
+	"ChatConversationLink":                                 "ConversationLink",
 	"DictationStatus":                                      "DictationStatus",
 	"DictationModel":                                       "DictationModel",
 	"ControllersDictationRequest":                          "DictationRequest",
@@ -3173,6 +3175,12 @@ func shellTerminalOperations() []operation {
 			summary:    "Load a read-only transcript page around a find result",
 			pathParams: []any{controllers.ConversationFindParam{}, controllers.ConversationFindWindowQuery{}},
 			resps:      []respUnit{{http.StatusOK, controllers.ConversationSnapshotResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/links", id: "listSessionConversationLinks", tag: "conversations",
+			summary:    "List the web links in a session's visible chat, newest first",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.ConversationLinksResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/conversations/search", id: "searchConversations", tag: "conversations",

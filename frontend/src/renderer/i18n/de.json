@@ -7884,6 +7884,7 @@
 	"needsYou.untitled.stuck": "Worker kommt nicht weiter",
 	"needsYou.openPR": "{{action}}: Pull Request {{title}} öffnen",
 	"quickDetails.viewAll": "Alle anzeigen",
+	"quickDetails.links": "Links",
 	"quickDetails.viewUsage": "Nutzung anzeigen",
 	"quickDetails.accountUnavailable": "Konto nicht verfügbar",
 	"quickDetails.design": "Design",

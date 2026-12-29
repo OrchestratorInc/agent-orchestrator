@@ -198,6 +198,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/config-options", c.configOptions)
 	r.Patch("/sessions/{sessionId}/conversation/config-options/{configId}", c.setConfigOption)
 	r.Get("/sessions/{sessionId}/conversation/skills", c.skills)
+	r.Get("/sessions/{sessionId}/conversation/links", c.listConversationLinks)
 	r.Get("/sessions/{sessionId}/conversation/goal", c.goal)
 	r.Post("/sessions/{sessionId}/conversation/goal", c.startGoal)
 	r.Patch("/sessions/{sessionId}/conversation/goal", c.setGoalStatus)

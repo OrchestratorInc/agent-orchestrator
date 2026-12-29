@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -96,4 +97,20 @@ func (c *ConversationsController) findConversationWindow(w http.ResponseWriter, 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, conversationSnapshotResponse(snapshot))
+}
+
+func (c *ConversationsController) listConversationLinks(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		ConversationLinks(context.Context, domain.SessionID) ([]chatsvc.ConversationLink, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/conversation/links")
+		return
+	}
+	links, err := svc.ConversationLinks(r.Context(), sessionID(r))
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ConversationLinksResponse{Links: links})
 }
