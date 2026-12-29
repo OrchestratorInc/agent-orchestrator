@@ -528,6 +528,7 @@ export function useMobileConversation(
 			holdingRows.current = true;
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
+				let wholeRead = false;
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
 					: await readLiveConversationPage(newestPages.current[0], {
@@ -536,10 +537,11 @@ export function useMobileConversation(
 						current: () => newestPages.current[0],
 					}, untailedChat.current !== cacheKey, lastWholeRead.current?.chat !== cacheKey || Date.now() - lastWholeRead.current.at >= LIVE_PAGE_FULL_READ_MS).then((read) => {
 						if (read.kind === "untailed") untailedChat.current = cacheKey;
-						if (read.kind !== "tail") lastWholeRead.current = { chat: cacheKey, at: Date.now() };
+						wholeRead = read.kind !== "tail";
 						return read.page;
 					});
 				if (!mounted.current || !isCurrent()) return false;
+				if (wholeRead) lastWholeRead.current = { chat: cacheKey, at: Date.now() };
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
