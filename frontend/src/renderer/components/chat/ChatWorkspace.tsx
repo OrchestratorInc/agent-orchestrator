@@ -728,7 +728,7 @@ export interface ChatWorkspaceProps {
 	hostAway?: boolean;
 	importBlock?: AgentBlock;
 	/** Every edit of the chat box's draft text or move of its caret. */
-	onComposerInput?: (text: string, caret?: number) => void;
+	onComposerInput?: (text: string, caret?: number, hadText?: boolean) => void;
 	/** Text pasted into the chat box, told just before it lands in the draft. */
 	onComposerPaste?: (text: string) => void;
 	onComposerCleared?: () => void;

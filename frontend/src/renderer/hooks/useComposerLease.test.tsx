@@ -205,6 +205,36 @@ describe("useComposerLease", () => {
 		expect(client.publishComposerDraft).toHaveBeenLastCalledWith("org-1", "second", 8, "b", 1);
 	});
 
+	it("keeps a restored character private but shares a fresh first character", async () => {
+		const client = fakeClient();
+		const { result } = render(client, live([me, aliceEditor], { holder: me, epoch: 7 }));
+		act(() => result.current.noteDraft("x", 0, true));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(client.publishComposerDraft).not.toHaveBeenCalled();
+		act(() => result.current.clearDraft());
+		act(() => result.current.noteDraft("y", 1, false));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(client.publishComposerDraft).toHaveBeenLastCalledWith("org-1", "session-1", 7, "y", 1);
+	});
+
+	it("keeps one automatic lease request per session across a round trip", async () => {
+		const client = fakeClient();
+		let finish!: (answer: CloudCpComposerAnswer) => void;
+		const pending = new Promise<CloudCpComposerAnswer>((resolve) => { finish = resolve; });
+		client.acquireComposer.mockReturnValue(pending);
+		const { result, rerender } = renderHook(
+			(sessionId) => useComposerLease({ client, orgId: "org-1", sessionId, userId: ME, live: live([me, aliceEditor]), canWrite: true }),
+			{ initialProps: "first" },
+		);
+		for (const sessionId of ["first", "second", "first"]) {
+			rerender(sessionId);
+			act(() => result.current.noteDraft("a"));
+		}
+		await act(async () => { finish(answer(true, 7)); });
+		expect(client.acquireComposer.mock.calls).toEqual([["org-1", "first"], ["org-1", "second"]]);
+		expect(result.current.epoch).toBe(7);
+	});
+
 	it("forgets the grant once a send used it", async () => {
 		const client = fakeClient();
 		const { result } = render(client, live([me, aliceEditor]));

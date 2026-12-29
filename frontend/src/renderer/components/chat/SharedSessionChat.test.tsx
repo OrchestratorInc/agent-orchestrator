@@ -644,6 +644,12 @@ describe("useSharedDraft", () => {
 		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, "", PASTED_MARK]);
 	});
 
+	it("masks a single restored character on the first caret move", async () => {
+		const { result } = open("draft-restored-character");
+		await act(async () => { result.current.noteDraft("x", 0, true); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent()).toEqual([["draft-restored-character", PASTED_MARK]]);
+	});
+
 	it("removes a deleted draft again until the server has it gone, also after the chat was closed", async () => {
 		const { result, unmount } = open("draft-c");
 		await act(async () => { result.current.noteDraft("s"); result.current.noteDraft("secret"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });

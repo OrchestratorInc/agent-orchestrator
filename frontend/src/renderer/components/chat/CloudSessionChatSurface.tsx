@@ -2149,9 +2149,9 @@ export function CloudSessionChatSurface({
 	leaseRef.current = lease;
 	const { noteDraft: noteSharedDraft, clear: clearSharedDraft } = together.draft;
 	const { noteDraft: noteLeaseDraft, clearDraft: clearLeaseDraft } = lease;
-	const noteComposerInput = useCallback((text: string, caret?: number) => {
-		noteSharedDraft(text, caret);
-		noteLeaseDraft(text, caret);
+	const noteComposerInput = useCallback((text: string, caret?: number, hadText?: boolean) => {
+		noteSharedDraft(text, caret, hadText);
+		noteLeaseDraft(text, caret, hadText);
 	}, [noteLeaseDraft, noteSharedDraft]);
 	const clearComposerDraft = useCallback(() => {
 		clearSharedDraft();

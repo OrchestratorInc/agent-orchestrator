@@ -31,7 +31,7 @@ export interface ComposerLeaseState {
 	 * Report a draft edit or caret move: takes the lease on the first keystroke,
 	 * shares the draft live while holding it, releases when cleared.
 	 */
-	noteDraft: (text: string, caret?: number) => void;
+	noteDraft: (text: string, caret?: number, hadText?: boolean) => void;
 	clearDraft: () => void;
 	requestTurn: () => void;
 	leaveLine: () => void;
@@ -65,7 +65,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	const shownSession = useRef(sessionId);
 	const caretRef = useRef<number | undefined>(undefined);
 	const typedRef = useRef(false);
-	const pendingRef = useRef<string | undefined>(undefined);
+	const pendingSessions = useRef(new Set<string>());
 	const publishTimerRef = useRef<number | undefined>(undefined);
 	const publishingRef = useRef(false);
 	const publishAgainRef = useRef<(() => void) | undefined>(undefined);
@@ -101,8 +101,8 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	// Automatic calls (taking the lease on a keystroke, renewing) skip while
 	// another is in flight; a person's own click always goes through.
 	const run = useCallback(async (call: () => Promise<CloudCpComposerAnswer>, automatic = false) => {
-		if (!orgId || (automatic && pendingRef.current === sessionId)) return;
-		if (automatic) pendingRef.current = sessionId;
+		if (!orgId || (automatic && pendingSessions.current.has(sessionId))) return;
+		if (automatic) pendingSessions.current.add(sessionId);
 		try {
 			const answer = await call();
 			if (shownSession.current !== sessionId) return;
@@ -111,7 +111,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		} catch (cause) {
 			if (shownSession.current === sessionId) setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
-			if (automatic && pendingRef.current === sessionId) pendingRef.current = undefined;
+			if (automatic) pendingSessions.current.delete(sessionId);
 		}
 	}, [orgId, sessionId]);
 
@@ -166,10 +166,10 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		if (shownSession.current === sessionId) draftRef.current = "";
 	}, [sessionId]);
 
-	const noteDraft = useCallback((text: string, caret?: number) => {
+	const noteDraft = useCallback((text: string, caret?: number, hadText = false) => {
 		if (shownSession.current !== sessionId) return;
 		if (text === "") clearDraft();
-		else if (!shared || (draftRef.current === undefined && text.length > 1)) privateDrafts.current.add(sessionId);
+		else if (!shared || (hadText && !draftRef.current) || (draftRef.current === undefined && text.length > 1)) privateDrafts.current.add(sessionId);
 		const edited = text !== draftRef.current;
 		draftRef.current = text;
 		caretRef.current = caret;
