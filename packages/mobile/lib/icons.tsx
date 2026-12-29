@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { Path, Svg } from "react-native-svg";
 // One import per glyph, from its own module. The package root re-exports every
 // icon it ships, and a barrel is not tree-shaken here by default: a production
 // export that imported the root carried 4,330 modules against 2,480 on main for
@@ -230,6 +231,16 @@ export const glyphs = {
 
 export type FeatherIconName = keyof typeof glyphs;
 
+const PR_DOTS = "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0";
+
+const joined: Partial<Record<FeatherIconName, string>> = {
+	"alert-circle": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 8v4M12 16h.01",
+	"git-pull-request": `${PR_DOTS}M13 6h3a2 2 0 0 1 2 2v7M6 9v12`,
+	"git-pull-request-draft": `${PR_DOTS}M18 6V5M18 11v-1M6 9v12`,
+	"git-pull-request-closed": `${PR_DOTS}M15.5 3.5l5 5M15.5 8.5l5-5M18 11.62V15M6 9v12`,
+	"git-merge": `${PR_DOTS}M6 21V9a9 9 0 0 0 9 9`,
+};
+
 /** Feather's calling convention, Lucide's drawings. */
 function Icon({
 	name,
@@ -253,6 +264,14 @@ function Icon({
 	// Lucide's own default is `currentColor`, which react-native-svg resolves to
 	// black: a call site that forgot a colour drew an invisible glyph on the dark
 	// theme. The theme's secondary ink is what chrome glyphs use (see AppSymbol).
+	const path = joined[name as FeatherIconName];
+	if (path) {
+		return (
+			<Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color ?? t.textSecondary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={style} {...rest}>
+				<Path d={path} />
+			</Svg>
+		);
+	}
 	return <Glyph size={size} color={color ?? t.textSecondary} style={style} strokeWidth={2} {...rest} />;
 }
 

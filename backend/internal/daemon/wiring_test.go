@@ -1154,7 +1154,7 @@ func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerC
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
-func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool)      {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
@@ -1298,8 +1298,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	isolateForgeCLIs(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)

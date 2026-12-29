@@ -108,6 +108,9 @@ func (c *ConversationsController) saveMediaArtifact(w http.ResponseWriter, r *ht
 		return
 	}
 	result, err := svc.SaveMediaAsArtifact(r.Context(), sessionID(r), chi.URLParam(r, "mediaId"), req.Title)
+	if err == nil {
+		err = c.keepSavedArtifact(r.Context(), sessionID(r), result.Path)
+	}
 	switch {
 	case err == nil:
 		envelope.WriteJSON(w, http.StatusCreated, SaveMediaArtifactResponse{Path: result.Path, Name: result.Name})

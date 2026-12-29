@@ -51,6 +51,10 @@ function renderRemoteSession(queryClient: QueryClient, hostId = "box-a") {
 	</QueryClientProvider>);
 }
 
+function localReadsBesidesDictation() {
+	return localGet.mock.calls.filter(([path]) => path !== "/api/v1/dictation");
+}
+
 function conversationBody(body: Record<string, unknown> = {}) {
 	return { conversationId: "conversation-1", sessionId: "session-1", harness: "codex", mode: "chat", controller: "ready", latestSequence: 1, activeBranchId: "branch-root", messages: [], activities: [], ...body };
 }
@@ -107,7 +111,7 @@ it("keeps equal local, Box A, and Box B session IDs isolated through chat sends"
 	expect(queryClient.getQueryData(conversationQueryKey("session-1"))).toBe("local-sentinel");
 	expect(queryClient.getQueryData(conversationQueryKey("session-1", "box-a"))).toBeDefined();
 	expect(queryClient.getQueryData(conversationQueryKey("session-1", "box-b"))).toBeDefined();
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 	boxB.unmount();
 	await waitFor(() => expect(views).toEqual(expect.arrayContaining([
@@ -160,7 +164,7 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 	expect(posts).toEqual([]);
 	await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 	await waitFor(() => expect(posts).toEqual(["http://127.0.0.1:4000/api/v1/sessions/session-1/conversation/messages"]));
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -243,7 +247,7 @@ it.each(["disconnected", "upstream unavailable"])("pauses provider polling while
 	await waitFor(() => expect(screen.queryByText(HOST_AWAY)).not.toBeInTheDocument());
 	await waitFor(() => expect(catalogReads).toBeGreaterThan(readsBeforePoll));
 	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -691,7 +695,7 @@ it("locks the last saved chat when the upstream daemon fails but its proxy remai
 	expect(await screen.findByText(HOST_AWAY)).toBeInTheDocument();
 	expect(screen.getByTestId("session-detail")).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -751,7 +755,7 @@ it("resolves an approval and interrupts Box B despite equal IDs on Box A and loc
 	await waitFor(() => expect(posts).toContain("http://127.0.0.1:4001/api/v1/sessions/session-1/conversation/interrupt"));
 	expect(posts.every((url) => url.startsWith("http://127.0.0.1:4001/"))).toBe(true);
 	expect(queryClient.getQueryData(conversationQueryKey("session-1"))).toBe("local-sentinel");
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -810,7 +814,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	expect(requests).toContain("http://127.0.0.1:4000/api/v1/sessions/session-1/workspace/manifest");
 	expect(requests).toContain("http://127.0.0.1:4000/api/v1/sessions/session-1/workspace/diffs");
 	await waitFor(() => expect(requests.some((url) => url.startsWith("http://127.0.0.1:4000/api/v1/sessions/session-1/workspace/file?path="))).toBe(true));
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	await userEvent.click(screen.getByRole("button", { name: "Close inspector panel" }));
 	expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
@@ -855,7 +859,7 @@ it("opens the frontend file from an absolute remote turn diff without a cwd", as
 	await userEvent.click(await screen.findByRole("button", { name: "Open src/index.ts in Files" }));
 	await waitFor(() => expect(fileRequests).toContain(expectedPath));
 	expect(fileRequests.every((path) => path === expectedPath)).toBe(true);
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 });
 
 it.each([
@@ -904,7 +908,7 @@ it.each([
 	}
 	expect(resolveRequests).toEqual(["/other-repo/README.md"]);
 	expect(fileRequests).toEqual([]);
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 });
 
 it("baselines previews separately when the same session ID is viewed on another host", async () => {
@@ -1036,7 +1040,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 	await userEvent.type(rename, "Remote worker");
 	fireEvent.blur(rename);
 	await waitFor(() => expect(requests).toContainEqual({ url: "http://127.0.0.1:4000/api/v1/sessions/session-1", method: "PATCH" }));
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 });
 
 it("loads older remote history once while refreshing only the latest page", async () => {
@@ -1083,7 +1087,7 @@ it("loads older remote history once while refreshing only the latest page", asyn
 	expect(screen.getByText("Sliding window edge")).toBeInTheDocument();
 	expect(screen.getByText("Earlier work")).toBeInTheDocument();
 	expect(conversationReads.filter((url) => url.searchParams.has("beforeSequence"))).toHaveLength(1);
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 });
 
 it("keeps accepted remote sends accepted when the follow-up read fails", async () => {
@@ -1183,7 +1187,7 @@ it.each([
 		"http://127.0.0.1:4000/api/v1/sessions/session-1/conversation/messages",
 		"http://127.0.0.1:4002/api/v1/sessions/session-1/conversation/messages",
 	]);
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -1226,7 +1230,7 @@ it("refreshes a remote approval after an already-answered 409", async () => {
 	}]));
 	await waitFor(() => expect(screen.queryByRole("group", { name: "Do you want to run this command?" })).not.toBeInTheDocument());
 	expect(localPost).not.toHaveBeenCalled();
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 });
 
 it("retries reviewer Chat on Box B with the same delivery ID", async () => {
@@ -1281,7 +1285,7 @@ it("retries reviewer Chat on Box B with the same delivery ID", async () => {
 	expect(queryClient.getQueryData(reviewerConversationQueryKey("review-1"))).toBe("local-sentinel");
 	expect(queryClient.getQueryData(reviewerConversationQueryKey("review-1", "box-a"))).toBe("box-a-sentinel");
 	expect(queryClient.getQueryData(reviewerConversationQueryKey("review-1", "box-b"))).toBeDefined();
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -1414,7 +1418,7 @@ it("opens a shell tab on Box B without attaching a local or Box A terminal", asy
 	expect(within(shellPane).getByTestId("remote-terminal-base")).toHaveAttribute("data-terminal-handle", "shared-handle");
 	expect(queryClient.getQueryData(shellTerminalsQueryKey)).toBe("local-sentinel");
 	expect(queryClient.getQueryData(shellTerminalsQueryKeyForHost("box-a"))).toBe("box-a-sentinel");
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 
@@ -1449,7 +1453,7 @@ it("switches a remote Terminal session through its host and leaves the terminal 
 	await waitFor(() => expect(posts).toEqual([{ url: "http://127.0.0.1:4000/api/v1/sessions/session-1/interface-transition", body: { targetMode: "chat", policy: "drain", historyPolicy: "strict" } }]));
 	await waitFor(() => expect(terminal).not.toBeInTheDocument());
 	expect(await screen.findByRole("combobox", { name: "Message the agent" })).toBeInTheDocument();
-	expect(localGet).not.toHaveBeenCalled();
+	expect(localReadsBesidesDictation()).toEqual([]);
 	expect(localPost).not.toHaveBeenCalled();
 });
 

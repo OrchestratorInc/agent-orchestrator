@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Feather } from "../icons";
+import { retryDetail } from "../retryDetail";
+import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
@@ -130,14 +132,14 @@ export function GitHubRepos({ source, cloud, open, picks, taken, busyKey, disabl
 	return (
 		<>
 			{open && (!cloud || repos.length > LONG_REPO_LIST || query) ? <RepoSearchField testID="github-repo-search" value={query} onChange={setQuery} placeholder={cloud ? "Search repos" : source.repos.length ? "Search or paste a link" : "Paste a link"} /> : null}
-			{open && source.loading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading GitHub repos" /></View> : null}
+			{open && source.loading ? <View style={styles.loading}><LoadingState label="Loading GitHub repos" /></View> : null}
 			{rows.map(row)}
 			{open && query.trim() && !rows.length && !source.pending ? <Text style={styles.note}>{`No repos match “${query.trim()}”`}</Text> : null}
 			{open && cloud && source.connected && !source.pending && !repos.length && !source.awaiting.length ? <Text style={styles.note}>No repos to add</Text> : null}
 			{[...new Set(rows.flatMap((pick) => problem(pick) ?? []))].map((note) => <Text key={note} style={styles.note}>{note}</Text>)}
 			{open && source.error ? (
 				<>
-					<Text accessibilityRole="alert" style={styles.error}>{source.error}</Text>
+					<Text accessibilityRole="alert" style={styles.error}>{retryDetail("Repositories", source.error, "Try again") ?? "Couldn't load repositories"}</Text>
 					<Button title="Try again" variant="secondary" onPress={source.retry} />
 				</>
 			) : null}

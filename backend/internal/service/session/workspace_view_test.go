@@ -110,6 +110,11 @@ func TestBranchViewOnDefaultBranchListsLatestFirstParentCommits(t *testing.T) {
 	}
 	commits := importCommits(t, repo, "main", initial, fixture)
 	tip := commits[len(commits)-1]
+	runGit(t, repo, "switch", "-c", "side", tip+"^")
+	commitWorkspaceFile(t, repo, "side.txt", "side\n", "side change")
+	runGit(t, repo, "switch", "main")
+	runGit(t, repo, "merge", "--no-ff", "side", "-m", "merge side")
+	tip = gitHead(t, repo)
 
 	history, err := branchViewService(repo).GetWorkspaceHistory(context.Background(), "ao-1", WorkspaceView{Branch: "main"})
 	if err != nil {
@@ -121,6 +126,9 @@ func TestBranchViewOnDefaultBranchListsLatestFirstParentCommits(t *testing.T) {
 	}
 	if len(history.Commits) != maxRecentCommits || !history.CommitsTruncated || history.Commits[0].SHA != tip {
 		t.Fatalf("listed %d commits, truncated=%v; want the newest %d and truncated", len(history.Commits), history.CommitsTruncated, maxRecentCommits)
+	}
+	if files := history.Commits[0].Files; len(files) != 1 || files[0].Path != "side.txt" || files[0].Additions != 1 || files[0].Deletions != 0 {
+		t.Fatalf("merge files = %+v, want side.txt with one addition", files)
 	}
 	oldest := history.Commits[len(history.Commits)-1].SHA
 	var wantSummary WorkspaceSummary

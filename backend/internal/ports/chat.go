@@ -471,9 +471,10 @@ type ChatResumeConfig struct {
 	// Model is optional; empty keeps the provider conversation's current model.
 	Model string
 	// Effort is optional; empty keeps the provider conversation's current effort.
-	Effort      string
-	Permissions PermissionMode
-	ReadOnly    bool
+	Effort         string
+	Permissions    PermissionMode
+	ReadOnly       bool
+	DisableNetwork bool
 	// See ChatStartConfig.NoFileEdits.
 	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
@@ -860,7 +861,8 @@ type ChatRateLimits struct {
 
 // ChatTurnDiff is the running diff of what a turn changed on disk.
 type ChatTurnDiff struct {
-	Files []ChatDiffFile
+	Files       []ChatDiffFile
+	UnifiedDiff string `json:"-"`
 }
 
 // ChatDiffFile is one changed path in a turn diff.
@@ -1428,7 +1430,8 @@ func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(n
 // Assistant message text is portable Markdown. Adapters convert native citation
 // annotations to links before emitting events or returning history.
 type ChatEvent struct {
-	Kind ChatEventKind
+	Kind            ChatEventKind
+	CompletionError error
 	// NativeUserMessageID is an adapter-proven native user record identity.
 	// Unlike ProviderItemID, it is never synthesized or namespaced by AO.
 	NativeUserMessageID string
