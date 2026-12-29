@@ -280,21 +280,40 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 	if errors.Is(err, ErrBranchInvalid) {
 		return err
 	}
+	remoteConfirmsMissing := func() bool { return true }
+	if target.Requested && w.onlyRemoteKnowsBranch(ctx, repo, target) {
+		// Beside the fetch, not after it, so a slow remote has the whole limit for each answer.
+		lookupCtx, cancelLookup := context.WithCancel(ctx)
+		lookedUp := make(chan struct{})
+		var lookupErr error
+		go func() {
+			defer close(lookedUp)
+			_, lookupErr = w.run(lookupCtx, w.binary, remoteBranchExistsArgs(repo, target.Remote, target.Branch)...)
+		}()
+		defer func() {
+			cancelLookup()
+			<-lookedUp
+		}()
+		remoteConfirmsMissing = func() bool {
+			<-lookedUp
+			return exitCode(lookupErr) == remoteBranchMissingExitCode
+		}
+	}
 	if err == nil {
 		_, err = w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...)
 	}
-	if err != nil {
-		if target.Requested && w.branchLookupFailed(ctx, repo, target) {
-			return errors.Errorf("%w: %q was not found locally and could not be looked up on %q; check the connection and retry (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
-		}
-		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if !remoteConfirmsMissing() {
+		return errors.Errorf("%w: %q was not found locally and could not be looked up on %q; check the connection and retry, or, if the branch is new, name the branch it starts from with --base (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
+	}
+	return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
 }
 
-// branchLookupFailed reports, after a fetch of target did not succeed, that the branch
-// is unknown locally and its remote did not confirm that it is missing.
-func (w *Workspace) branchLookupFailed(fetchCtx context.Context, repo string, target ports.WorkspaceDefaultBranch) bool {
+// onlyRemoteKnowsBranch reports that the branch is not known locally, so only
+// its remote can tell whether it exists.
+func (w *Workspace) onlyRemoteKnowsBranch(fetchCtx context.Context, repo string, target ports.WorkspaceDefaultBranch) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(fetchCtx), defaultBranchResolutionBudget)
 	defer cancel()
 	for _, ref := range []string{"refs/heads/" + target.Branch, target.BaseRef} {
@@ -307,11 +326,8 @@ func (w *Workspace) branchLookupFailed(fetchCtx context.Context, repo string, ta
 			return false
 		}
 	}
-	if exists, err := w.remoteExists(ctx, repo, target.Remote); err == nil && !exists {
-		return false
-	}
-	_, err := w.run(fetchCtx, w.binary, remoteBranchExistsArgs(repo, target.Remote, target.Branch)...)
-	return exitCode(err) != remoteBranchMissingExitCode
+	exists, err := w.remoteExists(ctx, repo, target.Remote)
+	return err != nil || exists
 }
 
 func exitCode(err error) int {

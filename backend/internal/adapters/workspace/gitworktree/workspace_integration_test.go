@@ -2521,6 +2521,47 @@ func TestDefaultBranchRefreshRunsNoChecksAfterItsDeadline(t *testing.T) {
 	}
 }
 
+func TestFetchRequestedBranchFromASlowRemote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell script")
+	}
+	git := requireGit(t)
+	for name, tc := range map[string]struct {
+		branch string
+		exists bool
+	}{
+		"new branch":                   {branch: "feature/new"},
+		"branch only the remote knows": {branch: "feature/remote-only", exists: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			if tc.exists {
+				pushRemoteBranchCommit(t, git, repo, "main", tc.branch)
+				runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/"+tc.branch)
+			}
+			uploadPack := filepath.Join(tmp, "upload-pack")
+			if err := os.WriteFile(uploadPack, []byte("#!/bin/sh\nsleep 4\nexec git upload-pack \"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, repo, "config", "remote.origin.uploadpack", uploadPack)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+			defer cancel()
+			err = ws.FetchDefaultBranch(ctx, repo, ports.WorkspaceDefaultBranch{
+				Remote: "origin", Branch: tc.branch, BaseRef: "refs/remotes/origin/" + tc.branch, Requested: true,
+			})
+			if errors.Is(err, ports.ErrWorkspaceBranchNotFetched) || (err == nil) != tc.exists {
+				t.Fatalf("fetch = %v, want success = %v and never an unanswered lookup", err, tc.exists)
+			}
+		})
+	}
+}
+
 func TestFetchRequestedBranchWhenTheLocalCheckFails(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -2541,7 +2582,7 @@ func TestFetchRequestedBranchWhenTheLocalCheckFails(t *testing.T) {
 			run := ws.run
 			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 				switch gitSubcommand(args) {
-				case "fetch":
+				case "fetch", "ls-remote":
 					return nil, errors.New("connection reset")
 				case "rev-parse":
 					return nil, tc.probeErr
