@@ -763,6 +763,7 @@ type QueuedTurn struct {
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        SenderHost
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
@@ -901,11 +902,19 @@ type ConversationMessage struct {
 	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
-	SenderSessionID   string    `json:"senderSessionId,omitempty"`
-	SenderProjectID   string    `json:"senderProjectId,omitempty"`
-	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	SenderSessionID   string     `json:"senderSessionId,omitempty"`
+	SenderProjectID   string     `json:"senderProjectId,omitempty"`
+	SenderDisplayName string     `json:"senderDisplayName,omitempty"`
+	SenderHost        SenderHost `json:"senderHost,omitzero"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+// SenderHost is a sender on another machine (ao send --host): its account host id and its session and project there.
+type SenderHost struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // AssistantDeltaResult holds the committed message metadata from appending an assistant delta.

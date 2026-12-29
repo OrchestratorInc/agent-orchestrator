@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
 import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
+import { prepareDevApp } from "./scripts/dev-app.mjs";
 
 // Before anything else: a Node newer than 24 makes `electron-forge package`
 // stop silently with no app and exit 0. See scripts/packaging-node-guard.mjs.
@@ -266,6 +267,13 @@ const config: ForgeConfig = {
 				: undefined,
 	},
 	hooks: {
+		preStart: async () => {
+			try {
+				prepareDevApp();
+			} catch (error) {
+				console.warn(`[dev] could not give the dev Electron its own name and icon: ${(error as Error).message}`);
+			}
+		},
 		// electron-forge does not generate app-update.yml (electron-builder does);
 		// electron-updater reads it from the app's Resources dir at runtime to know
 		// which GitHub repo to pull from, else it throws ENOENT during download.
@@ -473,6 +481,7 @@ const config: ForgeConfig = {
 		new VitePlugin({
 			build: [
 				{ entry: "src/main.ts", config: "vite.main.config.ts", target: "main" },
+				{ entry: "src/main/wrapped-worker.ts", config: "vite.main.config.ts", target: "main" },
 				{ entry: "src/preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/annotate-preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/privacy-guide-preload.ts", config: "vite.preload.config.ts", target: "preload" },

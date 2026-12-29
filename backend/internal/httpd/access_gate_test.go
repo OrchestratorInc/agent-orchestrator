@@ -3,6 +3,7 @@ package httpd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type gateFixture struct {
@@ -72,6 +74,9 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Delete("/api/v1/share-links/{shareId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
 	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
+	r.Post("/api/v1/sessions/{sessionId}/provider-switch", ok)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/usage-limit/resume", ok)
+	r.Put("/api/v1/agents/accounts/sessions/{sessionId}", ok)
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
@@ -204,6 +209,47 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 	}
 	if !slices.Contains(f.bodies, spawn("api")) {
 		t.Errorf("the spawn handler must still read the whole body, got %q", f.bodies)
+	}
+}
+
+func TestGateHoldsAResumeToItsGrant(t *testing.T) {
+	const (
+		agent   = "/api/v1/sessions/%s/provider-switch"
+		resume  = "/api/v1/sessions/%s/conversation/usage-limit/resume"
+		account = "/api/v1/agents/accounts/sessions/%s"
+	)
+	f := newGateFixture(t)
+	for _, tc := range []struct {
+		level, session, path string
+		status               int
+		reason               string
+	}{
+		{access.LevelRead, "api-1", agent, 403, access.ReasonLevel},
+		{access.LevelRead, "api-1", resume, 403, access.ReasonLevel},
+		{access.LevelRead, "api-1", account, 403, access.ReasonLevel},
+		{access.LevelOperate, "api-1", agent, 200, ""},
+		{access.LevelOperate, "api-1", resume, 200, ""},
+		{access.LevelOperate, "api-1", account, 403, access.ReasonLevel},
+		{access.LevelManage, "api-1", account, 200, ""},
+		{access.LevelManage, "web-1", agent, 403, access.ReasonProject},
+		{access.LevelManage, "web-1", resume, 403, access.ReasonProject},
+		{access.LevelManage, "web-1", account, 403, access.ReasonProject},
+	} {
+		name := tc.level + tc.session + tc.path
+		method := http.MethodPost
+		if tc.path == account {
+			method = http.MethodPut
+		}
+		call := gateCall{method: method, path: fmt.Sprintf(tc.path, tc.session), body: "{}", token: f.token(name, tc.level, "api")}
+		if status, _, reason := f.do(call); status != tc.status || reason != tc.reason {
+			t.Errorf("%s = %d %q, want %d %q", name, status, reason, tc.status, tc.reason)
+		}
+		if _, _, err := f.registry.Revoke(name); err != nil {
+			t.Fatal(err)
+		}
+		if status, code, _ := f.do(call); status != http.StatusUnauthorized || code != "AGENT_TOKEN_INVALID" {
+			t.Errorf("%s once revoked = %d %q", name, status, code)
+		}
 	}
 }
 
@@ -722,6 +768,57 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 		}
 		if hasBrowser := strings.Contains(string(body), `"name":"browser"`); hasBrowser != tc.wantBrowser {
 			t.Fatalf("%s: hasBrowser = %v, want %v (body=%s)", name, hasBrowser, tc.wantBrowser, body)
+		}
+	}
+}
+
+func TestMessageFilesUseTextGrants(t *testing.T) {
+	f := newGateFixture(t)
+	token := f.token("scoped", access.LevelOperate, "api")
+	read := f.token("read", access.LevelRead)
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: f.registry}, ControlDeps{})
+	for _, tc := range []struct{ path, token string }{
+		{"/sessions", token}, {"/sessions/web-1/send", read}, {"/sessions/web-1/conversation/steer-or-send", read},
+	} {
+		body, typ, _, err := messagefiles.Encode(json.RawMessage(`{"projectId":"web","message":"hi","clientMessageId":"test"}`), []messagefiles.File{{Name: "notes.txt", Size: 1, SHA256: strings.Repeat("0", 64)}}, []io.Reader{strings.NewReader("a")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, body)
+		req.Header.Set("Content-Type", typ)
+		req.Header.Set("X-AO-Attachment-Upload", "1")
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "GRANT_REFUSED") {
+			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestMessageFilesRejectInvalidCallerBeforeReadingManifest(t *testing.T) {
+	f := newGateFixture(t)
+	read := f.token("scoped", access.LevelRead, "api")
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: f.registry}, ControlDeps{})
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{"/sessions", access.TokenPrefix + "invalid", http.StatusUnauthorized},
+		{"/sessions", read, http.StatusForbidden},
+		{"/sessions/api-1/send", read, http.StatusForbidden},
+		{"/sessions/api-1/conversation/steer-or-send", read, http.StatusForbidden},
+	} {
+		const invalid = "invalid multipart request"
+		body := strings.NewReader(invalid)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, body)
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=example")
+		req.Header.Set(attachmentUploadHeader, "1")
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.status || body.Len() != len(invalid) {
+			t.Fatalf("%s: %d, unread %d: %s", tc.path, w.Code, body.Len(), w.Body.String())
 		}
 	}
 }

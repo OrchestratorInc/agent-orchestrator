@@ -204,6 +204,7 @@ npm run web:preview    # Interactive web preview on a free port (Rosé Pine dark
 npm run web:preview -- --stop   # Stop this worktree's preview server and captures
 npm run dev:web        # Bare Vite renderer dev server (no preview bridge)
 npm run dev            # Full Electron dev app + daemon (only when Electron/native/daemon behavior is needed)
+AO_DEV_SKIP_INTRO=1 npm run dev   # Same, without onboarding, tips and offers; leave it out to work on those
 ```
 
 `web:capture` and `web:preview` strip inherited `AO_*` env vars, pick a free loopback port, disable macOS translucency so headless screenshots have a solid background, apply the Rosé Pine dark theme at a fixed `1440x900` viewport, and answer read-only `/api/v1/*` routes from in-memory fixtures (refusing mutating requests with `405`). Pass `--daemon http://127.0.0.1:<port>` to load a frozen, read-only `GET` snapshot from an isolated dev daemon (port `3001` and non-loopback hosts are refused so real user data is never touched). Use `web:capture --url http://127.0.0.1:<port>` to reuse a running `web:preview` server across captures.

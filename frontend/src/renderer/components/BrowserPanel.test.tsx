@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	BrowserPanel,
 	BrowserPanelView,
-	BrowserTopTabDragOverlay,
 	restrictBrowserTopTabDragToTabStrip,
 	useBrowserAnnotationQueue,
 } from "./BrowserPanel";
@@ -427,6 +426,30 @@ describe("BrowserPanel", () => {
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByRole("search")).not.toBeInTheDocument();
 		expect(hookState.stopFindInPage).toHaveBeenCalledTimes(2);
+	});
+
+	it("closes desktop Find when switching to an agent tab", () => {
+		const local = { id: "t1", url: "http://localhost:3000/", title: "Local", active: true };
+		const agent = { id: "a1", url: "https://example.test/", title: "Agent page", active: false, remote: { tabId: "R1" } };
+		hookState.tabs = [local, agent];
+		hookState.findOpenRequest = 1;
+		const panel = () => (
+			<TooltipProvider>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />
+			</TooltipProvider>
+		);
+		const view = render(panel());
+		expect(screen.getByRole("search")).toBeInTheDocument();
+
+		hookState.activeTabId = agent.id;
+		hookState.tabs = [{ ...local, active: false }, { ...agent, active: true }];
+		view.rerender(panel());
+		expect(screen.queryByRole("search")).not.toBeInTheDocument();
+
+		hookState.activeTabId = local.id;
+		hookState.tabs = [local, agent];
+		view.rerender(panel());
+		expect(screen.queryByRole("search")).not.toBeInTheDocument();
 	});
 
 	it("supports consecutive address-bar navigations after refocusing", async () => {
@@ -1362,21 +1385,6 @@ describe("BrowserPanel", () => {
 		expect(hookState.selectTab).toHaveBeenCalledWith("t1");
 	});
 
-	it("renders the complete tab chrome in the drag overlay", () => {
-		render(
-			<BrowserTopTabDragOverlay
-				tab={{ id: "t1", url: "http://localhost:3000/", title: "First app", active: true }}
-			/>,
-		);
-
-		const overlay = screen.getByTestId("browser-tab-drag-overlay");
-		expect(overlay).toHaveClass("browser-panel__tab--drag-overlay");
-		expect(overlay).toHaveAttribute("data-dragging");
-		expect(overlay).toHaveTextContent("First app");
-		expect(overlay.querySelector("[data-terminal-tab-frame][data-active]")).not.toBeNull();
-		expect(overlay.querySelector('button[aria-label="Close tab First app"]')).not.toBeNull();
-	});
-
 	it("moves browser tab focus and selection with arrow keys", async () => {
 		hookState.tabs = [
 			{ id: "t1", url: "http://localhost:3000/", title: "First app", active: true },
@@ -1498,11 +1506,6 @@ describe("BrowserPanel", () => {
 
 		expect(screen.getByRole("tab", { name: "New tab" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Close tab New tab" })).toBeInTheDocument();
-	});
-
-	it("shows the empty tab's close icon in its drag overlay", () => {
-		render(<BrowserTopTabDragOverlay tab={{ id: "t1", url: "about:blank", title: "", active: true }} />);
-		expect(screen.getByTestId("browser-tab-drag-overlay").querySelector('button[aria-label="Close tab New tab"]')).not.toBeNull();
 	});
 
 	it("shows no placeholder tab when empty and still offers the new tab button", async () => {

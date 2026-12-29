@@ -4,6 +4,7 @@ import {
 	isQueryRefinement,
 	MACHINE_SEARCH_GATHER_MS,
 	MACHINE_SEARCH_TIMEOUT_MS,
+	MACHINE_SEARCH_WAITING_ROWS,
 	mergeNewestFirst,
 	orderMachineSearchResults,
 	pickMachineSearchRows,
@@ -45,7 +46,8 @@ type Shown = { query: string; rows: MachineSearchResult[] };
  * MACHINE_SEARCH_GATHER_MS has passed since this machine did. Machines that
  * answered by then are ranked in together. A machine that answers later (up to
  * its six-second limit) adds its rows below the ones on screen, so a slow
- * machine neither holds the list back nor moves the row under the cursor.
+ * machine neither holds the list back nor moves the row under the cursor. Only
+ * the first MACHINE_SEARCH_WAITING_ROWS show until every machine is done.
  *
  * This machine gets the same deadline as every remote one,
  * MACHINE_SEARCH_TIMEOUT_MS. A local search that has neither answered nor
@@ -97,9 +99,10 @@ export function useMachineSearchRows({ query, local, localFailed, remote, limit 
 		// A failed local search still follows the order a remote applied.
 		const sortedBy = local ?? answers.find((answer) => answer.sort);
 		const ordered = orderMachineSearchResults(answers, mergeNewestFirst(sortedBy));
-		const rows = pickMachineSearchRows(ordered, limit, shown.query === query ? shown.rows : []);
+		const room = remoteSettled ? limit : Math.min(limit, MACHINE_SEARCH_WAITING_ROWS);
+		const rows = pickMachineSearchRows(ordered, room, shown.query === query ? shown.rows : []);
 		return { query, rows, current: true };
-	}, [limit, local, query, ready, remote.answers, remoteForQuery]);
+	}, [limit, local, query, ready, remote.answers, remoteForQuery, remoteSettled]);
 
 	useEffect(() => {
 		shownRef.current = { query: result.query, rows: result.rows };

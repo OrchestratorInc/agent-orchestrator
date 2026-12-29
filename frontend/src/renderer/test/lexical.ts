@@ -151,5 +151,7 @@ export function drawnComposerPlaceholder(field: HTMLElement): string | null {
 	if (suggestion) return `suggestion: ${suggestion.textContent}`;
 	const hint = box.querySelector<HTMLElement>('[data-slot="composer-placeholder"]');
 	if (!hint) return null;
-	return hint.style.opacity === "0" ? `fading: ${hint.textContent}` : hint.textContent;
+	// A hint with a narrow-field short form draws the full text at test widths.
+	const text = hint.querySelector("[data-placeholder-full]")?.textContent ?? hint.textContent;
+	return hint.style.opacity === "0" ? `fading: ${text}` : text;
 }

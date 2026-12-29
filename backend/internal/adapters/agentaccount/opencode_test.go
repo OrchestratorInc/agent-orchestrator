@@ -421,9 +421,9 @@ exit 1`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantHome := "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home")
-		if !strings.Contains(string(env), wantHome+"\n") || !strings.Contains(string(env), "OPENCODE_DB=opencode.db\n") {
-			t.Fatalf("CLI env = %q, want %q and OPENCODE_DB=opencode.db", env, wantHome)
+		wantDB := filepath.Join(parent, "opencode-v2-home", "opencode", "opencode.db")
+		if want := "OPENCODE_DB=" + wantDB + "\nXDG_DATA_HOME=" + parent + "\n"; string(env) != want {
+			t.Fatalf("CLI env = %q, want %q", env, want)
 		}
 	})
 

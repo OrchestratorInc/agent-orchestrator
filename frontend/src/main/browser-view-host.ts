@@ -93,7 +93,6 @@ import {
   type BrowserFindStopInput,
   type BrowserNavState,
   type BrowserNavigateInput,
-  type BrowserPopupOptions,
   type BrowserRect,
   type BrowserRuntimeState,
   type BrowserSessionEntry,
@@ -587,7 +586,7 @@ export function createBrowserViewHost(
     activate: boolean,
     syncNativeOnActivate = false,
     preferredTabId?: string,
-    popupOptions?: BrowserPopupOptions,
+    nativePopup?: { webContents: WebContents; openerTabId: string },
     initialPendingNavigation?: BrowserEntry["pendingNavigation"],
   ): BrowserEntry => {
     if (session.tabs.size > 0) session.livePreviewPending = false;
@@ -612,7 +611,7 @@ export function createBrowserViewHost(
     options.prepareBrowserPartition?.(session.profilePartition);
     const view = new options.WebContentsView({
       webPreferences,
-      ...(popupOptions?.webContents ? { webContents: popupOptions.webContents } : {}),
+      ...(nativePopup ? { webContents: nativePopup.webContents } : {}),
     });
     applyBrowserViewBounds(view, OFFSCREEN_BOUNDS, false);
     options.mainWindow.contentView.addChildView(view);
@@ -709,7 +708,7 @@ export function createBrowserViewHost(
         tabsByWebContentsId.delete(closedContents.id);
         return;
       }
-      closeTab(session, tabId, undefined, true, closedContents);
+      closeTab(session, tabId, nativePopup?.openerTabId, true, closedContents);
     });
     view.webContents.on("found-in-page", (_event, result) => {
       if (
@@ -843,7 +842,9 @@ export function createBrowserViewHost(
         // WebContents. Chromium then preserves the WindowProxy and opener.
         const popup = createTab(
           session, false, false, undefined,
-          windowOptions.webContents ? windowOptions : undefined,
+          windowOptions.webContents
+            ? { webContents: windowOptions.webContents, openerTabId: entry.tabId }
+            : undefined,
           popupPending,
         );
         // OpenURLFromTab (e.g. a target=_blank link) may have no native guest.
@@ -1040,7 +1041,7 @@ export function createBrowserViewHost(
     // A newly-created WebContentsView reports about:blank before its renderer
     // has actually been initialized. CDP commands can hang until that initial
     // document has completed, so make readiness explicit for every tab.
-    entry.ready = popupOptions
+    entry.ready = nativePopup
       ? new Promise<void>((resolve) => {
           const done = () => resolve();
           view.webContents.on("dom-ready", done);
@@ -2069,6 +2070,10 @@ export function createBrowserViewHost(
     session.activeTabId = tabId;
     if (session.visible && previous !== next) syncTabThrottling(session);
     if (previous && previous !== next) {
+      if (next.agentTab !== undefined && previous.findState.query) {
+        previous.view.webContents.stopFindInPage("clearSelection");
+        resetFindState(previous, false);
+      }
       previous.driver().show(false);
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
       // leaving the app does; the final wording still reaches the page.
@@ -2335,12 +2340,22 @@ export function createBrowserViewHost(
   };
   const focusFind = (session: BrowserSessionEntry): void => {
     lastUsedViewId = session.viewId;
+    const entry = activeEntry(session);
+    if (entry.agentTab !== undefined) {
+      const contents = entry.view.webContents;
+      if (!options.isAgentBrowserUrl?.(contents.getURL())) return;
+      contents.focus();
+      const modifier = options.isMac ? "metaKey" : "ctrlKey";
+      void contents.executeJavaScript(
+        `document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ${modifier}: true, bubbles: true, cancelable: true }))`,
+      ).catch(() => undefined);
+      return;
+    }
     if (typeof shellWebContents.isFocused === "function") {
       if (!shellWebContents.isFocused()) shellWebContents.focus();
     } else {
       shellWebContents.focus();
     }
-    const entry = activeEntry(session);
     shellWebContents.send("browser:findOpen", publicFindState(entry));
   };
   function attachBrowserShortcuts(

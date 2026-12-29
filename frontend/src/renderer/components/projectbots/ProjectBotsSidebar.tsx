@@ -106,6 +106,20 @@ export function orchestratorSidebarLayout(sorted: readonly BotWorkspace[], pinne
 	return { pinned: sorted.filter(isPinned), places: orderPlaces(groupOrchestratorsByPlace(sorted.filter((project) => !isPinned(project)), remoteHosts), placeOrder) };
 }
 
+export function orchestratorPlacesLabelled({ pinned, places }: { pinned: readonly BotWorkspace[]; places: readonly OrchestratorPlace[] }) {
+	return pinned.length > 0 || places.length > 1 || places[0]?.kind === "host";
+}
+
+export function shownSidebarOrchestrators(layout: { pinned: readonly BotWorkspace[]; places: readonly OrchestratorPlace[] }, view: { pinnedOpen: boolean; collapsedPlaces: readonly string[] }) {
+	const folded = new Set(orchestratorPlacesLabelled(layout) ? view.collapsedPlaces : []);
+	return [...(view.pinnedOpen ? layout.pinned : []), ...layout.places.flatMap((place) => (folded.has(place.key) ? [] : place.projects))];
+}
+
+export function orchestratorPlaceKey(project: BotWorkspace) {
+	if (project.hostId) return `host:${project.hostId}`;
+	return project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud ? "cloud" : "local";
+}
+
 function orderPlaces(places: OrchestratorPlace[], order: readonly string[]): OrchestratorPlace[] {
 	if (!order.length) return places;
 	const rank = (place: OrchestratorPlace) => {
@@ -121,7 +135,7 @@ function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts:
 	const hosts = new Map<string, BotWorkspace[]>();
 	for (const project of listed) {
 		if (project.hostId) hosts.set(project.hostId, [...(hosts.get(project.hostId) ?? []), project]);
-		else if (project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud) cloud.push(project);
+		else if (orchestratorPlaceKey(project) === "cloud") cloud.push(project);
 		else local.push(project);
 	}
 	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));

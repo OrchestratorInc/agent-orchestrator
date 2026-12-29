@@ -6,7 +6,7 @@ import { aoBridge } from "../../lib/bridge";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { ElicitationDock } from "./ElicitationDock";
-import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
+import codexInput from "../../../../../backend/pkg/chatdriver/codexappserver/testdata/user_input.json";
 
 function render(ui: ReactElement) {
 	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -537,7 +537,7 @@ describe("ElicitationDock", () => {
 
 		// The hidden label keeps the accessible name; the placeholder is what shows.
 		const other = screen.getByLabelText("Other approach");
-		expect(other).toHaveAttribute("placeholder", "Other approach…");
+		expect(other).toHaveAttribute("placeholder", "Or type your own answer");
 	});
 
 	it("picks a choice with its number key and jumps to Other with 0", async () => {

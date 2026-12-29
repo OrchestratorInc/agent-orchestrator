@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
@@ -78,6 +79,7 @@ type APIDeps struct {
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	Notify             func(context.Context, ports.NotificationIntent) error
+	CloudAccess        controllers.CloudAccessStore
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -85,6 +87,7 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
 	Routines           controllers.RoutineStatusService
+	SessionFolders     controllers.SessionFolderService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
@@ -101,6 +104,7 @@ type APIDeps struct {
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
+	SideArtifacts controllers.SideArtifactOwner
 	BotMentions   controllers.BotMentioner
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
@@ -233,6 +237,7 @@ type API struct {
 	agentAccounts *controllers.AgentAccountsController
 	projects      *controllers.ProjectsController
 	sessions      *controllers.SessionsController
+	cloudAccess   *controllers.CloudAccessController
 	sessionForks  *controllers.SessionForksController
 	automations   *controllers.AutomationsController
 	desktop       *controllers.DesktopWorkspaceController
@@ -243,6 +248,7 @@ type API struct {
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
 	routines      *controllers.RoutinesController
+	folders       *controllers.SessionFoldersController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
@@ -283,6 +289,13 @@ type API struct {
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
+	api := newAPIControllers(cfg, deps, log)
+	// The event stream pushes chat rows built by the conversation page's own read.
+	api.events.ChatPages = api.conversations
+	return api
+}
+
+func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	return &API{
 		cfg:  cfg,
 		deps: deps,
@@ -310,6 +323,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			SideChats:                deps.SideArtifacts,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShareLinks:               deps.ShareLinks,
@@ -320,7 +334,9 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			LatestMessages:           deps.LatestMessages,
 			ReadStates:               deps.SessionReads,
 			Notify:                   deps.Notify,
+			CloudAccess:              deps.CloudAccess,
 		},
+		cloudAccess:   &controllers.CloudAccessController{Store: deps.CloudAccess},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
@@ -330,6 +346,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
+		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -364,7 +381,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
-		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, ChatDeltas: deps.ChatDeltas},
+		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, CredentialRevoked: accessDeviceRevoked(deps.AccessDevices), ChatDeltas: deps.ChatDeltas},
 	}
 }
 
@@ -373,13 +390,13 @@ const attachmentUploadHeader = "X-AO-Attachment-Upload"
 // Covers Chrome mode's 120s first-use session consent prompt plus command execution.
 const browserCommandBudget = 3 * time.Minute
 
-// moveCaptureRoute reports a move route that reads a session's whole worktree
-// or fetches origin, either of which can outlast the default request budget.
+// moveCaptureRoute reports a move route that reads a session's whole worktree,
+// fetches origin or waits for a clone, any of which can outlast the request budget.
 // move/targets fetches origin once for each project with the repository.
 func moveCaptureRoute(req *http.Request) bool {
 	switch chi.RouteContext(req.Context()).RoutePattern() {
 	case "/api/v1/sessions/{sessionId}/move/export", "/api/v1/sessions/{sessionId}/move/preview", "/api/v1/sessions/{sessionId}/move/transcript",
-		"/api/v1/sessions/move/targets":
+		"/api/v1/sessions/move/targets", "/api/v1/sessions/move/clone":
 		return true
 	}
 	return false
@@ -534,9 +551,11 @@ func (a *API) Register(root chi.Router) {
 						// over a minute for a large imported Codex thread. A move from
 						// AO Cloud fetches its branch from origin before the spawn.
 						if attachmentUploadRoute(req) ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(timeout, 10*time.Minute)
+						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							budget = max(timeout, 30*time.Minute)
 						}
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
@@ -544,9 +563,14 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
+					// Git ends itself when origin goes quiet; this only bounds a slow connection.
+					if moveCaptureRoute(req) {
+						clone.ServeHTTP(w, req)
+						return
+					}
 					// An import scan reads every local history. Preparing an artifact
 					// snapshot copies and hashes a file of up to 2 GiB within the request.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) || artifactSnapshotWorkRoute(req) {
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}
@@ -594,6 +618,7 @@ func (a *API) Register(root chi.Router) {
 			a.agentAccounts.Register(r)
 			a.projects.Register(r)
 			a.sessions.Register(r)
+			a.cloudAccess.Register(r)
 			a.sessionForks.Register(r)
 			a.automations.Register(r)
 			a.desktop.Register(r)
@@ -604,6 +629,7 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.followUps.Register(r)
 			a.routines.Register(r)
+			a.folders.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
 			a.attention.Register(r)
@@ -682,6 +708,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 	}
 	switch route {
 	case "/api/v1/sessions",
+		"/api/v1/cloud-spawns",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",
@@ -790,6 +817,20 @@ func deviceCommandRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// accessDeviceRevoked reports whether a request's paired-device credential has
+// been revoked since it was accepted, or nil without a device registry. Unpairing
+// keeps the device's open connections (one carries the unpair response), and a
+// relayed connection is not closed by the LAN listener, so a long-lived stream
+// asks this before it reads a transcript.
+func accessDeviceRevoked(devices *mobilebridge.AccessDevices) func(requestscope.Credential) bool {
+	if devices == nil {
+		return nil
+	}
+	return func(credential requestscope.Credential) bool {
+		return credential.Kind == requestscope.CredentialDevice && !devices.Has(credential.DeviceID)
+	}
 }
 
 // accessDeviceName looks a paired device's name up by ID, or nil without a

@@ -43,8 +43,8 @@ const SHORTCUT_COMMANDS: { id: AppShortcutId; keywords: string[]; session?: true
 	{ id: "close-shell-terminal", keywords: ["close terminal"], session: true },
 	{ id: "reopen-closed-tab", keywords: ["undo close", "restore tab"], session: true },
 	{ id: "archive-session", keywords: ["hide", "done"], session: true },
-	{ id: "open-in-editor", keywords: ["vscode", "cursor", "ide", "code", "zed"], session: true },
-	// Copies the worktree path on this machine; a Cloud or remote session has none here.
+	// Both act on the worktree on this machine; a Cloud or remote session has none here.
+	{ id: "open-in-editor", keywords: ["vscode", "cursor", "ide", "code", "zed"], session: "local" },
 	{ id: "copy-session-path", keywords: ["worktree", "folder", "directory", "clipboard"], session: "local" },
 	{ id: "model-picker", keywords: ["switch model", "llm", "gpt", "claude", "opus", "sonnet"], session: true },
 	{ id: "toggle-inspector", keywords: ["show", "hide", "right panel", "details panel"], session: true },
