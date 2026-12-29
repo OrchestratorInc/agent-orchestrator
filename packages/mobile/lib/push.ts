@@ -229,12 +229,11 @@ function sameDaemon(reg: Registration, cfg: ServerConfig): boolean {
 // only runs for notifications received while the JS runtime is alive/foreground).
 export function configurePushHandler(): void {
 	Notifications.setNotificationHandler({
-		handleNotification: async () => ({
-			shouldShowBanner: false,
-			shouldShowList: false,
-			shouldPlaySound: false,
-			shouldSetBadge: false,
-		}),
+		handleNotification: async ({ request }) => {
+			// A reply that could not be sent is shown wherever it was typed.
+			const show = request.content.data?.replyNotSent === true;
+			return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: false };
+		},
 	});
 }
 

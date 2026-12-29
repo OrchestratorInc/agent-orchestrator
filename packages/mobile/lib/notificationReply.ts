@@ -1,0 +1,115 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
+import { AoError } from "../../shared/telemetry/ao-error";
+import { resumeSessionAgent } from "./api";
+import { getConversationPage, resolveInput, sendConversationMessage } from "./chat/api";
+import { cardQuestions, plainOption, withAnswer, type InputAnswers } from "./chat/orchestratorQuestion";
+import type { ConversationActivity } from "./chat/types";
+import type { ServerConfig } from "./config";
+import { connectToHost } from "./connectRuntime";
+import { userFacingError } from "./connectionError";
+import { contentHash } from "./contentHash";
+import { notificationResponseKey, REPLY_ACTION } from "./launchNotification";
+
+/** The daemon puts this category on what takes a written answer (replyCategoryID in its push dispatcher). */
+export const REPLY_CATEGORY = "reply";
+
+const REPLIED_KEY = "ao.notification.replied.v1";
+const REPLIES_REMEMBERED = 20;
+const OPEN_THE_CHAT = "Open the chat to answer.";
+
+type ReplyData = { type?: string; hostId?: string; sessionId?: string; notificationId?: string; questionId?: string };
+
+/** The background task gets the content as native keeps it, its data still a string. */
+function replyData(content: Notifications.NotificationContent & { dataString?: string }): Record<string, unknown> {
+	return content.data ?? (content.dataString ? JSON.parse(content.dataString) as Record<string, unknown> : {});
+}
+
+export async function registerReplyCategory(): Promise<void> {
+	await Notifications.setNotificationCategoryAsync(REPLY_CATEGORY, [{
+		identifier: REPLY_ACTION,
+		buttonTitle: "Reply",
+		textInput: { submitButtonTitle: "Send", placeholder: "Message" },
+		options: { opensAppToForeground: false, isAuthenticationRequired: true },
+	}]);
+}
+
+/** What a typed answer gives the question: the option it names, else its own words where the question takes them. */
+export function writtenAnswer(activity: ConversationActivity, harness: string | undefined, text: string): InputAnswers | undefined {
+	const questions = cardQuestions(activity, harness);
+	const question = questions?.length === 1 ? questions[0] : undefined;
+	if (!question) return undefined;
+	const said = text.toLowerCase();
+	const option = question.options.find(({ value, label }) => [value, label, plainOption(label)].some((name) => name.toLowerCase() === said));
+	if (option) return withAnswer({}, question, question.name, question.multi ? [option.value] : option.value);
+	if (!question.other || (question.other.maxLength !== undefined && text.length > question.other.maxLength)) return undefined;
+	return withAnswer({}, question, question.other.name, text);
+}
+
+async function deliver(config: ServerConfig, data: ReplyData & { sessionId: string }, text: string, clientMessageId: string): Promise<void> {
+	const page = await getConversationPage(config, data.sessionId);
+	const open = page.items.flatMap((item) => item.kind === "activity" && item.status === "pending" && (item.activityKind === "approval" || item.activityKind === "user_input") ? [item] : []);
+	const wake = async () => { if (page.controller.state === "stopped") await resumeSessionAgent(config, data.sessionId); };
+	if (data.type === "needs_input") {
+		const question = open.find(({ id, activityKind }) => activityKind === "user_input" && id === data.questionId);
+		if (!question?.requestId) throw new AoError("REPLY_QUESTION_CLOSED", "This question is no longer open.");
+		const answers = writtenAnswer(question, page.harness, text);
+		if (!answers) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
+		await wake();
+		await resolveInput(config, data.sessionId, question.requestId, "accept", answers);
+		return;
+	}
+	if (open.length) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
+	await wake();
+	await sendConversationMessage(config, data.sessionId, { text, clientMessageId });
+}
+
+const running = new Map<string, Promise<void>>();
+
+/**
+ * Android hands one reply to both the background task and the app's listener,
+ * and again to the next launch when the app was closed, so each is taken once.
+ */
+export function replyFromNotification(response: Notifications.NotificationResponse): Promise<void> {
+	const key = `${notificationResponseKey(response)}:${contentHash(response.userText ?? "")}`;
+	const started = running.get(key);
+	if (started) return started;
+	const run = reply(response, key);
+	running.set(key, run);
+	return run;
+}
+
+async function settledReplies(): Promise<string[]> {
+	const saved = await AsyncStorage.getItem(REPLIED_KEY).catch(() => null);
+	return saved ? JSON.parse(saved) as string[] : [];
+}
+
+async function reply(response: Notifications.NotificationResponse, key: string): Promise<void> {
+	const settled = await settledReplies();
+	if (settled.includes(key)) return;
+	const { identifier, content } = response.notification.request;
+	const raw = replyData(content);
+	const data = raw as ReplyData;
+	const text = response.userText?.trim();
+	if (!text) return;
+	try {
+		if (!data.hostId || !data.sessionId) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
+		const connected = await connectToHost(data.hostId, { refreshEndpoints: false });
+		if (!connected.ok) throw new AoError("MACHINE_UNREACHABLE", connected.reason === "unknown-host" ? "This phone is no longer paired with that machine." : "Your machine didn't answer.");
+		await deliver(connected.config, { ...data, sessionId: data.sessionId }, text, `notification-${data.notificationId ?? identifier}-${contentHash(text)}`);
+		await Notifications.dismissNotificationAsync(identifier).catch(() => {});
+	} catch (cause) {
+		// In the same notification's place: Android keeps showing one that was replied to, as if the reply had gone.
+		await Notifications.scheduleNotificationAsync({
+			identifier,
+			content: {
+				title: "Reply not sent",
+				body: `${userFacingError(cause)}\n“${text}”`,
+				data: { ...raw, replyNotSent: true },
+			},
+			trigger: Platform.OS === "android" ? { channelId: "default" } : null,
+		}).catch(() => {});
+	}
+	await AsyncStorage.setItem(REPLIED_KEY, JSON.stringify([...settled, key].slice(-REPLIES_REMEMBERED))).catch(() => {});
+}

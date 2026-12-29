@@ -12,6 +12,13 @@ import * as Notifications from "expo-notifications";
 
 export const HANDLED_NOTIFICATION_KEY = "ao.notification.handled.v1";
 
+export const REPLY_ACTION = "reply";
+
+/** A reply typed in the notification: notificationReplyTask sends it, and it opens nothing. */
+export function isNotificationReply(response: Notifications.NotificationResponse): boolean {
+	return response.actionIdentifier === REPLY_ACTION;
+}
+
 export function notificationResponseKey(response: Notifications.NotificationResponse): string {
 	return JSON.stringify([response.notification.request.identifier, response.actionIdentifier, response.notification.date]);
 }
@@ -27,7 +34,7 @@ let launch: Promise<Notifications.NotificationResponse | null> | null = null;
 export function launchNotificationResponse(): Promise<Notifications.NotificationResponse | null> {
 	launch ??= (async () => {
 		const response = await Notifications.getLastNotificationResponseAsync().catch(() => null);
-		if (!response) return null;
+		if (!response || isNotificationReply(response)) return null;
 		const handled = await AsyncStorage.getItem(HANDLED_NOTIFICATION_KEY).catch(() => null);
 		if (handled === notificationResponseKey(response)) return null;
 		await markNotificationResponseHandled(response);
