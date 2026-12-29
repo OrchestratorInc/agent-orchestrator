@@ -2156,6 +2156,21 @@ describe("sent message recall", () => {
 		expect(onSend.mock.calls[0]?.[1]).toBeUndefined();
 	});
 
+	it("puts an image pasted right after typing inline, before the typed text is published", async () => {
+		const path = ".ao/attachments/attachment-fast-paste.png";
+		const { field } = renderComposer({ onStageAttachments: vi.fn().mockResolvedValue([path]) });
+		await act(async () => {
+			field.focus();
+			(field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor?.dispatchCommand(
+				CONTROLLED_TEXT_INSERTION_COMMAND,
+				"compare",
+			);
+		});
+		fireEvent.paste(field, { clipboardData: clipboardData([png("fast.png")]) });
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toBe(`compare ${path} `);
+	});
+
 	it("waits for a pasted image to finish staging before recalling, so its chip survives", async () => {
 		const path = ".ao/attachments/attachment-history-staging.png";
 		const staging = deferred<string[]>();
@@ -4764,6 +4779,27 @@ describe("sending a dictated message", () => {
 			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
 		} finally {
 			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
+	});
+	it("dictates into a remote session's draft without sending it, unless dictation is off", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previousDictation = useUiStore.getState().dictation;
+		const onSend = vi.fn();
+		useUiStore.setState({ dictation: true });
+		const view = render(<ChatComposer onSend={onSend} remoteHost />);
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			emit({ type: "end", text: "Fix the remote build." });
+			expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("Fix the remote build.");
+			expect(onSend).not.toHaveBeenCalled();
+			act(() => useUiStore.setState({ dictation: false }));
+			expect(screen.queryByRole("button", { name: /^Dictate$/ })).toBeNull();
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ dictation: previousDictation });
 		}
 	});
 	it("streams dictated words and keeps each recording's words in order across restarts", async () => {

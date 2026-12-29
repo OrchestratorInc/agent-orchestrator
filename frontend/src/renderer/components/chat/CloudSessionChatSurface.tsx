@@ -15,7 +15,7 @@ import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { readSecret, type SecretReference } from "../../hooks/useSecretAccounts";
-import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, SECRET_FILES_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, SECRET_FILES_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -109,7 +109,8 @@ import type { SharedPerson } from "../../lib/person-color";
 import { flushSync } from "react-dom";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
 import type { ComposerMentionSource } from "./ChatComposer";
-import { mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, type ComposerMention } from "../../lib/cloud-mentions";
+import type { ComposerBot } from "./botMentions";
+import { eventMentions, mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, type ComposerMention } from "../../lib/cloud-mentions";
 import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/cloud-notifications";
 import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
@@ -2827,7 +2828,7 @@ export function CloudSessionChatSurface({
 			const key = clientMessageId ?? crypto.randomUUID();
 			const composerEpoch = leaseRef.current.epoch;
 			const held = heldSequence(session.id);
-			showSend({ clientMessageId: key, kind: "steer", payload: { turnId: workerTurn.id, text, ...(mentions?.length ? { mentions } : {}) } });
+			showSend({ clientMessageId: key, kind: "steer", payload: { turnId: workerTurn.id, text, ...(mentions?.length ? { mentions: eventMentions(mentions) } : {}) } });
 			let accepted;
 			try {
 				accepted = await client.steerTurn(cloud.orgId, session.id, workerTurn.id, {
@@ -2931,7 +2932,7 @@ export function CloudSessionChatSurface({
 		})));
 		showSend({
 			clientMessageId, kind: "message", ...(preview.steer ? { steerInto: workerTurn?.id } : {}),
-			payload: { text: preview.text, attachments, ...(preview.mentions?.length ? { mentions: preview.mentions } : {}) },
+			payload: { text: preview.text, attachments, ...(preview.mentions?.length ? { mentions: eventMentions(preview.mentions) } : {}) },
 		});
 		return () => settleSend(cloud?.orgId, session.id, clientMessageId);
 	};
@@ -3244,7 +3245,8 @@ export function CloudSessionChatSurface({
 		enabled: mentionsOn && settledMentionQuery !== undefined,
 		staleTime: 30_000,
 		retry: false,
-		placeholderData: (previous) => previous,
+		// Another chat's list never stands in for this one's: it can offer this chat's own orchestrator.
+		placeholderData: (previous, query) => query?.queryKey[2] === (cloud?.orgId ?? "") && query.queryKey[3] === session.id ? previous : undefined,
 		queryFn: ({ signal }) => probeCloudInbox(baseUrl, () =>
 			client.listMentionCandidates(cloud?.orgId ?? "", session.id, { q: (settledMentionQuery ?? "").trim(), limit: 20 }, { signal })),
 	});
@@ -3254,6 +3256,11 @@ export function CloudSessionChatSurface({
 		workspaceName: activeOrg?.id === cloud?.orgId ? mentionWorkspaceName(activeOrg?.displayName) : undefined,
 		selfUserId: me,
 	} : undefined, [activeOrg?.displayName, activeOrg?.id, cloud?.orgId, me, mentionCandidates.data, mentionsOn]);
+	// The organization's other Cloud orchestrators this person can write to; never this computer's or another machine's.
+	const composerBots = useMemo<ComposerBot[] | undefined>(() => {
+		const orchestrators = mentionsOn && offering.features.includes(ORCHESTRATOR_MENTIONS_FEATURE) ? mentionCandidates.data?.orchestrators : undefined;
+		return orchestrators?.length ? orchestrators.map(({ projectId, name, look }) => ({ id: projectId, name, look })) : undefined;
+	}, [mentionCandidates.data?.orchestrators, mentionsOn, offering.features]);
 	// A chip naming this person, or a team a mention reached them through, is tinted.
 	// Read from the cache: the shell's bell is the inbox's one fetching observer.
 	const inbox = useCachedQueryData<CloudCpNotificationListResponse>(cloudInboxQueryKey(baseUrl, userId), true);
@@ -3676,8 +3683,10 @@ export function CloudSessionChatSurface({
 				const filesSteerable = !files.attachmentIds.length || offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE);
 				// A steer cannot carry quotes or the quotesOthers mark either.
 				const quoted = Boolean(excerpts?.length) || (!files.attachmentIds.length && !attachments?.length && quotesComment(files.text));
-				const steersFromQueue = (files.attachmentIds.length > 0 || quoted) && queuedSteerOffered && filesSteerable;
-				if (steersFromQueue || quoted) {
+				const steersFromQueue = !mentions?.some((mention) => mention.kind === "bot") && (files.attachmentIds.length > 0 || quoted) && queuedSteerOffered && filesSteerable;
+				// Nor does a steer reach a mentioned orchestrator: the message waits its turn here and goes to them now.
+				const namesOrchestrator = Boolean(mentions?.some((mention) => mention.kind === "bot"));
+				if (steersFromQueue || quoted || namesOrchestrator) {
 					// Sent as a message, which carries its files and quotes, then steered in from the queue: a steer
 					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
 					// A quote that cannot be steered so is queued with the message rather than dropped.
@@ -3690,7 +3699,7 @@ export function CloudSessionChatSurface({
 						payload: {
 							...cloudMessageBody(message.sentText, display),
 							...(message.attachmentIds.length ? { attachments: sentCloudAttachments(text, message.attachmentIds) } : {}),
-							...(mentions?.length ? { mentions } : {}),
+							...(mentions?.length ? { mentions: eventMentions(mentions) } : {}),
 						},
 					});
 					return send.mutateAsync({
@@ -3774,7 +3783,7 @@ export function CloudSessionChatSurface({
 					payload: {
 						...cloudMessageBody(sentText, content.length ? { text: message.displayText, content } : undefined),
 						...(message.attachmentIds.length ? { attachments: sentCloudAttachments(displayText ?? text, message.attachmentIds) } : {}),
-						...(mentions?.length ? { mentions } : {}),
+						...(mentions?.length ? { mentions: eventMentions(mentions) } : {}),
 					},
 				});
 				const unsent = (error: unknown) => {
@@ -3866,6 +3875,7 @@ export function CloudSessionChatSurface({
 			annotationNavigationRequest={annotationNavigation.request}
 			onAnnotationNavigationHandled={annotationNavigation.handled}
 			composerMentions={composerMentions}
+			composerBots={composerBots}
 			sidePane={asidePane}
 			focusMessage={chatMentionFocus}
 			onFocusMessageDone={onMentionFocusDone}

@@ -8268,23 +8268,30 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	useLayoutEffect(() => {
 		remove.current = safeToRemove;
 	});
-	useEffect(() => {
+	// A layout effect, so a bot's next row, mounted later in the same commit, can hide this one before paint.
+	useLayoutEffect(() => {
 		if (isPresent) return;
+		const node = row.current;
 		// A turn that settled while the reader was away goes without a fade (see restoreSettle).
 		const duration = reducedMotion || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
 		// A script animation, as motion's exit was: restoreSettle hides the row for
 		// a moment as the turn settles, which would cancel a CSS transition.
-		const fade = duration > 0 && typeof row.current?.animate === "function"
-			? row.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: cssEase(EASE_OUT), fill: "forwards" })
+		const fade = duration > 0 && typeof node?.animate === "function"
+			? node.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: cssEase(EASE_OUT), fill: "forwards" })
 			: undefined;
+		const hide = () => {
+			fade?.cancel();
+			node?.style.setProperty("opacity", "0");
+		};
 		// Without a fade it is gone at once, not drawn over the answer until the timer runs.
-		const hidden = fade ? undefined : row.current;
-		hidden?.style.setProperty("opacity", "0");
+		if (!fade) hide();
+		entranceGate?.leavingRows.add(hide);
 		const timer = window.setTimeout(() => remove.current?.(), duration);
 		return () => {
+			entranceGate?.leavingRows.delete(hide);
 			window.clearTimeout(timer);
 			fade?.cancel();
-			hidden?.style.removeProperty("opacity");
+			node?.style.removeProperty("opacity");
 		};
 	}, [isPresent, reducedMotion, entranceGate]);
 	return (
