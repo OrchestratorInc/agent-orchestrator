@@ -905,8 +905,8 @@ func TestCopilotDiscoveryOffersOnlyWhatTheSessionOffers(t *testing.T) {
 		Choices: []ports.ChatConfigOptionChoice{{Value: "auto", Name: "Auto"}, {Value: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5"}},
 	}
 
-	if got, err := discover(allowAll); err == nil || len(got.Models) != 0 {
-		t.Fatalf("session without a model option: models = %#v, err = %v; want no models and an error", got.Models, err)
+	if got, err := discover(allowAll); err != nil || got.Models == nil || len(got.Models) != 0 {
+		t.Fatalf("session without a model option: models = %#v, err = %v; want an empty list and no error", got.Models, err)
 	}
 
 	for _, tc := range []struct{ configured, wantDefault string }{

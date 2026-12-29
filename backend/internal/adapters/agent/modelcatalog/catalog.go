@@ -971,7 +971,9 @@ func discoverACPOptionCatalog(
 		}
 	}
 	models = normalizeModels(models, !openCode)
-	if len(models) == 0 {
+	// A Copilot session without a model choice accepts only its default, so an
+	// error here would keep an earlier list the chat now refuses.
+	if len(models) == 0 && request.AgentID != "copilot" {
 		return base, errors.Errorf("%s ACP model discovery returned no models", request.AgentID)
 	}
 	base.Models = models

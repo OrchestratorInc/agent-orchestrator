@@ -2648,6 +2648,51 @@ func TestModelsUsesGlobalCacheWhenDiscoveryFails(t *testing.T) {
 	}
 }
 
+func TestCopilotSessionWithoutModelChoiceReplacesTheCachedList(t *testing.T) {
+	allowAll := ports.ChatConfigOption{ID: "allow_all", Category: "permissions", Type: ports.ChatConfigOptionSelect}
+	model := ports.ChatConfigOption{
+		ID: "model", Category: "model", Type: ports.ChatConfigOptionSelect,
+		Choices: []ports.ChatConfigOptionChoice{{Value: "claude-sonnet-5.5"}},
+	}
+	for _, tc := range []struct {
+		name       string
+		options    []ports.ChatConfigOption
+		err        error
+		wantModels int
+		wantStale  bool
+	}{
+		{name: "no model choice", options: []ports.ChatConfigOption{allowAll}},
+		{name: "failed probe", err: errors.New("agent exited"), wantModels: 1, wantStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("COPILOT_HOME", t.TempDir())
+			t.Setenv("GH_CONFIG_DIR", t.TempDir())
+			options, probeErr := []ports.ChatConfigOption{allowAll, model}, error(nil)
+			svc := newService([]agentregistry.HarnessAgent{harnessAgent("copilot", "GitHub Copilot", nil)}, &fakeModelCache{},
+				modelcatalog.Discoverer{ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
+					"copilot": func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+						return options, probeErr
+					},
+				}})
+			first, err := svc.Models(context.Background(), "copilot", "", true)
+			if err != nil || len(first.Models) != 1 {
+				t.Fatalf("first listing = %#v, err = %v; want one model", first, err)
+			}
+
+			options, probeErr = tc.options, tc.err
+			for _, refresh := range []bool{true, false} {
+				got, err := svc.Models(context.Background(), "copilot", "", refresh)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Models) != tc.wantModels || got.Stale != tc.wantStale {
+					t.Fatalf("refresh=%v: models = %#v, stale = %v; want %d models, stale %v", refresh, got.Models, got.Stale, tc.wantModels, tc.wantStale)
+				}
+			}
+		})
+	}
+}
+
 func harnessAgent(id, label string, err error) agentregistry.HarnessAgent {
 	return agentregistry.HarnessAgent{
 		Harness: domain.AgentHarness(id),
