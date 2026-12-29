@@ -1,5 +1,8 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
@@ -42,6 +45,57 @@ function expectAbiCheckFromWorkflowCommit(workflow: string) {
   );
   expect(workflow).toContain("node ../abi-tools/frontend/scripts/check-linux-abi.mjs");
   expect(workflow).not.toMatch(/-f (?:\.\/)?scripts\/check-linux-abi\.mjs/);
+}
+
+// The Node 26 packaging bug (electron/forge#4277) is extract-zip@2 -> yauzl@2
+// stopping partway through the Electron zip while forge still exits 0 with an
+// empty out/. The package.json override swaps in Electron's own extractor; the
+// tests below keep that pin from silently regenerating away.
+const EXTRACTOR_OVERRIDE = "npm:@electron-internal/extract-zip@1.0.5";
+
+function buildStoredZip(entries: Record<string, string>): Buffer {
+  const name = (text: string) => Buffer.from(text, "utf8");
+  const parts: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [entryName, contents] of Object.entries(entries)) {
+    const data = Buffer.from(contents, "utf8");
+    const header = name(entryName);
+    const crc = zlib.crc32(data);
+    const local = Buffer.alloc(30 + header.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(24576, 10);
+    local.writeUInt16LE(23937, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(header.length, 26);
+    header.copy(local, 30);
+    parts.push(local, data);
+    const centralEntry = Buffer.alloc(46 + header.length);
+    centralEntry.writeUInt32LE(0x02014b50, 0);
+    centralEntry.writeUInt16LE(20, 4);
+    centralEntry.writeUInt16LE(20, 6);
+    centralEntry.writeUInt16LE(24576, 12);
+    centralEntry.writeUInt16LE(23937, 14);
+    centralEntry.writeUInt32LE(crc, 16);
+    centralEntry.writeUInt32LE(data.length, 20);
+    centralEntry.writeUInt32LE(data.length, 24);
+    centralEntry.writeUInt16LE(header.length, 28);
+    centralEntry.writeUInt32LE(offset, 42);
+    header.copy(centralEntry, 46);
+    central.push(centralEntry);
+    offset += local.length + data.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(central.length, 8);
+  end.writeUInt16LE(central.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, directory, end]);
 }
 
 describe("desktop release workflows", () => {
@@ -318,5 +372,62 @@ run: |
     expect(builder).toContain('{"os":"ubuntu-24.04","platform":"linux-x64","artifact":"linux"}');
     expect(builder).toContain("FROM ubuntu:22.04@sha256:");
     expectAbiCheckFromWorkflowCommit(builder);
+  });
+
+  it("keeps every locked extract-zip on the Electron-internal extractor", async () => {
+    const manifest = JSON.parse(
+      await readFile(path.join(repositoryRoot, "package.json"), "utf8"),
+    ) as { overrides: Record<string, string> };
+    const lock = JSON.parse(
+      await readFile(path.join(repositoryRoot, "package-lock.json"), "utf8"),
+    ) as { packages: Record<string, { version?: string; resolved?: string }> };
+
+    expect(manifest.overrides["extract-zip"]).toBe(EXTRACTOR_OVERRIDE);
+
+    const entries = Object.entries(lock.packages).filter(
+      ([name]) => name === "node_modules/extract-zip" || name.endsWith("/node_modules/extract-zip"),
+    );
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [name, entry] of entries) {
+      expect(entry.version, name).toBe("1.0.5");
+      expect(entry.resolved, name).toMatch(/@electron-internal\/extract-zip\/-\/extract-zip-1\.0\.5\.tgz$/);
+    }
+  });
+
+  it("extracts every zip entry with the extractor the packager resolves (exit-0 canary)", async (ctx) => {
+    type Extractor = (zipPath: string, options: { dir: string }) => Promise<void>;
+    const require = createRequire(
+      path.join(repositoryRoot, "node_modules", "@electron", "packager", "package.json"),
+    );
+    let extractZip: Extractor;
+    try {
+      // The extractor is ESM-only; the packager reaches it through .default.
+      const mod: { default?: Extractor } = require("extract-zip");
+      extractZip = mod.default ?? (mod as unknown as Extractor);
+    } catch {
+      // Fresh checkouts and the mac-native node --test lane have no node_modules.
+      ctx.skip();
+      return;
+    }
+
+    const entries = Object.fromEntries(
+      Array.from({ length: 16 }, (_, index) => [
+        `pkg/dir-${index % 4}/entry-${index}.txt`,
+        `payload ${index}\n`.repeat(index + 1),
+      ]),
+    );
+    const workdir = await mkdtemp(path.join(os.tmpdir(), "ao-extract-zip-canary-"));
+    try {
+      const zipPath = path.join(workdir, "fixture.zip");
+      await writeFile(zipPath, buildStoredZip(entries));
+      const out = path.join(workdir, "out");
+      await mkdir(out, { recursive: true });
+      await extractZip(zipPath, { dir: out });
+      for (const [name, contents] of Object.entries(entries)) {
+        expect(await readFile(path.join(out, name), "utf8"), name).toBe(contents);
+      }
+    } finally {
+      await rm(workdir, { recursive: true, force: true });
+    }
   });
 });

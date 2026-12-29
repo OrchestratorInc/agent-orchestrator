@@ -177,6 +177,7 @@
 		"electron-installer-redhat": "^3.4.0"
 	},
 	"overrides": {
+		"extract-zip": "npm:@electron-internal/extract-zip@1.0.5",
 		"exceljs": {
 			"unzipper": "0.12.5",
 			"uuid": "11.1.1"
