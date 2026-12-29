@@ -6,6 +6,7 @@ export type AgentInfo = {
 	authentication: {
 		state: "authorized" | "unauthorized" | "unknown" | "not_applicable" | "configured";
 		freshness: "fresh" | "stale" | "checking";
+		checkedAt?: string | null;
 	};
 	effectiveReadiness: "ready" | "not_ready" | "unknown";
 	builtIn?: boolean;
@@ -183,10 +184,15 @@ function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "stat
 	return { status: "", statusTone: "success" };
 }
 
+/** OpenCode 2 runs free models without an account; checkedAt outlives rechecks, the reason code does not. */
+function runsWithoutAccount(agent: AgentInfo): boolean {
+	return agent.id === "opencode-v2" && agent.authentication.state === "unknown" && Boolean(agent.authentication.checkedAt);
+}
+
 /** Cached known-good agents remain usable while the daemon refreshes them. */
 export function isReadyAgent(agent: AgentInfo): boolean {
 	return canStartSessions(agent.id) && agent.installation.state === "installed" &&
-		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
+		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable" || runsWithoutAccount(agent));
 }
 
 /** Compiled into Orchestrator, so the user never installed it. */
@@ -267,6 +273,11 @@ export function buildRankedAgentOptions({
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 export function startsLocally(agent: AgentInfo): boolean {
 	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+}
+
+export function defaultReadyAgent(agents: AgentInfo[] | undefined): string {
+	const best = buildRankedAgentOptions({ agents, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [] }).find(startsLocally);
+	return best && isReadyAgent(best) ? best.id : "";
 }
 
 export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
