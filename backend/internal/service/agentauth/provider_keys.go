@@ -53,12 +53,9 @@ type ProviderKey struct {
 	// session manager, say, over SSH). The save or removal itself succeeded;
 	// programs started outside AO may still see the key until the user signs
 	// out.
-	WithdrawFailed bool `json:"withdrawFailed,omitempty"`
-	// Reference is where the key lives in 1Password; AO then stores no value.
-	Reference *domain.SecretReference `json:"reference,omitempty"`
-	// Unreadable reports that the referenced key could not be read, so no
-	// harness gets it until it is checked again.
-	Unreadable bool `json:"unreadable,omitempty"`
+	WithdrawFailed bool                    `json:"withdrawFailed,omitempty"`
+	Reference      *domain.SecretReference `json:"reference,omitempty"`
+	Unreadable     bool                    `json:"unreadable,omitempty"`
 }
 
 // ProviderKeyCheck is the provider's answer for one key.

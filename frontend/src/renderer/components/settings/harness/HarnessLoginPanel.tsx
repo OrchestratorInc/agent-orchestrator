@@ -66,7 +66,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 	hostId?: string;
 	/** Saved provider keys, without values, for this host. Undefined while loading or after a failed load. */
 	providerKeys?: ProviderKey[];
-	/** The 1Password accounts a provider key can be read from. */
 	secretAccounts?: SecretAccount[];
 	/** Why the saved provider keys could not be loaded. */
 	providerKeysError?: string;
@@ -90,7 +89,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 	// own; opening it or a method closes the other.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	const [secret, setSecret] = useState("");
-	// The 1Password account the key is read from; secret then holds its op:// reference.
 	const [source, setSource] = useState("");
 	// The label of a new account added with a key or token.
 	const [accountName, setAccountName] = useState("");
@@ -162,7 +160,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 		if (!savedReference || secret) return;
 		setSource(savedReference.accountId);
 		setSecret(savedReference.reference);
-	// Only when the saved link itself changes, never while the field is edited.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selectedKey?.name, savedReference?.accountId, savedReference?.reference]);
 	const needsModel = providerKeyNeedsModel(agentId, selectedMethodId);

@@ -154,7 +154,6 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	return true, c.answerQuestion(ctx, requestID, question, string(detail), result, message)
 }
 
-// answerQuestion hands result to a call still waiting, or returns message to send.
 func (c *Controller) answerQuestion(ctx context.Context, requestID string, question *askQuestion, detail string, result askuser.Response, message string) error {
 	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, detail, c.now()); err != nil {
 		c.mu.Lock()

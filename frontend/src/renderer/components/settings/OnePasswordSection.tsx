@@ -30,7 +30,6 @@ import { SettingsSection } from "./SettingsSection";
 
 const ACCOUNT_PLACEHOLDER = "my.1password.com";
 
-/** The 1Password accounts secrets and API keys can be read from, on one computer. */
 export function OnePasswordSection() {
 	const { t } = useTranslation();
 	const connected = useConnectedHosts();

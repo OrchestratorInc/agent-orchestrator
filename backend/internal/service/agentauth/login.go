@@ -280,9 +280,7 @@ type LoginOptions struct {
 	// keeps the key's current setting.
 	Device *bool
 	// Provider is the catalog provider a provider_key login configures.
-	Provider string
-	// Reference is where a provider key lives in 1Password, instead of a typed
-	// credential. AO then stores the reference, never the key.
+	Provider  string
 	Reference *domain.SecretReference
 	// AccountEnv runs the login in an account folder AO keeps (its
 	// CLAUDE_CONFIG_DIR or CODEX_HOME) instead of the computer's own login.

@@ -43,8 +43,6 @@ func (s *Service) ReadLinkedKeys(ctx context.Context) {
 	}()
 }
 
-// activateLinkedKey uses value for name if name is still linked to reference.
-// Without replace it leaves a value saved since the read began.
 func (s *Service) activateLinkedKey(name string, reference domain.SecretReference, value string, replace bool) {
 	if value == "" {
 		return
@@ -115,7 +113,6 @@ func (s *Service) readReference(ctx context.Context, reference domain.SecretRefe
 	return value, err
 }
 
-// Continue also writes its provider keys into its own configuration, so those cannot be linked.
 func linkableMethod(agentID, method string) bool {
 	name, ok := environmentMethod(agentID, method)
 	return ok && (agentID != "continue" || name == "CONTINUE_API_KEY")

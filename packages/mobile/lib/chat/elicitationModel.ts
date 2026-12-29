@@ -8,7 +8,6 @@ export function elicitationPromptCopy(value?: string): string | undefined {
 	return copy;
 }
 
-/** Only the daemon's own card gets the note: another tool's form cannot pass itself off as private. */
 export function secretRequestNote(activity: ConversationActivity): string | undefined {
 	const request = activity.detail?.schema?.secretRequest;
 	if (!request || !activity.requestId?.startsWith("ao-ask-")) return undefined;

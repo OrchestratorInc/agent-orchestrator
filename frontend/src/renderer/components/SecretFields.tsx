@@ -9,7 +9,6 @@ import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 export const SECRET_PROVIDER_NAME = "1Password";
 export const SECRET_REFERENCE_PLACEHOLDER = "op://vault/item/field";
 
-/** Picks where a secret comes from: typed in ("") or one of the 1Password accounts. */
 export function SecretSourceMenu({ value, sources, onChange, disabled }: {
 	value: string;
 	sources: SecretAccount[];

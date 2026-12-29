@@ -275,8 +275,7 @@ type StartAgentUILoginRequest struct {
 	// omitted the key keeps its current setting.
 	Device *bool `json:"device,omitempty"`
 	// Provider is the catalog provider a provider_key login configures.
-	Provider string `json:"provider,omitempty"`
-	// Reference is where a provider key lives in 1Password, instead of secret.
+	Provider  string                  `json:"provider,omitempty"`
 	Reference *domain.SecretReference `json:"reference,omitempty"`
 }
 

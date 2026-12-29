@@ -213,7 +213,6 @@ type Value struct {
 	Reference *domain.SecretReference
 }
 
-// referenceIn returns the 1Password reference an answer holds, if any.
 func referenceIn(content map[string]any) *domain.SecretReference {
 	given, ok := content[referenceKey].(map[string]any)
 	if !ok {

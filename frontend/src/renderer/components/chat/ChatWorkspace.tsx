@@ -555,9 +555,7 @@ export interface ChatWorkspaceProps {
 	assetSessionId?: string;
 	/** Selected remote host, even while its connection has no proxy origin. */
 	remoteHostId?: string;
-	/** Offers /secret, which saves a private file on this chat's computer. */
 	secretsEnabled?: boolean;
-	/** Saves a /secret value for a Cloud session, instead of on this chat's computer. */
 	onSaveSecret?: (value: string) => Promise<string>;
 	sessionLinkSourceKind?: "cloud";
 	/** Session-level actions owned above the conversation surface. */

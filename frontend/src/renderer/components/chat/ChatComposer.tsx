@@ -865,9 +865,7 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl?: string;
 	/** The session belongs to a remote host, even if its proxy is disconnected. */
 	remoteHost?: boolean;
-	/** The computer /secret saves its private file on. Without it /secret is not offered. */
 	secretHostId?: string;
-	/** Saves a /secret value for a Cloud session, in place of secretHostId. */
 	onSaveSecret?: (value: string) => Promise<string>;
 	/** The session runs in Cloud, so this computer's daemon has never heard of it. */
 	cloud?: boolean;
@@ -3179,7 +3177,6 @@ export const ChatComposer = memo(function ChatComposer({
 			openModelMenu();
 			return Promise.resolve();
 		}
-		// `/secret sk-…` moves what was typed into the dialog, so it is never sent.
 		const typedSecret = offersSecretCommand ? /^\/secret(?:\s+([\s\S]*))?$/i.exec(textRef.current.trim()) : null;
 		if (typedSecret) {
 			clearEditorView();

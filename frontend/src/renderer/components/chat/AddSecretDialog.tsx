@@ -19,7 +19,6 @@ const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export function AddSecretDialog({ hostId, onSaveValue, initialValue, takenNames, onAdd, onClose }: {
 	hostId: string;
-	/** Saves the value for a Cloud session, which cannot read 1Password, instead of on the host. */
 	onSaveValue?: (value: string) => Promise<string>;
 	initialValue: string;
 	takenNames: string[];

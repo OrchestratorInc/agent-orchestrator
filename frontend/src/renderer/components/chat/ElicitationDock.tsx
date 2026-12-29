@@ -40,7 +40,6 @@ export function ElicitationDock({
 }: {
 	activity: ConversationActivity;
 	hostId?: string;
-	/** A Cloud session's question, which cannot be answered from 1Password. */
 	cloud?: boolean;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;

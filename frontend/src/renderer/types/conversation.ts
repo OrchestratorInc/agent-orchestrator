@@ -1272,7 +1272,6 @@ export function outlivesTurn(item: ConversationActivity): boolean {
 	return item.detail?.inputAsync === true || Boolean(item.requestId?.startsWith("ao-ask-"));
 }
 
-/** An agent's request_secret card. Only the daemon's own cards count, so another tool's form cannot claim to be private. */
 export function secretRequest(item: ConversationActivity) {
 	return outlivesTurn(item) ? item.detail?.schema?.secretRequest : undefined;
 }

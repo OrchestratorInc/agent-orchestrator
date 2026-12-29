@@ -1042,9 +1042,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainOrchestratorRoutine":         "OrchestratorRoutine",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
 	// httpd/controllers: GitHub PAT wire envelopes
-	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
-	"GithubpatRepo":                  "GitHubRepo",
-	// Secrets.
+	"ControllersPutGitHubPATRequest":               "PutGitHubPATRequest",
+	"GithubpatRepo":                                "GitHubRepo",
 	"DomainSecretReference":                        "SecretReference",
 	"SecretsAccount":                               "SecretAccount",
 	"ControllersSecretAccountIDParam":              "SecretAccountIDParam",

@@ -25,7 +25,6 @@ export function useSecretAccounts(hostId?: string, enabled = true) {
 	});
 }
 
-/** The 1Password accounts a value on this host can be read from: none until one is added in Settings. */
 export function useSecretSources(hostId?: string, enabled = true): SecretAccount[] {
 	const shown = useUiStore((state) => state.developerMode) && enabled;
 	const { data } = useSecretAccounts(hostId, shown);
@@ -51,7 +50,6 @@ export async function removeSecretAccount(accountId: string, hostId?: string): P
 	if (error) throw apiErrorException(error);
 }
 
-/** Saves a secret in a private file on the host and returns the file's path. */
 export async function saveSecretFile(secret: { value: string } | { reference: SecretReference }, hostId?: string): Promise<string> {
 	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/secrets/files", { body: secret });
 	if (error || !data) throw apiErrorException(error);

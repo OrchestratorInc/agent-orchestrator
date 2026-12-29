@@ -59,7 +59,6 @@ func (r Reader) inject(ctx context.Context, path, account string, references []s
 	for _, reference := range references {
 		template.WriteString("{{ " + reference + " }}" + separator)
 	}
-	// op ignores a template piped to its stdin.
 	file, err := os.CreateTemp("", "ao-op-inject-*")
 	if err != nil {
 		return nil, false
@@ -84,8 +83,6 @@ func (r Reader) inject(ctx context.Context, path, account string, references []s
 	return values, true
 }
 
-// run passes --cache=false because the op daemon hangs on prompts that a
-// background process cannot show.
 func (r Reader) run(ctx context.Context, path, command string, args ...string) (string, bool) {
 	cmd := aoprocess.CommandContext(ctx, path, append([]string{"--cache=false", command}, args...)...)
 	aoprocess.ConfigureTreeCancellation(cmd)
