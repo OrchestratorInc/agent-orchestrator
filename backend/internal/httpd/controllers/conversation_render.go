@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -248,21 +247,12 @@ func setSandboxHeaders(h http.Header, csp, etag string) {
 // notModified answers 304 when the request already holds etag, so a frame
 // that revalidates on every load costs no file read.
 func notModified(w http.ResponseWriter, r *http.Request, csp, etag string) bool {
-	if !matchesIfNoneMatch(r, `"`+etag+`"`) {
+	if !etagMatches(r.Header.Values("If-None-Match"), `"`+etag+`"`) {
 		return false
 	}
 	setSandboxHeaders(w.Header(), csp, etag)
 	w.WriteHeader(http.StatusNotModified)
 	return true
-}
-
-func matchesIfNoneMatch(r *http.Request, quoted string) bool {
-	for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
-		if candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/"); candidate == quoted || candidate == "*" {
-			return true
-		}
-	}
-	return false
 }
 
 // serveSandboxed serves body in the sandbox csp names, with setSandboxHeaders.

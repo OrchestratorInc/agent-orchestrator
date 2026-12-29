@@ -1410,7 +1410,7 @@ func servePreviewThumbnail(w http.ResponseWriter, r *http.Request, file *os.File
 	}
 	etag := fmt.Sprintf(`"%d-%d-thumb%d"`, info.Size(), info.ModTime().UnixNano(), edge)
 	header := w.Header()
-	if matchesIfNoneMatch(r, etag) {
+	if etagMatches(r.Header.Values("If-None-Match"), etag) {
 		header.Set("ETag", etag)
 		header.Set("Cache-Control", "private, no-cache")
 		w.WriteHeader(http.StatusNotModified)
