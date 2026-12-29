@@ -99,6 +99,7 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "../../hooks/useShellTerminals";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
+import { resetOnboardingTelemetryForTests } from "../../lib/onboarding-telemetry";
 import { useUiStore } from "../../stores/ui-store";
 
 type Project = { id: string; name: string; path: string; orchestratorAgent?: string };
@@ -307,6 +308,9 @@ describe("global board first launch", () => {
 			const login = useGitHubLogin();
 			return <><GitHubLoginActions login={login} /><GitHubLoginTerminal login={login} /></>;
 		}
+		resetOnboardingTelemetryForTests();
+		window.localStorage.removeItem("ao.telemetry.onboardingSteps");
+		const steps = () => JSON.parse(window.localStorage.getItem("ao.telemetry.onboardingSteps") ?? "[]");
 		failGitHubCheck();
 		const client = new QueryClient();
 		if (wasMissing) {
@@ -314,6 +318,7 @@ describe("global board first launch", () => {
 		}
 		render(<QueryClientProvider client={client}><Login /></QueryClientProvider>);
 		const signIn = await screen.findByRole("button", { name: "Sign in" });
+		expect(steps()).toEqual(["github_auth:viewed"]);
 		expect(postMock).not.toHaveBeenCalled();
 		await userEvent.click(signIn);
 		await screen.findByTestId("github-auth-terminal");
@@ -323,6 +328,7 @@ describe("global board first launch", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Check again" }));
 		await waitFor(() => expect(screen.queryByTestId("github-auth-terminal")).not.toBeInTheDocument());
 		expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+		expect(steps()).toEqual(["github_auth:viewed", "github_auth:completed"]);
 		expect(postMock).toHaveBeenCalledTimes(1);
 	});
 

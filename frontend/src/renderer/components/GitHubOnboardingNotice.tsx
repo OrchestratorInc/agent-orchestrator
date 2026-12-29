@@ -42,7 +42,6 @@ export function useGitHubLogin() {
 	const completedTerminalRef = useRef<string | null>(null);
 	const [focusRequested, setFocusRequested] = useState(false);
 	const [checkPending, setCheckPending] = useState(false);
-	const [authStepActive, setAuthStepActive] = useState(false);
 	const gh = (gate.requirements ?? []).find((requirement) => requirement.id === "gh");
 	const auth = authQuery.data;
 
@@ -64,7 +63,6 @@ export function useGitHubLogin() {
 	// Signed in, from the terminal or outside the app: the attempt in progress succeeded.
 	useEffect(() => {
 		if (!authQuery.isSuccess || !auth?.satisfied) return;
-		setAuthStepActive(false);
 		finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
 		completeOnboardingStepIfViewed("github_auth");
 	}, [auth?.satisfied, authQuery.isSuccess]);
@@ -81,7 +79,6 @@ export function useGitHubLogin() {
 	const confirmedSignedOut = isConfirmedGitHubSignOut(authQuery);
 	useEffect(() => {
 		if (!confirmedSignedOut || gh?.satisfied !== true) return;
-		setAuthStepActive(true);
 		if (terminal || startLogin.isPending || autoLogin.offered) return;
 		autoLogin.markOffered();
 		startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth", auto: true });
@@ -90,7 +87,6 @@ export function useGitHubLogin() {
 
 	// Polling after an initial error temporarily clears the error without any cached data.
 	const showLogin = gh?.satisfied === true && !auth?.satisfied && (auth?.id === "github-auth" || authQuery.isError || Boolean(terminal));
-	useOnboardingStep("github_auth", authStepActive, { autoComplete: false });
 
 	const open = () => {
 		setFocusRequested(true);
@@ -154,6 +150,7 @@ export type GitHubLogin = ReturnType<typeof useGitHubLogin>;
  * ended), side by side; Check again steps aside while a login runs. */
 export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 	const { t } = useTranslation();
+	useOnboardingStep("github_auth", login.showLogin, { autoComplete: false });
 	if (!login.showLogin) return null;
 	return (
 		<span className="flex items-center gap-2">
