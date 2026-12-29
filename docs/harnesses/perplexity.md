@@ -36,6 +36,13 @@ AO's login check also reads `perplexity device status --json`: when it says
 `offline`, Settings shows "Not connected" with the **Connect** button. A Chat turn without
 the connection fails with a message naming it too.
 
+Perplexity does not start a saved connection whose folder was deleted. Its
+`daemon.log` then says `invalid RemoteBox cwd`. The same status command names
+that folder as `workspace`, so Settings says when it is gone. Logging out,
+logging in and connecting replaces the saved connection and gives the computer a
+new device ID. `--resume` keeps a session's device, so older Chats report
+`Device ... is not connected` until they are switched to the new one.
+
 ## Terminal UI
 
 ```bash
@@ -88,6 +95,22 @@ session, with its history. The fork always names the model: `--effort` alone
 moves it to another mode. Modes (Light, Standard, ...) show no effort. A question
 from the agent ends the turn and is shown as text; the next message answers it.
 Requests that need an approval are declined.
+
+A session sends its commands to the device id it started on. Signing out retires
+that id and the next sign-in gets a new one, so an older session then fails every
+command with `Device '<id>' is not connected`, which the agent may describe as
+being signed out, while Settings correctly shows this computer as connected.
+When `perplexity device status` names an id the Chat has not been seen working
+with, AO starts its message with a note asking the agent to switch to it, or to
+stay put if the session runs in Cloud or on a device that is still connected. AO
+cannot tell which, so those sessions get the note too. The note repeats until a
+`device_switch` or `bash` step completes, so a declined or ignored switch is
+asked for again. It is left out while `perplexity computer session pending`
+shows a question, or cannot say, because the message may be the answer. A device
+set to ask before a switch can decline it in Chat; `perplexity device edit
+--switch-mode automatic` allows it.
+`--resume` refuses `--device`, and `--fork --device here` kept the old id
+(2026.12.26). In the terminal, `/devices here` does the same.
 
 ## Limits
 

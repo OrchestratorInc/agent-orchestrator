@@ -396,6 +396,7 @@ var shippedMigrations = map[int64]string{
 	20261228113901318: "20261228113901318_settled_interaction_session_cdc.sql",
 	20261228153519405: "20261228153519405_scm_viewer_logins.sql",
 	20261228163417316: "20261228163417316_pr_subscriptions.sql",
+	20261228171300595: "20261228171300595_account_move_resume.sql",
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 }
 
