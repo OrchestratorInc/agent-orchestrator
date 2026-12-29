@@ -528,6 +528,9 @@ func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
 	if err := <-ask("while-stopping"); err != nil {
 		t.Fatalf("approval asked while stopping: %v", err)
 	}
+	if _, err := conv.SetConfigOption(context.Background(), "model", ports.ChatConfigOptionValue{Select: "later"}); !errors.Is(err, errProviderEnded) {
+		t.Fatalf("option change while the provider was being replaced = %v, want it refused", err)
+	}
 	var events []ports.ChatEvent
 	quiet := time.After(50 * time.Millisecond)
 	for waiting := true; waiting; {

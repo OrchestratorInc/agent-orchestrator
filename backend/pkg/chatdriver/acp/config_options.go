@@ -73,7 +73,7 @@ func (c *conversation) SetConfigOption(
 	defer release()
 	c.mu.Lock()
 	sessionID := c.sessionID
-	closed := c.closed
+	closed, lost := c.closed, c.sessionLost
 	// session/set_model returns nothing, while a config option change returns the
 	// new model's settings, such as Cursor's thinking and fast mode.
 	legacyModel := c.legacyModel && !c.modelConfigOption
@@ -91,6 +91,9 @@ func (c *conversation) SetConfigOption(
 
 	if closed {
 		return nil, errConversationClosed
+	}
+	if lost {
+		return nil, errProviderEnded
 	}
 	if sessionID == "" {
 		return nil, errors.New("ACP session is not open")
