@@ -25,7 +25,7 @@ function plistValue(plist, key) {
 
 export function brandDevAppBundle({ executablePath, name, icon, register = (bundle) => spawnSync(LSREGISTER, ["-f", bundle]) }) {
 	if (!DEV_ELECTRON.test(executablePath)) throw new Error(`refusing to brand a bundle that is not a dev Electron: ${executablePath}`);
-	const bundle = executablePath.slice(0, executablePath.indexOf(".app/") + ".app".length);
+	const bundle = path.resolve(executablePath, "..", "..", "..");
 	const plist = path.join(bundle, "Contents", "Info.plist");
 	let changed = false;
 	for (const key of ["CFBundleName", "CFBundleDisplayName"]) {
@@ -60,7 +60,10 @@ export function devProcesses(psOutput, checkoutFrontendDir, platform = process.p
 		"dist",
 		...(platform === "darwin" ? ["Electron.app", "Contents", "MacOS", "Electron"] : ["electron"]),
 	);
-	const modules = path.join(checkoutFrontendDir, "node_modules") + path.sep;
+	const modules = path.join(checkoutFrontendDir, "node_modules");
+	const cli = path.join(modules, "@electron-forge", "cli", "dist");
+	const launchers = [path.join(modules, ".bin", "electron-forge"), path.join(cli, "electron-forge.js")];
+	const startScript = path.join(cli, "electron-forge-start.js");
 	const electron = [];
 	const forge = [];
 	for (const line of psOutput.split("\n")) {
@@ -69,8 +72,10 @@ export function devProcesses(psOutput, checkoutFrontendDir, platform = process.p
 		const [, pid, command] = match;
 		if (command === executable || command.startsWith(`${executable} `)) {
 			if (!command.includes(" --type=")) electron.push(Number(pid));
-		} else if (command.includes(modules) && command.includes("electron-forge")) {
-			forge.push(Number(pid));
+		} else {
+			const [runtime, script, subcommand] = command.split(/\s+/);
+			const isForgeStart = script === startScript || (launchers.includes(script) && subcommand === "start");
+			if (/^node(\.exe)?$/.test(path.basename(runtime)) && isForgeStart) forge.push(Number(pid));
 		}
 	}
 	return { electron, forge };

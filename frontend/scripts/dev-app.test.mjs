@@ -26,9 +26,11 @@ describe("devProcesses", () => {
 		`  201 /w/agent-orchestrator-787/agent-orchestrator/frontend/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron /w/agent-orchestrator-787/agent-orchestrator/frontend`,
 		`  202 /opt/homebrew/bin/node /w/agent-orchestrator-787/agent-orchestrator/frontend/node_modules/.bin/electron-forge start`,
 		"  301 /Applications/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator",
+		`  302 /opt/homebrew/bin/node ${frontend}/node_modules/.bin/electron-forge package`,
+		`  303 claude -p Inspect ${frontend}/node_modules/.bin/electron-forge start`,
 	].join("\n");
 
-	test("finds only this checkout's Electron main process and Forge, never other worktrees or the installed app", () => {
+	test("finds only this checkout's Electron main process and Forge start, never other worktrees, the installed app or commands that mention Forge", () => {
 		assert.deepEqual(devProcesses(ps, frontend, "darwin"), { electron: [101], forge: [103, 104] });
 	});
 });
