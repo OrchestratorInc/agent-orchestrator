@@ -477,6 +477,10 @@ func (f *fakeSessionService) RegisterArtifacts(_ context.Context, id domain.Sess
 	return sessionsvc.ArtifactRegistration{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
 }
 
+func (f *fakeSessionService) KeepSavedArtifact(context.Context, domain.SessionID, string) error {
+	return nil
+}
+
 func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.SessionID, path string) error {
 	f.artifactsUnregistered = append(f.artifactsUnregistered, path)
 	return nil
