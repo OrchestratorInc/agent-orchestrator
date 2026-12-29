@@ -121,7 +121,7 @@ func (c *conversation) HandleExtensionMethod(
 		c.mu.Lock()
 		turnID := c.activeTurn
 		adopted := c.adoptedPrompt
-		ignore := c.ignorePromptResult
+		ignore := c.ignorePromptResult || (c.harness == domain.HarnessFX && turnID != "" && c.settlingTurn == turnID)
 		if ignore {
 			c.ignorePromptResult = false
 		}

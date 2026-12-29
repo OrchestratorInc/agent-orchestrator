@@ -28,7 +28,8 @@ import (
 )
 
 const (
-	eventBuffer = 512
+	fxCleanupTimeout = 5 * time.Second
+	eventBuffer      = 512
 	// approvalWait bounds an unanswered permission request. Questions have no
 	// such bound (see requestInput).
 	approvalWait = 30 * time.Minute
@@ -60,10 +61,15 @@ type preparedTurn struct {
 	endedCycle *providerCycle
 }
 
+type fxStopState struct {
+	TurnID string `json:"fxStopTurnId"`
+}
+
 type interruptAttempt struct {
-	turnID string
-	done   chan struct{}
-	err    error
+	fxCleanup chan struct{}
+	turnID    string
+	done      chan struct{}
+	err       error
 }
 
 type parkedPermission struct {
@@ -744,13 +750,24 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 			return errors.Errorf("acknowledge committed persistent ACP result: %w", err)
 		}
 	}
+	restoreStop := c.harness == domain.HarnessFX && c.liveState.CancelRequested
+	if durableBusy && c.harness == domain.HarnessFX && !restoreStop && c.liveState.KeepsClientState {
+		var stop fxStopState
+		restoreStop = json.Unmarshal(c.liveState.ClientState, &stop) == nil && stop.TurnID == providerTurnID
+		if restoreStop && c.liveState.ActivePrompt {
+			// A restart can split the intent and cancel writes. The host deduplicates active cancels.
+			if err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(c.liveState.SessionID)}); err != nil {
+				return errors.Errorf("restore fx Stop: %w", err)
+			}
+		}
+	}
 	c.mu.Lock()
 	if durableBusy {
 		c.activeTurn = providerTurnID
-		if c.harness == domain.HarnessFX && c.liveState.CancelRequested {
+		if restoreStop {
 			done := make(chan struct{})
 			close(done)
-			c.interrupt = &interruptAttempt{turnID: providerTurnID, done: done}
+			c.interrupt = &interruptAttempt{turnID: providerTurnID, done: done, fxCleanup: make(chan struct{})}
 		}
 		c.turnHadOutput = false
 		if c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && !c.liveState.ActiveCompaction {
@@ -1560,7 +1577,7 @@ func (c *conversation) finishPrompt(
 			<-interrupt.done
 			var reopenErr error
 			if interrupt.err == nil && !c.providerDetaching() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), fxCleanupTimeout)
 				reopenErr = c.reopenSession(ctx, sessionID)
 				cancel()
 			}
@@ -1581,6 +1598,9 @@ func (c *conversation) settlePrompt(
 	interrupt *interruptAttempt,
 	reopenErr error,
 ) {
+	if interrupt != nil && interrupt.turnID == turnID && interrupt.fxCleanup != nil {
+		close(interrupt.fxCleanup)
+	}
 	c.mu.Lock()
 	staleQuestion := c.cancelPendingQuestionLocked()
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
@@ -2413,15 +2433,32 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		if err != nil {
 			return errors.Errorf("ACP session/cancel: %w", err)
 		}
+		c.waitForFXCleanup(ctx, prior)
 		return nil
 	}
 	attempt := &interruptAttempt{turnID: active, done: make(chan struct{})}
+	if c.harness == domain.HarnessFX {
+		attempt.fxCleanup = make(chan struct{})
+	}
 	c.interrupt = attempt
 	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
 
-	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
+	var err error
+	sendCtx := ctx
+	if c.harness == domain.HarnessFX && c.liveState != nil && c.liveState.KeepsClientState {
+		// Older hosts keep session-scoped client state but omit CancelRequested on reattach.
+		err = c.conn.NotifyExtension(ctx, persistenthost.ACPClientStateMethod, map[string]any{
+			"sessionId": sessionID, "state": fxStopState{TurnID: active},
+		})
+		if err == nil {
+			sendCtx = context.WithoutCancel(ctx)
+		}
+	}
+	if err == nil {
+		err = c.conn.Cancel(sendCtx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
+	}
 	c.mu.Lock()
 	attempt.err = err
 	close(attempt.done)
@@ -2438,10 +2475,25 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	// leaves answering them to the client), so close them here: otherwise
 	// Stop leaves the turn waiting on a question nobody can answer.
 	c.cancelTurnInputs(active)
+	c.waitForFXCleanup(ctx, attempt)
 	// The provider owns the root Prompt until it returns a terminal result. Keep
 	// AO busy after accepting session/cancel so a restart cannot start a second
 	// root prompt while the first one is still executing downstream.
 	return nil
+}
+
+// A caller may shut down as soon as Stop returns. A timeout does not undo an accepted cancel.
+func (c *conversation) waitForFXCleanup(ctx context.Context, attempt *interruptAttempt) {
+	if attempt.fxCleanup == nil {
+		return
+	}
+	select {
+	case <-attempt.fxCleanup:
+	case <-c.conn.Done():
+	case <-c.closing:
+	case <-ctx.Done():
+	case <-time.After(fxCleanupTimeout):
+	}
 }
 
 // WaitTurnIdle waits until the active or prepared ACP prompt releases ownership.

@@ -1650,9 +1650,8 @@ func TestFXInterruptStopsSessionChildBeforeCompletingTurn(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("child did not start")
 	}
-	if err := conv.Interrupt(t.Context(), turn); err != nil {
-		t.Fatal(err)
-	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- conv.Interrupt(t.Context(), turn) }()
 	select {
 	case session := <-closing:
 		if string(session) != conv.ProviderConversationID() {
@@ -1661,13 +1660,23 @@ func TestFXInterruptStopsSessionChildBeforeCompletingTurn(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Stop left the native session and its child running")
 	}
-	if err := conv.Interrupt(t.Context(), turn); err != nil {
+	select {
+	case err := <-stopped:
+		t.Fatalf("Stop returned before session cleanup: %v", err)
+	default:
+	}
+	repeat, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if err := conv.Interrupt(repeat, turn); err != nil {
 		t.Fatalf("repeated Stop during cleanup: %v", err)
 	}
 	if err := conv.Interrupt(t.Context(), "other-turn"); !errors.Is(err, ports.ErrChatNoActiveTurn) {
 		t.Fatalf("wrong turn: %v", err)
 	}
 	close(release)
+	if err := <-stopped; err != nil || child.Err() == nil {
+		t.Fatalf("Stop returned %v with child context %v", err, child.Err())
+	}
 	for {
 		event := nextEvent(t, conv.Events())
 		if event.Kind == ports.ChatEventTurnCompleted {
@@ -1683,7 +1692,8 @@ func TestFXInterruptStopsSessionChildBeforeCompletingTurn(t *testing.T) {
 	}
 }
 
-func TestFXInterruptReattachesBetweenCloseAndResume(t *testing.T) {
+func reconnectFXTurn(t *testing.T, daemon net.Conn, state persistenthost.ACPState, turn string) ports.ChatConversation {
+	t.Helper()
 	init, err := json.Marshal(closeAndResume())
 	if err != nil {
 		t.Fatal(err)
@@ -1692,20 +1702,12 @@ func TestFXInterruptReattachesBetweenCloseAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon, host := net.Pipe()
-	defer host.Close()
-	agent := &fakeAgent{onCloseSession: func(acpsdk.SessionId) error {
-		return &acpsdk.RequestError{Code: -32602, Message: "Session is not active"}
-	}}
-	agent.conn = acpsdk.NewAgentSideConnection(agent, host, host)
+	state.InitializeResult, state.SessionResult, state.SessionID = init, session, "fx-session"
 	driver := New(Config{Harness: domain.HarnessFX}, nil)
 	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
 		return &persistenthost.Transport{
 			Stdin: daemon, Stdout: daemon, Reconnected: true,
-			ACPState: &persistenthost.ACPState{
-				InitializeResult: init, SessionResult: session, SessionID: "fx-session",
-				PendingResultEventID: "host:2", CancelRequested: true,
-			},
+			ACPState: &state,
 		}, nil
 	}
 	conv, err := driver.Resume(t.Context(), ports.ChatResumeConfig{
@@ -1714,10 +1716,106 @@ func TestFXInterruptReattachesBetweenCloseAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conv.Close()
-	if err := conv.(ports.ChatLiveReconnectActivator).ActivateLiveReconnect(t.Context(), "durable-turn"); err != nil {
+	if err := conv.(ports.ChatLiveReconnectActivator).ActivateLiveReconnect(t.Context(), turn); err != nil {
 		t.Fatal(err)
 	}
+	return conv
+}
+
+func TestFXInterruptSurvivesLegacyHostReattach(t *testing.T) {
+	daemon, host := net.Pipe()
+	defer host.Close()
+	state := persistenthost.ACPState{ActivePrompt: true, KeepsClientState: true}
+	conv := reconnectFXTurn(t, daemon, state, "running-turn")
+	defer conv.Close()
+	result := make(chan error, 1)
+	go func() { result <- conv.Interrupt(t.Context(), "running-turn") }()
+	if err := host.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	reader := json.NewDecoder(host)
+	for {
+		var frame struct {
+			Method string
+			Params struct {
+				SessionID string
+				State     json.RawMessage
+			}
+		}
+		if err := reader.Decode(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Method == "session/cancel" {
+			break
+		}
+		if frame.Method == persistenthost.ACPClientStateMethod && frame.Params.SessionID == "fx-session" {
+			state.ClientState = frame.Params.State
+		}
+	}
+	if err := host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop still waiting on a disconnected host")
+	}
+	for _, tc := range []struct {
+		name, turn      string
+		active, stopped bool
+	}{
+		{"result waiting for acknowledgement", "running-turn", false, true},
+		{"restart before cancel reaches host", "running-turn", true, true},
+		{"unrelated cancellation", "next-turn", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer server.Close()
+			cancel := make(chan struct{}, 1)
+			agent := &fakeAgent{onCancel: func() { cancel <- struct{}{} }}
+			agent.conn = acpsdk.NewAgentSideConnection(agent, server, server)
+			replay := state
+			replay.ActivePrompt = tc.active
+			if !tc.active {
+				replay.PendingResultEventID = "host:3"
+			}
+			after := reconnectFXTurn(t, client, replay, tc.turn)
+			defer after.Close()
+			if tc.active {
+				select {
+				case <-cancel:
+				case <-time.After(2 * time.Second):
+					t.Fatal("Stop was not forwarded after restart")
+				}
+			}
+			if err := agent.conn.NotifyExtension(t.Context(), persistenthost.ACPPromptResultMethod, map[string]any{
+				"eventId": "host:3", "result": acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			events := collectUntil(t, after.Events(), func(e ports.ChatEvent) bool { return e.Kind == ports.ChatEventTurnCompleted })
+			last := events[len(events)-1]
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if last.TurnState != domain.TurnStateInterrupted || (agent.resumeParams.SessionId == "fx-session") != tc.stopped || (!tc.stopped && agent.closeCalls != 0) {
+				t.Fatalf("replayed %s, closed %d, resumed %q", last.TurnState, agent.closeCalls, agent.resumeParams.SessionId)
+			}
+		})
+	}
+}
+
+func TestFXInterruptReattachesBetweenCloseAndResume(t *testing.T) {
+	daemon, host := net.Pipe()
+	defer host.Close()
+	agent := &fakeAgent{onCloseSession: func(acpsdk.SessionId) error {
+		return &acpsdk.RequestError{Code: -32602, Message: "Session is not active"}
+	}}
+	agent.conn = acpsdk.NewAgentSideConnection(agent, host, host)
+	conv := reconnectFXTurn(t, daemon, persistenthost.ACPState{PendingResultEventID: "host:2", CancelRequested: true}, "durable-turn")
+	defer conv.Close()
 	if err := agent.conn.NotifyExtension(t.Context(), persistenthost.ACPPromptResultMethod, map[string]any{
 		"eventId": "host:2", "result": acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled},
 	}); err != nil {
