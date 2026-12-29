@@ -2330,12 +2330,12 @@ func TestIOSXCTestRunPackageValidation(t *testing.T) {
 		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
 		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
 		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
-		name, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
+		vt, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if name != "MyAppUITests" {
-			t.Fatalf("resolved name = %q, want MyAppUITests", name)
+		if vt.Name != "MyAppUITests" {
+			t.Fatalf("resolved name = %q, want MyAppUITests", vt.Name)
 		}
 	})
 
@@ -2344,12 +2344,12 @@ func TestIOSXCTestRunPackageValidation(t *testing.T) {
 		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
 		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
 		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
-		name, err := ios.verifyXCTestRunPackage(paths, "com.example.MyApp")
+		vt, err := ios.verifyXCTestRunPackage(paths, "com.example.MyApp")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if name != "MyAppUITests" {
-			t.Fatalf("resolved name = %q, want MyAppUITests", name)
+		if vt.Name != "MyAppUITests" {
+			t.Fatalf("resolved name = %q, want MyAppUITests", vt.Name)
 		}
 	})
 
@@ -2364,14 +2364,14 @@ func TestIOSXCTestRunPackageValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("mismatched host app rejects", func(t *testing.T) {
+	t.Run("missing host app rejects", func(t *testing.T) {
 		plist := fakeXCTestRunPlist("WrongApp", "MyAppUITests", "com.example.MyApp")
 		os.WriteFile(filepath.Join(extractDir, "MyApp.xctestrun"), plist, 0o644)
 		ios := &IOSPhysicalPlatform{BuildDir: buildDir}
 		paths, _ := ios.VerifyBuild(context.Background(), "build-test")
 		_, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
-		if err == nil || !strings.Contains(err.Error(), "references host app") {
-			t.Fatalf("expected host app mismatch error, got: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "missing from package") {
+			t.Fatalf("expected missing host app error, got: %v", err)
 		}
 	})
 
@@ -2452,22 +2452,22 @@ func TestIOSFormat2XCTestRun(t *testing.T) {
 	}
 
 	t.Run("resolves target by name", func(t *testing.T) {
-		name, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
+		vt, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if name != "MyAppUITests" {
-			t.Fatalf("resolved = %q, want MyAppUITests", name)
+		if vt.Name != "MyAppUITests" {
+			t.Fatalf("resolved = %q, want MyAppUITests", vt.Name)
 		}
 	})
 
 	t.Run("resolves target by bundle ID", func(t *testing.T) {
-		name, err := ios.verifyXCTestRunPackage(paths, "com.example.MyApp")
+		vt, err := ios.verifyXCTestRunPackage(paths, "com.example.MyApp")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if name != "MyAppUITests" {
-			t.Fatalf("resolved = %q, want MyAppUITests", name)
+		if vt.Name != "MyAppUITests" {
+			t.Fatalf("resolved = %q, want MyAppUITests", vt.Name)
 		}
 	})
 
@@ -2583,16 +2583,22 @@ func TestIOSMissingProductBlocksInstall(t *testing.T) {
 	}
 }
 
-func TestIOSAmbiguousAppBundlesRejected(t *testing.T) {
+func TestIOSMultipleAppBundlesAllowedForUITests(t *testing.T) {
 	buildDir := t.TempDir()
 	extractDir := filepath.Join(buildDir, "build-test")
-	os.MkdirAll(filepath.Join(extractDir, "App1.app"), 0o755)
-	os.MkdirAll(filepath.Join(extractDir, "App2.app"), 0o755)
+	os.MkdirAll(filepath.Join(extractDir, "App.app"), 0o755)
+	os.MkdirAll(filepath.Join(extractDir, "Runner.app"), 0o755)
 	os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), []byte("plist"), 0o644)
 	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
-	_, err := ios.VerifyBuild(context.Background(), "build-test")
-	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
-		t.Fatalf("expected ambiguous error for 2 .app bundles, got: %v", err)
+	paths, err := ios.VerifyBuild(context.Background(), "build-test")
+	if err != nil {
+		t.Fatalf("VerifyBuild should allow multiple .app dirs for UI test packages, got: %v", err)
+	}
+	if paths.AppPath == "" {
+		t.Fatal("AppPath should be set to first .app found")
+	}
+	if paths.ExtractedDir != extractDir {
+		t.Fatalf("ExtractedDir = %q, want %q", paths.ExtractedDir, extractDir)
 	}
 }
 
@@ -2792,6 +2798,241 @@ func TestIOSDuplicatePlistKeysRejected(t *testing.T) {
 	_, err := parseXCTestRun(dupKeyPlist)
 	if err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("expected duplicate key error, got: %v", err)
+	}
+}
+
+func TestIOSUITestFormat2ThroughStartTest(t *testing.T) {
+	plist := fakeUITestXCTestRunFormat2("MyAppUITests-Runner", "MyApp", "MyAppUITests", "com.example.MyApp")
+	zipContent := makeTestZip(t, map[string][]byte{
+		"MyApp.app/Info.plist":                                           []byte("<plist/>"),
+		"MyApp.app/MyApp":                                                []byte("fake-binary"),
+		"MyAppUITests-Runner.app/Info.plist":                             []byte("<plist/>"),
+		"MyAppUITests-Runner.app/MyAppUITests-Runner":                    []byte("fake-runner"),
+		"MyAppUITests-Runner.app/PlugIns/MyAppUITests.xctest/Info.plist": []byte("<plist/>"),
+		"MyAppUITests-Runner.app/PlugIns/MyAppUITests.xctest/UITests":    []byte("fake-test"),
+		"App.xctestrun":                                                  plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	var installedApps []string
+	var xcodebuildArgs []string
+	buildDir := t.TempDir()
+	ios := &IOSPhysicalPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch {
+			case name == "xcodebuild":
+				xcodebuildArgs = args
+				return []byte("xcodebuild output"), nil
+			case name == "xcrun" && len(args) > 0 && args[0] == "xcresulttool":
+				return []byte(xcResultJSON("Passed", 5, 5, 0, 0)), nil
+			default:
+				for i, a := range args {
+					if a == "install" && i+2 < len(args) {
+						installedApps = append(installedApps, args[len(args)-1])
+						return []byte("ok"), nil
+					}
+				}
+				return []byte("ok"), nil
+			}
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+
+	reqID := "00000000-0000-0000-0000-00000000a001"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "ios",
+		DeviceID:    "UDID-X",
+		BuildRef:    "build-uitest",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "MyAppUITests",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForResult(t, runner, reqID)
+
+	if len(installedApps) != 2 {
+		t.Fatalf("expected 2 app installs (target + runner), got %d: %v", len(installedApps), installedApps)
+	}
+	var hasTarget, hasRunner bool
+	for _, app := range installedApps {
+		if strings.HasSuffix(app, "MyApp.app") {
+			hasTarget = true
+		}
+		if strings.HasSuffix(app, "MyAppUITests-Runner.app") {
+			hasRunner = true
+		}
+	}
+	if !hasTarget {
+		t.Fatal("target app MyApp.app was not installed")
+	}
+	if !hasRunner {
+		t.Fatal("runner app MyAppUITests-Runner.app was not installed")
+	}
+
+	var onlyTesting string
+	for _, arg := range xcodebuildArgs {
+		if strings.HasPrefix(arg, "-only-testing:") {
+			onlyTesting = strings.TrimPrefix(arg, "-only-testing:")
+		}
+	}
+	if onlyTesting != "MyAppUITests" {
+		t.Fatalf("-only-testing = %q, want MyAppUITests", onlyTesting)
+	}
+}
+
+func TestIOSUITestMissingTargetAppRejectsBeforeInstall(t *testing.T) {
+	plist := fakeUITestXCTestRunFormat2("MyAppUITests-Runner", "MyApp", "MyAppUITests", "com.example.MyApp")
+	zipContent := makeTestZip(t, map[string][]byte{
+		"MyAppUITests-Runner.app/Info.plist":                             []byte("<plist/>"),
+		"MyAppUITests-Runner.app/MyAppUITests-Runner":                    []byte("fake-runner"),
+		"MyAppUITests-Runner.app/PlugIns/MyAppUITests.xctest/Info.plist": []byte("<plist/>"),
+		"MyAppUITests-Runner.app/PlugIns/MyAppUITests.xctest/UITests":    []byte("fake-test"),
+		"App.xctestrun": plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	var installCount int
+	buildDir := t.TempDir()
+	ios := &IOSPhysicalPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+
+	reqID := "00000000-0000-0000-0000-00000000a002"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "ios",
+		DeviceID:    "UDID-X",
+		BuildRef:    "build-no-target",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "MyAppUITests",
+	})
+	if err == nil || !strings.Contains(err.Error(), "missing from package") {
+		t.Fatalf("expected missing target app error, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs with missing target app, got %d", installCount)
+	}
+}
+
+func TestIOSUITestMismatchedRunnerRejectsBeforeInstall(t *testing.T) {
+	plist := fakeUITestXCTestRunFormat2("WrongRunner", "MyApp", "MyAppUITests", "com.example.MyApp")
+	zipContent := makeTestZip(t, map[string][]byte{
+		"MyApp.app/Info.plist":        []byte("<plist/>"),
+		"MyApp.app/MyApp":             []byte("fake-binary"),
+		"OtherRunner.app/Info.plist":  []byte("<plist/>"),
+		"OtherRunner.app/OtherRunner": []byte("fake-runner"),
+		"App.xctestrun":               plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	var installCount int
+	buildDir := t.TempDir()
+	ios := &IOSPhysicalPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+
+	reqID := "00000000-0000-0000-0000-00000000a003"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "ios",
+		DeviceID:    "UDID-X",
+		BuildRef:    "build-wrong-runner",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "MyAppUITests",
+	})
+	if err == nil || !strings.Contains(err.Error(), "missing from package") {
+		t.Fatalf("expected missing runner app error, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs with missing runner, got %d", installCount)
+	}
+}
+
+func TestIOSTestHostPlugInsResolution(t *testing.T) {
+	buildDir := t.TempDir()
+	extractDir := filepath.Join(buildDir, "build-plugins")
+	runnerApp := filepath.Join(extractDir, "Runner.app")
+	os.MkdirAll(runnerApp, 0o755)
+	os.WriteFile(filepath.Join(runnerApp, "Info.plist"), []byte("<plist/>"), 0o644)
+	targetApp := filepath.Join(extractDir, "MyApp.app")
+	os.MkdirAll(targetApp, 0o755)
+	os.WriteFile(filepath.Join(targetApp, "Info.plist"), []byte("<plist/>"), 0o644)
+	pluginsBundle := filepath.Join(runnerApp, "PlugIns", "MyAppUITests.xctest")
+	os.MkdirAll(pluginsBundle, 0o755)
+	os.WriteFile(filepath.Join(pluginsBundle, "Info.plist"), []byte("<plist/>"), 0o644)
+
+	plist := fakeUITestXCTestRunFormat2("Runner", "MyApp", "MyAppUITests", "com.example.MyApp")
+	os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), plist, 0o644)
+	os.WriteFile(filepath.Join(buildDir, "build-plugins.zip"), []byte("fake-zip"), 0o644)
+
+	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+	paths, err := ios.VerifyBuild(context.Background(), "build-plugins")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vt, err := ios.verifyXCTestRunPackage(paths, "MyAppUITests")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vt.Name != "MyAppUITests" {
+		t.Fatalf("resolved name = %q, want MyAppUITests", vt.Name)
+	}
+	if len(vt.AppPaths) != 2 {
+		t.Fatalf("expected 2 app paths (target + runner), got %d: %v", len(vt.AppPaths), vt.AppPaths)
+	}
+	var hasTarget, hasRunner bool
+	for _, p := range vt.AppPaths {
+		if strings.HasSuffix(p, "MyApp.app") {
+			hasTarget = true
+		}
+		if strings.HasSuffix(p, "Runner.app") {
+			hasRunner = true
+		}
+	}
+	if !hasTarget {
+		t.Fatal("expected target app MyApp.app in AppPaths")
+	}
+	if !hasRunner {
+		t.Fatal("expected runner app Runner.app in AppPaths")
 	}
 }
 
@@ -3060,6 +3301,44 @@ func fakeXCTestRunPlist(appName, targetName, bundleID string) []byte {
 	</dict>
 </dict>
 </plist>`, targetName, bundleID, targetName, targetName, appName))
+}
+
+func fakeUITestXCTestRunFormat2(runnerAppName, targetAppName, targetName, bundleID string) []byte {
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>TestConfigurations</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>Test Scheme Action</string>
+			<key>TestTargets</key>
+			<array>
+				<dict>
+					<key>BlueprintName</key>
+					<string>%s</string>
+					<key>TestHostBundleIdentifier</key>
+					<string>%s</string>
+					<key>ProductModuleName</key>
+					<string>%s</string>
+					<key>TestBundlePath</key>
+					<string>__TESTHOST__/PlugIns/%s.xctest</string>
+					<key>TestHostPath</key>
+					<string>__TESTROOT__/%s.app</string>
+					<key>UITargetAppPath</key>
+					<string>__TESTROOT__/%s.app</string>
+				</dict>
+			</array>
+		</dict>
+	</array>
+	<key>__xctestrun_metadata__</key>
+	<dict>
+		<key>FormatVersion</key>
+		<integer>2</integer>
+	</dict>
+</dict>
+</plist>`, targetName, bundleID, targetName, targetName, runnerAppName, targetAppName))
 }
 
 func stageIOSZip(t *testing.T, buildDir, localName string) string {
