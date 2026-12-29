@@ -948,8 +948,8 @@ export const SidebarV2 = memo(function SidebarV2({
 					if (open && sectionOpen && expandedBots.get(key)) visible.push(worker.key);
 				}
 			};
-			add(lifted);
 			add(pinned, !(projectFolderList.length > 0 && collapsedFolders.has(pinnedFolderId(key))));
+			add(lifted);
 			for (const { folder, entries } of folders) add(entries, !folder.collapsed);
 			add(rest);
 		}
@@ -2911,7 +2911,6 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const list = (dragging: boolean, dropId: string | null, consumeDragClick?: (id: string) => boolean) => (
 		<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
 			<FlatSessionList dragging={dragging}>
-				{arranged.lifted.map((entry) => renderRow(entry, consumeDragClick))}
 				{folderScope && pinnedFolder && arranged.pinned.length > 0 ? (
 					<ProjectFolder
 						activeKey={activeKey}
@@ -2925,6 +2924,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{pinnedFolder.collapsed ? null : arranged.pinned.map((entry) => renderRow(entry, consumeDragClick))}
 					</ProjectFolder>
 				) : arranged.pinned.map((entry) => renderRow(entry, consumeDragClick))}
+				{arranged.lifted.map((entry) => renderRow(entry, consumeDragClick))}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (
 					<ProjectFolder
 						activeKey={activeKey}

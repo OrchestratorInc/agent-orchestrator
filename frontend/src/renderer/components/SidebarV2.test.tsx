@@ -601,7 +601,7 @@ describe("Sessions and orchestrators", () => {
 		expect(within(section).getByRole("button", { name: /Workers · Nova/ })).toBeInTheDocument();
 	});
 
-	it("files sessions in a project's folders, pinned ones once under Pinned, one waiting on the user above them, without losing any from the keyboard order or on delete", async () => {
+	it("files sessions in a project's folders, pinned ones once under Pinned, one waiting on the user between Pinned and the folders, without losing any from the keyboard order or on delete", async () => {
 		const user = userEvent.setup();
 		const at = (id: string, day: number, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ ...session, id, title: id, lastInteractionAt: `2026-06-0${day}T00:00:00Z`, ...extra });
 		const workspaces = [{ ...botProject("Nova"), sessions: [at("owner", 1, { kind: "orchestrator" }), at("fix", 5, { status: "needs_input" }), at("form", 4), at("pin", 3, { isPinned: true })] }, adhoc];
@@ -614,19 +614,19 @@ describe("Sessions and orchestrators", () => {
 		deleteMock.mockResolvedValue({});
 		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { "proj-1": [{ id: "bugs", name: "Bugs", sessionKeys: ["archived-long-ago", "fix", "pin"] }] }) });
 		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
-		expect(order()).toEqual(["fix", "pin", "form", "adhoc-1"]);
+		expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]);
 
 		await user.click(screen.getByRole("button", { name: "Bugs" }));
 		expect(screen.getByRole("button", { name: "Open fix" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Bugs, 0" })).toHaveAttribute("aria-expanded", "false");
-		expect(order()).toEqual(["fix", "pin", "form", "adhoc-1"]);
+		expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]);
 
 		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: { id: "bugs" } }));
-		await waitFor(() => expect(order()).toEqual(["fix", "pin", "adhoc-1"]));
+		await waitFor(() => expect(order()).toEqual(["pin", "fix", "adhoc-1"]));
 		const folder = { params: { path: { id: "proj-1" } } };
 		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { ...folder, body: { folderId: "bugs", sessionIds: ["form"] } });
 		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: null }));
-		expect(order(true)).toEqual(["fix", "pin", "form", "adhoc-1"]);
+		expect(order(true)).toEqual(["pin", "fix", "form", "adhoc-1"]);
 
 		const pinnedFolder = () => document.querySelector<HTMLElement>('[data-sidebar-folder="pinned"]')!;
 		expect(within(pinnedFolder()).getByRole("button", { name: "Open pin" })).toBeInTheDocument();
@@ -635,7 +635,7 @@ describe("Sessions and orchestrators", () => {
 		await user.click(within(pinnedFolder()).getByRole("button", { name: "Pinned" }));
 		expect(order()).toEqual(["fix", "adhoc-1"]);
 		await user.click(within(pinnedFolder()).getByRole("button", { name: /^Pinned, 1/ }));
-		expect(order()).toEqual(["fix", "pin", "adhoc-1"]);
+		expect(order()).toEqual(["pin", "fix", "adhoc-1"]);
 
 		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: { id: pinnedFolderId("proj-1") } }));
 		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/pin", { params: { path: { sessionId: "form" } } }));

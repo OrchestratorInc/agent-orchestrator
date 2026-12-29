@@ -616,8 +616,8 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 		const header = projectRef.current?.querySelector("[data-orchestrator-row]")?.getBoundingClientRect();
 		if (header && pointer.y < header.bottom) return [{ id: PROJECT_ROOT_DROP_ID }];
 		// Over the rows lifted above the folders a drop changes nothing.
-		const liftedBottom = Math.max(...(arranged.lifted ?? []).map((entry) => args.droppableRects.get(entry.key)?.bottom ?? Number.NEGATIVE_INFINITY));
-		if (pointer.y <= liftedBottom) return [];
+		const liftedRects = (arranged.lifted ?? []).flatMap((entry) => args.droppableRects.get(entry.key) ?? []);
+		if (liftedRects.length > 0 && pointer.y >= Math.min(...liftedRects.map((rect) => rect.top)) && pointer.y <= Math.max(...liftedRects.map((rect) => rect.bottom))) return [];
 		return [{ id: dropZoneAt(zones, pointer.y)?.over ?? PROJECT_ROOT_DROP_ID }];
 	});
 	const nextStop = useLatestCallback<Parameters<KeyboardCoordinateGetter>, ReturnType<KeyboardCoordinateGetter>>((event, { currentCoordinates, context }) => {
