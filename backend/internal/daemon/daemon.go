@@ -2505,33 +2505,45 @@ func (d reportSemanticDelivery) wentToChat(ctx context.Context, id domain.Sessio
 	return err == nil && ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 }
 
+// unusedWakeKey skips the turns of a wake that ended before they were sent. Each names the next key, so every retry finds the same turns.
+func (d reportSemanticDelivery) unusedWakeKey(ctx context.Context, id domain.SessionID, key string) (string, error) {
+	for range maxUnsentWakes {
+		turn, found, err := d.chat.TurnByClientMessageID(ctx, id, key)
+		if err != nil {
+			return "", err
+		}
+		if !found || !errors.Is(wakeOutcome(turn), errWakeNeverSent) {
+			return key, nil
+		}
+		key = "delivery:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte(key+turn.ID)).String()
+	}
+	return "", errors.Errorf("given up after %d unsent turns: %w", maxUnsentWakes, reportsvc.ErrDeliveryUnclear)
+}
+
+// Submit sends at most one new turn a call; when that one ends unsent too, the caller's retry delay applies.
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
 	if d.sessions == nil {
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
+	if d.chat != nil && d.wentToChat(ctx, id, "", nil) {
+		var err error
+		if idempotencyKey, err = d.unusedWakeKey(ctx, id, idempotencyKey); err != nil {
+			return "", err
+		}
+	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	// The chat answers a retried wake with its first turn, or refuses its new text, whatever became of that turn.
-	for unsent := 1; d.chat != nil && d.wentToChat(ctx, id, turnID, err); unsent++ {
+	if d.chat != nil && d.wentToChat(ctx, id, turnID, err) {
 		turn, found, lookupErr := d.recordedTurn(ctx, id, idempotencyKey)
 		if lookupErr != nil {
 			err = errors.Join(err, lookupErr)
-		}
-		if lookupErr != nil || !found {
-			break
-		}
-		outcome := wakeOutcome(turn)
-		if outcome == nil {
-			return turn.ID, nil
-		}
-		if !errors.Is(outcome, errWakeNeverSent) || (err != nil && !errors.Is(err, domain.ErrClientMessageConflict)) {
+		} else if found {
+			outcome := wakeOutcome(turn)
+			if outcome == nil {
+				return turn.ID, nil
+			}
 			return "", errors.Errorf("turn %s: %w", turn.State, errors.Join(outcome, err))
 		}
-		if unsent == maxUnsentWakes {
-			return "", errors.Errorf("given up after %d unsent turns: %w", unsent, reportsvc.ErrDeliveryUnclear)
-		}
-		// Each unsent turn names the next key, so every later retry finds the same turns.
-		idempotencyKey = "delivery:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte(idempotencyKey+turn.ID)).String()
-		turnID, err = d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)

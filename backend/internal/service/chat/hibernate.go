@@ -1159,11 +1159,8 @@ func (s *Service) failQueuedTurns(ctx context.Context, id domain.SessionID, mess
 		if err != nil {
 			return
 		}
-		if err := s.store.SettleTurnByID(ctx, queued.TurnID, domain.TurnStateFailed, message, s.now()); err != nil {
+		if err := s.store.FailUnsentTurn(ctx, queued.TurnID, nil, message, "", s.now()); err != nil {
 			return
-		}
-		if err := s.store.MarkFailedTurnNeverSent(ctx, queued.TurnID); err != nil {
-			s.log.Error("failed to record an unsent turn", "session", id, "error", err)
 		}
 	}
 }

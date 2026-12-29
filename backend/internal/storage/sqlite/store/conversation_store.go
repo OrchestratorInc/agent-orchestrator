@@ -1935,16 +1935,6 @@ func (s *Store) SetTurnStartUnconfirmed(ctx context.Context, turnID string) erro
 	return nil
 }
 
-// MarkFailedTurnNeverSent records that a failed turn certainly did not reach the provider.
-func (s *Store) MarkFailedTurnNeverSent(ctx context.Context, turnID string) error {
-	q, unlock := s.conversationWriter(ctx)
-	defer unlock()
-	if err := q.MarkFailedConversationTurnNeverSent(ctx, turnID); err != nil {
-		return errors.Errorf("record turn %s as never sent: %w", turnID, err)
-	}
-	return nil
-}
-
 // ConfirmTurnStart records that a running turn's prompt went out.
 func (s *Store) ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error {
 	q, unlock := s.conversationWriter(ctx)
@@ -3434,17 +3424,21 @@ func (s *Store) FailQueuedBatch(ctx context.Context, conversationID string, turn
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "fail queued batch", func(q *gen.Queries) error {
-		for _, id := range turnIDs {
-			if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
-				State: domain.TurnStateFailed, ErrorMessage: reason,
-				StartedAt:   sql.NullTime{Time: now, Valid: accepted},
-				CompletedAt: sql.NullTime{Time: now, Valid: true}, ID: id,
-			}); err != nil {
-				return errors.Errorf("fail queued batch turn %s: %w", id, err)
-			}
-		}
-		return nil
+		return failQueuedBatch(ctx, q, turnIDs, reason, now, accepted)
 	})
+}
+
+func failQueuedBatch(ctx context.Context, q *gen.Queries, turnIDs []string, reason string, now time.Time, accepted bool) error {
+	for _, id := range turnIDs {
+		if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
+			State: domain.TurnStateFailed, ErrorMessage: reason,
+			StartedAt:   sql.NullTime{Time: now, Valid: accepted},
+			CompletedAt: sql.NullTime{Time: now, Valid: true}, ID: id,
+		}); err != nil {
+			return errors.Errorf("fail queued batch turn %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // FailReservedQueuedBatch closes stranded reservations during live reconnect.
@@ -4036,28 +4030,53 @@ func (s *Store) SettleRefusedBatchLead(ctx context.Context, turnID string, follo
 	return s.settleTurnByID(ctx, turnID, followers, domain.TurnStateFailed, errMessage, now)
 }
 
+// FailUnsentTurn fails a turn, and the turns batched behind it, whose prompt certainly did not reach the provider.
+// One transaction keeps a reader or a crash from seeing the failure without that fact.
+func (s *Store) FailUnsentTurn(ctx context.Context, turnID string, followers []string, errMessage, followerMessage string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "fail unsent turn "+turnID, func(q *gen.Queries) error {
+		if err := failQueuedBatch(ctx, q, followers, followerMessage, now, false); err != nil {
+			return err
+		}
+		if err := settleTurnByID(ctx, q, turnID, followers, domain.TurnStateFailed, errMessage, now); err != nil {
+			return err
+		}
+		for _, id := range append([]string{turnID}, followers...) {
+			if err := q.MarkFailedConversationTurnNeverSent(ctx, id); err != nil {
+				return errors.Errorf("record turn %s as never sent: %w", id, err)
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) settleTurnByID(ctx context.Context, turnID string, followers []string, state domain.TurnState, errMessage string, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "settle turn "+turnID, func(q *gen.Queries) error {
-		turn, err := q.SelectConversationTurnByID(ctx, turnID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return errors.Errorf("select turn %s: %w", turnID, err)
-		}
-		if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
-			State:        state,
-			ErrorMessage: errMessage,
-			FailureCode:  "",
-			CompletedAt:  sql.NullTime{Time: now, Valid: true},
-			ID:           turnID,
-		}); err != nil {
-			return errors.Errorf("settle turn %s: %w", turnID, err)
-		}
-		if turn.ID == "" {
-			return nil
-		}
-		return holdQueueBehindUsageLimit(ctx, q, turn, followers, state, errMessage, now)
+		return settleTurnByID(ctx, q, turnID, followers, state, errMessage, now)
 	})
+}
+
+func settleTurnByID(ctx context.Context, q *gen.Queries, turnID string, followers []string, state domain.TurnState, errMessage string, now time.Time) error {
+	turn, err := q.SelectConversationTurnByID(ctx, turnID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return errors.Errorf("select turn %s: %w", turnID, err)
+	}
+	if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
+		State:        state,
+		ErrorMessage: errMessage,
+		FailureCode:  "",
+		CompletedAt:  sql.NullTime{Time: now, Valid: true},
+		ID:           turnID,
+	}); err != nil {
+		return errors.Errorf("settle turn %s: %w", turnID, err)
+	}
+	if turn.ID == "" {
+		return nil
+	}
+	return holdQueueBehindUsageLimit(ctx, q, turn, followers, state, errMessage, now)
 }
 
 func holdQueueBehindUsageLimit(ctx context.Context, q *gen.Queries, turn gen.ConversationTurn, followers []string, state domain.TurnState, errMessage string, now time.Time) error {

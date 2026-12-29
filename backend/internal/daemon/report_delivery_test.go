@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -212,7 +213,22 @@ type rewordedDelivery struct {
 	recipient   domain.SessionID
 	answers     string
 	acks        *lostAcknowledgementStore
+	sessions    *slowSendSession
 	now         time.Time
+}
+
+// slowSendSession runs sent between the chat taking a wake and the sender hearing about it.
+type slowSendSession struct {
+	reportSemanticSession
+	sent func()
+}
+
+func (s *slowSendSession) SendSemantic(ctx context.Context, id domain.SessionID, message, key string) (string, error) {
+	turnID, err := s.reportSemanticSession.SendSemantic(ctx, id, message, key)
+	if s.sent != nil {
+		s.sent()
+	}
+	return turnID, err
 }
 
 // newRewordedDelivery has a sleeping orchestrator, so the chat queues each wake, and loses the first acknowledgement.
@@ -252,10 +268,10 @@ func newRewordedDelivery(t *testing.T) *rewordedDelivery {
 	})
 	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Chat: chatLauncher{svc: d.chat}})
 	clock := func() time.Time { return d.now }
-	d.acks = &lostAcknowledgementStore{Store: st}
+	d.acks, d.sessions = &lostAcknowledgementStore{Store: st}, &slowSendSession{reportSemanticSession: manager}
 	d.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store: d.acks, Now: clock,
-		Delivery: reportSemanticDelivery{chat: d.chat, sessions: manager, store: st},
+		Delivery: reportSemanticDelivery{chat: d.chat, sessions: d.sessions, store: st},
 	})
 	d.coordinator.SetWakeComposer(d.composer)
 	filter := orchestratorevent.NewFilter(st, d.coordinator, clock)
@@ -530,14 +546,15 @@ func TestReportDeliverySendsAWakeAgainWhenItsQueueEndedWithoutTheUser(t *testing
 
 func TestReportDeliverySendsAWakeAgainWhenTheAgentCouldNotBeStarted(t *testing.T) {
 	d := newRewordedDelivery(t)
-	d.chat.SetWakeCallback(func(context.Context, domain.SessionID) error { return errors.New("agent not installed") })
+	recorded := make(chan struct{})
+	d.chat.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		<-recorded
+		return errors.New("agent not installed")
+	})
 	d.report("R1", domain.ReportNeedsInput, "")
 	d.loseFirstAcknowledgement(d.runDue)
-	for deadline := time.Now().Add(5 * time.Second); d.turns(1)[0].State != domain.TurnStateFailed; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the queued wake was not failed")
-		}
-	}
+	close(recorded)
+	d.waitUntilFailed(1)
 	d.chat.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
 		<-ctx.Done()
 		return ctx.Err()
@@ -546,6 +563,41 @@ func TestReportDeliverySendsAWakeAgainWhenTheAgentCouldNotBeStarted(t *testing.T
 		t.Fatalf("redelivery = %v", err)
 	}
 	d.wantDelivered("R1", d.turns(2)[1].ID)
+}
+
+func (d *rewordedDelivery) waitUntilFailed(turns int) {
+	d.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); d.turns(turns)[turns-1].State != domain.TurnStateFailed; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			d.t.Fatal("the queued wake was not failed")
+		}
+	}
+}
+
+func TestReportDeliverySendsOneWakeARetryWhileTheAgentFailsToStartAtOnce(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.chat.SetWakeCallback(func(context.Context, domain.SessionID) error { return errors.New("agent not installed") })
+	d.report("R1", domain.ReportNeedsInput, "")
+	for sent := 1; sent <= 2; sent++ {
+		d.sessions.sent = func() { d.waitUntilFailed(sent) }
+		if err := d.runDue(); !errors.Is(err, errWakeNeverSent) {
+			t.Fatalf("delivery %d = %v, want it not sent", sent, err)
+		}
+		d.turns(sent)
+		if got := d.get("R1"); got.DeliveryState != domain.ReportPending || !got.AvailableAt.After(d.now) {
+			t.Fatalf("R1 = %s, available at %s, want it to wait after %s", got.DeliveryState, got.AvailableAt, d.now)
+		}
+		d.now = d.now.Add(time.Hour)
+	}
+	d.sessions.sent, d.acks.lost = nil, true
+	d.chat.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if err := d.runDue(); err != nil {
+		t.Fatalf("delivery once the agent starts = %v", err)
+	}
+	d.wantDelivered("R1", d.turns(3)[2].ID)
 }
 
 func TestReportDeliveryStopsSendingAWakeThatNeverGoesOut(t *testing.T) {
@@ -667,8 +719,10 @@ func TestReportDeliveryWaitsForAPromptThatIsBeingWritten(t *testing.T) {
 				t.Fatal(err)
 			}
 			ended := make(chan error, 1)
+			var ending atomic.Bool
 			go func() {
 				time.Sleep(100 * time.Millisecond)
+				ending.Store(true)
 				if written {
 					ended <- d.st.ConfirmTurnStart(d.ctx, "conversation", "p")
 				} else {
@@ -676,13 +730,11 @@ func TestReportDeliveryWaitsForAPromptThatIsBeingWritten(t *testing.T) {
 				}
 			}()
 			turnID, err := reportSemanticDelivery{chat: d.chat, sessions: &reportDeliverySession{}, store: d.st}.Submit(d.ctx, d.recipient, "R1", key)
-			select {
-			case endErr := <-ended:
-				if endErr != nil {
-					t.Fatal(endErr)
-				}
-			default:
+			if !ending.Load() {
 				t.Fatalf("Submit = %q, %v before the prompt's fate was known", turnID, err)
+			}
+			if endErr := <-ended; endErr != nil {
+				t.Fatal(endErr)
 			}
 			if written && (err != nil || turnID != batch[0].TurnID) || !written && !errors.Is(err, reportsvc.ErrDeliveryUnclear) {
 				t.Fatalf("Submit = %q, %v", turnID, err)

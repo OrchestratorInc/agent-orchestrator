@@ -92,7 +92,7 @@ type Store interface {
 	RecordProviderInput(ctx context.Context, turnID, text string) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SetTurnStartUnconfirmed(ctx context.Context, turnID string) error
-	MarkFailedTurnNeverSent(ctx context.Context, turnID string) error
+	FailUnsentTurn(ctx context.Context, turnID string, followers []string, errMessage, followerMessage string, now time.Time) error
 	ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
@@ -2613,13 +2613,6 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to settle queued batch", "error", err)
 		}
 	}
-	recordNeverSent := func(turnIDs ...string) {
-		for _, id := range turnIDs {
-			if err := c.store.MarkFailedTurnNeverSent(context.WithoutCancel(ctx), id); err != nil {
-				c.log.Error("failed to record an unsent turn", "error", err)
-			}
-		}
-	}
 	// A provider can accept this turn and then lose its SQLite binding to ENOSPC.
 	// Move it out of the durable queue before crossing that boundary, or a live
 	// reconnect can drain the same prompt after the provider completes it. ACP's
@@ -2679,7 +2672,10 @@ func (c *Controller) dispatch(
 		c.cancelSnapshot()
 		waitBaseline()
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
-		failFollowers("batch delivery to provider is uncertain: " + err.Error())
+		uncertain := "batch delivery to provider is uncertain: " + err.Error()
+		if !hasDeferredStart {
+			failFollowers(uncertain)
+		}
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""
@@ -2695,17 +2691,16 @@ func (c *Controller) dispatch(
 		// undispatched turn the database returned first.
 		completedAt := c.now()
 		var settleErr error
-		if holds, ok := c.store.(queueHoldStore); ok {
+		if hasDeferredStart {
+			// Such a send only prepares the turn; the prompt had not gone out yet.
+			settleErr = c.store.FailUnsentTurn(context.WithoutCancel(ctx), turnID, followers, err.Error(), uncertain, completedAt)
+		} else if holds, ok := c.store.(queueHoldStore); ok {
 			settleErr = holds.SettleRefusedBatchLead(context.WithoutCancel(ctx), turnID, followers, err.Error(), completedAt)
 		} else {
 			settleErr = c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), completedAt)
 		}
 		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
-		}
-		if hasDeferredStart {
-			// Such a send only prepares the turn; the prompt had not gone out yet.
-			recordNeverSent(append([]string{turnID}, followers...)...)
 		}
 		return domain.ConversationTurn{
 			ID:                 turnID,
@@ -2779,7 +2774,6 @@ func (c *Controller) dispatch(
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
-			failFollowers("batch provider start is uncertain: " + err.Error())
 			c.mu.Lock()
 			c.pendingTurnID = ""
 			c.activeTurnModel = ""
@@ -2787,11 +2781,10 @@ func (c *Controller) dispatch(
 			c.dropArtifactTurnLocked()
 			c.mu.Unlock()
 			c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed")
-			if settleErr := c.store.SettleTurnByID(
-				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			if settleErr := c.store.FailUnsentTurn(context.WithoutCancel(ctx), turnID, followers, err.Error(),
+				"batch provider start is uncertain: "+err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
-			recordNeverSent(append([]string{turnID}, followers...)...)
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
 		c.keepRunningSnapshot()
