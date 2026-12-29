@@ -592,3 +592,95 @@ func TestStopHoldsTheTurnWhileItsSessionReopens(t *testing.T) {
 		t.Fatalf("options after Stop = %v, want the newest model", agent.options)
 	}
 }
+
+func TestAProviderAStopEndedIsNeverUsedAgain(t *testing.T) {
+	kept := make(chan json.RawMessage, 8)
+	agent := &fakeAgent{resumeConfig: stoppableOptions("launch", "full-access")}
+	agent.extension = func(method string, raw json.RawMessage) (any, error) {
+		var params struct{ State json.RawMessage }
+		if err := json.Unmarshal(raw, &params); err != nil {
+			return nil, err
+		}
+		if method == persistenthost.ACPClientStateMethod {
+			kept <- params.State
+		}
+		return nil, nil
+	}
+	conv, turnID := startStoppableTurn(t, agent, func() error { return errors.New("host still running") })
+	conv.keepsStop = true
+	if err := conv.StopTurn(context.Background(), turnID); err != nil {
+		t.Fatalf("StopTurn: %v", err)
+	}
+	collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	state := <-kept
+	for waiting := true; waiting; {
+		select {
+		case state = <-kept:
+		case <-time.After(200 * time.Millisecond):
+			waiting = false
+		}
+	}
+
+	initialize, err := json.Marshal(closeAndResume())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: stoppableOptions("launch", "ask")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := &fakeAgent{capabilities: agent.capabilities, resumeConfig: stoppableOptions("launch", "ask")}
+	stopErr := errors.New("host still running")
+	reattached, replaced := 0, 0
+	var received strings.Builder
+	driver := New(Config{
+		Harness:      domain.HarnessFX,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		ReopenOnStop: true, SuppressSessionModes: true,
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(func(launch Launch, dir string) (*process, error) {
+		if reattached > 0 && stopErr == nil && replaced == 0 {
+			replaced++
+			return fakeSpawn(fresh)(launch, dir)
+		}
+		reattached++
+		daemon, host := net.Pipe()
+		read := make(chan struct{})
+		go func() { defer close(read); _, _ = io.Copy(&received, host) }()
+		stop := func() error { _ = daemon.Close(); <-read; return nil }
+		return &process{
+			stdin: daemon, stdout: daemon, reconnected: true, stop: stop,
+			acpState: &persistenthost.ACPState{
+				InitializeResult: initialize, SessionResult: session, SessionID: "claude-session-1",
+				KeepsClientState: true, ClientState: state,
+			},
+			terminate: func() error {
+				_ = stop()
+				if reattached == 3 {
+					stopErr = nil
+				}
+				return stopErr
+			},
+		}, nil
+	})
+	resume := func(reconnectOnly bool) (ports.ChatConversation, error) {
+		return driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+			ProviderConversationID: "claude-session-1", ReconnectOnly: reconnectOnly,
+		})
+	}
+	for _, reconnectOnly := range []bool{false, true} {
+		if _, err := resume(reconnectOnly); !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+			t.Fatalf("Resume onto a host that will not stop = %v, want it refused", err)
+		}
+	}
+	next, err := resume(false)
+	if err != nil {
+		t.Fatalf("Resume once the host stopped: %v", err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	if received.Len() != 0 || replaced != 1 {
+		t.Fatalf("ended host received %q, new hosts = %d; want nothing sent and one replacement", received.String(), replaced)
+	}
+}

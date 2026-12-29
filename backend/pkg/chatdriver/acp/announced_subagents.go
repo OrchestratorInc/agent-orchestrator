@@ -658,7 +658,9 @@ func newToolStateFromCall(call *acpsdk.SessionUpdateToolCall) *toolState {
 // that reattaches after a daemon restart.
 type rememberedClientState struct {
 	// StoppingTurn is the turn of an unfinished Stop.
-	StoppingTurn       string            `json:"stoppingTurn,omitempty"`
+	StoppingTurn string `json:"stoppingTurn,omitempty"`
+	// ProviderEnded says a Stop ended this provider, so no controller may use it again.
+	ProviderEnded      bool              `json:"providerEnded,omitempty"`
 	AnnouncedSubagents []rememberedChild `json:"announcedSubagents,omitempty"`
 }
 
@@ -728,7 +730,7 @@ func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 			parents[child.parent] = true
 		}
 	}
-	state := rememberedClientState{}
+	state := rememberedClientState{ProviderEnded: c.providerEnded.Load()}
 	if c.stopping && c.interrupt != nil {
 		state.StoppingTurn = c.interrupt.turnID
 	}

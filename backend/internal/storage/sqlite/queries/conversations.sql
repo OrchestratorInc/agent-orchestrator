@@ -1747,6 +1747,16 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
             END
   );
 
+-- name: SaveConversationQueueStop :exec
+INSERT INTO conversation_queue_stops (conversation_id, cutoff, harness) VALUES (?, ?, ?)
+ON CONFLICT (conversation_id) DO UPDATE SET cutoff = excluded.cutoff, harness = excluded.harness;
+
+-- name: GetConversationQueueStop :one
+SELECT * FROM conversation_queue_stops WHERE conversation_id = ?;
+
+-- name: ClearConversationQueueStop :exec
+DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff <= ?;
+
 -- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns
 SET state = 'cancelled', completed_at = ?

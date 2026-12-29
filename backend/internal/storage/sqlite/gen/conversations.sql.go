@@ -580,6 +580,20 @@ func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQ
 	return err
 }
 
+const clearConversationQueueStop = `-- name: ClearConversationQueueStop :exec
+DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff <= ?
+`
+
+type ClearConversationQueueStopParams struct {
+	ConversationID string
+	Cutoff         time.Time
+}
+
+func (q *Queries) ClearConversationQueueStop(ctx context.Context, arg ClearConversationQueueStopParams) error {
+	_, err := q.db.ExecContext(ctx, clearConversationQueueStop, arg.ConversationID, arg.Cutoff)
+	return err
+}
+
 const clearSettledProviderEventPayloads = `-- name: ClearSettledProviderEventPayloads :execrows
 UPDATE conversation_provider_events SET payload_json = '{}'
 WHERE conversation_provider_events.id > ?1
@@ -1121,6 +1135,17 @@ type FixConversationApprovalModeParams struct {
 func (q *Queries) FixConversationApprovalMode(ctx context.Context, arg FixConversationApprovalModeParams) error {
 	_, err := q.db.ExecContext(ctx, fixConversationApprovalMode, arg.ApprovalMode, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const getConversationQueueStop = `-- name: GetConversationQueueStop :one
+SELECT conversation_id, cutoff, harness FROM conversation_queue_stops WHERE conversation_id = ?
+`
+
+func (q *Queries) GetConversationQueueStop(ctx context.Context, conversationID string) (ConversationQueueStop, error) {
+	row := q.db.QueryRowContext(ctx, getConversationQueueStop, conversationID)
+	var i ConversationQueueStop
+	err := row.Scan(&i.ConversationID, &i.Cutoff, &i.Harness)
+	return i, err
 }
 
 const getSwitchContinueOutcome = `-- name: GetSwitchContinueOutcome :one
@@ -3647,6 +3672,22 @@ type RetireRolledBackMessageProviderItemsParams struct {
 // archive still shows what it was. Rows already retired are left alone.
 func (q *Queries) RetireRolledBackMessageProviderItems(ctx context.Context, arg RetireRolledBackMessageProviderItemsParams) error {
 	_, err := q.db.ExecContext(ctx, retireRolledBackMessageProviderItems, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
+
+const saveConversationQueueStop = `-- name: SaveConversationQueueStop :exec
+INSERT INTO conversation_queue_stops (conversation_id, cutoff, harness) VALUES (?, ?, ?)
+ON CONFLICT (conversation_id) DO UPDATE SET cutoff = excluded.cutoff, harness = excluded.harness
+`
+
+type SaveConversationQueueStopParams struct {
+	ConversationID string
+	Cutoff         time.Time
+	Harness        string
+}
+
+func (q *Queries) SaveConversationQueueStop(ctx context.Context, arg SaveConversationQueueStopParams) error {
+	_, err := q.db.ExecContext(ctx, saveConversationQueueStop, arg.ConversationID, arg.Cutoff, arg.Harness)
 	return err
 }
 

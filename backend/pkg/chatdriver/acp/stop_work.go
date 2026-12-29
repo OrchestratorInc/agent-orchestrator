@@ -83,12 +83,22 @@ func (c *conversation) endProvider() error {
 	c.mu.Lock()
 	c.sessionLost = true
 	c.mu.Unlock()
+	// If the shutdown fails, the host still tells the next controller.
+	keepCtx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+	c.keepStop(keepCtx)
+	cancel()
 	// Before the connection goes: losing it withdraws the open requests.
 	c.closeOpenRequests()
 	if c.proc.terminate != nil {
 		return c.proc.terminate()
 	}
 	return c.proc.stop()
+}
+
+// endedByStop reports a live provider that a Stop ended but could not confirm stopped.
+func endedByStop(live *persistenthost.ACPState) bool {
+	var kept rememberedClientState
+	return live != nil && json.Unmarshal(live.ClientState, &kept) == nil && kept.ProviderEnded
 }
 
 // closeOpenRequests closes what the ended work still asked; an open request blocks a provider restart.

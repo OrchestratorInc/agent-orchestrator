@@ -3,6 +3,8 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -291,5 +293,106 @@ func TestPersistentTransportFailureRetainsWorkForReconnect(t *testing.T) {
 	}
 	if h.ctrl.State() != ports.ChatControllerStopped || provider.terminated.Load() {
 		t.Fatal("lost controller remained live or terminated its persistent provider")
+	}
+}
+
+func TestStopKeepsItsQueueCutoffAcrossADaemonRestart(t *testing.T) {
+	for _, restart := range []string{"live", "live after the turn settled", "cold"} {
+		t.Run(restart, func(t *testing.T) { testStopAcrossRestart(t, restart) })
+	}
+}
+
+func testStopAcrossRestart(t *testing.T, restart string) {
+	ctx := context.Background()
+	st := openStore(t)
+	var ids atomic.Int32
+	start := func(provider ports.ChatConversation, resume string) (*chatsvc.Service, *harness) {
+		t.Helper()
+		svc := chatsvc.New(chatsvc.Options{
+			Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+			Drivers: fakeRegistry{driver: fakeDriver{conv: provider}},
+			Log:     slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("stop-restart-%d", ids.Add(1)) },
+		})
+		t.Cleanup(func() { svc.StopAll(ctx) })
+		ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+			SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+			WorkspacePath: t.TempDir(), ProviderConversationID: resume,
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		return svc, &harness{st: st, svc: svc, ctrl: ctrl}
+	}
+	before := &terminatingConversation{fakeConversation: newFakeConversation()}
+	first, h := start(before, "")
+	turn, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["running"] == domain.TurnStateRunning
+	})
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "before stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.InterruptTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "after stop"}); err != nil {
+		t.Fatal(err)
+	}
+	first.StopAll(ctx)
+
+	var after interface {
+		ports.ChatConversation
+		emit(...ports.ChatEvent)
+		sentTexts() []string
+	}
+	fake := newFakeConversation()
+	fake.turnSeq = 1
+	after = &liveReconnectedConversation{nativeHistoryConversation: &nativeHistoryConversation{fakeConversation: fake}}
+	if restart != "live" {
+		if err := st.SettleTurn(ctx, h.ctrl.ConversationID(), turn.ProviderTurnID, domain.TurnStateInterrupted, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if restart == "cold" {
+		after = fake
+	}
+	_, h = start(after, before.ProviderConversationID())
+	if restart == "live" {
+		after.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateInterrupted,
+		})
+	}
+	want := "after stop"
+	if restart == "cold" {
+		want = "next"
+		if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: want}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		states := turnStateByText(t, s)
+		return states["before stop"] != domain.TurnStateQueued && states[want] == domain.TurnStateRunning
+	})
+	if _, _, found, err := st.QueueStop(ctx, h.ctrl.ConversationID()); err != nil || found {
+		t.Fatalf("applied cutoff still kept: found=%v, %v", found, err)
+	}
+	if restart == "cold" {
+		if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "held"}); err != nil {
+			t.Fatal(err)
+		}
+		after.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateFailed, Err: errors.New("provider error"),
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)[want] == domain.TurnStateFailed
+		})
+		assertTurnStaysQueued(t, h, "held")
+	}
+	if got := after.sentTexts(); len(got) != 1 || got[0] != want {
+		t.Fatalf("provider received %q, want only %q", got, want)
 	}
 }

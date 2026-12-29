@@ -137,6 +137,9 @@ type Store interface {
 	CompleteEditDelivery(ctx context.Context, conversationID, clientMessageID, sourceBranchID, activeBranchID string, turn domain.ConversationTurn, now time.Time) error
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
 	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time, harness domain.AgentHarness) error
+	SaveQueueStop(ctx context.Context, conversationID string, cutoff time.Time, harness domain.AgentHarness) error
+	ClearQueueStop(ctx context.Context, conversationID string, cutoff time.Time) error
+	QueueStop(ctx context.Context, conversationID string) (time.Time, domain.AgentHarness, bool, error)
 	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
@@ -3962,6 +3965,55 @@ func (c *Controller) removeQueueStop(stop *queueStop) {
 	}
 }
 
+// keepQueueStop makes a Stop's cutoff survive a daemon restart. Callers hold sendMu.
+func (c *Controller) keepQueueStop(ctx context.Context, stop *queueStop) {
+	if err := c.store.SaveQueueStop(context.WithoutCancel(ctx), c.conversation.ID, stop.cutoff, stop.harness); err != nil {
+		c.log.Error("failed to keep the queue cutoff of a stop", "session", c.sessionID, "error", err)
+	}
+}
+
+// withdrawQueueStopLocked forgets a Stop that did not happen, keeping an earlier
+// one still pending. Callers hold sendMu.
+func (c *Controller) withdrawQueueStopLocked(ctx context.Context, stop *queueStop) {
+	if stop == nil {
+		return
+	}
+	c.removeQueueStop(stop)
+	c.mu.Lock()
+	remaining := slices.Clone(c.queueStops)
+	c.mu.Unlock()
+	if len(remaining) > 0 {
+		c.keepQueueStop(ctx, remaining[len(remaining)-1])
+		return
+	}
+	if err := c.store.ClearQueueStop(context.WithoutCancel(ctx), c.conversation.ID, stop.cutoff); err != nil {
+		c.log.Error("failed to clear the queue cutoff of a stop", "session", c.sessionID, "error", err)
+	}
+}
+
+// restoreQueueStop takes back the cutoff of a Stop an earlier controller did not
+// apply. Without a live provider the stopped turn is over, so it applies at once:
+// kept, it would later release messages that a failed turn holds.
+func (c *Controller) restoreQueueStop(ctx context.Context, live bool) error {
+	cutoff, harness, found, err := c.store.QueueStop(ctx, c.conversation.ID)
+	if err != nil || !found {
+		return err
+	}
+	if !live {
+		return c.store.CancelQueuedTurns(ctx, c.conversation.ID, cutoff, c.now(), harness)
+	}
+	c.mu.Lock()
+	c.queueStops = append(c.queueStops, &queueStop{cutoff: cutoff, harness: harness})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Controller) hasQueueStop() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.queueStops) > 0
+}
+
 // Interrupt cancels the in-flight turn and its queue.
 // Durable state is what the UI renders, so it is also what Stop must be able to
 // act on. Two recovery paths reconcile the cases where in-memory tracking and the
@@ -4093,6 +4145,9 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 		c.queueStops = append(c.queueStops, stop)
 	}
 	c.mu.Unlock()
+	if turn != "" && stop != nil {
+		c.keepQueueStop(ctx, stop)
+	}
 
 	if turn == "" {
 		providerTurnIDs, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
@@ -4137,6 +4192,9 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			providerTurnID = target.ProviderTurnID
 		}
 		c.notifyInterrupt()
+		if stop != nil {
+			c.keepQueueStop(ctx, stop)
+		}
 		if err := interrupt(ctx, providerTurnID); err != nil &&
 			!errors.Is(err, ports.ErrChatNoActiveTurn) {
 			c.log.Warn("provider interrupt during reconciliation failed",
@@ -4184,7 +4242,9 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 		}
 		// The interrupt did not happen, so the queue it was going to cancel is
 		// still the user's to send, and the turn can still be steered.
-		c.removeQueueStop(stop)
+		c.sendMu.Lock()
+		c.withdrawQueueStopLocked(ctx, stop)
+		c.sendMu.Unlock()
 		restoreSteering()
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
@@ -4246,6 +4306,12 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	for _, providerTurnID := range providerTurnIDs {
 		if err := c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID,
 			domain.TurnStateInterrupted, "", now); err != nil {
+			c.mu.Lock()
+			pending := slices.Contains(c.queueStops, stop)
+			c.mu.Unlock()
+			if !pending {
+				c.withdrawQueueStopLocked(ctx, stop)
+			}
 			return errors.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
 		}
 	}

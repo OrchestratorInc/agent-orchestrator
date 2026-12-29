@@ -1572,6 +1572,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
+	if err := controller.restoreQueueStop(ctx, liveReconnect); err != nil {
+		_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
+		return nil, errors.Errorf("read the queue cutoff of an unfinished stop: %w", err)
+	}
 	if liveReconnect {
 		if err := s.store.FailReservedQueuedBatch(ctx, conversation.ID, s.now()); err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
@@ -1821,6 +1825,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		if liveReconnect && !controller.busy() && controller.needsEndpointRefresh() {
 			controller.tryTriggerEndpointRefresh()
 		}
+	}
+
+	if liveReconnect && !controller.busy() && controller.hasQueueStop() {
+		// The stopped turn settled, but the daemon died before it released the queue.
+		_ = controller.drain(ctx) // drain logs failures.
 	}
 
 	// Drop the registry entry when the provider stream ends, so a later command

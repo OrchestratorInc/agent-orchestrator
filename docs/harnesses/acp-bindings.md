@@ -163,7 +163,8 @@ launch and checks that they all came back and that fx still states the same
 permission mode. If that fails, or the daemon restarted and those choices are
 unknown, AO stops the fx process before the turn settles, then starts a new one
 and sends it the messages queued since Stop. If fx cannot be confirmed stopped,
-the turn fails and says so. The persistent host keeps an
+the turn fails and says so, and the host remembers that the process was ended: a
+later connection stops it first and never sends it a prompt. The persistent host keeps an
 unfinished Stop, so a daemon that restarts in between completes it. Shell commands
 fx already moved to the background survive the reopen, but not a new process. AO
 hides fx's own mode picker: the mode is fixed at launch, and AO would not know of a
