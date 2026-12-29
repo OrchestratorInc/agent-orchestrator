@@ -4247,6 +4247,7 @@
 	"files.explorer.filterPlaceholder": "Фильтр файлов",
 	"files.explorer.branchUnavailable": "Ветка {{branch}} больше недоступна; показана текущая ветка.",
 	"files.explorer.empty": "Эта папка пуста",
+	"files.explorer.unlisted": "Здесь нет файлов для показа",
 	"files.explorer.noFilterMatches": "Нет файлов, соответствующих фильтру.",
 	"files.explorer.tree": "Дерево файлов",
 	"files.explorer.selectFile": "Выберите файл для предпросмотра",

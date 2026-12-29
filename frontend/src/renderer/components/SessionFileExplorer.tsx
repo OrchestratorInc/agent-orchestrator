@@ -134,6 +134,11 @@ function SessionFileExplorerContent({
 	const [filter, setFilter] = useState("");
 	const [filterOpen, setFilterOpen] = useState(false);
 	const [treeEmpty, setTreeEmpty] = useState(false);
+	const [treeUnlistedReason, setTreeUnlistedReason] = useState<string>();
+	const reportTreeEmpty = useCallback((empty: boolean, reason?: string) => {
+		setTreeEmpty(empty);
+		setTreeUnlistedReason(reason);
+	}, []);
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
@@ -692,7 +697,7 @@ function SessionFileExplorerContent({
 									changedOnlyData={changedOnlyData}
 									filterText={filter}
 									onSelectPath={handleSelectPath}
-									onEmptyChange={setTreeEmpty}
+									onEmptyChange={reportTreeEmpty}
 									onPrefetchPath={prefetchPath}
 									selectedPath={treeSelectedPath}
 									sessionId={sessionId}
@@ -706,7 +711,7 @@ function SessionFileExplorerContent({
 				    preview beside an empty tree. It covers the split rather than replacing
 				    it, so the tree that reports being empty stays mounted. */}
 				{emptyOverlay ? (
-					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} />
+					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" description={treeUnlistedReason} scene="emptyFolder" size="panel" title={treeUnlistedReason === undefined ? t("files.explorer.empty") : t("files.explorer.unlisted")} />
 				) : null}
 				</div>
 			) : (

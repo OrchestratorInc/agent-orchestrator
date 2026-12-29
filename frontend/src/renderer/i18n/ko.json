@@ -3551,6 +3551,7 @@
 	"files.explorer.filterPlaceholder": "Filter files",
 	"files.explorer.branchUnavailable": "{{branch}}을(를) 더 이상 사용할 수 없어 체크아웃된 브랜치를 표시합니다.",
 	"files.explorer.empty": "This folder is empty",
+	"files.explorer.unlisted": "No files to list here",
 	"files.explorer.noFilterMatches": "No files match this filter.",
 	"files.explorer.tree": "File tree",
 	"files.explorer.selectFile": "Select a file to preview",

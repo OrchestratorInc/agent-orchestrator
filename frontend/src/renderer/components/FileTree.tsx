@@ -280,7 +280,7 @@ export function FileTree({
 	onEmptyChange,
 }: {
 	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
-	onEmptyChange?: (empty: boolean) => void;
+	onEmptyChange?: (empty: boolean, reason?: string) => void;
 	/** Start the first row at the top edge (the Files split view's divider). */
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
@@ -339,7 +339,7 @@ function WorkspaceFileTree({
 	onEmptyChange,
 	workspaceReady,
 }: {
-	onEmptyChange?: (empty: boolean) => void;
+	onEmptyChange?: (empty: boolean, reason?: string) => void;
 	workspaceReady: boolean;
  source?: FilesSource;
 	filterText: string;
@@ -404,11 +404,15 @@ function WorkspaceFileTree({
 	const activeError = normalizedFilter && !snapshot ? searchQuery.error : rootQuery.error;
 	const isEmpty = data.length === 0 && !isPending && !activeError;
 	const drawsEmpty = isEmpty && !normalizedFilter;
+	const unlistedReason = activeError && activeError === rootQuery.error && !isWorkspaceNotFoundError(activeError)
+		? activeError.message || t("files.error.loadWorkspaceTree")
+		: undefined;
 	useEffect(() => {
 		if (!onEmptyChange) return;
-		onEmptyChange(drawsEmpty);
+		if (unlistedReason === undefined) onEmptyChange(drawsEmpty);
+		else onEmptyChange(true, unlistedReason);
 		return () => onEmptyChange(false);
-	}, [drawsEmpty, onEmptyChange]);
+	}, [drawsEmpty, unlistedReason, onEmptyChange]);
 
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
@@ -421,7 +425,8 @@ function WorkspaceFileTree({
 							{t("files.retry")}
 						</Button>
 					</div>
-				) : <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
+				) : unlistedReason === undefined ? <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
+				: <EmptyState className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" description={unlistedReason} scene="emptyFolder" size="panel" title={t("files.explorer.unlisted")} />
 			) : null}
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
 			{isEmpty && normalizedFilter ? <p className="p-3 text-xs text-muted-foreground">{t("files.explorer.noFilterMatches")}</p> : null}

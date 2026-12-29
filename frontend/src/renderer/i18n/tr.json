@@ -4150,6 +4150,7 @@
 	"files.explorer.filterPlaceholder": "Dosyaları filtrele",
 	"files.explorer.branchUnavailable": "{{branch}} artık kullanılamıyor; mevcut dal gösteriliyor.",
 	"files.explorer.empty": "Bu klasör boş",
+	"files.explorer.unlisted": "Burada listelenecek dosya yok",
 	"files.explorer.noFilterMatches": "Bu filtreyle eşleşen dosya yok.",
 	"files.explorer.tree": "Dosya ağacı",
 	"files.explorer.selectFile": "Önizlemek için bir dosya seçin",
