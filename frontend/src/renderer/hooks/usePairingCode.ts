@@ -29,7 +29,7 @@ export function usePairingCode(active: boolean, status: { enabled: boolean; pass
 	const pairingCode = pairing.data && !codeExpired ? pairing.data.code : "";
 	// A code is spent when a device pairs, and a new password drops unused
 	// codes: either change fetches the next one.
-	const codeSpentBy = devices.data === undefined || !status ? null : `${status.password}|${devices.data.map((device) => device.id).join(",")}`;
+	const codeSpentBy = devices.data === undefined || !status ? null : `${status.password}|${devices.data.map((device) => device.id).sort().join(",")}`;
 	const lastCodeSpentBy = useRef<string | null>(null);
 	useEffect(() => {
 		if (codeSpentBy === null) return;
