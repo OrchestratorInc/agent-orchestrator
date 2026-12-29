@@ -573,7 +573,10 @@ func (s *orchestratorV2MarkerStore) UpsertActivity(_ context.Context, _, _ strin
 	return nil
 }
 
-func (s *orchestratorV2MarkerStore) MarkProjectOrchestratorV2(_ context.Context, id string) (bool, error) {
+func (s *orchestratorV2MarkerStore) MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	s.marked = append(s.marked, id)
 	p := s.projects[id]
 	identity := domain.OrchestratorIdentity{}
@@ -1218,6 +1221,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		terminal    bool
 		setUp       bool
 		setUpDuring bool
+		leaves      bool
 		ranBefore   bool
 		wantWritten int
 	}{
@@ -1227,6 +1231,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		{name: "an earlier orchestrator ran", mode: domain.OrchestratorModeV2, ranBefore: true, wantWritten: 1},
 		{name: "a clean start still owed its greeting", mode: domain.OrchestratorModeV2, setUp: true, wantWritten: 1},
 		{name: "set up while it started", mode: domain.OrchestratorModeV2, setUpDuring: true, wantWritten: 1},
+		{name: "whoever started it left", mode: domain.OrchestratorModeV2, leaves: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
@@ -1235,7 +1240,12 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true}
 			}
 			store := &orchestratorV2MarkerStore{fakeStore: st}
+			startCtx, leave := context.WithCancel(ctx)
+			defer leave()
 			c := &greetingCommander{notes: make(chan [2]string, 4), fakeCommander: &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				if tc.leaves {
+					leave()
+				}
 				if tc.setUpDuring {
 					st.projects["mer"].Config.Identity.SetUp = true
 				}
@@ -1248,7 +1258,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 			if tc.terminal {
 				start = domain.SessionModeTUI
 			}
-			if _, err := svc.SpawnOrchestrator(ctx, "mer", true, start, ""); err != nil {
+			if _, err := svc.SpawnOrchestrator(startCtx, "mer", true, start, ""); err != nil {
 				t.Fatal(err)
 			}
 			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}

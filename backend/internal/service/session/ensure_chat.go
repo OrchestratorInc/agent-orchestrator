@@ -679,7 +679,8 @@ func (s *Service) startsInV2(ctx context.Context, projectID string) bool {
 	if !ok || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
 		return false
 	}
-	if _, err := marker.MarkProjectOrchestratorV2(ctx, projectID); err != nil {
+	// The orchestrator is running by now, so its record is kept even if whoever started it has left.
+	if _, err := marker.MarkProjectOrchestratorV2(context.WithoutCancel(ctx), projectID); err != nil {
 		if s.logger != nil {
 			s.logger.Warn("ensure-chat: record a new orchestrator as V2", "project", projectID, "err", err)
 		}

@@ -1420,7 +1420,7 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	if firstRun && domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat {
 		// Setup may have finished during the start. A set-up project not greeted here is greeted on its first open, which the V2 mark would silence.
-		latest, err := s.requireProject(ctx, projectID)
+		latest, err := s.requireProject(context.WithoutCancel(ctx), projectID)
 		if err == nil && (greet || latest.Config.Identity == nil || !latest.Config.Identity.SetUp) {
 			s.startsInV2(ctx, project.ID)
 		}
