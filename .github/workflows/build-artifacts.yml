@@ -390,7 +390,8 @@ jobs:
             const fs = require("node:fs");
             const path = require("node:path");
             const dir = ".vite/build";
-            const maps = fs.readdirSync(dir).filter((f) => f.endsWith(".js.map"));
+            // Preload bundles never contain the engine and keep their sources for Sentry.
+            const maps = fs.readdirSync(dir).filter((f) => f.endsWith(".js.map") && !f.includes("preload"));
             if (maps.length === 0) {
               console.error("::error::Expected hidden source maps in .vite/build for published build.");
               process.exit(1);
