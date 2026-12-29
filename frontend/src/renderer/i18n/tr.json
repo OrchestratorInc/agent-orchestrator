@@ -5613,7 +5613,6 @@
 	"usage.limits.emptyBody": "Abonelik limitlerini görmek için Ayarlar → Ajanlar altında Codex, Claude Code, AGY, OpenCode veya Grok oturumu açın.",
 	"usage.limits.openSettings": "Ajan ayarlarını aç",
 	"usage.limits.refreshFailed": "Limitler yenilenemedi",
-	"usage.limits.cursorUnavailable": "Cursor, plan limitlerini diğer uygulamalara bildirmez. Limitleri <dashboard>cursor.com/dashboard</dashboard> adresinde veya Cursor CLI'da /usage ile görebilirsiniz.",
 	"usage.cloudLimits.title": "Cloud hesapları",
 	"usage.cloudLimits.stale": "Güncel olmayabilir",
 	"usage.cloudLimits.noReading": "Henüz ölçüm yok. Bu hesabın bir sonraki Cloud oturumundan sonra görünür.",

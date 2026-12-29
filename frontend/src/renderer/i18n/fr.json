@@ -5840,7 +5840,6 @@
 	"usage.limits.emptyBody": "Connectez-vous à Codex, Claude Code, AGY, OpenCode ou Grok dans Paramètres → Agents pour voir leurs limites d’abonnement.",
 	"usage.limits.openSettings": "Ouvrir les paramètres des agents",
 	"usage.limits.refreshFailed": "Impossible d'actualiser les limites",
-	"usage.limits.cursorUnavailable": "Cursor ne communique pas les limites du forfait aux autres applications. Consultez-les sur <dashboard>cursor.com/dashboard</dashboard> ou avec /usage dans la CLI Cursor.",
 	"usage.cloudLimits.title": "Comptes Cloud",
 	"usage.cloudLimits.stale": "Peut-être obsolète",
 	"usage.cloudLimits.noReading": "Pas encore de relevé. Il apparaît après la prochaine session Cloud de ce compte.",
