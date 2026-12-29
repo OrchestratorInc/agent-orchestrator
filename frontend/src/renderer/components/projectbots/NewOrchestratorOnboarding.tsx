@@ -81,7 +81,7 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 					onKeyDown={(event) => {
 						if (event.key === "Enter") onEnter();
 					}}
-					className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+					className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none"
 				/>
 			) : (
 				<h3 className="mt-5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{title}</h3>
