@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { boardTabs } from "../board-tabs";
 import { useOrchestratorModes } from "../orchestratorMode";
 import { useAppSelector } from "../store";
-import { claimOrchestratorIntro } from "./intro";
+import { claimOrchestratorIntro, markOrchestratorIntroSeen } from "./intro";
 import { useOrchestratorV2Choice } from "./v2Setting";
 
 /** Long enough for the board to settle after launch, so the sheet never lands mid-transition. */
@@ -27,7 +27,7 @@ export function useOrchestratorIntro(): void {
 	const eligible = on === false && onBoard && (onMachine || inCloud);
 
 	useEffect(() => {
-		if (on) void claimOrchestratorIntro();
+		if (on) markOrchestratorIntroSeen();
 	}, [on]);
 
 	useEffect(() => {

@@ -31,6 +31,7 @@ const fixtures = vi.hoisted(() => ({
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },
 	emulating: false,
 	v2: false,
+	markSeen: vi.fn(),
 	setV2: vi.fn(async (_on: boolean) => {}),
 	setEmulated: vi.fn(),
 }));
@@ -79,7 +80,7 @@ vi.mock("./emulatedMachines", () => ({
 }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./orchestrator/v2Setting", () => ({ useOrchestratorV2: () => fixtures.v2, setOrchestratorV2: fixtures.setV2 }));
-vi.mock("./orchestrator/intro", () => ({ claimOrchestratorIntro: async () => true }));
+vi.mock("./orchestrator/intro", () => ({ markOrchestratorIntroSeen: fixtures.markSeen }));
 vi.mock("./experiments/store", () => ({ experimentsAvailable: () => [], useExperimentsState: () => ({ enabled: false, chosen: {} }) }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
@@ -577,6 +578,7 @@ describe("Settings", () => {
 		const off = row(await renderSettings());
 		await act(async () => { off.props.onValueChange(true); });
 		expect(fixtures.push).toHaveBeenCalledWith("/sheets/orchestrator-intro?from=settings");
+		expect(fixtures.markSeen).toHaveBeenCalledOnce();
 		expect(fixtures.setV2).not.toHaveBeenCalled();
 		fixtures.v2 = true;
 		const on = row(await renderSettings());

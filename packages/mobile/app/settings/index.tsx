@@ -33,7 +33,7 @@ import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
 import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
-import { claimOrchestratorIntro } from "../../lib/orchestrator/intro";
+import { markOrchestratorIntroSeen } from "../../lib/orchestrator/intro";
 import { setOrchestratorV2, useOrchestratorV2 } from "../../lib/orchestrator/v2Setting";
 import { expoPushToken, getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, hasServer, notificationsRowKind, type PushStatus } from "../../lib/pushStatus";
@@ -432,7 +432,7 @@ function OrchestratorV2Row({ toast }: { toast: ToastController["show"] }) {
 			onValueChange={(next) => {
 				haptics.select();
 				if (next) {
-					void claimOrchestratorIntro();
+					markOrchestratorIntroSeen();
 					router.push("/sheets/orchestrator-intro?from=settings");
 				} else {
 					setOrchestratorV2(false).catch(() => toast("Couldn’t turn off Orchestrator V2. Try again."));
