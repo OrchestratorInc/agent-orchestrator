@@ -2324,6 +2324,12 @@ func TestModelsNormalizesCustomEntryPolicyInOldCache(t *testing.T) {
 }
 
 func TestModelsSerializeBinaryResolutionPerAdapter(t *testing.T) {
+	// The resolver's timer should only fire once all callers have joined.
+	// A busy scheduler can otherwise start a caller after discovery finishes.
+	synctest.Test(t, checkConcurrentModelResolution)
+}
+
+func checkConcurrentModelResolution(t *testing.T) {
 	agent := &concurrentResolverAgent{}
 	svc := newService([]agentregistry.HarnessAgent{{
 		Harness:  domain.AgentHarness("codex"),
