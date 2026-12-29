@@ -598,6 +598,13 @@ type ConversationSettings struct {
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty"`
 }
 
+// ConversationQueueStop is a Stop that has yet to cancel the messages queued by
+// Cutoff. One aimed at a turn spares those handed to an agent other than Harness.
+type ConversationQueueStop struct {
+	Cutoff  time.Time
+	Harness AgentHarness
+}
+
 // ConversationTurn is one user or automation request plus the agent work it
 // caused.
 type ConversationTurn struct {

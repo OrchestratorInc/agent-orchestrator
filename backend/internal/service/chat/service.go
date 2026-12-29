@@ -1572,7 +1572,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
-	if err := controller.restoreQueueStop(ctx, liveReconnect); err != nil {
+	if err := controller.restoreQueueStops(ctx, liveReconnect); err != nil {
 		_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
 		return nil, errors.Errorf("read the queue cutoff of an unfinished stop: %w", err)
 	}

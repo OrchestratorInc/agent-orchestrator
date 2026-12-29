@@ -650,8 +650,28 @@ func testStopWithdrawsOpenApprovals(t *testing.T, recordErr error) {
 	if <-decidingAllowed {
 		t.Fatal("a decision still being recorded when Stop began allowed its tool")
 	}
+	edit := func() bool {
+		t.Helper()
+		kind := acpsdk.ToolKindEdit
+		answer, err := agent.conn.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+			SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+			ToolCall:  acpsdk.ToolCallUpdate{ToolCallId: "edit", Kind: &kind},
+			Options:   []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
+		})
+		if err != nil {
+			t.Fatalf("edit permission: %v", err)
+		}
+		return answer.Outcome.Selected != nil
+	}
+	if !conv.endTurnWork(turnID) || edit() {
+		t.Fatal("a late edit was allowed between the reopen and the end of the turn")
+	}
 	endPrompt()
 	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.ControllerState == ports.ChatControllerReady })
+	if !edit() {
+		t.Fatal("Accept Edits still refused edits after the stopped turn settled")
+	}
 	for _, id := range []string{open, deciding} {
 		if !slices.ContainsFunc(settled, func(event ports.ChatEvent) bool {
 			return event.Kind == ports.ChatEventApprovalResolved && event.RequestID == id && len(event.Detail) == 0
@@ -736,6 +756,12 @@ func TestStopHoldsTheTurnWhileItsSessionReopens(t *testing.T) {
 }
 
 func TestAProviderAStopEndedIsNeverUsedAgain(t *testing.T) {
+	t.Run("replaced", func(t *testing.T) { testEndedProvider(t, nil) })
+	t.Run("replacement fails", func(t *testing.T) { testEndedProvider(t, errors.New("launch failed")) })
+}
+
+func testEndedProvider(t *testing.T, launchErr error) {
+	t.Helper()
 	kept := make(chan json.RawMessage, 8)
 	agent := &fakeAgent{resumeConfig: stoppableOptions("launch", "full-access")}
 	agent.extension = func(method string, raw json.RawMessage) (any, error) {
@@ -784,6 +810,9 @@ func TestAProviderAStopEndedIsNeverUsedAgain(t *testing.T) {
 	driver.useTestProcess(func(launch Launch, dir string) (*process, error) {
 		if reattached > 0 && stopErr == nil && replaced == 0 {
 			replaced++
+			if launchErr != nil {
+				return nil, launchErr
+			}
 			return fakeSpawn(fresh)(launch, dir)
 		}
 		reattached++
@@ -818,10 +847,20 @@ func TestAProviderAStopEndedIsNeverUsedAgain(t *testing.T) {
 		}
 	}
 	next, err := resume(false)
+	if launchErr != nil {
+		var stopped *ports.ChatStoppedTurnError
+		if !errors.As(err, &stopped) || stopped.ProviderTurnID != turnID {
+			t.Fatalf("failed replacement = %v, want it to name the stopped turn", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("Resume once the host stopped: %v", err)
 	}
 	t.Cleanup(func() { _ = next.Close() })
+	if stopped, workEnded := next.(*conversation).UnfinishedStop(); stopped != turnID || !workEnded {
+		t.Fatalf("replacement remembers Stop of %q, work ended = %v; want %q ended", stopped, workEnded, turnID)
+	}
 	if received.Len() != 0 || replaced != 1 {
 		t.Fatalf("ended host received %q, new hosts = %d; want nothing sent and one replacement", received.String(), replaced)
 	}

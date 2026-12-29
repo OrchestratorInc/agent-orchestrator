@@ -581,16 +581,17 @@ func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQ
 }
 
 const clearConversationQueueStop = `-- name: ClearConversationQueueStop :exec
-DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff <= ?
+DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff = ? AND harness = ?
 `
 
 type ClearConversationQueueStopParams struct {
 	ConversationID string
 	Cutoff         time.Time
+	Harness        string
 }
 
 func (q *Queries) ClearConversationQueueStop(ctx context.Context, arg ClearConversationQueueStopParams) error {
-	_, err := q.db.ExecContext(ctx, clearConversationQueueStop, arg.ConversationID, arg.Cutoff)
+	_, err := q.db.ExecContext(ctx, clearConversationQueueStop, arg.ConversationID, arg.Cutoff, arg.Harness)
 	return err
 }
 
@@ -1135,17 +1136,6 @@ type FixConversationApprovalModeParams struct {
 func (q *Queries) FixConversationApprovalMode(ctx context.Context, arg FixConversationApprovalModeParams) error {
 	_, err := q.db.ExecContext(ctx, fixConversationApprovalMode, arg.ApprovalMode, arg.UpdatedAt, arg.ID)
 	return err
-}
-
-const getConversationQueueStop = `-- name: GetConversationQueueStop :one
-SELECT conversation_id, cutoff, harness FROM conversation_queue_stops WHERE conversation_id = ?
-`
-
-func (q *Queries) GetConversationQueueStop(ctx context.Context, conversationID string) (ConversationQueueStop, error) {
-	row := q.db.QueryRowContext(ctx, getConversationQueueStop, conversationID)
-	var i ConversationQueueStop
-	err := row.Scan(&i.ConversationID, &i.Cutoff, &i.Harness)
-	return i, err
 }
 
 const getSwitchContinueOutcome = `-- name: GetSwitchContinueOutcome :one
@@ -2345,6 +2335,33 @@ func (q *Queries) ListConversationBatchedTurnsInRange(ctx context.Context, arg L
 			&i.BatchDeliveryKind,
 			&i.BatchDeliverySteerID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConversationQueueStops = `-- name: ListConversationQueueStops :many
+SELECT conversation_id, cutoff, harness FROM conversation_queue_stops WHERE conversation_id = ? ORDER BY cutoff
+`
+
+func (q *Queries) ListConversationQueueStops(ctx context.Context, conversationID string) ([]ConversationQueueStop, error) {
+	rows, err := q.db.QueryContext(ctx, listConversationQueueStops, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationQueueStop{}
+	for rows.Next() {
+		var i ConversationQueueStop
+		if err := rows.Scan(&i.ConversationID, &i.Cutoff, &i.Harness); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3677,7 +3694,7 @@ func (q *Queries) RetireRolledBackMessageProviderItems(ctx context.Context, arg 
 
 const saveConversationQueueStop = `-- name: SaveConversationQueueStop :exec
 INSERT INTO conversation_queue_stops (conversation_id, cutoff, harness) VALUES (?, ?, ?)
-ON CONFLICT (conversation_id) DO UPDATE SET cutoff = excluded.cutoff, harness = excluded.harness
+ON CONFLICT DO NOTHING
 `
 
 type SaveConversationQueueStopParams struct {

@@ -59,7 +59,7 @@ func (c *conversation) endTurnWork(turnID string) bool {
 	c.mu.Lock()
 	sessionID := c.sessionID
 	if err == nil {
-		c.stopping = false
+		c.stopEndedWork = true
 	} else {
 		c.sessionLost = true
 	}
@@ -217,9 +217,9 @@ func (c *conversation) holdOptions(ctx context.Context) (func(), error) {
 // forgetStop drops a finished Stop once nothing of its turn can be replayed.
 func (c *conversation) forgetStop(ctx context.Context) {
 	c.mu.Lock()
-	finished := c.stoppedTurn != "" && !c.stopping
+	finished := c.stopEndedWork
 	if finished {
-		c.stoppedTurn = ""
+		c.stoppedTurn, c.stopEndedWork = "", false
 	}
 	c.mu.Unlock()
 	if finished {
@@ -242,9 +242,12 @@ func (c *conversation) keepStop(ctx context.Context) {
 	}
 }
 
-// UnfinishedStop returns the turn whose Stop the live host remembers, or "",
-// and whether that Stop has already ended the turn's work.
+// UnfinishedStop returns the turn whose Stop the live host, or the one this
+// conversation replaced, remembers, and whether the turn's work has ended.
 func (c *conversation) UnfinishedStop() (turnID string, workEnded bool) {
+	if c.replacedStop != "" {
+		return c.replacedStop, true
+	}
 	var kept rememberedClientState
 	if !c.reopenOnStop || c.liveState == nil || json.Unmarshal(c.liveState.ClientState, &kept) != nil {
 		return "", false
@@ -262,7 +265,7 @@ func (c *conversation) resumeStop(ctx context.Context, turnID string) {
 	done := make(chan struct{})
 	close(done)
 	c.mu.Lock()
-	c.stopping, c.stoppedTurn = !workEnded, turnID
+	c.stopping, c.stoppedTurn, c.stopEndedWork = true, turnID, workEnded
 	c.interrupt = &interruptAttempt{turnID: turnID, done: done, stopWork: !workEnded}
 	sessionID := c.sessionID
 	c.mu.Unlock()

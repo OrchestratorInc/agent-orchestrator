@@ -1106,6 +1106,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return nil, err
 	}
 	if endedByStop(live) {
+		conv.liveState = live
 		return d.replaceLiveHost(ctx, conv, launchCfg, cfg, reportedProviderConversationID)
 	}
 	if live != nil {
@@ -1229,10 +1230,16 @@ func (d *Driver) replaceLiveHost(
 	launchCfg LaunchConfig,
 	cfg ports.ChatResumeConfig,
 	reportedProviderConversationID string,
-) (ports.ChatConversation, error) {
+) (resumed ports.ChatConversation, err error) {
+	stopped, _ := conv.UnfinishedStop()
 	if err := conv.Hibernate(); err != nil {
 		return nil, errors.Errorf("%w: stop the ACP host to replace it: %w", ports.ErrChatRecoveryInconclusive, err)
 	}
+	defer func() {
+		if err != nil && stopped != "" {
+			err = &ports.ChatStoppedTurnError{ProviderTurnID: stopped, Err: err}
+		}
+	}()
 	if cfg.ReconnectOnly {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 	}
@@ -1244,6 +1251,7 @@ func (d *Driver) replaceLiveHost(
 		conv.discard()
 		return nil, errors.Errorf("%w: ACP host reattached unexpectedly after its shutdown", ports.ErrChatRecoveryInconclusive)
 	}
+	conv.replacedStop = stopped
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
 }
 

@@ -759,13 +759,24 @@ type ChatTurnWorkStopper interface {
 	StopTurn(ctx context.Context, providerTurnID string) error
 }
 
-// ChatUnfinishedStop is implemented by a reattached conversation whose host may
+// ChatUnfinishedStop is implemented by a resumed conversation whose host may
 // remember a Stop of a turn that never settled. UnfinishedStop returns that
-// turn's provider id, or "", and whether its work has ended and only its result
-// is left. ActivateLiveReconnect with the same id finishes it.
+// turn's provider id, or "", and whether its work has ended. On a live host,
+// ActivateLiveReconnect with the same id finishes it; a replaced host has no
+// result left, so the caller settles the turn.
 type ChatUnfinishedStop interface {
 	UnfinishedStop() (providerTurnID string, workEnded bool)
 }
+
+// ChatStoppedTurnError is a failed Resume that had already ended the host
+// remembering a Stop, so the stopped turn has no other record.
+type ChatStoppedTurnError struct {
+	ProviderTurnID string
+	Err            error
+}
+
+func (e *ChatStoppedTurnError) Error() string { return e.Err.Error() }
+func (e *ChatStoppedTurnError) Unwrap() error { return e.Err }
 
 // ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
 // unwinding briefly after Interrupt returns ErrChatNoActiveTurn.

@@ -1749,13 +1749,13 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
 
 -- name: SaveConversationQueueStop :exec
 INSERT INTO conversation_queue_stops (conversation_id, cutoff, harness) VALUES (?, ?, ?)
-ON CONFLICT (conversation_id) DO UPDATE SET cutoff = excluded.cutoff, harness = excluded.harness;
+ON CONFLICT DO NOTHING;
 
--- name: GetConversationQueueStop :one
-SELECT * FROM conversation_queue_stops WHERE conversation_id = ?;
+-- name: ListConversationQueueStops :many
+SELECT * FROM conversation_queue_stops WHERE conversation_id = ? ORDER BY cutoff;
 
 -- name: ClearConversationQueueStop :exec
-DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff <= ?;
+DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff = ? AND harness = ?;
 
 -- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns

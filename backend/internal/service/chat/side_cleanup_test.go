@@ -214,13 +214,17 @@ type stoppedSideConversation struct {
 	recoveredSideTestConversation
 	unfinished  string
 	workEnded   bool
+	replaced    bool
 	activateErr error
 	activated   []string
 }
 
-func (*stoppedSideConversation) ReconnectedLive() bool            { return true }
+func (c *stoppedSideConversation) ReconnectedLive() bool          { return !c.replaced }
 func (c *stoppedSideConversation) UnfinishedStop() (string, bool) { return c.unfinished, c.workEnded }
 func (c *stoppedSideConversation) ActivateLiveReconnect(_ context.Context, turn string) error {
+	if c.replaced {
+		return nil
+	}
 	c.activated = append(c.activated, turn)
 	if c.activateErr == nil {
 		c.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn, ProviderEventID: "acp-host:9", TurnState: domain.TurnStateInterrupted}
@@ -230,13 +234,14 @@ func (c *stoppedSideConversation) ActivateLiveReconnect(_ context.Context, turn 
 
 type stoppedSideDriver struct {
 	ports.ChatDriver
-	conv ports.ChatConversation
+	conv      ports.ChatConversation
+	resumeErr error
 }
 
 func (d stoppedSideDriver) Driver(domain.AgentHarness) (ports.ChatDriver, error) { return d, nil }
 func (stoppedSideDriver) SupportsChat(domain.AgentHarness) bool                  { return true }
 func (d stoppedSideDriver) Resume(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
-	return d.conv, nil
+	return d.conv, d.resumeErr
 }
 
 func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
@@ -244,23 +249,27 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 		name        string
 		unfinished  string
 		workEnded   bool
+		replaced    bool
 		activateErr error
+		resumeErr   error
 		wantTurn    string
 		wantStopped bool
 	}{
 		{name: "a kept Stop is finished", unfinished: "native", wantTurn: "failed"},
 		{name: "a kept Stop that cannot be finished ends the host", unfinished: "native", activateErr: errors.New("host is idle"), wantTurn: "failed", wantStopped: true},
 		{name: "a kept Stop of a turn missing from the snapshot ends the host", unfinished: "newer", wantTurn: "running", wantStopped: true},
+		{name: "a kept Stop of a replaced host settles its turn", unfinished: "native", workEnded: true, replaced: true, wantTurn: "failed"},
+		{name: "a kept Stop settles its turn when the host's replacement fails", resumeErr: &ports.ChatStoppedTurnError{ProviderTurnID: "native", Err: errors.New("launch failed")}, wantTurn: "failed"},
 		{name: "a kept Stop that ended its work leaves the host running", unfinished: "newer", workEnded: true, wantTurn: "running"},
 		{name: "a turn nobody stopped is left alone", wantTurn: "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			now := time.Now().UTC()
-			conv := &stoppedSideConversation{unfinished: tc.unfinished, workEnded: tc.workEnded, activateErr: tc.activateErr}
+			conv := &stoppedSideConversation{unfinished: tc.unfinished, workEnded: tc.workEnded, replaced: tc.replaced, activateErr: tc.activateErr}
 			conv.events = make(chan ports.ChatEvent, 1)
 			conv.acknowledged = make(chan string, 1)
-			svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, Drivers: stoppedSideDriver{conv: conv}})
+			svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, Drivers: stoppedSideDriver{conv: conv, resumeErr: tc.resumeErr}})
 			t.Cleanup(svc.sides.stopAll)
 			svc.controllers["session"] = &Controller{}
 			hostStopped := false
@@ -278,9 +287,15 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 			_, _, _, _ = store.ClaimNextSideTurn(ctx, "run", nil, now)
 			_ = store.SetSideTurnProviderID(ctx, "side", "turn", "g", "native")
 
+			_ = store.UpsertSideActivity("side", "g", domain.SideActivity{ID: "ask", SideID: "side", TurnID: "turn", RequestID: "ask", Kind: "approval", Status: "pending"})
+
 			svc.sides.restore(ctx, side)
 
-			if tc.unfinished == "native" && tc.activateErr == nil {
+			hostGone := tc.replaced || tc.resumeErr != nil || tc.activateErr != nil
+			if _, err := store.SideApproval("side", "ask"); (err != nil) != hostGone {
+				t.Fatalf("approval left open by the stopped turn: %v, host gone = %v", err, hostGone)
+			}
+			if tc.unfinished == "native" && !tc.replaced && tc.activateErr == nil {
 				select {
 				case <-conv.acknowledged:
 				case <-time.After(5 * time.Second):
@@ -294,7 +309,7 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 			if tc.wantTurn == "failed" && turns[0].ErrorMessage != "Stopped." {
 				t.Fatalf("turn error = %q, want the user's Stop", turns[0].ErrorMessage)
 			}
-			if (tc.unfinished == "native") != (len(conv.activated) == 1 && conv.activated[0] == "native") {
+			if (tc.unfinished == "native" && !tc.replaced) != (len(conv.activated) == 1 && conv.activated[0] == "native") {
 				t.Fatalf("activated %q with unfinished Stop = %q", conv.activated, tc.unfinished)
 			}
 		})

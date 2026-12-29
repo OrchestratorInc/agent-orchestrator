@@ -3744,7 +3744,7 @@ func (s *Store) CancelQueuedTurns(
 		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
 	}
 	if err := q.ClearConversationQueueStop(ctx, gen.ClearConversationQueueStopParams{
-		ConversationID: conversationID, Cutoff: cutoff,
+		ConversationID: conversationID, Cutoff: cutoff, Harness: string(harness),
 	}); err != nil {
 		return errors.Errorf("clear queue stop for %s: %w", conversationID, err)
 	}
@@ -3760,20 +3760,26 @@ func (s *Store) SaveQueueStop(ctx context.Context, conversationID string, cutoff
 	})
 }
 
-// ClearQueueStop forgets a kept cutoff at or before cutoff, for a Stop that did not happen.
-func (s *Store) ClearQueueStop(ctx context.Context, conversationID string, cutoff time.Time) error {
+// ClearQueueStop forgets a kept cutoff, for a Stop that did not happen.
+func (s *Store) ClearQueueStop(ctx context.Context, conversationID string, cutoff time.Time, harness domain.AgentHarness) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.ClearConversationQueueStop(ctx, gen.ClearConversationQueueStopParams{ConversationID: conversationID, Cutoff: cutoff})
+	return s.qw.ClearConversationQueueStop(ctx, gen.ClearConversationQueueStopParams{
+		ConversationID: conversationID, Cutoff: cutoff, Harness: string(harness),
+	})
 }
 
-// QueueStop reads the cutoff a Stop left behind before it was applied.
-func (s *Store) QueueStop(ctx context.Context, conversationID string) (time.Time, domain.AgentHarness, bool, error) {
-	stop, err := s.qr.GetConversationQueueStop(ctx, conversationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, "", false, nil
+// QueueStops reads the cutoffs Stops left behind before they were applied, oldest first.
+func (s *Store) QueueStops(ctx context.Context, conversationID string) ([]domain.ConversationQueueStop, error) {
+	rows, err := s.qr.ListConversationQueueStops(ctx, conversationID)
+	if err != nil {
+		return nil, errors.Errorf("list queue stops for %s: %w", conversationID, err)
 	}
-	return stop.Cutoff, domain.AgentHarness(stop.Harness), err == nil, err
+	stops := make([]domain.ConversationQueueStop, 0, len(rows))
+	for _, row := range rows {
+		stops = append(stops, domain.ConversationQueueStop{Cutoff: row.Cutoff, Harness: domain.AgentHarness(row.Harness)})
+	}
+	return stops, nil
 }
 
 // DropQueuedTurns cancels the queue a Stop finds with nothing running.

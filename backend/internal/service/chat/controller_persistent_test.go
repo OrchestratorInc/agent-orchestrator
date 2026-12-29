@@ -336,8 +336,14 @@ func testStopAcrossRestart(t *testing.T, restart string) {
 	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "before stop"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.ctrl.Interrupt(ctx); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
 	if err := first.InterruptTurn(ctx, testSession, turn.ID); err != nil {
 		t.Fatalf("InterruptTurn: %v", err)
+	}
+	if kept, err := st.QueueStops(ctx, h.ctrl.ConversationID()); err != nil || len(kept) != 2 || kept[0].Harness != "" || kept[1].Harness == "" {
+		t.Fatalf("kept cutoffs = %+v, %v; want the untargeted Stop and the targeted one", kept, err)
 	}
 	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "after stop"}); err != nil {
 		t.Fatal(err)
@@ -377,8 +383,8 @@ func testStopAcrossRestart(t *testing.T, restart string) {
 		states := turnStateByText(t, s)
 		return states["before stop"] != domain.TurnStateQueued && states[want] == domain.TurnStateRunning
 	})
-	if _, _, found, err := st.QueueStop(ctx, h.ctrl.ConversationID()); err != nil || found {
-		t.Fatalf("applied cutoff still kept: found=%v, %v", found, err)
+	if kept, err := st.QueueStops(ctx, h.ctrl.ConversationID()); err != nil || len(kept) != 0 {
+		t.Fatalf("applied cutoffs still kept: %+v, %v", kept, err)
 	}
 	if restart == "cold" {
 		if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "held"}); err != nil {

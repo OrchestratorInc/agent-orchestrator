@@ -734,7 +734,7 @@ func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 	}
 	state := rememberedClientState{
 		ProviderEnded: c.providerEnded.Load(),
-		StoppingTurn:  c.stoppedTurn, StopEndedWork: c.stoppedTurn != "" && !c.stopping,
+		StoppingTurn:  c.stoppedTurn, StopEndedWork: c.stopEndedWork,
 	}
 	for _, session := range slices.Sorted(maps.Keys(c.announced)) {
 		child := c.announced[session]

@@ -138,8 +138,8 @@ type Store interface {
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
 	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time, harness domain.AgentHarness) error
 	SaveQueueStop(ctx context.Context, conversationID string, cutoff time.Time, harness domain.AgentHarness) error
-	ClearQueueStop(ctx context.Context, conversationID string, cutoff time.Time) error
-	QueueStop(ctx context.Context, conversationID string) (time.Time, domain.AgentHarness, bool, error)
+	ClearQueueStop(ctx context.Context, conversationID string, cutoff time.Time, harness domain.AgentHarness) error
+	QueueStops(ctx context.Context, conversationID string) ([]domain.ConversationQueueStop, error)
 	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
@@ -400,7 +400,7 @@ type Controller struct {
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
 	settings   domain.ConversationSettings
-	queueStops []*queueStop
+	queueStops []*domain.ConversationQueueStop
 	// handoff closes source-controller intake while ownership is being changed.
 	// Interface drain keeps dispatching accepted rows, except a held queue during
 	// an account move; interface interrupt and an idle branch mutation stop
@@ -3032,7 +3032,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	}
 
 	for _, stop := range stops {
-		if err := c.store.CancelQueuedTurns(ctx, c.conversation.ID, stop.cutoff, c.now(), stop.harness); err != nil {
+		if err := c.store.CancelQueuedTurns(ctx, c.conversation.ID, stop.Cutoff, c.now(), stop.Harness); err != nil {
 			c.log.Error("failed to cancel queued turns", "session", c.sessionID, "error", err)
 			return err
 		}
@@ -3952,12 +3952,7 @@ func (c *Controller) HandoffInterruptedTurn() string {
 	return c.handoffInterrupted
 }
 
-type queueStop struct {
-	cutoff  time.Time
-	harness domain.AgentHarness
-}
-
-func (c *Controller) removeQueueStop(stop *queueStop) {
+func (c *Controller) removeQueueStop(stop *domain.ConversationQueueStop) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if i := slices.Index(c.queueStops, stop); i >= 0 {
@@ -3966,45 +3961,40 @@ func (c *Controller) removeQueueStop(stop *queueStop) {
 }
 
 // keepQueueStop makes a Stop's cutoff survive a daemon restart. Callers hold sendMu.
-func (c *Controller) keepQueueStop(ctx context.Context, stop *queueStop) {
-	if err := c.store.SaveQueueStop(context.WithoutCancel(ctx), c.conversation.ID, stop.cutoff, stop.harness); err != nil {
+func (c *Controller) keepQueueStop(ctx context.Context, stop *domain.ConversationQueueStop) {
+	if err := c.store.SaveQueueStop(context.WithoutCancel(ctx), c.conversation.ID, stop.Cutoff, stop.Harness); err != nil {
 		c.log.Error("failed to keep the queue cutoff of a stop", "session", c.sessionID, "error", err)
 	}
 }
 
-// withdrawQueueStopLocked forgets a Stop that did not happen, keeping an earlier
-// one still pending. Callers hold sendMu.
-func (c *Controller) withdrawQueueStopLocked(ctx context.Context, stop *queueStop) {
+// withdrawQueueStopLocked forgets a Stop that did not happen. Callers hold sendMu.
+func (c *Controller) withdrawQueueStopLocked(ctx context.Context, stop *domain.ConversationQueueStop) {
 	if stop == nil {
 		return
 	}
 	c.removeQueueStop(stop)
-	c.mu.Lock()
-	remaining := slices.Clone(c.queueStops)
-	c.mu.Unlock()
-	if len(remaining) > 0 {
-		c.keepQueueStop(ctx, remaining[len(remaining)-1])
-		return
-	}
-	if err := c.store.ClearQueueStop(context.WithoutCancel(ctx), c.conversation.ID, stop.cutoff); err != nil {
+	if err := c.store.ClearQueueStop(context.WithoutCancel(ctx), c.conversation.ID, stop.Cutoff, stop.Harness); err != nil {
 		c.log.Error("failed to clear the queue cutoff of a stop", "session", c.sessionID, "error", err)
 	}
 }
 
-// restoreQueueStop takes back the cutoff of a Stop an earlier controller did not
-// apply. Without a live provider the stopped turn is over, so it applies at once:
-// kept, it would later release messages that a failed turn holds.
-func (c *Controller) restoreQueueStop(ctx context.Context, live bool) error {
-	cutoff, harness, found, err := c.store.QueueStop(ctx, c.conversation.ID)
-	if err != nil || !found {
+// restoreQueueStops takes back the cutoffs of Stops an earlier controller did not
+// apply. Without a live provider the stopped turn is over, so they apply at once:
+// kept, they would later release messages that a failed turn holds.
+func (c *Controller) restoreQueueStops(ctx context.Context, live bool) error {
+	stops, err := c.store.QueueStops(ctx, c.conversation.ID)
+	if err != nil {
 		return err
 	}
-	if !live {
-		return c.store.CancelQueuedTurns(ctx, c.conversation.ID, cutoff, c.now(), harness)
+	for _, stop := range stops {
+		if live {
+			c.mu.Lock()
+			c.queueStops = append(c.queueStops, &stop)
+			c.mu.Unlock()
+		} else if err := c.store.CancelQueuedTurns(ctx, c.conversation.ID, stop.Cutoff, c.now(), stop.Harness); err != nil {
+			return err
+		}
 	}
-	c.mu.Lock()
-	c.queueStops = append(c.queueStops, &queueStop{cutoff: cutoff, harness: harness})
-	c.mu.Unlock()
 	return nil
 }
 
@@ -4118,9 +4108,9 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			return err
 		}
 	}
-	stop := &queueStop{cutoff: c.now()}
+	stop := &domain.ConversationQueueStop{Cutoff: c.now()}
 	if expectedTurnID != "" {
-		stop.harness = c.harness
+		stop.Harness = c.harness
 	}
 	if preserveQueue {
 		stop = nil
@@ -4167,7 +4157,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 					if err == nil && !slices.ContainsFunc(queued, func(q domain.QueuedTurn) bool {
 						return q.ProviderSwitchJSON != ""
 					}) {
-						dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, stop.cutoff, c.now())
+						dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, stop.Cutoff, c.now())
 					}
 				}
 			}
@@ -4291,7 +4281,7 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	ctx context.Context,
 	targetProviderTurnID string,
 	visibleProviderTurnIDs []string,
-	stop *queueStop,
+	stop *domain.ConversationQueueStop,
 ) error {
 	now := c.now()
 	providerTurnIDs := make([]string, 0, len(visibleProviderTurnIDs)+1)

@@ -173,11 +173,15 @@ type conversation struct {
 	// optionsStale is set when a live reconnect rebuilt configOptions from the
 	// host's session/new snapshot, until the agent states them again. Guarded by mu.
 	optionsStale bool
-	// stopping is a Stop that has yet to end the turn's work. stoppedTurn is its
-	// turn until the result is acknowledged. The host keeps both, so a restart
-	// still finishes the Stop. Guarded by mu; keepStopMu orders the sends.
-	stopping    bool
-	stoppedTurn string
+	// stopping refuses the agent's requests from Stop until its turn settles.
+	// stoppedTurn is that turn until its result is acknowledged, and stopEndedWork
+	// that nothing of it still runs. The host keeps those two, so a restart still
+	// finishes the Stop. Guarded by mu; keepStopMu orders the sends.
+	stopping      bool
+	stoppedTurn   string
+	stopEndedWork bool
+	// replacedStop is the stopped turn of the host this conversation replaced.
+	replacedStop string
 	// closeRequestsMu lets a turn settle only after the requests a Stop closes.
 	closeRequestsMu sync.Mutex
 	keepsStop       bool
@@ -1808,7 +1812,7 @@ func (c *conversation) finishPrompt(
 		c.mu.Lock()
 		c.terminalEventID = eventID
 		c.mu.Unlock()
-	} else if stopErr == nil {
+	} else {
 		c.forgetStop(context.Background())
 	}
 	c.clearNativeTools()
@@ -1832,6 +1836,7 @@ func (c *conversation) finishPrompt(
 		c.providerFailure = nil
 		if c.interrupt == interrupt {
 			c.interrupt = nil
+			c.stopping = c.stopping && c.providerEnded.Load()
 		}
 		c.releasePendingSteersLocked()
 	}
@@ -2436,7 +2441,8 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	if prior := c.interrupt; prior != nil {
 		upgraded := stopWork && !prior.stopWork
 		if upgraded {
-			prior.stopWork, c.stopping, c.stoppedTurn = true, true, active
+			prior.stopWork, c.stopping = true, true
+			c.stoppedTurn, c.stopEndedWork = active, false
 		}
 		c.mu.Unlock()
 		if upgraded {
@@ -2467,7 +2473,7 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	c.interrupt = attempt
 	c.stopping = stopWork
 	if stopWork {
-		c.stoppedTurn = active
+		c.stoppedTurn, c.stopEndedWork = active, false
 	}
 	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
