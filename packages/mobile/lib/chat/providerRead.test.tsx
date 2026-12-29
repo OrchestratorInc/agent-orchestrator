@@ -32,7 +32,7 @@ vi.mock("expo-file-system", () => ({
 	File: class {
 		uri = "file:///cache/image.png";
 		get size() { return Buffer.from(mock.data, "base64").length; }
-		copySync() {}
+		async copy() {}
 		async base64() { return mock.data; }
 	},
 }));
