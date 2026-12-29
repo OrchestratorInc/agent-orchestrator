@@ -214,7 +214,7 @@ const REGIONS: Record<string, string> = {
 	ZA: "South Africa",
 };
 
-const SCRIPTS: Record<string, string> = { Hans: "Simplified", Hant: "Traditional" };
+const SCRIPTS: Record<string, string> = { Hans: "Simplified", Hant: "Traditional", Latn: "Latin script", Translit: "Latin script" };
 
 /** "de-AT" as "German (Austria)"; the code itself when the language is not listed. */
 export function languageName(code: string): string {
