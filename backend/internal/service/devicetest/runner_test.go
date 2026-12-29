@@ -3065,13 +3065,17 @@ func TestIOSOmittedTestHostPathWithTwoAppsRejected(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
 	defer srv.Close()
 
-	var installCount int
+	var installCount, runCount int
 	ios := &IOSPhysicalPlatform{
 		BuildDir: t.TempDir(),
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			for _, a := range args {
 				if a == "install" {
 					installCount++
+					return []byte("ok"), nil
+				}
+				if a == "test-without-building" {
+					runCount++
 					return []byte("ok"), nil
 				}
 			}
@@ -3088,6 +3092,9 @@ func TestIOSOmittedTestHostPathWithTwoAppsRejected(t *testing.T) {
 	}
 	if installCount != 0 {
 		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+	if runCount != 0 {
+		t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
 	}
 }
 
@@ -3131,13 +3138,17 @@ func TestIOSSameHostAndUITargetRejected(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
 	defer srv.Close()
 
-	var installCount int
+	var installCount, runCount int
 	ios := &IOSPhysicalPlatform{
 		BuildDir: t.TempDir(),
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			for _, a := range args {
 				if a == "install" {
 					installCount++
+					return []byte("ok"), nil
+				}
+				if a == "test-without-building" {
+					runCount++
 					return []byte("ok"), nil
 				}
 			}
@@ -3154,6 +3165,84 @@ func TestIOSSameHostAndUITargetRejected(t *testing.T) {
 	}
 	if installCount != 0 {
 		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+	if runCount != 0 {
+		t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
+	}
+}
+
+func TestIOSUITestBundleWithoutTargetAppRejected(t *testing.T) {
+	plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>TestConfigurations</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>Config</string>
+			<key>TestTargets</key>
+			<array>
+				<dict>
+					<key>BlueprintName</key>
+					<string>UITests</string>
+					<key>TestHostBundleIdentifier</key>
+					<string>com.example.Runner</string>
+					<key>TestBundlePath</key>
+					<string>__TESTROOT__/UITests.xctest</string>
+					<key>TestHostPath</key>
+					<string>__TESTROOT__/Runner.app</string>
+					<key>IsUITestBundle</key>
+					<true/>
+				</dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>`)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"Runner.app/Info.plist":    []byte("<plist/>"),
+		"Runner.app/Runner":        []byte("fake"),
+		"Target.app/Info.plist":    []byte("<plist/>"),
+		"Target.app/Target":        []byte("fake"),
+		"UITests.xctest/Info.plist": []byte("<plist/>"),
+		"UITests.xctest/Tests":     []byte("fake"),
+		"App.xctestrun":            plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+	defer srv.Close()
+
+	var installCount, runCount int
+	ios := &IOSPhysicalPlatform{
+		BuildDir: t.TempDir(),
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+				if a == "test-without-building" {
+					runCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-00000000b005", Platform: "ios", DeviceID: "UDID-X",
+		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "UITests",
+	})
+	if err == nil || !strings.Contains(err.Error(), "IsUITestBundle set but no UITargetAppPath") {
+		t.Fatalf("expected UI test bundle rejection, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+	if runCount != 0 {
+		t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
 	}
 }
 
@@ -3176,23 +3265,27 @@ func TestIOSInvalidResolvedSelectorRejected(t *testing.T) {
 </dict>
 </plist>`)
 	zipContent := makeTestZip(t, map[string][]byte{
-		"App.app/Info.plist":        []byte("<plist/>"),
-		"App.app/App":               []byte("fake"),
+		"App.app/Info.plist":       []byte("<plist/>"),
+		"App.app/App":              []byte("fake"),
 		"BadName.xctest/Info.plist": []byte("<plist/>"),
-		"BadName.xctest/Tests":      []byte("fake"),
-		"App.xctestrun":             plist,
+		"BadName.xctest/Tests":     []byte("fake"),
+		"App.xctestrun":            plist,
 	})
 	digest := digestOf(zipContent)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
 	defer srv.Close()
 
-	var installCount int
+	var installCount, runCount int
 	ios := &IOSPhysicalPlatform{
 		BuildDir: t.TempDir(),
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			for _, a := range args {
 				if a == "install" {
 					installCount++
+					return []byte("ok"), nil
+				}
+				if a == "test-without-building" {
+					runCount++
 					return []byte("ok"), nil
 				}
 			}
@@ -3202,13 +3295,19 @@ func TestIOSInvalidResolvedSelectorRejected(t *testing.T) {
 	runner := tlsRunner(srv, nil, ios)
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID: "00000000-0000-0000-0000-00000000b003", Platform: "ios", DeviceID: "UDID-X",
-		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "Bad Name!",
+		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "com.example.App",
 	})
 	if err == nil {
-		t.Fatal("expected invalid test plan rejection")
+		t.Fatal("expected resolved selector rejection")
+	}
+	if !strings.Contains(err.Error(), "invalid name for use as -only-testing selector") {
+		t.Fatalf("expected resolved-selector error, got: %v", err)
 	}
 	if installCount != 0 {
 		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+	if runCount != 0 {
+		t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
 	}
 }
 
@@ -3267,13 +3366,17 @@ func TestIOSSharedBlueprintNameAcrossConfigurationsRejected(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
 	defer srv.Close()
 
-	var installCount int
+	var installCount, runCount int
 	ios := &IOSPhysicalPlatform{
 		BuildDir: t.TempDir(),
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			for _, a := range args {
 				if a == "install" {
 					installCount++
+					return []byte("ok"), nil
+				}
+				if a == "test-without-building" {
+					runCount++
 					return []byte("ok"), nil
 				}
 			}
@@ -3290,6 +3393,9 @@ func TestIOSSharedBlueprintNameAcrossConfigurationsRejected(t *testing.T) {
 	}
 	if installCount != 0 {
 		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+	if runCount != 0 {
+		t.Fatalf("expected zero xcodebuild runs, got %d", runCount)
 	}
 }
 

@@ -977,6 +977,7 @@ type xctestrunTarget struct {
 	TestBundlePath           string
 	TestHostPath             string
 	UITargetAppPath          string
+	IsUITestBundle           bool
 }
 
 type iosVerifiedTarget struct {
@@ -1047,6 +1048,7 @@ func parseFormat2Targets(configsRaw interface{}) ([]xctestrunTarget, error) {
 
 func dictToTarget(name string, d map[string]interface{}) xctestrunTarget {
 	str := func(k string) string { s, _ := d[k].(string); return s }
+	isUI, _ := d["IsUITestBundle"].(bool)
 	return xctestrunTarget{
 		Name:                     name,
 		TestHostBundleIdentifier: str("TestHostBundleIdentifier"),
@@ -1054,6 +1056,7 @@ func dictToTarget(name string, d map[string]interface{}) xctestrunTarget {
 		TestBundlePath:           str("TestBundlePath"),
 		TestHostPath:             str("TestHostPath"),
 		UITargetAppPath:          str("UITargetAppPath"),
+		IsUITestBundle:           isUI,
 	}
 }
 
@@ -1249,6 +1252,10 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 	info, err := os.Stat(cleanHost)
 	if err != nil || !info.IsDir() {
 		return iosVerifiedTarget{}, fmt.Errorf("test target %q references host app %q which is missing from package", matched.Name, filepath.Base(matched.TestHostPath))
+	}
+
+	if matched.IsUITestBundle && matched.UITargetAppPath == "" {
+		return iosVerifiedTarget{}, fmt.Errorf("UI test target %q has IsUITestBundle set but no UITargetAppPath", matched.Name)
 	}
 
 	var appPaths []string
