@@ -436,7 +436,9 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		if status.Transition.Policy == domain.SessionInterfaceTransitionDrain && status.Transition.SourceMode == domain.SessionModeTUI &&
 			s.terminalWork(ctx, home.ID) != sessionmanager.TerminalIdle {
 			// Orchestrator began this move itself and waits for the turn. The user is here now, so the next ask moves it with its work.
-			if err := s.CancelInterfaceTransition(ctx, home.ID); err != nil && s.logger != nil {
+			if err := s.CancelInterfaceTransition(ctx, home.ID); err == nil {
+				result.Transition = nil
+			} else if s.logger != nil {
 				s.logger.Info("ensure-chat: the move did not wait any longer", "session", home.ID, "err", err)
 			}
 		}

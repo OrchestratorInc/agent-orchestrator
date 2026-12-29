@@ -226,6 +226,9 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			if tc.cancels != (fc.cancelled == 1) {
 				t.Fatalf("cancelled %d moves, want %v", fc.cancelled, tc.cancels)
 			}
+			if tc.cancels && got.Transition != nil {
+				t.Fatalf("answered with the move it cancelled: %+v", got.Transition)
+			}
 			if tc.wantStart && (fc.policy != wantPolicy || fc.history != domain.SessionInterfaceTransitionHistoryStrict) {
 				t.Fatalf("switch policy %q history %q; only work in progress is interrupted, and a first switch uses strict history", fc.policy, fc.history)
 			}
