@@ -98,9 +98,12 @@ function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords
 		else if (until !== undefined) gate.botHold = { words: row.words, until };
 	}, [gate, row, text, working, resting, immediate, until]);
 	useLayoutEffect(() => {
-		gate?.botRows.add(row);
-		return () => void gate?.botRows.delete(row);
-	}, [gate, row]);
+		if (!gate) return;
+		// A row that replaces none starts fresh: a wait left by an earlier turn is not its own.
+		if (!above) gate.botHold = undefined;
+		gate.botRows.add(row);
+		return () => void gate.botRows.delete(row);
+	}, [gate, above, row]);
 	const changes = Boolean(held) && held?.text !== now.text;
 	useEffect(() => {
 		if (until === undefined) return;
