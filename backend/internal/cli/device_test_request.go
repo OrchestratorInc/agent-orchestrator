@@ -81,13 +81,13 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 			return writeDeviceTestRequest(cmd.OutOrStdout(), resp.Request)
 		},
 	}
-	create.Flags().StringVar(&hostID, "host", "", "host ID or label of the linked Mac (required)")
+	create.Flags().StringVar(&hostID, "target", "", "host ID or label of the linked Mac (required)")
 	create.Flags().StringVar(&platform, "platform", "", "ios or android (required)")
 	create.Flags().StringVar(&buildRef, "build-ref", "", "pinned build artifact or PR revision")
 	create.Flags().StringVar(&buildDigest, "build-digest", "", "sha256:<hex> digest of the trusted build artifact")
 	create.Flags().StringVar(&testPlan, "test-plan", "", "description of the proposed test (required)")
 	create.Flags().StringVar(&dataCapture, "data-capture", "", "what data the test captures")
-	_ = create.MarkFlagRequired("host")
+	_ = create.MarkFlagRequired("target")
 	_ = create.MarkFlagRequired("platform")
 	_ = create.MarkFlagRequired("test-plan")
 	cmd.AddCommand(create)
