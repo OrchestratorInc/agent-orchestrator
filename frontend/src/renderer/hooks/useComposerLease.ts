@@ -59,7 +59,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 }): ComposerLeaseState {
 	const [granted, setGrant] = useState<{ sessionId: string; epoch: number }>();
 	const grant = granted?.sessionId === sessionId ? granted.epoch : undefined;
-	const [error, setError] = useState<string>();
+	const [failure, setFailure] = useState<{ sessionId: string; message: string }>();
 	const draftRef = useRef<string | undefined>(undefined);
 	const privateDrafts = useRef(new Set<string>());
 	const shownSession = useRef(sessionId);
@@ -107,9 +107,9 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 			const answer = await call();
 			if (shownSession.current !== sessionId) return;
 			setGrant(answer.granted ? { sessionId, epoch: answer.composer.epoch } : undefined);
-			setError(undefined);
+			setFailure(undefined);
 		} catch (cause) {
-			if (shownSession.current === sessionId) setError(cause instanceof Error ? cause.message : String(cause));
+			if (shownSession.current === sessionId) setFailure({ sessionId, message: cause instanceof Error ? cause.message : String(cause) });
 		} finally {
 			if (automatic) pendingSessions.current.delete(sessionId);
 		}
@@ -139,7 +139,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 			typedRef.current = false;
 			if (!answer.granted) setGrant(undefined);
 		} catch (cause) {
-			if (shownSession.current === sessionId) setError(cause instanceof Error ? cause.message : String(cause));
+			if (shownSession.current === sessionId) setFailure({ sessionId, message: cause instanceof Error ? cause.message : String(cause) });
 		} finally {
 			publishingRef.current = false;
 			const next = publishAgainRef.current;
@@ -219,7 +219,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		position: position > 0 ? position : undefined,
 		canTakeOver: Boolean(live?.canTakeOver),
 		epoch: holding ? epoch : undefined,
-		error,
+		error: failure?.sessionId === sessionId ? failure.message : undefined,
 		noteDraft, clearDraft,
 		requestTurn: () => { if (orgId) void run(() => client.requestComposerTurn(orgId, sessionId)); },
 		leaveLine: () => { if (orgId) void run(() => client.leaveComposerQueue(orgId, sessionId)); },

@@ -644,6 +644,12 @@ describe("useSharedDraft", () => {
 		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, "", PASTED_MARK]);
 	});
 
+	it("does not publish a marker when the first edit deletes a restored draft", async () => {
+		const { result } = open("draft-restored-deleted");
+		await act(async () => { result.current.noteDraft("", 0, true); await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(sent()).toEqual([]);
+	});
+
 	it("masks a single restored character on the first caret move", async () => {
 		const { result } = open("draft-restored-character");
 		await act(async () => { result.current.noteDraft("x", 0, true); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
