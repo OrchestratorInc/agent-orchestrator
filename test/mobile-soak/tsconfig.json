@@ -1,0 +1,12 @@
+{
+	"extends": "../../packages/mobile/tsconfig.json",
+	"compilerOptions": {
+		"typeRoots": ["../../packages/mobile/node_modules/@types"],
+		"paths": {
+			"react": ["../../packages/mobile/node_modules/@types/react"],
+			"react-test-renderer": ["../../packages/mobile/node_modules/@types/react-test-renderer"],
+			"vitest": ["../../packages/mobile/node_modules/vitest"]
+		}
+	},
+	"include": ["*.ts", "../../packages/mobile/images.d.ts"]
+}
