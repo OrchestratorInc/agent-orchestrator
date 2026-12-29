@@ -581,7 +581,11 @@ func (m *Manager) runInterfaceTransition(
 		}
 		resolvedID, handoff, refreshErr := m.nativeConversationID(ctx, current)
 		if refreshErr == nil {
-			resolvedID, refreshErr = m.persistedNativeConversationID(ctx, current, resolvedID, handoff)
+			probeAccountID := ""
+			if transition.AccountMove() && isIsolatedClaudeSession(current) {
+				probeAccountID = transition.TargetAccountID
+			}
+			resolvedID, refreshErr = m.persistedNativeConversationIDForAccount(ctx, current, resolvedID, handoff, probeAccountID)
 		}
 		if refreshErr != nil {
 			fail(interfaceTransitionErrorCode(refreshErr), refreshErr)
@@ -777,11 +781,19 @@ func (m *Manager) handoffNativeConversationID(
 	ctx context.Context,
 	rec domain.SessionRecord,
 ) (string, error) {
+	return m.handoffNativeConversationIDForAccount(ctx, rec, "")
+}
+
+func (m *Manager) handoffNativeConversationIDForAccount(
+	ctx context.Context,
+	rec domain.SessionRecord,
+	accountID string,
+) (string, error) {
 	id, handoff, err := m.nativeConversationID(ctx, rec)
 	if err != nil {
 		return "", err
 	}
-	return m.persistedNativeConversationID(ctx, rec, id, handoff)
+	return m.persistedNativeConversationIDForAccount(ctx, rec, id, handoff, accountID)
 }
 
 // hermesIdentityDegraded reports a hermes Terminal session whose installed
@@ -1055,6 +1067,16 @@ func (m *Manager) persistedNativeConversationID(
 	id string,
 	handoff ports.AgentInterfaceHandoff,
 ) (string, error) {
+	return m.persistedNativeConversationIDForAccount(ctx, rec, id, handoff, "")
+}
+
+func (m *Manager) persistedNativeConversationIDForAccount(
+	ctx context.Context,
+	rec domain.SessionRecord,
+	id string,
+	handoff ports.AgentInterfaceHandoff,
+	accountID string,
+) (string, error) {
 	if strings.TrimSpace(id) == "" {
 		return "", nil
 	}
@@ -1062,7 +1084,17 @@ func (m *Manager) persistedNativeConversationID(
 	if !ok {
 		return id, nil
 	}
-	env, err := m.SessionRuntimeEnv(ctx, rec)
+	var env map[string]string
+	var err error
+	if accountID != "" {
+		project, projectErr := m.loadSessionProject(ctx, rec)
+		if projectErr != nil {
+			return "", projectErr
+		}
+		env, err = m.runtimeEnvOnAccount(rec, project.Config.Env, accountID)
+	} else {
+		env, err = m.SessionRuntimeEnv(ctx, rec)
+	}
 	if err != nil {
 		return "", err
 	}

@@ -51,6 +51,10 @@ var (
 // refused the link because its Developer Mode is off.
 var ErrAgentAccountNeedsDeveloperMode = errors.New("the account's links need Windows Developer Mode")
 
+// ErrAgentAccountSavedRequired joins ErrAgentAccountUnshared when an isolated
+// Claude session cannot run on this computer's own login.
+var ErrAgentAccountSavedRequired = errors.New("an isolated Claude session requires a saved account")
+
 // Errors a limits read reports by problem kind.
 var (
 	ErrAgentAccountSignInExpired = errors.New("the saved sign-in has expired")

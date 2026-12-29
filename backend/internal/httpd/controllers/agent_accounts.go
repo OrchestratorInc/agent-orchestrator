@@ -363,6 +363,7 @@ func (c *AgentAccountsController) switchSession(w http.ResponseWriter, r *http.R
 // Developer Mode (not Orchestrator's), the message says where to turn it on.
 const (
 	agentAccountUnsharedMessage      = "Orchestrator cannot link this account's folder to this computer's history."
+	agentAccountSavedRequiredMessage = "This session keeps its Claude history isolated, so it needs a saved account. Choose a saved account in its Summary or set one as default to resume it."
 	agentAccountDeveloperModeMessage = "Turn on Windows Developer Mode to use this account: search Windows Settings for Developer Mode (System > Advanced on Windows 11 25H2 and later)."
 )
 
@@ -388,6 +389,8 @@ func writeAgentAccountError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_METHOD_INVALID", "This sign-in method cannot add an account here", nil)
 	case errors.Is(err, ports.ErrAgentAccountSignInUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "AGENT_ACCOUNT_SIGN_IN_UNAVAILABLE", "The in-app sign-in is unavailable. Use the terminal sign-in instead.", nil)
+	case errors.Is(err, ports.ErrAgentAccountSavedRequired):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "AGENT_ACCOUNT_UNSHARED", agentAccountSavedRequiredMessage, nil)
 	case errors.Is(err, ports.ErrAgentAccountNeedsDeveloperMode):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "AGENT_ACCOUNT_UNSHARED", agentAccountDeveloperModeMessage, map[string]any{"windowsDeveloperMode": true})
 	case errors.Is(err, ports.ErrAgentAccountUnshared):

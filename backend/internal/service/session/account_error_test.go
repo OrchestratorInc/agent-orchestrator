@@ -30,4 +30,12 @@ func TestMapSessionErrorNamesDeveloperModeOnlyWhenWindowsNeedsIt(t *testing.T) {
 	if apiErr.Code != "AGENT_ACCOUNT_UNSHARED" || strings.Contains(apiErr.Message, "Developer Mode") || apiErr.Details["windowsDeveloperMode"] != nil {
 		t.Fatalf("unshared error = %+v", apiErr)
 	}
+
+	savedRequired := fmt.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired)
+	if !errors.As(mapSessionError(savedRequired), &apiErr) {
+		t.Fatalf("mapSessionError(saved required) is not an API error")
+	}
+	if apiErr.Code != "AGENT_ACCOUNT_UNSHARED" || !strings.Contains(apiErr.Message, "saved account") || apiErr.Details["windowsDeveloperMode"] != nil {
+		t.Fatalf("saved required error = %+v", apiErr)
+	}
 }

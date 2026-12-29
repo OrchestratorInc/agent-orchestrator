@@ -1061,6 +1061,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, claudeInChromeEnabled)
 	claudeHistoryRoot := filepath.Join(cfg.StateDir, "claude-history")
+	agentAccountSvc.SetClaudeHistoryRoot(claudeHistoryRoot)
 	sessMgr.SetClaudeHistory(claudeHistoryRoot, settingsSvc.IsolateClaudeHistoryEnabled, claudecodeagent.ApplyAutoMemoryEnv)
 	chromeStatus := claudeInChromeStatus{
 		mode: settingsSvc.ClaudeInChromeMode, enabled: claudeInChromeEnabled,

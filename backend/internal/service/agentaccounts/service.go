@@ -96,10 +96,11 @@ func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccount
 // Service is the account catalog, its cached readings, and the per-session
 // launch environment.
 type Service struct {
-	store     ports.AgentAccountStore
-	providers map[domain.AgentAccountProvider]ports.AgentAccountProviderCLI
-	root      string // account folders live in root/<provider>/<id>
-	terminals Terminals
+	store             ports.AgentAccountStore
+	providers         map[domain.AgentAccountProvider]ports.AgentAccountProviderCLI
+	root              string // account folders live in root/<provider>/<id>
+	claudeHistoryRoot string // isolated Claude history folders live in <root>/accounts/<id>
+	terminals         Terminals
 	// stopAgents stops every running agent on an account before it is removed.
 	stopAgents func(context.Context, string) error
 	limitLog   ports.AgentLimitReadingStore
@@ -278,6 +279,18 @@ func (s *Service) SetLimitLog(log ports.AgentLimitReadingStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.limitLog = log
+}
+
+// SetClaudeHistoryRoot late-binds the shared Claude isolated history root so
+// removing a saved Claude account also deletes its sibling history folder.
+func (s *Service) SetClaudeHistoryRoot(root string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if trimmed := strings.TrimSpace(root); trimmed != "" {
+		s.claudeHistoryRoot = filepath.Clean(trimmed)
+	} else {
+		s.claudeHistoryRoot = ""
+	}
 }
 
 // KeepReadingLimits records window history while no screen asks for limits.
@@ -1672,6 +1685,36 @@ func (s *Service) removeFolder(home string) {
 	_ = os.RemoveAll(home)
 }
 
+func (s *Service) removeIsolatedFolder(home string) {
+	s.mu.Lock()
+	historyRoot := s.claudeHistoryRoot
+	s.mu.Unlock()
+	if historyRoot == "" || strings.TrimSpace(home) == "" {
+		return
+	}
+	base := filepath.Base(filepath.Clean(home))
+	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+		return
+	}
+	accountsRoot := filepath.Join(historyRoot, "accounts")
+	iso := filepath.Join(accountsRoot, base)
+	if _, err := os.Lstat(iso); err != nil {
+		return
+	}
+	resolvedHistory, err := filepath.EvalSymlinks(historyRoot)
+	if err != nil {
+		return
+	}
+	resolvedAccounts, err := filepath.EvalSymlinks(accountsRoot)
+	if err != nil {
+		return
+	}
+	if rel, err := filepath.Rel(resolvedHistory, resolvedAccounts); err != nil || rel != "accounts" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(resolvedAccounts, base))
+}
+
 // Remove signs an account out through its CLI and deletes its folder. Sessions
 // on it start on the provider's default at their next launch.
 func (s *Service) Remove(ctx context.Context, accountID string) error {
@@ -1727,6 +1770,9 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	s.mu.Unlock()
 	s.historyMu.Unlock()
 	s.removeFolder(account.Home)
+	if account.Provider == domain.AgentAccountProviderClaude {
+		s.removeIsolatedFolder(account.Home)
+	}
 	s.notifyDefaultChanged(account.Provider)
 	return nil
 }
@@ -2119,7 +2165,7 @@ func (s *Service) ReviewerLaunchEnvForHistory(ctx context.Context, id domain.Ses
 	}
 	if account.Device() {
 		if p == domain.AgentAccountProviderClaude && historyDir != "" {
-			return nil, errors.Errorf("%w: isolated Claude session requires a saved account; choose a saved account", ports.ErrAgentAccountUnshared)
+			return nil, errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired)
 		}
 		return nil, nil
 	}
@@ -2242,7 +2288,7 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 				continue
 			}
 			if p == domain.AgentAccountProviderClaude && historyDir != "" && account.Device() {
-				errs = append(errs, errors.Errorf("%w: isolated Claude session requires a saved account; choose a saved account", ports.ErrAgentAccountUnshared))
+				errs = append(errs, errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired))
 				continue
 			}
 			if !bound {
@@ -2253,7 +2299,7 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		}
 		if account.Device() {
 			if p == domain.AgentAccountProviderClaude && historyDir != "" {
-				errs = append(errs, errors.Errorf("%w: isolated Claude session requires a saved account; choose a saved account", ports.ErrAgentAccountUnshared))
+				errs = append(errs, errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired))
 			}
 			continue
 		}

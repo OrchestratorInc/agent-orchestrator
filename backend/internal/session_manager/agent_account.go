@@ -75,7 +75,14 @@ func (m *Manager) StartAccountTransition(
 	if err := m.refuseImportPinnedMove(ctx, rec, accountID); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
-	nativeID, err := m.handoffNativeConversationID(ctx, rec)
+	if isIsolatedClaudeToDevice(rec, accountID) {
+		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired)
+	}
+	probeAccountID := ""
+	if isIsolatedClaudeSession(rec) {
+		probeAccountID = accountID
+	}
+	nativeID, err := m.handoffNativeConversationIDForAccount(ctx, rec, probeAccountID)
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
@@ -112,6 +119,9 @@ func (m *Manager) preflightAccountTarget(
 	if err := m.refuseImportPinnedMove(ctx, rec, transition.TargetAccountID); err != nil {
 		return err
 	}
+	if isIsolatedClaudeToDevice(rec, transition.TargetAccountID) {
+		return errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired)
+	}
 	agent, ok := m.agents.Agent(rec.Harness)
 	if !ok {
 		return ErrUnknownHarness
@@ -123,9 +133,6 @@ func (m *Manager) preflightAccountTarget(
 	env, err := m.runtimeEnvOnAccount(rec, project.Config.Env, transition.TargetAccountID)
 	if err != nil {
 		return err
-	}
-	if rec.Metadata.ClaudeHistoryDir != "" && rec.Harness == domain.HarnessClaudeCode && transition.TargetAccountID == domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude) {
-		return errors.Errorf("%w: isolated history is currently limited to saved accounts", ErrNativeConversationMissing)
 	}
 	config := restoredAgentConfig(rec, project.Config)
 	pinRuntimePermissionEnv(env, config.Permissions)
@@ -156,6 +163,14 @@ func (m *Manager) preflightAccountTarget(
 		return m.chat.PreflightChat(ctx, rec.Harness, config.Permissions)
 	}
 	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, env)
+}
+
+func isIsolatedClaudeSession(rec domain.SessionRecord) bool {
+	return rec.Harness == domain.HarnessClaudeCode && strings.TrimSpace(rec.Metadata.ClaudeHistoryDir) != ""
+}
+
+func isIsolatedClaudeToDevice(rec domain.SessionRecord, accountID string) bool {
+	return isIsolatedClaudeSession(rec) && accountID == domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
 }
 
 // refuseImportPinnedMove refuses moving an imported agy session to a saved

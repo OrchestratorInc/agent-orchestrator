@@ -924,6 +924,82 @@ func TestRemoveDeletesTheFolderThroughASymlinkedRoot(t *testing.T) {
 	}
 }
 
+func TestRemoveDeletesIsolatedClaudeFolderAndIsolatedDeviceReturnsSavedRequired(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	historyRoot := filepath.Join(t.TempDir(), "claude-history")
+	sharedProjects := filepath.Join(historyRoot, "projects")
+	sharedFile := filepath.Join(sharedProjects, "keep.jsonl")
+	if err := os.MkdirAll(sharedProjects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sharedFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claude := &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}
+	codex := &fakeCodex{fakeClaude: fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}}
+	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+	svc := New(store, []ports.AgentAccountProviderCLI{claude, codex}, root, fakeTerminals{}, nil)
+	svc.SetClaudeHistoryRoot(historyRoot)
+
+	if _, err := svc.SessionLaunchEnvForHistory(ctx, "s-device", domain.HarnessClaudeCode, historyRoot); !errors.Is(err, ports.ErrAgentAccountSavedRequired) || !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("SessionLaunchEnvForHistory(device) err = %v, want ErrAgentAccountSavedRequired and ErrAgentAccountUnshared", err)
+	}
+	if _, err := svc.ReviewerLaunchEnvForHistory(ctx, "s-device", domain.HarnessClaudeCode, historyRoot); !errors.Is(err, ports.ErrAgentAccountSavedRequired) || !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("ReviewerLaunchEnvForHistory(device) err = %v, want ErrAgentAccountSavedRequired and ErrAgentAccountUnshared", err)
+	}
+
+	startClaude, err := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeHome := filepath.Join(root, "claude", startClaude.OperationID)
+	claude.signedInAs[claudeHome] = "b@example.com"
+	if status, _, err := svc.VerifyLogin(ctx, startClaude.OperationID); err != nil || status != LoginComplete {
+		t.Fatalf("claude sign-in = %q, %v", status, err)
+	}
+	claudeIso := filepath.Join(historyRoot, "accounts", startClaude.OperationID)
+	if err := os.MkdirAll(claudeIso, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeIso, ".claude.json"), []byte(`{"oauthAccount":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sharedProjects, filepath.Join(claudeIso, "projects")); err != nil {
+		t.Skip("no symlinks here")
+	}
+
+	startCodex, err := svc.StartLogin(ctx, domain.AgentAccountProviderCodex, LoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexHome := filepath.Join(root, "codex", startCodex.OperationID)
+	codex.signedInAs[codexHome] = "c@example.com"
+	if status, _, err := svc.VerifyLogin(ctx, startCodex.OperationID); err != nil || status != LoginComplete {
+		t.Fatalf("codex sign-in = %q, %v", status, err)
+	}
+	codexMatchingIso := filepath.Join(historyRoot, "accounts", startCodex.OperationID)
+	if err := os.MkdirAll(codexMatchingIso, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.Remove(ctx, startCodex.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(codexMatchingIso); err != nil {
+		t.Fatalf("removing codex account deleted claude-history/accounts entry: %v", err)
+	}
+	if err := svc.Remove(ctx, startClaude.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(claudeIso); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("isolated Claude account folder kept after removal: %v", err)
+	}
+	if data, err := os.ReadFile(sharedFile); err != nil || string(data) != "keep" {
+		t.Fatalf("shared history target modified by account removal: data=%q err=%v", data, err)
+	}
+}
+
 // A check that fails (a timeout under load) says nothing about the login: the
 // account keeps reading as signed in, with the failure shown as its problem.
 func TestAFailedCheckDoesNotReadAsSignedOut(t *testing.T) {

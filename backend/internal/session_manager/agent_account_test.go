@@ -1016,8 +1016,8 @@ func TestAssignClaudeHistoryDirAndRefuseDeviceMove(t *testing.T) {
 	}
 
 	err = manager.preflightAccountTarget(ctx, created, domain.SessionInterfaceTransition{TargetAccountID: "device-claude"})
-	if !errors.Is(err, ErrNativeConversationMissing) {
-		t.Fatalf("move isolated session to device account err = %v, want ErrNativeConversationMissing", err)
+	if !errors.Is(err, ports.ErrAgentAccountSavedRequired) || !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("move isolated session to device account err = %v, want ErrAgentAccountSavedRequired and ErrAgentAccountUnshared", err)
 	}
 	store.projects["proj-1"] = domain.ProjectRecord{
 		ID: "proj-1",
@@ -1026,8 +1026,8 @@ func TestAssignClaudeHistoryDirAndRefuseDeviceMove(t *testing.T) {
 		},
 	}
 	err = manager.preflightAccountTarget(ctx, created, domain.SessionInterfaceTransition{TargetAccountID: "device-claude"})
-	if !errors.Is(err, ErrNativeConversationMissing) {
-		t.Fatalf("move isolated session to device account with project CLAUDE_CONFIG_DIR err = %v, want ErrNativeConversationMissing", err)
+	if !errors.Is(err, ports.ErrAgentAccountSavedRequired) || !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("move isolated session to device account with project CLAUDE_CONFIG_DIR err = %v, want ErrAgentAccountSavedRequired and ErrAgentAccountUnshared", err)
 	}
 
 	accounts.historyErr = ports.ErrAgentAccountUnshared
@@ -1046,6 +1046,41 @@ func TestAssignClaudeHistoryDirAndRefuseDeviceMove(t *testing.T) {
 		t.Fatalf("history lookup error = (%v, %v), want (nil, %v)", env, envErr, lookupErr)
 	}
 	manager.store = origStore
+}
+
+func TestAccountTransitionSwitchesStoppedIsolatedChatAfterAccountRemoval(t *testing.T) {
+	manager, store, _, chat, base, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	ctx := context.Background()
+	historyRoot := filepath.Join(t.TempDir(), "claude-history")
+	rec := store.sessions["session-1"]
+	rec.Metadata.ClaudeHistoryDir = historyRoot
+	rec.Activity.State = domain.ActivityExited
+	store.sessions["session-1"] = rec
+	accounts := &fakeHistoryAccounts{
+		transitionAccounts: base,
+		prepared:           map[domain.SessionID]string{},
+		historyErr:         fmt.Errorf("%w: %w", ports.ErrAgentAccountUnshared, ports.ErrAgentAccountSavedRequired),
+	}
+	manager.agentAccounts = accounts
+	manager.SetClaudeHistory(historyRoot, func(context.Context) bool { return true }, nil)
+
+	transition, err := manager.StartAccountTransition(ctx, "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatalf("StartAccountTransition on stranded isolated chat failed: %v", err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
+		t.Fatalf("phase = %s, error = %s %s", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+	}
+	if got := chat.start.Env["CLAUDE_CONFIG_DIR"]; got != "/accounts/b" {
+		t.Fatalf("chat started with CLAUDE_CONFIG_DIR=%q, want /accounts/b", got)
+	}
+	if got := base.boundTo("session-1"); got != "acct-b" {
+		t.Fatalf("binding = %q, want acct-b", got)
+	}
+	if _, err := manager.StartAccountTransition(ctx, "session-1", "device-claude", domain.SessionInterfaceTransitionDrain); !errors.Is(err, ports.ErrAgentAccountSavedRequired) {
+		t.Fatalf("move isolated session to device account err = %v, want ErrAgentAccountSavedRequired", err)
+	}
 }
 
 type failingGetSessionStore struct {
