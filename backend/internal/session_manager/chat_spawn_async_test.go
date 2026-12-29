@@ -720,12 +720,15 @@ func TestResumeFailedAsyncChatSpawnReusesPublishedWorkspace(t *testing.T) {
 }
 
 func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
-	const branch = "feat/x"
 	for name, tc := range map[string]struct {
+		kind       domain.SessionKind
 		lookupErr  error
 		postCreate []string
 	}{
 		"lookup failed": {lookupErr: ports.ErrWorkspaceBranchNotFetched},
+		"lookup failed, name starts like a generated one": {
+			kind: domain.KindOrchestrator, lookupErr: ports.ErrWorkspaceBranchNotFetched,
+		},
 		"setup failed":  {postCreate: []string{"exit 3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -733,6 +736,13 @@ func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
 			m.browserCapabilities = browsersvc.NewAuthority()
 			deferred := deferredBackground(m)
 			project := st.projects[string(chatTestProject)]
+			cfg := asyncChatSpawnConfig("do the thing")
+			cfg.Branch = "feat/x"
+			if tc.kind == domain.KindOrchestrator {
+				cfg.Kind = tc.kind
+				cfg.Branch = DefaultOrchestratorBranch(sessionPrefix(project), m.dataDir) + "-fix"
+			}
+			branch := cfg.Branch
 			project.Path = "/repo/mer"
 			project.Config.DefaultBranch = "main"
 			project.Config.PostCreate = tc.postCreate
@@ -747,8 +757,6 @@ func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
 				lookups++
 				return lookupErr
 			}
-			cfg := asyncChatSpawnConfig("do the thing")
-			cfg.Branch = branch
 			rec, _, _, err := m.Spawn(context.Background(), cfg)
 			if err != nil {
 				t.Fatal(err)

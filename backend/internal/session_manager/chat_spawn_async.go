@@ -520,6 +520,24 @@ func (m *Manager) saveRequestedBranch(ctx context.Context, id domain.SessionID, 
 	}
 }
 
+// savedRequestedBranch returns the branch the caller named, or "" when the
+// session's saved branch was generated.
+func savedRequestedBranch(rec domain.SessionRecord, generated string) string {
+	saved := rec.Metadata.Branch
+	if rec.Metadata.WorkspacePath == "" {
+		// Besides saveRequestedBranch, only a task preparation saves a branch before its worktree.
+		if rec.Kind == domain.KindWorker && saved == generated {
+			return ""
+		}
+		return saved
+	}
+	// A generated branch can carry a suffix or have been renamed after its task.
+	if rec.TemporaryBranch != "" || strings.HasPrefix(saved, generated) {
+		return ""
+	}
+	return saved
+}
+
 // failAsyncChatSpawn preserves the visible row and queue for retry.
 func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, cause error) {
 	// ctx is the start's own budget: a stage it killed is a timeout.
@@ -673,10 +691,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	projectKind := projectKindForSession(project, rec.ProjectID)
 	generated := DefaultSpawnBranch(rec.ID, rec.Kind, sessionPrefix(project), projectKind, m.dataDir)
 	branch := cmp.Or(rec.Metadata.Branch, generated)
-	// A generated branch can carry a suffix or have been renamed after its task.
-	if rec.TemporaryBranch == "" && !strings.HasPrefix(branch, generated) {
-		cfg.Branch = branch
-	}
+	cfg.Branch = savedRequestedBranch(rec, generated)
 	retried, _, _, err := m.beginAsyncChatSpawn(ctx, asyncChatSpawn{
 		cfg: cfg, project: project, projectKind: projectKind,
 		record: rec, branch: branch, systemPrompt: systemPrompt, systemPromptFile: systemPromptFile,

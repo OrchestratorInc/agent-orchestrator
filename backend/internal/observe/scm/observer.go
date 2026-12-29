@@ -1421,7 +1421,7 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 			continue
 		}
 		branch := strings.TrimSpace(sess.Metadata.Branch)
-		if branch == "" {
+		if branch == "" || !sess.HoldsBranch() {
 			continue
 		}
 		if sess.ProjectID == "" {
