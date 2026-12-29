@@ -2007,6 +2007,18 @@ describe("ChatWorkspace steering", () => {
 			expect(part()).toBe(waiting);
 		});
 
+		it("draws one working row while a turn beside the active one is still running", () => {
+			const turns = [run, { ...run, id: "a", providerTurnId: "provider-a", requestedAt: at(3), startedAt: at(3) }];
+			const fetching = { kind: "activity" as const, id: "fetch", turnId: "a", sequence: 4, revision: 0, activityKind: "command" as const, status: "running" as const, summary: "curl x", detail: { command: "curl x" }, createdAt: at(4) };
+			const labels = () => [...document.querySelectorAll("[data-testid='live-working-label']")].map((label) => label.textContent);
+			const view = render(<ChatWorkspace snapshot={{ ...chatFixture, turns, items: [...opening, fetching], latestSequence: 4 }} />);
+			expect(labels()).toEqual([expect.stringContaining("Fetching URL")]);
+
+			view.rerender(<ChatWorkspace snapshot={{ ...chatFixture, turns, items: [...opening, fetching, said("next", "run", 5, "Still checking.")], latestSequence: 5 }} />);
+			expect(labels()).toHaveLength(1);
+			expect(document.body).toHaveTextContent("Fetching URL");
+		});
+
 		it("leaves turns that run beside each other whole, and draws the answer last once settled", () => {
 			const settled = { ...child("run", 0, 9), id: "run" };
 			render(<ChatWorkspace snapshot={snapshot([settled, child("a", 3, 6), child("b", 4, 7)], [...opening, ...parallel, said("answer", "run", 8, "Both passed.")])} />);

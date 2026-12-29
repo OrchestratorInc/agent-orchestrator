@@ -1234,18 +1234,11 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 // error ("" when the provider gave none) and the earliest scheduled resume.
 // Other sessions are absent from the result.
 func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
-	out := make(map[domain.SessionID]domain.LatestTurnFacts)
-	if len(ids) == 0 {
-		return out, nil
-	}
-	encoded, err := json.Marshal(ids)
+	rows, err := s.failedLatestTurnRows(ctx, ids)
 	if err != nil {
-		return nil, errors.Errorf("marshal session ids: %w", err)
+		return nil, err
 	}
-	rows, err := s.qr.ListFailedLatestTurns(ctx, string(encoded))
-	if err != nil {
-		return nil, errors.Errorf("list failed latest turns: %w", err)
-	}
+	out := make(map[domain.SessionID]domain.LatestTurnFacts, len(rows))
 	for _, row := range rows {
 		facts := domain.LatestTurnFacts{Failed: row.LatestFailed != 0}
 		if facts.Failed {
@@ -1265,6 +1258,41 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		out[domain.SessionID(row.SessionID)] = facts
 	}
 	return out, nil
+}
+
+// FailedLatestTurns returns the given sessions' latest turns that failed, with when each failed and whether it continues by itself.
+func (s *Store) FailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedTurn, error) {
+	rows, err := s.failedLatestTurnRows(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[domain.SessionID]domain.FailedTurn, len(rows))
+	for _, row := range rows {
+		if row.LatestFailed == 0 {
+			continue
+		}
+		at := row.LatestRequestedAt.Time
+		if row.LatestCompletedAt.Valid {
+			at = row.LatestCompletedAt.Time
+		}
+		out[domain.SessionID(row.SessionID)] = domain.FailedTurn{Error: row.ErrorMessage, At: at, Resumes: row.LatestAutoResume != 0}
+	}
+	return out, nil
+}
+
+func (s *Store) failedLatestTurnRows(ctx context.Context, ids []domain.SessionID) ([]gen.ListFailedLatestTurnsRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListFailedLatestTurns(ctx, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("list failed latest turns: %w", err)
+	}
+	return rows, nil
 }
 
 // ConversationForReview looks up the durable conversation owned by a reviewer
@@ -5486,6 +5514,7 @@ func (s *Store) loadConversationSnapshotRange(
 		turn.HasRetryAttempt = row.HasRetryAttempt
 		turn.HasHumanPrompt = row.HasHumanPrompt
 		turn.HasEventPrompt = row.HasEventPrompt
+		turn.UserPrompted = (row.HasHumanPrompt || row.HasEventPrompt) && !row.HasUnauthoredPrompt
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
@@ -5595,7 +5624,7 @@ func (s *Store) LoadConversationSnapshot(
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
-	promptOrigins, err := s.conversationPromptOrigins(ctx, conversationID)
+	turnPrompts, err := s.conversationTurnPrompts(ctx, conversationID)
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
@@ -5626,8 +5655,9 @@ func (s *Store) LoadConversationSnapshot(
 	for _, row := range turnRows {
 		turn := turnToDomain(row)
 		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = promptOrigins[turn.ID][domain.MessageOriginHuman]
-		turn.HasEventPrompt = promptOrigins[turn.ID][domain.MessageOriginAutomation]
+		prompts := turnPrompts[turn.ID]
+		turn.HasHumanPrompt, turn.HasEventPrompt = prompts.human, prompts.event
+		turn.UserPrompted = (prompts.human || prompts.event) && !prompts.unauthored
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
@@ -5672,17 +5702,21 @@ func (s *Store) conversationRetriedSources(ctx context.Context, conversationID s
 	return sources, nil
 }
 
-func (s *Store) conversationPromptOrigins(ctx context.Context, conversationID string) (map[string]map[domain.MessageOrigin]bool, error) {
+type turnPromptFacts struct{ human, event, unauthored bool }
+
+func (s *Store) conversationTurnPrompts(ctx context.Context, conversationID string) (map[string]turnPromptFacts, error) {
 	rows, err := s.qr.SelectConversationPromptOrigins(ctx, conversationID)
 	if err != nil {
 		return nil, errors.Errorf("select conversation prompt origins: %w", err)
 	}
-	turns := make(map[string]map[domain.MessageOrigin]bool, len(rows))
+	turns := make(map[string]turnPromptFacts, len(rows))
 	for _, row := range rows {
-		if turns[row.TurnID] == nil {
-			turns[row.TurnID] = map[domain.MessageOrigin]bool{}
-		}
-		turns[row.TurnID][row.Origin] = true
+		prompts := turns[row.TurnID]
+		event := row.Origin == domain.MessageOriginAutomation
+		prompts.human = prompts.human || !event
+		prompts.event = prompts.event || event
+		prompts.unauthored = prompts.unauthored || (event && row.AuthoredByUser == 0)
+		turns[row.TurnID] = prompts
 	}
 	return turns, nil
 }
