@@ -30,9 +30,10 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const { org, isLoading, error } = useCloudOrg();
 	const { baseUrl, userId, loading } = useCloudCp();
 	const connections = useProviderConnections();
-	if (error || connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(error ?? connections.error)}</p>;
-	if (isLoading || (!org && loading)) return <p role="status" className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.cloud.loading")}</p>;
-	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
+	const loadError = (!org ? error : undefined) ?? (connections.data === undefined ? connections.error : undefined);
+	if (loadError) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(loadError)}</p>;
+	if (isLoading || (!org && loading)) return <p role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">{t("settings.harness.cloud.loading")}</p>;
+	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("settings.cloudAgents.signIn")}</p>;
 	return <>
 		<CloudHarnessPages key={JSON.stringify([baseUrl, userId, org.id])} connections={connections.data} pending={connections.isPending} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
@@ -73,10 +74,10 @@ function CloudHarnessPages({ connections, pending, focusAgentId, onDetailChange,
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
 	const readiness = new Map(cloudAgentInfos(connections, endpointHarnesses, chatHarnesses).map((agent) => [agent.id, agent]));
 	const closeLogin = () => { setEditEndpoint(false); setLoginAgent(null); };
+	const target = CLOUD_AGENT_PROVIDERS.find((id) => id === focusAgentId);
 	const navigation = useHarnessNavigation({
 		agents: listed, readiness, search, focusReady: !pending,
-		target: listed.find((id) => id === focusAgentId),
-		pinned: [loginAgent, pendingLoginAgent],
+		target, pinned: [target, loginAgent, pendingLoginAgent],
 		onSelect: (id) => { if (id !== loginAgent) closeLogin(); },
 		onLeaveAccount: closeLogin,
 		onDetailChange,
@@ -123,13 +124,13 @@ function CloudHarnessPages({ connections, pending, focusAgentId, onDetailChange,
 	return <HarnessPages
 		navigation={navigation}
 		statusPrefix="cloud-"
-		loading={pending ? <p role="status" className="w-full px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.cloud.loading")}</p> : null}
+		loading={pending ? <p role="status" className="w-full px-3 py-6 text-center text-sm text-muted-foreground">{t("settings.harness.cloud.loading")}</p> : null}
 		row={(id) => {
 			const loggedIn = isCloudHarnessConnected(connections, id);
 			return {
 				status: t(loggedIn ? "settings.harness.loggedIn" : endpointHarnesses.has(id) ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected"),
 				muted: readiness.get(id)?.effectiveReadiness !== "ready",
-				indicator: pendingLoginAgent === id ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-label={t("settings.harness.loginInProgress")} role="status" /> : null,
+				indicator: pendingLoginAgent === id ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-muted-foreground" aria-label={t("settings.harness.loginInProgress")} role="status" /> : null,
 			};
 		}}
 		panels={selected && {
