@@ -170,7 +170,7 @@ func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time)
 			input := *costs.InputCostNanos
 			writeCost := min(roundNanos(float64(input)*split.writeShare), input)
 			if event.CacheWriteCostNanos != nil {
-				writeCost = *event.CacheWriteCostNanos
+				writeCost = min(max(*event.CacheWriteCostNanos, 0), input)
 			}
 			row.InputCostNanos += input - writeCost
 			row.CacheWriteCostNanos += writeCost

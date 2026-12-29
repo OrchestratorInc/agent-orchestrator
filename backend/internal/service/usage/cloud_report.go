@@ -86,25 +86,19 @@ func longContextInput(above int64) *int64 {
 }
 
 // cloudProvider names the provider a Cloud model API bills as. A gateway
-// (OpenRouter, OpenCode) is priced as the one provider whose catalog has the
-// model, if exactly one does.
+// (OpenRouter, OpenCode) and agy's Google API are priced as the vendor of the
+// model. A model that several hosts serve at their own prices stays unpriced.
 func cloudProvider(snapshot *pricing.Snapshot, upstream, model string) (domain.UsageProviderID, string) {
-	normalizedUpstream := strings.ToLower(strings.TrimSpace(upstream))
-	switch normalizedUpstream {
+	switch strings.ToLower(strings.TrimSpace(upstream)) {
 	case "anthropic":
 		return domain.UsageProviderAnthropic, "anthropic"
 	case "openai", "chatgpt":
 		return domain.UsageProviderOpenAI, "openai"
 	}
-	// agy's Cloud Code calls go to Google's API whatever the model. Its Gemini
-	// models are priced from the Gemini catalog, which ProviderForModel never
-	// searches (it is not a required catalog); its Claude and GPT models fall
-	// through to ProviderForModel, as the local agy reader bills them by model.
-	if (normalizedUpstream == "google" || normalizedUpstream == "gemini") &&
-		strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gemini-") {
-		return "", "gemini"
-	}
 	billing := snapshot.ProviderForModel(model)
+	if billing == "" {
+		billing = modelVendor(model)
+	}
 	switch billing {
 	case "anthropic":
 		return domain.UsageProviderAnthropic, billing
@@ -112,4 +106,26 @@ func cloudProvider(snapshot *pricing.Snapshot, upstream, model string) (domain.U
 		return domain.UsageProviderOpenAI, billing
 	}
 	return "", billing
+}
+
+// modelVendor names the vendor a model's own name shows, if only that vendor sells it.
+func modelVendor(model string) string {
+	name := strings.ToLower(strings.TrimSpace(model))
+	prefix, rest, prefixed := strings.Cut(name, "/")
+	if !prefixed {
+		rest = name
+	}
+	vendor := ""
+	switch {
+	case strings.HasPrefix(rest, "claude-"):
+		vendor = "anthropic"
+	case strings.HasPrefix(rest, "gemini-"):
+		vendor = "gemini"
+	case strings.HasPrefix(rest, "grok-"):
+		vendor = "xai"
+	}
+	if prefixed && pricing.CanonicalProviderID(prefix) != vendor {
+		return ""
+	}
+	return vendor
 }

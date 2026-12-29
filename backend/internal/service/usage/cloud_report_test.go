@@ -177,3 +177,45 @@ func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
 		t.Fatalf("agy claude row = %+v", row)
 	}
 }
+
+func TestCloudReportPricesGatewayModelsAtTheirVendorsRates(t *testing.T) {
+	table := strings.TrimSuffix(strings.TrimSpace(reportPriceTable), "}") + `,
+"claude-haiku-5-5":{"litellm_provider":"anthropic","mode":"chat","input_cost_per_token":0.0000001,"output_cost_per_token":0.0000005},
+"gemini/gemini-4-neon":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000003,"output_cost_per_token":0.000015},
+"gemini/gemma-5":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000003,"output_cost_per_token":0.000015},
+"xai/grok-4.6":{"litellm_provider":"xai","mode":"chat","input_cost_per_token":0.000002,"output_cost_per_token":0.000006,"input_cost_per_token_above_200k_tokens":0.000004,"output_cost_per_token_above_200k_tokens":0.000012},
+"deepseek/deepseek-v4":{"litellm_provider":"deepseek","mode":"chat","input_cost_per_token":0.000001,"output_cost_per_token":0.000002}
+}`
+	catalog, err := catalogsync.Catalog([]byte(table))
+	if err != nil {
+		t.Fatalf("build catalog: %v", err)
+	}
+	now := time.Date(2026, 12, 3, 15, 40, 0, 0, time.UTC)
+	reader := NewReportReader(nil, snapshotStub{catalog.Snapshot()})
+	reader.now = func() time.Time { return now }
+	for _, tc := range []struct {
+		upstream, model  string
+		above, inputRate int64
+	}{
+		{"openrouter", "x-ai/grok-4.6", 0, 2000},
+		{"openrouter", "x-ai/grok-4.6", 200_000, 4000},
+		{"opencode", "grok-4.6", 0, 2000},
+		{"openrouter", "google/gemini-4-neon", 0, 3000},
+		{"openrouter", "anthropic/claude-haiku-5.5", 0, 100},
+		// Other hosts serve these two at their own prices.
+		{"openrouter", "deepseek/deepseek-v4", 0, 0},
+		{"openrouter", "google/gemma-5", 0, 0},
+		{"openrouter", "x-ai/grok-unlisted", 0, 0},
+	} {
+		report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{{
+			Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-1", Harness: "opencode",
+			Upstream: tc.upstream, Model: tc.model, Requests: 1, InputTokens: 1000, RequestInputAboveTokens: tc.above,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Rows) != 1 || report.Rows[0].ModelID != tc.model || report.Rows[0].CostNanos != 1000*tc.inputRate {
+			t.Errorf("%s %s above %d: rows = %+v, want %d nanos a token", tc.upstream, tc.model, tc.above, report.Rows, tc.inputRate)
+		}
+	}
+}
