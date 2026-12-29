@@ -1,12 +1,10 @@
 package domain
 
 import (
-	"regexp"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // Wake outcome defaults.
@@ -23,7 +21,7 @@ const (
 	// TellQuietWindow holds a tell while the user has just sent a message.
 	TellQuietWindow = 60 * time.Second
 	// MaxTellCharacters is the longest tell: one notification-sized line.
-	MaxTellCharacters = 240
+	MaxTellCharacters = orchestratorv2.MaxTellCharacters
 )
 
 // DigestConfig turns the V2 digest on or off.
@@ -128,90 +126,9 @@ type OrchestratorMessage struct {
 	TurnID string `json:"-"`
 }
 
-// listOrHeading matches the marker that opens a Markdown heading or list line.
-var listOrHeading = regexp.MustCompile(`^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+`)
-
-// splitLead separates the heading and list lines a message opens with from its first line of prose, which makes
-// the better headline. A message with no prose keeps its first line, without the marker.
-func splitLead(message string) (lead, body string) {
-	for at := 0; at < len(message); {
-		line, _, _ := strings.Cut(message[at:], "\n")
-		if strings.TrimSpace(line) != "" && !listOrHeading.MatchString(line) {
-			return strings.TrimSpace(message[:at]), message[at:]
-		}
-		at += len(line) + 1
-	}
-	return "", message[len(listOrHeading.FindString(message)):]
-}
-
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.
 // Headings and list items the message opens with go to the detail. A Markdown link counts as its text and is
 // never cut, so it still draws as a link.
 func SplitTell(message string) (string, string) {
-	lead, message := splitLead(strings.TrimSpace(message))
-	message = strings.TrimSpace(message)
-	links := markdownLink.FindAllStringSubmatchIndex(message, -1)
-	// linkOver is the link that byte at is inside, or that starts there.
-	linkOver := func(at int) []int {
-		for _, link := range links {
-			if link[0] <= at && at < link[1] {
-				return link
-			}
-		}
-		return nil
-	}
-	cut := len(message)
-	sentences := 0
-	for i, r := range message {
-		if linkOver(i) != nil {
-			continue
-		}
-		if r == '\n' && i > 0 {
-			cut = i
-			break
-		}
-		if r == '.' || r == '!' || r == '?' {
-			next := i + utf8.RuneLen(r)
-			if next >= len(message) || message[next] == ' ' || message[next] == '\n' {
-				sentences++
-				if sentences == 2 {
-					cut = next
-					break
-				}
-			}
-		}
-	}
-	truncated := false
-	for at, shown := 0, 0; at < cut; {
-		var size int
-		width := 1
-		if link := linkOver(at); link != nil {
-			size, width = link[1]-at, utf8.RuneCountInString(message[link[2]:link[3]])
-		} else {
-			_, size = utf8.DecodeRuneInString(message[at:])
-		}
-		// A link too long to fit that opens the message is kept whole.
-		if shown+width > MaxTellCharacters && at > 0 {
-			cut, truncated = at, true
-			break
-		}
-		at, shown = at+size, shown+width
-	}
-	if truncated {
-		if i := strings.LastIndex(message[:cut], " "); i > MaxTellCharacters/2 {
-			if link := linkOver(i); link != nil {
-				i = link[0]
-			}
-			// A link that opens the message stays in the tell.
-			if i > 0 {
-				cut = i
-			}
-		}
-	}
-	tell := strings.TrimSpace(message[:cut])
-	rest := strings.TrimSpace(lead + "\n\n" + strings.TrimSpace(message[cut:]))
-	if truncated {
-		tell += "…"
-	}
-	return tell, rest
+	return orchestratorv2.SplitTell(message)
 }
