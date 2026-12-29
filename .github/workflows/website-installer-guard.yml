@@ -1,0 +1,45 @@
+name: Website installer guard
+
+# orchestrator.inc serves a copy of scripts/install.sh that is synced by hand.
+# Not part of ci-ok: a stale copy is fixed in the website repo, not in a PR here.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/website-installer-guard.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.event_name != 'schedule' || !github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: /scripts/install.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Compare the served installer with scripts/install.sh
+        env:
+          URL: https://orchestrator.inc/cli/install.sh
+        run: |
+          served="$RUNNER_TEMP/install.sh"
+          if ! curl -fsSL --retry 3 --retry-all-errors --max-time 30 -o "$served" "$URL" || [ ! -s "$served" ]; then
+            echo "::error::Could not download $URL"
+            exit 1
+          fi
+          if ! diff -u --label "$URL" --label scripts/install.sh "$served" scripts/install.sh; then
+            echo "::error::$URL differs from scripts/install.sh. Copy scripts/install.sh to public/cli/install.sh in ao-landing and deploy it."
+            exit 1
+          fi
+          echo "$URL matches scripts/install.sh"
