@@ -451,9 +451,3 @@ export function pendingApproval(snapshot: ConversationSnapshot): ConversationAct
 	);
 }
 
-export function pendingInput(snapshot: ConversationSnapshot): ConversationActivity | undefined {
-	return snapshot.items.find(
-		(item): item is ConversationActivity =>
-			item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
-	);
-}

@@ -729,9 +729,10 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		input: conversation.pendingActions.includes("input"),
 	}));
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
-	// The timeline collapses a request the card is answering to a record of what
-	// was asked — one live set of controls, never two.
-	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
+	// While the card is answering, the timeline collapses every open request to a
+	// record of what was asked — one live set of controls, never two. The card
+	// moves on to the next one itself.
+	const answeredBelow = Boolean(request && !requestDismissed && request.canAnswerInline);
 	// On iOS a left-to-right swipe is the screen's back gesture, and it beat the
 	// card's own swipe — you got the board instead of the previous question. The
 	// whole horizontal axis goes to the card while it is up; the header's back

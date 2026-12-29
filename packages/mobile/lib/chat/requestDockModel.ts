@@ -1,6 +1,7 @@
 import { requestPresentation } from "./chatPresentation";
 import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions, safeHttpURL } from "./elicitationModel";
-import { pendingApproval, pendingInput, type ConversationActivity, type ConversationSnapshot, type InputProperty } from "./types";
+import { newestQuestion } from "./orchestratorQuestion";
+import { pendingApproval, type ConversationActivity, type ConversationSnapshot, type InputProperty } from "./types";
 
 /**
  * The pending request, shaped so it can take the composer's place.
@@ -97,7 +98,7 @@ export function requestDockModel(
 		};
 	}
 
-	const input = pending.inputInChat ? undefined : pendingInput(snapshot);
+	const input = pending.inputInChat ? undefined : newestQuestion(snapshot.items);
 	if (!input) return null;
 
 	const title = requestPresentation("input", true).title;
@@ -140,7 +141,8 @@ export function requestDockModel(
 		const custom = group[1];
 		if (!answerableProperty(property)) return form();
 		pages.push({
-			question: property.description?.trim() || property.title?.trim() || humanizeInputName(name),
+			// A single question's words come as the message, its title only a short label.
+			question: property.description?.trim() || (groups.length === 1 && prompt) || property.title?.trim() || humanizeInputName(name),
 			options: inputOptions(property).map((option) => ({ id: option.value, label: option.label, description: option.description })),
 			freeText: custom ? freeTextFor(custom[0], custom[1]) : freeTextFor(name, property),
 			propertyName: name,
