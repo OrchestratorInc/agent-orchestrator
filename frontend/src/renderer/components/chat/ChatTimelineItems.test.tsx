@@ -1653,6 +1653,7 @@ describe("ApprovalCard outside the composer", () => {
 	it.each([
 		["a question's answer", "other", [{ id: "cancel-jobs", label: "Cancel the jobs" }, { id: "skip", label: "Skip" }], "cancel-jobs", "Answered: Cancel the jobs"],
 		["a rejected plan", "switch_mode", [{ id: "accept", label: "Approve plan" }, { id: "reject", label: "Reject plan" }], "reject", "Cancelled"],
+		["a rejected plan from a Cloud worker that sends no tool kind", "", [{ id: "accept", label: "Approve plan" }, { id: "reject", label: "Reject plan" }], "reject", "Cancelled"],
 		["a refused permission", "execute", [{ id: "yes", label: "Yes", kind: "allow_once" as const }, { id: "no", label: "No", kind: "reject_once" as const }], "no", "Cancelled"],
 	])("settles %s as what it was", (_, toolKind, decisions, decision, label) => {
 		render(

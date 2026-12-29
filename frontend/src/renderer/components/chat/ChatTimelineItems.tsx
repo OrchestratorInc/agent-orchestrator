@@ -6315,7 +6315,7 @@ function approvalPlanText(activity: ConversationActivity): string | undefined {
 
 /** ACP permission options always have a kind; the driver drops it from a question's answers. */
 function isAgentQuestion(activity: ConversationActivity): boolean {
-	return activity.detail?.toolKind !== undefined && activity.detail.toolKind !== "switch_mode"
+	return Boolean(activity.detail?.toolKind) && activity.detail?.toolKind !== "switch_mode"
 		&& !activity.decisions?.some((decision) => decision.kind);
 }
 
