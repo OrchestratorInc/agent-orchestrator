@@ -1407,7 +1407,6 @@ export function SessionQuickDetailsFloatingPanel({
 	maxHeight = `calc(100% - ${QUICK_DETAILS_INSET_PX * 2}px)`,
 	onDismiss,
 	onVisibleChange,
-	onHeightChange,
 	children,
 }: {
 	sessionKey: string;
@@ -1421,7 +1420,6 @@ export function SessionQuickDetailsFloatingPanel({
 	maxHeight?: string;
 	onDismiss?: () => void;
 	onVisibleChange?: (visible: boolean) => void;
-	onHeightChange?: (height: number) => void;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1507,15 +1505,6 @@ export function SessionQuickDetailsFloatingPanel({
 	useLayoutEffect(() => () => {
 		onVisibleChange?.(false);
 	}, [onVisibleChange]);
-	useLayoutEffect(() => {
-		const card = cardRef.current;
-		if (!card || !onHeightChange) return;
-		onHeightChange(card.offsetHeight);
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => onHeightChange(card.offsetHeight));
-		observer.observe(card);
-		return () => observer.disconnect();
-	}, [onHeightChange]);
 
 	return (
 		<>

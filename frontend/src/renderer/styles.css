@@ -10954,7 +10954,7 @@ html[data-new-desktop-ui] :is([data-slot="quick-details-card"], [data-slot="comp
 	box-shadow: var(--shadow-popover);
 }
 
-html[data-new-desktop-ui] :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"])[data-mode="docked"] {
+html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
 	box-shadow: none;
 }
 

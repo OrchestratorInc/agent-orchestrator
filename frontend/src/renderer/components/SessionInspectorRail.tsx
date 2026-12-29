@@ -67,7 +67,7 @@ export function SessionInspectorRail({
 	onCloseAnimationComplete?: () => void;
 	/** The floating Quick Details card, rendered under the rail so the sidebar opens over it. */
 	quickDetails?: ReactNode;
-	/** Floats over the session at the rail's left edge, beside the open sidebar or where Quick Details sits. */
+	/** Floats over the session, in a layer that ends at the open sidebar's edge. */
 	floatingPreview?: ReactNode;
 	sizing: InspectorSizing;
 	settledClosed: boolean;
@@ -176,10 +176,10 @@ export function SessionInspectorRail({
 		{/* Before the rail so the sidebar, one layer up, sweeps open over the card. */}
 		{quickDetails}
 		<div
-			className="pointer-events-none absolute inset-y-0 w-0"
+			className="pointer-events-none absolute inset-y-0 left-0"
 			data-slot="inspector-floating-preview"
 			ref={previewLayerRef}
-			// oxlint-disable-next-line shadcn/no-inline-styles -- tracks the rail's width variable, one layer under it like Quick Details
+			// oxlint-disable-next-line shadcn/no-inline-styles -- ends at the rail's width variable, one layer under it like Quick Details
 			style={{ right: isOpen ? `min(${inspectorWidth}, var(--session-inspector-max-width, 100%))` : 0, zIndex: "calc(var(--z-chrome) - 1)" }}
 		>
 			{floatingPreview}

@@ -4254,10 +4254,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// screen (its first step, or one after COMPUTER_USE_RUN_GAP_MS of quiet)
 	// shows a live preview under Quick Details, until the run ends or the user
 	// dismisses it; it opens the tab. Every step badges the tab while it is not visible.
-	const [computerUsePreview, setComputerUsePreview] = useState<{ sessionId: string; dismissed: boolean } | null>(null);
+	// quiet: the run had no step for COMPUTER_USE_RUN_GAP_MS; a late step of the same run clears it.
+	const [computerUsePreview, setComputerUsePreview] = useState<{ sessionId: string; dismissed: boolean; quiet: boolean } | null>(null);
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
 	const computerUsePreviewShown = hasInspector && computerUseSessionId !== undefined && mainViewVisible && !terminated &&
-		!computerUseInspectorOpen && computerUsePreview?.sessionId === uiSessionId && !computerUsePreview.dismissed;
+		!computerUseInspectorOpen && panelTabView(activePRUrl) !== "computerUse" &&
+		computerUsePreview?.sessionId === uiSessionId && !computerUsePreview.dismissed && !computerUsePreview.quiet;
 	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
 	// Calls also come while computer use runs on another computer, even with it
 	// off here or no Cua Driver on this one.
@@ -4303,7 +4305,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			const beforeAt = index > 0 ? Date.parse(entries[index - 1].at) : previousAt;
 			return beforeAt === null || Date.parse(entry.at) - beforeAt >= COMPUTER_USE_RUN_GAP_MS;
 		});
-		if (runStarted) setComputerUsePreview({ sessionId: uiSessionId, dismissed: false });
+		setComputerUsePreview((current) =>
+			runStarted ? { sessionId: uiSessionId, dismissed: false, quiet: false } : current?.quiet ? { ...current, quiet: false } : current,
+		);
 		const inspector = useUiStore.getState().inspectorSessions;
 		if (!(inspectorIsOpen(inspector, uiSessionId) && inspector[uiSessionId]?.view === "computerUse")) {
 			setComputerUseUnseen(uiSessionId, true);
@@ -4319,9 +4323,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	]);
 	// The run ends after COMPUTER_USE_RUN_GAP_MS with no new step.
 	useEffect(() => {
-		if (!computerUsePreview || !latestComputerUseAt) return;
+		if (!computerUsePreview || computerUsePreview.quiet || !latestComputerUseAt) return;
 		const timer = window.setTimeout(
-			() => setComputerUsePreview(null),
+			() => setComputerUsePreview((current) => current && { ...current, quiet: true }),
 			Math.max(0, Date.parse(latestComputerUseAt) + COMPUTER_USE_RUN_GAP_MS - Date.now()),
 		);
 		return () => window.clearTimeout(timer);
@@ -4336,9 +4340,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const handleDismissComputerUsePreview = useCallback(() => {
 		setComputerUsePreview((current) => current && { ...current, dismissed: true });
 	}, []);
-	const [quickDetailsCardHeight, setQuickDetailsCardHeight] = useState(0);
-	const [computerUsePreviewHeight, setComputerUsePreviewHeight] = useState(0);
-	const computerUsePreviewStacked = computerUsePreviewShown && quickDetailsCardVisible;
 	// Reopening the inspector while parked on Computer Use also clears its badge.
 	useEffect(() => {
 		if (hasInspector && computerUseInspectorOpen) setComputerUseUnseen(uiSessionId, false);
@@ -4986,11 +4987,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 									// Back the moment the sidebar starts closing, one layer under
 									// it, so the sweep uncovers it in place.
 									isOpen={isQuickDetailsVisible}
-									maxHeight={computerUsePreviewShown
-										? `calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 3 + computerUsePreviewHeight}px)`
-										: `calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
+									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
-									onHeightChange={computerUsePreviewShown ? setQuickDetailsCardHeight : undefined}
 									onVisibleChange={setQuickDetailsCardVisible}
 									reserveSpace={canDockQuickDetails}
 									sessionKey={uiSessionId}
@@ -5014,15 +5012,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						}
 						floatingPreview={computerUsePreviewShown && computerUseSessionId ? (
 							<ComputerUsePreview
-								docked={computerUsePreviewStacked && canDockQuickDetails}
+								avoidQuickDetails={isQuickDetailsVisible}
 								entries={computerUseTimeline.data ?? []}
 								onDismiss={handleDismissComputerUsePreview}
-								onHeightChange={setComputerUsePreviewHeight}
 								onOpen={handleOpenComputerUsePreview}
 								sessionId={computerUseSessionId}
-								top={computerUsePreviewStacked
-									? `calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX * 2 + quickDetailsCardHeight}px)`
-									: `calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 							/>
 						) : undefined}
 						sizing={sizing}

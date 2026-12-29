@@ -6782,6 +6782,11 @@ describe("SessionView", () => {
 
 			await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000 + 2_000); });
 			expect(screen.queryByTestId("computer-use-preview")).not.toBeInTheDocument();
+
+			// A step of the same run whose read lands after the timer brings it back.
+			computerUseTimelineState.steps = [stepNow("1", -2 * 60_000 - 1_000), stepNow("2", -2_000)];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(screen.getByTestId("computer-use-preview")).toBeInTheDocument();
 		} finally {
 			computerUseTimelineState.steps = undefined;
 			vi.useRealTimers();

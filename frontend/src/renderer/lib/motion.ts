@@ -89,6 +89,14 @@ export const BELL_RING_SPRING = { stiffness: 400, damping: 8, mass: 1 } as const
 export const BELL_RING_VELOCITY = 400;
 
 /**
+ * A floating card let go after a drag, or moving out of another panel's way:
+ * just underdamped, so it carries its weight a hair past the spot and settles
+ * back, in about 350ms.
+ */
+// ω = sqrt(380 / 1.1) ≈ 18.6/s, damping ratio 34 / (2 * sqrt(380 * 1.1)) ≈ 0.83: about 0.5% overshoot.
+export const FLOATING_CARD_SPRING = { stiffness: 380, damping: 34, mass: 1.1 } as const;
+
+/**
  * Samples a spring let go at rest from 0 with `velocity`, one value a frame at
  * 60 frames a second, until it lands back on 0. Played with linear steps
  * between the samples, the frames are the spring itself, not a curve.
