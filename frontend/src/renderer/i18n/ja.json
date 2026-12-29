@@ -8050,7 +8050,7 @@
 	"projectBots.create.failed": "オーケストレーターを作成できませんでした",
 	"projectBots.intro.title": "Orchestrator V2 を試す",
 	"projectBots.intro.description": "オーケストレーターにチームメイトのように話しかけてください。リポジトリでワーカーを開始し、ルーティンを予定どおりに実行し、PR を見守り、必要なときに知らせます。設定でいつでも元に戻せます。",
-	"projectBots.intro.alsoSwitches": "オンにすると、接続中のホストと、あなたが作成した Cloud プロジェクトも、参加している全員に対して切り替わります。",
+	"projectBots.intro.alsoSwitches": "オンにすると、リモートホスト（オフラインのものは再接続時）と、あなたが作成した Cloud プロジェクトも切り替わります。Cloud プロジェクトは参加している全員に対して切り替わります。",
 	"projectBots.intro.previewLabel": "すべてのボットが落ちてきたあと、4 体がサイドバーに並び、それぞれのチャットで例を見せます",
 	"projectBots.intro.notNow": "今はしない",
 	"projectBots.intro.turnOn": "V2 をオンにする",

@@ -8050,7 +8050,7 @@
 	"projectBots.create.failed": "오케스트레이터를 만들 수 없습니다",
 	"projectBots.intro.title": "Orchestrator V2 사용해 보기",
 	"projectBots.intro.description": "오케스트레이터에게 팀원에게 하듯 메시지를 보내세요. 저장소에서 워커를 시작하고, 루틴을 일정대로 실행하고, PR을 지켜보다가 필요할 때 알려 줍니다. 설정에서 언제든 되돌릴 수 있습니다.",
-	"projectBots.intro.alsoSwitches": "켜면 연결된 호스트도 전환되고, 내가 만든 Cloud 프로젝트도 참여한 모든 사람에게 전환됩니다.",
+	"projectBots.intro.alsoSwitches": "켜면 원격 호스트(오프라인 호스트는 다시 연결될 때)와 내가 만든 Cloud 프로젝트도 전환됩니다. Cloud 프로젝트는 참여한 모든 사람에게 전환됩니다.",
 	"projectBots.intro.previewLabel": "모든 봇이 떨어진 뒤 넷이 사이드바에 자리를 잡고 각자 채팅에서 예시를 보여 줍니다",
 	"projectBots.intro.notNow": "나중에",
 	"projectBots.intro.turnOn": "V2 켜기",

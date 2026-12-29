@@ -8050,7 +8050,7 @@
 	"projectBots.create.failed": "Der Orchestrator konnte nicht erstellt werden",
 	"projectBots.intro.title": "Orchestrator V2 ausprobieren",
 	"projectBots.intro.description": "Schreib einem Orchestrator wie einem Teammitglied. Er startet Worker in deinen Repos, erledigt Routinen nach Plan, beobachtet PRs und meldet sich, wenn er dich braucht. Du kannst jederzeit in den Einstellungen zurückwechseln.",
-	"projectBots.intro.alsoSwitches": "Beim Einschalten wechseln auch deine verbundenen Hosts und die von dir erstellten Cloud-Projekte, und zwar für alle darin.",
+	"projectBots.intro.alsoSwitches": "Beim Einschalten wechseln auch deine Remote-Hosts (Offline-Hosts, sobald sie wieder verbunden sind) und die von dir erstellten Cloud-Projekte. Ein Cloud-Projekt wechselt für alle darin.",
 	"projectBots.intro.previewLabel": "Alle Bots fallen ins Bild, dann nehmen vier ihren Platz in der Seitenleiste ein und zeigen je ein Beispiel in ihrem Chat",
 	"projectBots.intro.notNow": "Nicht jetzt",
 	"projectBots.intro.turnOn": "V2 einschalten",

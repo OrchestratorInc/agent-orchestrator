@@ -8322,7 +8322,7 @@
 	"projectBots.create.failed": "Impossible de créer l'orchestrateur",
 	"projectBots.intro.title": "Essayer Orchestrator V2",
 	"projectBots.intro.description": "Écrivez à un orchestrateur comme à un collègue. Il lance des workers dans vos dépôts, exécute des routines à heure fixe, surveille les PR et vous prévient quand il a besoin de vous. Vous pouvez revenir en arrière à tout moment dans les Paramètres.",
-	"projectBots.intro.alsoSwitches": "L'activer fait aussi passer vos hôtes connectés en V2, ainsi que les projets Cloud que vous avez créés, pour toutes les personnes qui y participent.",
+	"projectBots.intro.alsoSwitches": "L'activer fait aussi passer en V2 vos hôtes distants (ceux hors ligne, à leur reconnexion) et les projets Cloud que vous avez créés. Un projet Cloud change pour toutes les personnes qui y participent.",
 	"projectBots.intro.previewLabel": "Tous les bots tombent dans l'image, puis quatre prennent place dans la barre latérale et chacun montre un exemple dans sa discussion",
 	"projectBots.intro.notNow": "Pas maintenant",
 	"projectBots.intro.turnOn": "Activer V2",

@@ -8322,7 +8322,7 @@
 	"projectBots.create.failed": "No se pudo crear el orquestador",
 	"projectBots.intro.title": "Prueba Orchestrator V2",
 	"projectBots.intro.description": "Escríbele a un orquestador como a un compañero. Inicia workers en tus repos, ejecuta rutinas a su hora, vigila PR y te avisa cuando te necesita. Puedes volver atrás cuando quieras en Ajustes.",
-	"projectBots.intro.alsoSwitches": "Al activarlo también cambian tus hosts conectados y los proyectos de Cloud que creaste, para todas las personas que participan en ellos.",
+	"projectBots.intro.alsoSwitches": "Al activarlo también cambian tus hosts remotos (los que estén sin conexión, cuando se reconecten) y los proyectos de Cloud que creaste. Un proyecto de Cloud cambia para todas las personas que participan en él.",
 	"projectBots.intro.previewLabel": "Todos los bots caen en escena, cuatro ocupan su lugar en la barra lateral y cada uno muestra un ejemplo en su chat",
 	"projectBots.intro.notNow": "Ahora no",
 	"projectBots.intro.turnOn": "Activar V2",

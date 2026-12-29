@@ -8322,7 +8322,7 @@
 	"projectBots.create.failed": "Não foi possível criar o orquestrador",
 	"projectBots.intro.title": "Experimente o Orchestrator V2",
 	"projectBots.intro.description": "Escreva para um orquestrador como para um colega. Ele inicia workers nos seus repositórios, executa rotinas no horário, acompanha PRs e avisa quando precisa de você. Você pode voltar atrás a qualquer momento nas Configurações.",
-	"projectBots.intro.alsoSwitches": "Ao ativar, seus hosts conectados também mudam, assim como os projetos do Cloud que você criou, para todas as pessoas neles.",
+	"projectBots.intro.alsoSwitches": "Ao ativar, seus hosts remotos (os offline, quando se reconectarem) e os projetos do Cloud que você criou também mudam. Um projeto do Cloud muda para todas as pessoas nele.",
 	"projectBots.intro.previewLabel": "Todos os bots caem em cena, quatro ocupam seus lugares na barra lateral e cada um mostra um exemplo no seu chat",
 	"projectBots.intro.notNow": "Agora não",
 	"projectBots.intro.turnOn": "Ativar o V2",
