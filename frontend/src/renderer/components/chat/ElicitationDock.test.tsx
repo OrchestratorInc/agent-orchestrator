@@ -3,10 +3,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
-import { clearChatElicitationDraft, readChatElicitationDraft } from "../../lib/chat-drafts";
+import { clearChatElicitationDraft, readChatElicitationDraft, writeChatElicitationDraft } from "../../lib/chat-drafts";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
-import { ElicitationDock } from "./ElicitationDock";
+import { ElicitationDock, questionAnnouncement } from "./ElicitationDock";
+import { forgetQuestionDraft } from "./questionDrafts";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
 
 function render(ui: ReactElement) {
@@ -1034,5 +1035,18 @@ describe("ElicitationDock", () => {
 		} finally {
 			setItemSpy.mockRestore();
 		}
+	});
+
+	it("announces the saved draft step when nothing is in memory", () => {
+		localStorage.clear();
+		const scope = { sessionId: "session-announce", incarnation: "inc-announce" };
+		const req = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "act-announce", requestId: "req-announce" };
+		forgetQuestionDraft(req.id);
+		writeChatElicitationDraft(scope, {
+			requestId: req.requestId,
+			values: { question_0: "Bridge" },
+			activeQuestion: 1,
+		});
+		expect(questionAnnouncement(req, "claude-code", scope)).toBe("Language");
 	});
 });
