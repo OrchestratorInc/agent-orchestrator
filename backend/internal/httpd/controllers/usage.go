@@ -248,7 +248,7 @@ func (c *UsageController) cloudReport(w http.ResponseWriter, r *http.Request) {
 		}
 		hours = append(hours, domain.CloudUsageHour{
 			Hour: hour.Hour, SessionID: domain.SessionID(hour.SessionID), SessionTitle: hour.SessionTitle,
-			Harness: domain.AgentHarness(hour.Harness), ProjectID: domain.ProjectID(hour.ProjectID),
+			Harness: domain.AgentHarness(hour.Harness), Agent: domain.AgentHarness(hour.Agent), ProjectID: domain.ProjectID(hour.ProjectID),
 			Upstream: hour.Upstream, Model: hour.Model, Requests: hour.Requests,
 			InputTokens: hour.InputTokens, CacheCreationInputTokens: hour.CacheCreationInputTokens,
 			CacheReadInputTokens: hour.CacheReadInputTokens, OutputTokens: hour.OutputTokens,

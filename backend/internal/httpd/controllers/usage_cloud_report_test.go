@@ -45,7 +45,7 @@ func postCloudReport(t *testing.T, c *UsageController, body string) *httptest.Re
 func TestCloudReportRouteHandsTheHoursToTheReader(t *testing.T) {
 	report := &fakeCloudReport{}
 	rec := postCloudReport(t, &UsageController{Report: report}, `{"offset":1,"timeZone":"Asia/Kolkata","hours":[
-		{"hour":"2026-12-03T10:00:00Z","sessionId":"s-1","sessionTitle":"Fix the build","harness":"claude-code","projectId":"p-1",
+		{"hour":"2026-12-03T10:00:00Z","sessionId":"s-1","sessionTitle":"Fix the build","harness":"codex","agent":"claude-code","projectId":"p-1",
 		 "upstream":"anthropic","model":"claude-opus-5-5","requests":3,"inputTokens":10,"cacheCreationInputTokens":1000,
 		 "cacheReadInputTokens":2000,"outputTokens":100}]}`)
 	if rec.Code != http.StatusOK {
@@ -53,7 +53,7 @@ func TestCloudReportRouteHandsTheHoursToTheReader(t *testing.T) {
 	}
 	want := domain.CloudUsageHour{
 		Hour: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), SessionID: "s-1", SessionTitle: "Fix the build",
-		Harness: domain.HarnessClaudeCode, ProjectID: "p-1", Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 3,
+		Harness: domain.HarnessCodex, Agent: domain.HarnessClaudeCode, ProjectID: "p-1", Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 3,
 		InputTokens: 10, CacheCreationInputTokens: 1000, CacheReadInputTokens: 2000, OutputTokens: 100,
 	}
 	if report.days != 7 || report.offset != 1 || report.timeZone != "Asia/Kolkata" || len(report.hours) != 1 ||

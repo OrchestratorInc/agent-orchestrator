@@ -145,8 +145,12 @@ func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time)
 
 		session := sessions[event.SessionID]
 		if session == nil {
+			harness := event.SessionHarness
+			if harness == "" {
+				harness = event.Harness
+			}
 			session = &domain.UsageReportSession{
-				SessionID: event.SessionID, ProjectID: event.ProjectID, Harness: event.Harness, Title: event.SessionTitle,
+				SessionID: event.SessionID, ProjectID: event.ProjectID, Harness: harness, Title: event.SessionTitle,
 			}
 			sessions[event.SessionID] = session
 		}
