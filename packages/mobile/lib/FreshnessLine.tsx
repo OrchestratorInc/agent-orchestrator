@@ -1,12 +1,12 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import { FreshnessDot } from "./FreshnessDot";
-import { haptics } from "./haptics";
-import { freshnessColor, freshnessLine, machineFreshness } from "./machineFreshness";
+import { ConnectionRetry } from "./ConnectionRetry";
+import { freshnessLine, machineFreshness } from "./machineFreshness";
 import { useApp } from "./store";
 import type { Theme } from "./theme";
-import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { font, fontScaleCap, gutter, space, type } from "./tokens";
+import { useThemedStyles } from "./ThemeProvider";
+import { fontScaleCap, gutter, space, type } from "./tokens";
 import { FRESHNESS_TICK_MS } from "./useMachineFreshness";
 import { useNow } from "./useNow";
 
@@ -22,8 +22,7 @@ import { useNow } from "./useNow";
  * Owns its clock, like the banner did, so only this line redraws as the age
  * ticks over; it renders nothing at all while the data is current.
  */
-export function FreshnessLine({ hostId, onRetry }: { hostId?: string; onRetry?: () => void }) {
-	const t = useTheme();
+export function FreshnessLine({ hostId, onRetry, retrying = false }: { hostId?: string; retrying?: boolean; onRetry?: () => void }) {
 	const styles = useThemedStyles(makeStyles);
 	const app = useApp();
 	const now = useNow(FRESHNESS_TICK_MS);
@@ -44,27 +43,16 @@ export function FreshnessLine({ hostId, onRetry }: { hostId?: string; onRetry?: 
 	});
 	if (!line) return null;
 
-	const color = freshnessColor(t, line.tone);
 	return (
 		<View accessibilityRole="alert" accessibilityLabel={line.text} style={styles.line} testID="freshness-line">
 			<FreshnessDot tone={line.tone} />
 			{/* Polite: TalkBack announces a change (lagging to unreachable) without
 			    moving focus; the alert role alone does not. Retry stays its own button. */}
-			<Text accessibilityLiveRegion="polite" numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.text}>
+			<Text accessibilityLiveRegion="polite" numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.text}>
 				{line.text}
 			</Text>
 			{line.retry && onRetry ? (
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Retry now"
-					hitSlop={12}
-					onPress={() => {
-						haptics.tap();
-						onRetry();
-					}}
-				>
-					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.retry, { color }]}>Retry</Text>
-				</Pressable>
+				<ConnectionRetry busy={retrying} label="Retry now" onRetry={onRetry} />
 			) : null}
 		</View>
 	);
@@ -74,5 +62,4 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		line: { flexDirection: "row", alignItems: "center", gap: space.xs + 2, paddingHorizontal: gutter, paddingBottom: space.sm },
 		text: { ...type.footnote, flexShrink: 1, color: t.textSecondary },
-		retry: { ...type.footnote, fontFamily: font.semibold, fontWeight: "600" },
 	});

@@ -99,6 +99,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
+		guard.maySwitch = maySwitchCheck(deps.Sessions)
 	}
 	r.Use(guard.middleware)
 	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}

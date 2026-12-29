@@ -11,7 +11,6 @@ import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { EmptyState } from "../EmptyState";
 import { formatPlanName } from "../settings/AgentAccountsSection";
-import { CloudCursorLimits } from "./CursorLimits";
 import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 
 /**
@@ -28,7 +27,7 @@ export function isCloudLimitAgent(agent: string): boolean {
 }
 
 /** The grid one account's window rows sit in: label, percent used, bar, reset. */
-export const CLOUD_LIMIT_GRID = "grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4";
+const CLOUD_LIMIT_GRID = "grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4";
 
 /**
  * A reading older than this may no longer match the plan: Claude's arrives only
@@ -56,9 +55,8 @@ export function CloudUsageLimits({ accounts, limits, now, className, illustratio
 			.filter((group) => group.accounts.length > 0),
 		[accounts],
 	);
-	const cursorAccounts = accounts.filter((account) => account.agent === "cursor");
 	// Only subscription logins have plan limits: API keys don't.
-	if (groups.length === 0 && cursorAccounts.length === 0) {
+	if (groups.length === 0) {
 		return (
 			<EmptyState className={cn("flex-1 justify-center pb-empty-offset-y", className)} data-usage-cloud-limits="" scene={illustration ? "usage" : undefined} title={t("usage.cloudLimits.empty.title")} description={t("usage.cloudLimits.empty.body")} />
 		);
@@ -89,8 +87,6 @@ export function CloudUsageLimits({ accounts, limits, now, className, illustratio
 					</section>
 				);
 			})}
-			{cursorAccounts.length > 0 ? <CloudCursorLimits accounts={cursorAccounts} /> : null}
-			{groups.length === 0 && accounts.length > cursorAccounts.length ? <p className="text-xs text-muted-foreground">{t("usage.cloudLimits.empty.body")}</p> : null}
 		</section>
 	);
 }
@@ -158,17 +154,17 @@ function CloudReadingIssue({ issue }: { issue: string }) {
 export function CloudReadingStatusLine({ reading, now, className }: { reading: CloudCpAgentAccountLimits; now: Date; className?: string }) {
 	const { t, i18n } = useTranslation();
 	const { checked, stale, issue } = cloudReadingStatus(reading, false, now, t, i18n.language);
-	const meta = [checked, stale ? t("usage.cloudLimits.stale") : null].filter(Boolean).join(" · ");
+	const meta = stale ? [checked, t("usage.cloudLimits.stale")].filter(Boolean).join(" · ") : null;
 	if (!meta && !issue) return null;
 	return (
 		<div className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", className)}>
-			{meta ? <span className={cn("text-xs", stale ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
+			{meta ? <span className="text-xs text-warning">{meta}</span> : null}
 			{issue ? <CloudReadingIssue issue={issue} /> : null}
 		</div>
 	);
 }
 
-export function CloudLimitWindowRow({ window, observedAt, harness, now }: { window: CloudCpAgentAccountLimitWindow; observedAt?: string; harness: string; now: Date }) {
+function CloudLimitWindowRow({ window, observedAt, harness, now }: { window: CloudCpAgentAccountLimitWindow; observedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const resetAt = window.resetsAt ? new Date(window.resetsAt) : null;
 	// A window that has reset since the reading starts again from nothing.
