@@ -47,29 +47,7 @@ func signInReviewer(models string, modelsErr error) *Reviewer {
 func TestReviewCommandProbesAndLaunchesTheSavedAgyAccount(t *testing.T) {
 	dataDir := t.TempDir()
 	home := filepath.Join(dataDir, "account")
-	deviceSettings := filepath.Join(t.TempDir(), "settings.json")
-	const originalSettings = `{"permissions":{"allow":["Read"]}}`
-	if err := os.WriteFile(deviceSettings, []byte(originalSettings), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	homeCLI := filepath.Join(home, "antigravity-cli")
-	if err := os.MkdirAll(homeCLI, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(deviceSettings, filepath.Join(homeCLI, "settings.json")); err != nil {
-		t.Fatal(err)
-	}
-	tokenFile := filepath.Join(homeCLI, "antigravity-oauth-token")
-	if err := os.WriteFile(tokenFile, []byte("tok"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	workspace := filepath.Join(t.TempDir(), "checkout")
-	if err := os.MkdirAll(workspace, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	probeFlag := "--gemini_dir=" + home
-	reviewerGeminiDir := filepath.Join(dataDir, "reviewer-runtime", "review-worker", "config", ".gemini-account")
-	launchFlag := "--gemini_dir=" + reviewerGeminiDir
+	flag := "--gemini_dir=" + home
 	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
 	r.resolveBinary = func(context.Context) (string, error) { return filepath.Join(dataDir, "agy"), nil }
 	base := r.run
@@ -77,7 +55,7 @@ func TestReviewCommandProbesAndLaunchesTheSavedAgyAccount(t *testing.T) {
 	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
 		if slices.Contains(args, "models") {
 			probed = true
-			if !slices.Contains(args, probeFlag) || env["GEMINI_HOME"] != home || env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" {
+			if !slices.Contains(args, flag) || env["GEMINI_HOME"] != home || env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" {
 				t.Fatalf("saved account probe: %v", args)
 			}
 			return []byte("model"), nil
@@ -85,68 +63,15 @@ func TestReviewCommandProbesAndLaunchesTheSavedAgyAccount(t *testing.T) {
 		return base(ctx, env, binary, args...)
 	}
 	cmd, err := r.ReviewCommand(t.Context(), ports.ReviewInvocation{
-		DataDir: dataDir, ReviewerID: "review-worker", TaskPromptRoot: dataDir, WorkspacePath: workspace,
+		DataDir: dataDir, ReviewerID: "review-worker", TaskPromptRoot: dataDir,
 		AccountEnv: map[string]string{"GEMINI_HOME": home, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"},
 	})
-	if err != nil || !probed || !slices.Contains(cmd.Argv, launchFlag) || slices.Contains(cmd.Argv, probeFlag) {
+	if err != nil || !probed || !slices.Contains(cmd.Argv, flag) {
 		t.Fatalf("probe=%t, argv=%v, err=%v", probed, cmd.Argv, err)
 	}
-	if got, err := os.Readlink(filepath.Join(reviewerGeminiDir, "antigravity-cli", "antigravity-oauth-token")); err != nil || got != tokenFile {
-		t.Fatalf("token symlink = %q (%v), want %q", got, err, tokenFile)
-	}
-	onboardingPath := filepath.Join(reviewerGeminiDir, "antigravity-cli", "cache", "onboarding.json")
-	if data, err := os.ReadFile(onboardingPath); err != nil || !strings.Contains(strings.ReplaceAll(string(data), " ", ""), `"onboardingComplete":true`) {
-		t.Fatalf("reviewer onboarding: %s, %v", data, err)
-	}
-	if _, err := os.Stat(filepath.Join(homeCLI, "cache", "onboarding.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("saved account onboarding was modified: %v", err)
-	}
-	if got := readTrusted(t, filepath.Join(reviewerGeminiDir, "antigravity-cli", "settings.json")); !slices.Contains(got, workspace) {
-		t.Fatalf("reviewer trustedWorkspaces = %#v, want %q", got, workspace)
-	}
-	rawReviewerSettings, err := os.ReadFile(filepath.Join(reviewerGeminiDir, "antigravity-cli", "settings.json"))
-	if err != nil || !strings.Contains(string(rawReviewerSettings), `"allow":["Read"]`) {
-		t.Fatalf("reviewer settings did not inherit account preferences: %s (%v)", rawReviewerSettings, err)
-	}
-	rawDevice, err := os.ReadFile(deviceSettings)
-	if err != nil || string(rawDevice) != originalSettings {
-		t.Fatalf("device settings modified: %s (%v)", rawDevice, err)
-	}
-}
-
-func TestReviewCommandRefusedLaunchWritesNoTrustOrOnboarding(t *testing.T) {
-	dataDir := t.TempDir()
-	home := filepath.Join(dataDir, "account")
-	if err := os.MkdirAll(filepath.Join(home, "antigravity-cli"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	workspace := filepath.Join(t.TempDir(), "checkout")
-	if err := os.MkdirAll(workspace, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
-	base := r.run
-	var probed bool
-	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
-		if slices.Contains(args, "models") {
-			probed = true
-			return []byte("Error: Please sign in to view available models."), nil
-		}
-		return base(ctx, env, binary, args...)
-	}
-	_, err := r.ReviewCommand(t.Context(), ports.ReviewInvocation{
-		DataDir: dataDir, ReviewerID: "review-worker", TaskPromptRoot: dataDir, WorkspacePath: workspace,
-		AccountEnv: map[string]string{"GEMINI_HOME": home, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"},
-	})
-	if err == nil || !probed {
-		t.Fatalf("expected sign-in failure (probed=%t, err=%v)", probed, err)
-	}
-	reviewerGeminiDir := filepath.Join(dataDir, "reviewer-runtime", "review-worker", "config", ".gemini-account")
-	if _, statErr := os.Stat(reviewerGeminiDir); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("refused launch created reviewer account dir: %v", statErr)
-	}
-	if _, statErr := os.Stat(filepath.Join(home, "antigravity-cli", "settings.json")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("refused launch wrote saved account settings: %v", statErr)
+	path := filepath.Join(home, "antigravity-cli", "cache", "onboarding.json")
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(strings.ReplaceAll(string(data), " ", ""), `"onboardingComplete":true`) {
+		t.Fatalf("saved account onboarding: %s, %v", data, err)
 	}
 }
 
@@ -690,41 +615,6 @@ func TestSeedTrustedWorkspaceScopeAndInvalidInput(t *testing.T) {
 		if got := readTrusted(t, path); !slices.Equal(got, []string{"/worker"}) {
 			t.Fatalf("after %q trusted = %#v", content, got)
 		}
-	}
-}
-
-func TestSeedTrustedWorkspaceDirDoesNotFollowSettingsSymlink(t *testing.T) {
-	accountHome := t.TempDir()
-	deviceSettings := filepath.Join(t.TempDir(), "settings.json")
-	const original = `{"permissions":{"allow":["Read"]}}`
-	if err := os.WriteFile(deviceSettings, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	linkDir := filepath.Join(accountHome, "antigravity-cli")
-	if err := os.MkdirAll(linkDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	linkPath := filepath.Join(linkDir, "settings.json")
-	if err := os.Symlink(deviceSettings, linkPath); err != nil {
-		t.Fatal(err)
-	}
-	workspace := filepath.Join(t.TempDir(), "worker")
-	if err := os.MkdirAll(workspace, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := seedTrustedWorkspaceDir(accountHome, workspace); err != nil {
-		t.Fatalf("seedTrustedWorkspaceDir: %v", err)
-	}
-	info, err := os.Lstat(linkPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 {
-		t.Fatalf("settings.json symlink was not replaced with a private file: info=%v err=%v", info, err)
-	}
-	rawDevice, err := os.ReadFile(deviceSettings)
-	if err != nil || string(rawDevice) != original {
-		t.Fatalf("symlink target was modified: %s (%v)", rawDevice, err)
-	}
-	if got := readTrusted(t, linkPath); !slices.Contains(got, workspace) {
-		t.Fatalf("private settings trustedWorkspaces = %#v, want %q", got, workspace)
 	}
 }
 

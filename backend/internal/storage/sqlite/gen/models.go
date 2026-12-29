@@ -896,6 +896,7 @@ type Review struct {
 	ControllerError        string
 	IsArchived             bool
 	WorkspaceCheckoutRunID string
+	ClaudeHistoryDir       string
 }
 
 type ReviewRun struct {
