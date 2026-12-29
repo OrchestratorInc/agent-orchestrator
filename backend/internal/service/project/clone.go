@@ -669,7 +669,7 @@ func publishPreparedClone(ctx context.Context, from, to string) error {
 		}
 		if _, err := statClone(to); err == nil {
 			return errCloneDestinationOccupied
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(errCloneDestinationUnavailable, err)
 		}
 		err := renameClone(from, to)
