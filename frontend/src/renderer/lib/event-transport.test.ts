@@ -3,6 +3,7 @@ import { InfiniteQueryObserver, QueryClient, QueryClientProvider, QueryObserver 
 import { renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
+import { beginOptimisticPin, dropOptimisticPin } from "../hooks/optimistic-session-pins";
 import { markSessionArchived, workspaceQueryKey, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../types/workspace";
 import { computeSseRetryDelayMs } from "./sse-backoff";
@@ -1379,10 +1380,11 @@ describe("id-only session updates", () => {
 		}
 	});
 
-	it("patches three distinct rows in place, keeps a pending kill and falls back for four", async () => {
+	it("patches three distinct rows in place, keeps pending pins and kills and falls back for four", async () => {
 		vi.useFakeTimers();
 		const client = new QueryClient();
-		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }, { id: "unchanged" }] }];
+		const pin = { isPinned: true, pinnedAt: "2026-01-02T03:04:05Z" };
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a", ...pin }, { id: "unchanged" }] }];
 		client.setQueryData(workspaceQueryKey, initial);
 		const listReadAt = client.getQueryState(workspaceQueryKey)?.dataUpdatedAt;
 		localGetMock.mockImplementation(async (_path, { params: { path: { sessionId: id } } }) => ({
@@ -1390,12 +1392,13 @@ describe("id-only session updates", () => {
 		}));
 		const disconnect = createEventTransport(client).connect();
 		trackOptimisticSessionKill("b");
+		beginOptimisticPin("a", { isPinned: false, pinnedAt: undefined }, pin);
 		try {
 			for (const id of ["a", "b", "c", "a"]) idOnly(id);
 			await vi.advanceTimersByTimeAsync(200);
 			expect(localGetMock).toHaveBeenCalledTimes(3);
 			const rows = client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.[0].sessions;
-			expect(rows).toMatchObject([{ id: "a", status: "working" }, { id: "unchanged" }, { id: "b", status: "terminated" }, { id: "c", status: "working" }]);
+			expect(rows).toMatchObject([{ id: "a", status: "working", ...pin }, { id: "unchanged" }, { id: "b", status: "terminated" }, { id: "c", status: "working" }]);
 			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(false);
 			expect(client.getQueryState(workspaceQueryKey)?.dataUpdatedAt).toBe(listReadAt);
 			for (const id of ["a", "b", "c", "d"]) idOnly(id);
@@ -1403,6 +1406,7 @@ describe("id-only session updates", () => {
 			expect(localGetMock).toHaveBeenCalledTimes(3);
 			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(true);
 		} finally {
+			dropOptimisticPin("a");
 			clearOptimisticSessionKill("b");
 			disconnect();
 			client.clear();

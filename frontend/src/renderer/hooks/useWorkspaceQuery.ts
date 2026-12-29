@@ -619,7 +619,7 @@ export function patchWorkspaceSession(client: QueryClient, session: components["
 		sessions[index < 0 ? sessions.length : index] = withOptimisticSessionTitle(row, readStartedAt);
 		return { ...workspace, sessions };
 	});
-	client.setQueryData(workspaceQueryKey, applyOptimisticSessionKills(next), { updatedAt: state.dataUpdatedAt });
+	client.setQueryData(workspaceQueryKey, applyOptimisticWorkspacePins(applyOptimisticSessionKills(next) ?? next), { updatedAt: state.dataUpdatedAt });
 	return true;
 }
 
