@@ -98,6 +98,24 @@ describe("queued message attachments", () => {
 		expect(row).not.toHaveTextContent("Attached files");
 	});
 
+	it.each([
+		["with text", "inspect this", [{ type: "image", mimeType: "image/png" }], ["Image 1"]],
+		["without text", "", [{ type: "image", mimeType: "image/png" }, { type: "image", mimeType: "image/jpeg" }], ["Image 1", "Image 2"]],
+	])("marks images sent inline in the queue row %s", (_, text, content, labels) => {
+		setup(text, content);
+		const row = screen.getByTestId("queued-message-q1");
+		expect(within(row).getAllByRole("img").map((image) => image.getAttribute("aria-label"))).toEqual(labels);
+		expect(within(row).getByRole("button", { name: "Edit queued message" })).toBeInTheDocument();
+		expect(within(row).getByRole("button", { name: "Delete queued message" })).toBeInTheDocument();
+	});
+
+	it("draws a staged image once when it was also sent inline", () => {
+		setup(suffix, [{ type: "image", mimeType: "image/png" }]);
+		const row = screen.getByTestId("queued-message-q1");
+		expect(within(row).getByRole("button", { name: "Open image: Image 1" }).querySelector("img")).not.toBeNull();
+		expect(within(row).queryByRole("img", { name: "Image 2" })).not.toBeInTheDocument();
+	});
+
 	it("keeps a reused delivery key locked for recovery", async () => {
 		const { edit } = setup();
 		edit.mockRejectedValue({ code: "CHAT_QUEUED_EDIT_IDEMPOTENCY_CONFLICT", message: "Recovery key conflict" });

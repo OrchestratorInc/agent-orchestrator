@@ -14,7 +14,7 @@ import {
 	useSensors,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
+import { ChevronDown, Circle, CornerDownLeft, GripVertical, Image as ImageIcon, Pencil, Trash2 } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -98,6 +98,30 @@ function QueuedImageThumbnail({ path, name, source }: { path: string; name: stri
 			<ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={name} />
 		</>
 	);
+}
+
+/** An image sent inline: the daemon keeps no file or bytes the dock can read. */
+function QueuedImagePlaceholder({ name }: { name: string }) {
+	return (
+		<span
+			role="img"
+			aria-label={name}
+			title={name}
+			className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground"
+		>
+			<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
+		</span>
+	);
+}
+
+function inlineImageBlocks(content: ConversationContentSummary[] | undefined, stagedImages: number): ConversationContentSummary[] {
+	let unmatched = stagedImages;
+	return (content ?? []).filter((item) => {
+		if (item.type !== "image") return false;
+		if (unmatched === 0) return true;
+		unmatched -= 1;
+		return false;
+	});
 }
 
 /** Keep queue drags inside the scroll list, matching sidebar session rows. */
@@ -211,8 +235,12 @@ function QueuedMessageRowContent({
 	const imageSource = images.length > 0 && attachmentSource && attachmentSource.apiBaseUrl !== null
 		? { sessionId: attachmentSource.sessionId, apiBaseUrl: attachmentSource.apiBaseUrl }
 		: undefined;
-	const attachmentNames = [...images.map(imageName), ...fileNames];
-	const namedInRow = imageSource ? fileNames : attachmentNames;
+	const inlineImageNames = annotations ? [] : inlineImageBlocks(message.content, images.length).map((_, index) => imageLabel(images.length + index + 1));
+	const attachmentNames = [...images.map(imageName), ...inlineImageNames, ...fileNames];
+	const namedInRow = imageSource ? fileNames : [...images.map(imageName), ...fileNames];
+	const shownImages = imageSource ? images.slice(0, ROW_IMAGE_LIMIT) : [];
+	const shownInlineImages = inlineImageNames.slice(0, Math.max(0, ROW_IMAGE_LIMIT - shownImages.length));
+	const hiddenImageCount = (imageSource ? images.length : 0) + inlineImageNames.length - shownImages.length - shownInlineImages.length;
 	const showReferences = !typed.trim() && references.length > 0;
 	// Several excerpts show the first, with a count kept clear of its truncation.
 	const referenceCount = showReferences && references.length > 1
@@ -246,17 +274,18 @@ function QueuedMessageRowContent({
 				className="size-icon-xs shrink-0 text-passive"
 			/>
 			<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-				{imageSource ? (
+				{shownImages.length + shownInlineImages.length > 0 ? (
 					<span className="flex shrink-0 items-center gap-1" data-testid="queued-message-images">
-						{images.slice(0, ROW_IMAGE_LIMIT).map((path) => (
+						{imageSource ? shownImages.map((path) => (
 							<QueuedImageThumbnail key={path} path={path} name={imageName(path)} source={imageSource} />
-						))}
-						{images.length > ROW_IMAGE_LIMIT ? (
-							<span className="text-xs tabular-nums text-muted-foreground" title={attachmentNames.join(", ")}>+{images.length - ROW_IMAGE_LIMIT}</span>
+						)) : null}
+						{shownInlineImages.map((name) => <QueuedImagePlaceholder key={name} name={name} />)}
+						{hiddenImageCount > 0 ? (
+							<span className="text-xs tabular-nums text-muted-foreground" title={attachmentNames.join(", ")}>+{hiddenImageCount}</span>
 						) : null}
 					</span>
 				) : null}
-				{text.trim() || attachments.length === 0 ? (
+				{text.trim() || attachments.length + inlineImageNames.length === 0 ? (
 					<p
 						className="queue-dock-row-text min-w-0 truncate text-xs leading-relaxed text-foreground"
 						title={tooltip}
