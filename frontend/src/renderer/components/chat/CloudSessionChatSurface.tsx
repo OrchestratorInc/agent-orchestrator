@@ -76,6 +76,7 @@ import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
 import { SessionSignIns } from "../SessionSignIns";
+import { SIGN_IN_LINKS_FEATURE } from "../../../../../packages/shared/cloud/sign-in-link";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -3566,7 +3567,7 @@ export function CloudSessionChatSurface({
 				<>
 					<CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />
 					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
-					{cloud && !session.isTerminated && offering.features.includes(SAVED_SIGN_INS_FEATURE) ? <SessionSignIns key={`sign-ins-${session.id}`} orgId={cloud.orgId} sessionId={session.id} version={live?.signInsVersion} /> : null}
+					{cloud && !session.isTerminated && offering.features.includes(SAVED_SIGN_INS_FEATURE) ? <SessionSignIns key={`sign-ins-${session.id}`} inBrowser={offering.features.includes(SIGN_IN_LINKS_FEATURE)} orgId={cloud.orgId} sessionId={session.id} version={live?.signInsVersion} /> : null}
 					{switchError ? (
 						<ComposerErrorNotice
 							title={appI18n.t("agentSwitch.couldNotSwitch")}

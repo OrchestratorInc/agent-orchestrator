@@ -114,6 +114,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSavedSignInList,
 	CloudCpSessionSignIn,
 	CloudCpSessionSignInList,
+	CloudCpSignInLink,
 	CloudCpSignInStep,
 	CloudCpAutomation,
 	CloudCpAutomationList,
@@ -355,6 +356,8 @@ export interface CloudCpClient {
 	listSessionSignIns(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionSignInList>;
 	/** One step of the person's in a sign-in. */
 	stepSessionSignIn(orgId: string, sessionId: string, signInId: string, step: CloudCpSignInStep, options?: CloudCpRequestOptions): Promise<CloudCpSessionSignIn>;
+	/** A link that opens the sign-in in any browser (offered when offering.features lists sign-in-links). */
+	createSignInLink(orgId: string, sessionId: string, signInId: string, options?: CloudCpRequestOptions): Promise<CloudCpSignInLink>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
 	/** Saves an automation that runs as the caller, with their coding-agent credential. */
@@ -1459,6 +1462,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins`, { signal: o?.signal }),
 		stepSessionSignIn: (orgId, sessionId, signInId, { action, ...body }, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins/${seg(signInId)}/${action}`, { ...(Object.keys(body).length > 0 ? { body } : {}), signal: o?.signal }),
+		createSignInLink: (orgId, sessionId, signInId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins/${seg(signInId)}/link`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
 				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },

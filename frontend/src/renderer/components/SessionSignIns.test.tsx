@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpSessionSignIn } from "../lib/cloud-cp/types";
 
-const cloud = vi.hoisted(() => ({ listSessionSignIns: vi.fn(), stepSessionSignIn: vi.fn() }));
+const cloud = vi.hoisted(() => ({ listSessionSignIns: vi.fn(), stepSessionSignIn: vi.fn(), createSignInLink: vi.fn() }));
+const openExternal = vi.hoisted(() => vi.fn());
+vi.mock("../lib/bridge", () => ({ aoBridge: { app: { openExternal } } }));
 const account = vi.hoisted(() => ({ userId: "user-1" }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, baseUrl: "https://cloud.test", ready: true, userId: account.userId }) }));
 vi.mock("./SignInScreen", () => ({ SignInScreen: ({ onShown }: { onShown: (shown: boolean) => void }) => <button data-testid="sign-in-screen" onClick={() => onShown(true)} /> }));
@@ -15,7 +17,7 @@ import { SessionSignIns } from "./SessionSignIns";
 let server: CloudCpSessionSignIn;
 
 /** What the control plane moves to after each step of the person's. */
-function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Record<string, Partial<CloudCpSessionSignIn>>> = {}) {
+function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Record<string, Partial<CloudCpSessionSignIn>>> = {}, inBrowser = false) {
 	server = {
 		id: "in-1", kind: "website", name: "acme.test", reason: "I need to read the invoices", state: "asked", windowId: "window-1",
 		warnings: [], saved: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...first,
@@ -28,7 +30,7 @@ function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Reco
 	const client = new QueryClient();
 	const ui = () => (
 		<QueryClientProvider client={client}>
-			<SessionSignIns orgId="org-1" sessionId="s-1" version="1" />
+			<SessionSignIns inBrowser={inBrowser} orgId="org-1" sessionId="s-1" version="1" />
 		</QueryClientProvider>
 	);
 	const { rerender } = render(ui());
@@ -79,6 +81,28 @@ describe("SessionSignIns", () => {
 		expect(screen.getByRole("checkbox", { name: "Save for next time" })).not.toBeChecked();
 		await userEvent.click(screen.getByRole("button", { name: "Done" }));
 		await waitFor(() => expect(steps()).toEqual([{ action: "open" }, { action: "finish", windowId: "window-1", save: false }]));
+	});
+
+	it("opens a fresh link in the person's browser, and keeps the window here as another way", async () => {
+		renderSignIns({ kind: "command", name: "gh auth login" }, { open: { state: "open" } }, true);
+		cloud.createSignInLink.mockImplementation(async () => ({ url: `https://cloud.test/sign-in/link-${cloud.createSignInLink.mock.calls.length}`, expiresAt: "" }));
+		const authorize = await screen.findByRole("button", { name: "Authorize gh" });
+		await userEvent.click(authorize);
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://cloud.test/sign-in/link-1"));
+		expect(await screen.findByText(/Go on in your browser/)).toBeVisible();
+		await userEvent.click(authorize);
+		await waitFor(() => expect(openExternal).toHaveBeenLastCalledWith("https://cloud.test/sign-in/link-2"));
+		expect(steps()).toEqual([]);
+		await userEvent.click(screen.getByRole("button", { name: "Sign in here" }));
+		await screen.findByTestId("sign-in-screen");
+	});
+
+	it.each(["https://cloud.test.evil.example/sign-in/a", "https://cloud.test/sign-in/a/../../app", "javascript:alert(1)"])("never opens a link that is not the control plane's own: %s", async (url) => {
+		renderSignIns({}, {}, true);
+		cloud.createSignInLink.mockResolvedValue({ url, expiresAt: "" });
+		await userEvent.click(await screen.findByRole("button", { name: "Authorize acme.test" }));
+		expect(await screen.findByRole("alert")).toBeVisible();
+		expect(openExternal).not.toHaveBeenCalled();
 	});
 
 	it("says why the window is still open after Done", async () => {

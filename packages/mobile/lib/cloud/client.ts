@@ -378,6 +378,9 @@ export function createCloudClient(options: CloudClientOptions) {
 		listSessionSignIns: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ signIns: CloudSessionSignIn[] }>("GET", `${session(orgId, sessionId)}/sign-ins`, { signal }),
 
+		createSignInLink: (orgId: string, sessionId: string, signInId: string) =>
+			json<{ url: string; expiresAt: string }>("POST", `${session(orgId, sessionId)}/sign-ins/${seg(signInId)}/link`),
+
 		// ---- Shared with the caller
 		/** Every project or session people in other organizations shared with the caller, by link, directly, or through a team. */
 		listSharedProjects: (signal?: AbortSignal) =>

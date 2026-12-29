@@ -105,6 +105,7 @@ import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
 import { useComposerLease } from "./useComposerLease";
+import { SIGN_IN_LINKS_FEATURE } from "../../../shared/cloud/sign-in-link";
 import { SAVED_SIGN_INS_FEATURE, SignInNeededBanner } from "./SignInNeededBanner";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
@@ -1086,7 +1087,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
-			{client && orgId && live?.signInsVersion && !terminated && signInsOffered ? <SignInNeededBanner key={sessionId} client={client} orgId={orgId} sessionId={sessionId} version={live.signInsVersion} /> : null}
+			{client && orgId && live?.signInsVersion && !terminated && signInsOffered ? <SignInNeededBanner key={sessionId} inBrowser={sessionOrg?.offering?.features.includes(SIGN_IN_LINKS_FEATURE) === true} client={client} orgId={orgId} sessionId={sessionId} version={live.signInsVersion} /> : null}
 			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 		</>
 	);

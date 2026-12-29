@@ -2,8 +2,10 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ParseKeys, TFunction } from "i18next";
-import { KeyRound, LoaderCircle, Lock, TriangleAlert } from "@/components/app-icons";
+import { ExternalLink, KeyRound, LoaderCircle, Lock, TriangleAlert } from "@/components/app-icons";
+import { signInLinkOf, signInShortName as shortName } from "../../../../packages/shared/cloud/sign-in-link";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { aoBridge } from "../lib/bridge";
 import type { CloudCpSessionSignIn, CloudCpSessionSignInList, CloudCpSignInStep } from "../lib/cloud-cp/types";
 import { describeCloudError } from "../lib/cloud-error-copy";
 import { cn } from "../lib/utils";
@@ -42,8 +44,6 @@ const NOT_SAVED: Record<string, ParseKeys> = {
 };
 
 const canSignIn = (signIn: CloudCpSessionSignIn) => signIn.state === "asked" && signIn.problem !== "not_private";
-/** "npm" for the command "npm login --registry=…", which the card's title and the list show whole. */
-const shortName = ({ kind, name }: CloudCpSessionSignIn) => (kind === "command" ? name.split(" ")[0]! : name);
 const problemText = (problem: string, t: TFunction) => t(PROBLEMS[problem] ?? "signIns.problem.windowFailed");
 
 type View = "waiting" | "window" | "check" | "keepsPassword" | "notSaved" | "problem" | "closed";
@@ -72,15 +72,18 @@ const windowIsOpen = (signIn: CloudCpSessionSignIn) => ["opening", "open", "savi
 
 /**
  * What the session's agent asked its person to sign in to: a card above the
- * chat box for each, and the private window they sign in in. Only the person
- * who started the session gets any (version comes with their live state).
+ * chat box for each, and the private window they sign in in, here or
+ * (inBrowser) on a page in any browser. Only the person who started the session
+ * gets any (version comes with their live state).
  */
-export function SessionSignIns(props: { orgId: string; sessionId: string; version?: string }) {
+type SessionSignInsProps = { orgId: string; sessionId: string; version?: string; inBrowser?: boolean };
+
+export function SessionSignIns(props: SessionSignInsProps) {
 	const { userId } = useCloudCp(Boolean(props.version), { bindAccount: true });
 	return userId ? <AccountSignIns key={userId} userId={userId} {...props} /> : null;
 }
 
-function AccountSignIns({ userId, orgId, sessionId, version }: { userId: string; orgId: string; sessionId: string; version?: string }) {
+function AccountSignIns({ userId, orgId, sessionId, version, inBrowser = false }: SessionSignInsProps & { userId: string }) {
 	const { t } = useTranslation();
 	const [seen, setSeen] = useState(version);
 	if (version && version !== seen) setSeen(version);
@@ -108,17 +111,24 @@ function AccountSignIns({ userId, orgId, sessionId, version }: { userId: string;
 		onSettled: () => void queryClient.invalidateQueries({ queryKey }),
 	});
 
+	const authorize = useMutation({
+		mutationFn: async (id: string) => aoBridge.app.openExternal(signInLinkOf(baseUrl, await client.createSignInLink(orgId, sessionId, id))),
+		onSettled: () => void queryClient.invalidateQueries({ queryKey }),
+	});
+
 	const signIns = list.data?.signIns ?? [];
 	const open = signIns.find((one) => one.id === shown?.id);
 	const replaced = Boolean(shown?.windowId && open?.windowId && shown.windowId !== open.windowId);
 	const starting = step.isPending && step.variables.step.action === "open";
 	const failure = step.error ? describeCloudError(step.error, t, t("signIns.failed")).summary : undefined;
+	const linkFailure = authorize.error ? describeCloudError(authorize.error, t, t("signIns.failed")).summary : undefined;
 	const view: View = !open ? "closed" : starting ? "waiting" : replaced ? "closed" : failure ? "problem" : viewOf(open);
 	useEffect(() => {
 		if (view === "closed") setShown(undefined);
 	}, [view]);
 
 	const start = (id: string) => {
+		authorize.reset();
 		setShown({ id });
 		step.mutate({ id, step: { action: "open" } });
 	};
@@ -129,8 +139,10 @@ function AccountSignIns({ userId, orgId, sessionId, version }: { userId: string;
 				<SignInCard
 					key={one.id}
 					signIn={one}
-					busy={step.isPending}
-					failure={!shown && step.variables?.id === one.id ? failure : undefined}
+					busy={step.isPending || authorize.isPending}
+					failure={(authorize.variables === one.id ? linkFailure : undefined) ?? (!shown && step.variables?.id === one.id ? failure : undefined)}
+					openedInBrowser={authorize.isSuccess && authorize.variables === one.id}
+					onAuthorize={inBrowser ? () => authorize.mutate(one.id) : undefined}
 					onContinue={() => {
 						step.reset();
 						setShown({ id: one.id, windowId: one.windowId });
@@ -169,10 +181,13 @@ function SignInWarnings({ warnings }: { warnings: string[] }) {
 	));
 }
 
-function SignInCard({ signIn, busy, failure, onContinue, onDecline, onOpen }: {
+function SignInCard({ signIn, busy, failure, openedInBrowser, onAuthorize, onContinue, onDecline, onOpen }: {
 	signIn: CloudCpSessionSignIn;
 	busy: boolean;
 	failure?: string;
+	openedInBrowser: boolean;
+	/** Opens the sign-in in the person's own browser, where the control plane can. */
+	onAuthorize?: () => void;
 	onContinue: () => void;
 	onDecline: () => void;
 	onOpen: () => void;
@@ -180,30 +195,38 @@ function SignInCard({ signIn, busy, failure, onContinue, onDecline, onOpen }: {
 	const { t } = useTranslation();
 	const titleId = useId();
 	const started = windowIsOpen(signIn);
+	const possible = started || canSignIn(signIn);
+	const here = { onClick: started ? onContinue : onOpen, label: t(started ? "signIns.card.continue" : onAuthorize ? "signIns.card.signInHere" : "signIns.card.signIn") };
 	return (
 		<section
 			aria-labelledby={titleId}
 			data-composer-notice
 			data-testid="sign-in-card"
-			className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-2.5 text-xs"
+			className="flex min-w-0 flex-wrap items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-2.5 text-xs"
 		>
 			<KeyRound aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-muted-foreground" />
-			<div className="flex min-w-0 flex-1 flex-col gap-1">
+			<div className="flex min-w-64 flex-1 flex-col gap-1">
 				<p id={titleId} className="break-words font-medium text-foreground">{t("signIns.card.title", { name: signIn.name })}</p>
 				{signIn.reason ? <p className="break-words text-muted-foreground">{t("signIns.card.reason", { reason: signIn.reason })}</p> : null}
 				{signIn.replacesSaved ? <p className="text-muted-foreground">{t("signIns.card.replacesSaved")}</p> : null}
 				{signIn.problem && !started ? <p className="text-pretty text-foreground">{problemText(signIn.problem, t)}</p> : null}
-				{started || canSignIn(signIn) ? (
+				{possible ? (
 					<>
-						<p className="text-pretty text-muted-foreground">{started ? t("signIns.card.started") : t("signIns.card.note", { name: shortName(signIn) })}</p>
+						<p className="text-pretty text-muted-foreground">{openedInBrowser ? t("signIns.card.inBrowser") : started ? t("signIns.card.started") : t("signIns.card.note", { name: shortName(signIn) })}</p>
 						<SignInWarnings warnings={signIn.warnings} />
 					</>
 				) : null}
 				{failure ? <p role="alert" className="text-destructive">{failure}</p> : null}
 			</div>
-			<div className="flex shrink-0 items-center gap-2">
+			<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
 				<Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onDecline}>{t("signIns.card.notNow")}</Button>
-				{started || canSignIn(signIn) ? <Button type="button" variant="accent" size="sm" disabled={busy} onClick={started ? onContinue : onOpen}>{t(started ? "signIns.card.continue" : "signIns.card.signIn")}</Button> : null}
+				{possible ? <Button type="button" variant={onAuthorize ? "secondary" : "accent"} size="sm" disabled={busy} onClick={here.onClick}>{here.label}</Button> : null}
+				{possible && onAuthorize ? (
+					<Button type="button" variant="accent" size="sm" className="min-w-0 max-w-full" disabled={busy} onClick={onAuthorize}>
+						<span className="min-w-0 truncate">{t("signIns.card.authorize", { name: shortName(signIn) })}</span>
+						<ExternalLink aria-hidden="true" className="size-icon-sm shrink-0" />
+					</Button>
+				) : null}
 			</div>
 		</section>
 	);
