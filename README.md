@@ -48,7 +48,7 @@ Start one local worker and review its first diff. You’ll need Git 2.25 or newe
 3. **Add your repository.** Use the dialog that opens after setup or click **+** beside **Projects** or **Orchestrators**. Choose **On this computer** when offered.
 
    - **New project** — Choose **Open a local folder** and select your clone. Click **Create and start** if prompted.
-   - **New orchestrator** — If you see **Start from scratch**, select it, continue past the name and objective, then choose **Add a local folder**. Otherwise, click **Create orchestrator**, then **Open a local folder**. Keep only your clone selected and click **Continue**.
+   - **New orchestrator** — Choose **Start from scratch** and click **Continue**. Confirm the name and objective, then click **Continue** again. Choose **Add a local folder**. Keep only your clone selected and click **Continue**.
 
    **New orchestrator** requires an `origin` remote. If asked to create a GitHub repository and push your code, choose **Pick another repo** to avoid publishing.
 
