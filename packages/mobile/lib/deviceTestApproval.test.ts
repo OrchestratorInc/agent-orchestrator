@@ -327,4 +327,57 @@ describe("unavailable host and manual override", () => {
 		expect(resolveDeviceId(result["req-a"]!)).toBe("");
 		expect(result["req-a"]?.autoSelectDisabled).toBe(true);
 	});
+
+	it("missing config clears previously discovered devices", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		const withDevices = autoSelectDevices([req], [devA], {});
+		expect(resolveDeviceId(withDevices["req-a"]!)).toBe("dev-A");
+
+		const afterConfigLost = autoSelectDevices([req], [], withDevices);
+		expect(afterConfigLost["req-a"]?.selectedDevice).toBe("");
+		expect(resolveDeviceId(afterConfigLost["req-a"]!)).toBe("");
+		expect(afterConfigLost["req-a"]?.autoSelectDisabled).toBe(true);
+	});
+
+	it("overlapping refresh: stale empty arrival locks out auto-select, fresh devices do not override", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		const afterGoodRefresh = autoSelectDevices([req], [devA], {});
+		expect(afterGoodRefresh["req-a"]?.selectedDevice).toBe("dev-A");
+
+		const afterStaleEmpty = autoSelectDevices([req], [], afterGoodRefresh);
+		expect(afterStaleEmpty["req-a"]?.selectedDevice).toBe("");
+		expect(afterStaleEmpty["req-a"]?.autoSelectDisabled).toBe(true);
+
+		const afterRecovery = autoSelectDevices([req], [devA], afterStaleEmpty);
+		expect(afterRecovery["req-a"]?.selectedDevice).toBe("");
+		expect(afterRecovery["req-a"]?.autoSelectDisabled).toBe(true);
+		expect(resolveDeviceId(afterRecovery["req-a"]!)).toBe("");
+	});
+
+	it("approve produces correct deviceId from auto-selected device and duration", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		const state = autoSelectDevices([req], [devA], {});
+		const updated = updateRequestState(state, "req-a", { selectedDuration: "900" });
+		const resolvedDevice = resolveDeviceId(updated["req-a"]!);
+		const resolvedDuration = parseInt(updated["req-a"]!.selectedDuration, 10);
+
+		expect(resolvedDevice).toBe("dev-A");
+		expect(resolvedDuration).toBe(900);
+	});
+
+	it("approve with manual device ID overrides auto-selection", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		let state = autoSelectDevices([req], [devA], {});
+		state = updateRequestState(state, "req-a", { manualDeviceId: "custom-serial", selectedDevice: "" });
+
+		expect(resolveDeviceId(state["req-a"]!)).toBe("custom-serial");
+	});
 });
