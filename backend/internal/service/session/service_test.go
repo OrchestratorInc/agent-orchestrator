@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -240,6 +241,47 @@ func TestInterruptedChatSessionShowsInterruptedOnTheBoard(t *testing.T) {
 	sess, err := svc.Get(context.Background(), "mer-1")
 	if err != nil || sess.DisplayStatus != "Interrupted" {
 		t.Fatalf("get displayStatus = %q, %v; want Interrupted", sess.DisplayStatus, err)
+	}
+}
+
+type awaitingUserStore struct {
+	*fakeStore
+	awaiting map[domain.SessionID]bool
+}
+
+func (f awaitingUserStore) ListSessionsAwaitingUser(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error) {
+	return f.awaiting, nil
+}
+
+func TestAnOpenQuestionReadsAsNeedsInputWhileTheAgentWorks(t *testing.T) {
+	st := newFakeStore()
+	want := map[domain.SessionID]domain.SessionStatus{}
+	for id, tc := range map[domain.SessionID]struct {
+		mode  domain.SessionMode
+		state domain.ActivityState
+		want  domain.SessionStatus
+	}{
+		"mer-1": {domain.SessionModeChat, domain.ActivityActive, domain.StatusNeedsInput},
+		"mer-2": {domain.SessionModeChat, domain.ActivityIdle, domain.StatusNeedsInput},
+		"mer-3": {domain.SessionModeChat, domain.ActivityExited, domain.StatusExited},
+		"mer-4": {domain.SessionModeTUI, domain.ActivityActive, domain.StatusWorking},
+	} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Mode: tc.mode, Activity: domain.Activity{State: tc.state}}
+		want[id] = tc.want
+	}
+	svc := &Service{store: awaitingUserStore{fakeStore: st, awaiting: map[domain.SessionID]bool{"mer-1": true, "mer-2": true, "mer-3": true, "mer-4": true}}}
+	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
+	if err != nil || len(list) != len(want) {
+		t.Fatalf("list = %d sessions, %v", len(list), err)
+	}
+	for _, sess := range list {
+		if sess.Status != want[sess.ID] {
+			t.Errorf("list %s = %s, want %s", sess.ID, sess.Status, want[sess.ID])
+		}
+	}
+	sess, err := svc.Get(context.Background(), "mer-1")
+	if err != nil || sess.Status != domain.StatusNeedsInput || sess.DisplayStatus != "Needs input" {
+		t.Fatalf("get = %s/%s, %v, want needs input", sess.Status, sess.DisplayStatus, err)
 	}
 }
 
@@ -6542,12 +6584,36 @@ func TestSessionReadsExposeOnlyCurrentTerminatedCleanupFacts(t *testing.T) {
 
 type fakeArtifactDeleter struct {
 	deleted []domain.SessionID
+	files   []map[string]domain.CountedArtifact
 	err     error
 }
 
 func (f *fakeArtifactDeleter) DeleteSession(_ context.Context, id domain.SessionID) error {
 	f.deleted = append(f.deleted, id)
 	return f.err
+}
+
+func (f *fakeArtifactDeleter) DeleteFiles(_ context.Context, _ domain.SessionRecord, ids map[string]domain.CountedArtifact) ([]string, error) {
+	f.files = append(f.files, ids)
+	return nil, f.err
+}
+
+func TestDeleteArtifactsWithFilesDeletesOnlyThoseFiles(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
+	deleter := &fakeArtifactDeleter{}
+	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
+	ids := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}
+
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", ids); err != nil {
+		t.Fatal(err)
+	}
+	if len(deleter.deleted) != 0 {
+		t.Fatalf("whole directory deleted for %v, want only the given files", deleter.deleted)
+	}
+	if len(deleter.files) != 1 || !maps.Equal(deleter.files[0], ids) {
+		t.Fatalf("files deleted = %v, want [%v]", deleter.files, ids)
+	}
 }
 
 func TestDeleteArtifactsDeletesThroughTheDeleterAndReconciles(t *testing.T) {
@@ -6560,7 +6626,7 @@ func TestDeleteArtifactsDeletesThroughTheDeleterAndReconciles(t *testing.T) {
 	reconciler := &fakeOutputTypeReconciler{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), OutputTypeReconciler: reconciler, ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1"); err != nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(deleter.deleted) != 1 || deleter.deleted[0] != "mer-1" {
@@ -6578,7 +6644,7 @@ func TestDeleteArtifactsReconcilesAndReportsAFailedDelete(t *testing.T) {
 	reconciler := &fakeOutputTypeReconciler{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), OutputTypeReconciler: reconciler, ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1"); err == nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err == nil {
 		t.Fatal("DeleteArtifacts succeeded, want the deleter's error")
 	}
 	if len(reconciler.reconciled) != 1 {
@@ -6592,7 +6658,7 @@ func TestDeleteArtifactsRefusesLiveSession(t *testing.T) {
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
 
-	err := svc.DeleteArtifacts(context.Background(), "mer-1")
+	_, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil)
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "SESSION_NOT_TERMINATED" {
 		t.Fatalf("err = %v, want SESSION_NOT_TERMINATED", err)
@@ -6611,7 +6677,7 @@ func TestDeleteArtifactsRefusesAnArtifactDirOutsideTheDataDir(t *testing.T) {
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1"); err == nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err == nil {
 		t.Fatal("DeleteArtifacts succeeded, want a refusal")
 	}
 	if len(deleter.deleted) != 0 {
@@ -6629,7 +6695,7 @@ func TestDeleteArtifactsAcceptsTheCanonicalArtifactDir(t *testing.T) {
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: dataDir, ArtifactDeleter: deleter})
 
-	if err := svc.DeleteArtifacts(context.Background(), "mer-1"); err != nil {
+	if _, err := svc.DeleteArtifacts(context.Background(), "mer-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(deleter.deleted) != 1 {

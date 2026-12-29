@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useRef } from "react";
 import { View } from "react-native";
@@ -5,7 +6,6 @@ import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import TerminalSessionScreen from "../../lib/session/TerminalSessionScreen";
-import { Spinner } from "../../lib/Spinner";
 import { HostScope, useAppSelector } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
@@ -43,7 +43,7 @@ function ShellRouteContent() {
 	if (!hostRouteMatches(routeHostId, currentHostId)) {
 		return (
 			<View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}>
-				{loading && !config ? <Spinner accessibilityLabel="Loading" /> : (
+				{loading && !config ? <LoadingState label="Opening shell" /> : (
 					<EmptyState
 						icon="terminal"
 						title="Shell belongs to another machine"

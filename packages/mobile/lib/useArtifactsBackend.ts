@@ -6,6 +6,7 @@ import { useCloud } from "./cloud/CloudProvider";
 import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import { isCloudHost } from "./cloud/mapping";
 import { holdArtifactsBackend, useHeldBackend } from "./heldBackend";
+import { useLastVerifiedConfig } from "./useLastVerifiedConfig";
 import { useAppSelector } from "./store";
 
 /**
@@ -38,9 +39,10 @@ export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBack
 	// A machine's file shows a public link only when the person's own Cloud
 	// list has it: the machine's word alone could be anything written there.
 	const signedIn = status === "ready";
+	const credential = useLastVerifiedConfig(config, machine)?.password;
 	const daemon = useMemo(
-		() => held ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
-		[client, held, signedIn],
+		() => held && credential !== undefined ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
+		[client, held, signedIn, credential],
 	);
 	const { root, renew } = access;
 	const remote = useMemo(

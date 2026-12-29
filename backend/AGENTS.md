@@ -44,7 +44,7 @@ go test -race ./...              # CI runs with -race
 - Create a migration with `npm run migration:create -- <snake_case_name>` from the repo root, then append its ID and filename to `shippedMigrations` in `internal/storage/sqlite/migrate_burned_versions_test.go`. Never edit a merged one.
 - Never hand-edit `internal/storage/sqlite/gen/`. Change `queries/` or add a migration, then run `npm run sqlc`.
 - Change events come from DB triggers into `change_log`. Do not emit CDC events from store methods.
-- Status is derived at read time from `activity_state`, `is_terminated` and PR facts. Never store it.
+- Status is derived at read time from `activity_state`, `is_terminated`, open approvals and questions, and PR facts. Never store it.
 
 ## Network listeners
 
