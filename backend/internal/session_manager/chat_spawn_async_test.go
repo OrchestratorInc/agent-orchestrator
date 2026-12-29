@@ -721,13 +721,23 @@ func TestResumeFailedAsyncChatSpawnReusesPublishedWorkspace(t *testing.T) {
 
 func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
 	for name, tc := range map[string]struct {
+		branch     func(project domain.ProjectRecord, dataDir string) string
 		kind       domain.SessionKind
 		lookupErr  error
 		postCreate []string
 	}{
 		"lookup failed": {lookupErr: ports.ErrWorkspaceBranchNotFetched},
 		"lookup failed, name starts like a generated one": {
+			branch: func(project domain.ProjectRecord, dataDir string) string {
+				return DefaultOrchestratorBranch(sessionPrefix(project), dataDir) + "-fix"
+			},
 			kind: domain.KindOrchestrator, lookupErr: ports.ErrWorkspaceBranchNotFetched,
+		},
+		"lookup failed, name equals the session's generated one": {
+			branch: func(project domain.ProjectRecord, dataDir string) string {
+				return DefaultSpawnBranch("mer-1", domain.KindWorker, sessionPrefix(project), domain.ProjectKindSingleRepo, dataDir)
+			},
+			lookupErr: ports.ErrWorkspaceBranchNotFetched,
 		},
 		"setup failed": {postCreate: []string{"exit 3"}},
 	} {
@@ -738,9 +748,11 @@ func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
 			project := st.projects[string(chatTestProject)]
 			cfg := asyncChatSpawnConfig("do the thing")
 			cfg.Branch = "feat/x"
-			if tc.kind == domain.KindOrchestrator {
+			if tc.branch != nil {
+				cfg.Branch = tc.branch(project, m.dataDir)
+			}
+			if tc.kind != "" {
 				cfg.Kind = tc.kind
-				cfg.Branch = DefaultOrchestratorBranch(sessionPrefix(project), m.dataDir) + "-fix"
 			}
 			branch := cfg.Branch
 			project.Path = "/repo/mer"
@@ -760,6 +772,9 @@ func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
 			rec, _, _, err := m.Spawn(context.Background(), cfg)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if rec.ID != "mer-1" {
+				t.Fatalf("session ID = %q, want mer-1", rec.ID)
 			}
 			(*deferred)[0]()
 			for attempt := 1; attempt <= 2; attempt++ {

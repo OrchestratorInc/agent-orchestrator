@@ -525,8 +525,12 @@ func (m *Manager) saveRequestedBranch(ctx context.Context, id domain.SessionID, 
 func savedRequestedBranch(rec domain.SessionRecord, generated string) string {
 	saved := rec.Metadata.Branch
 	if rec.Metadata.WorkspacePath == "" {
-		// Besides saveRequestedBranch, only a task preparation saves a branch before its worktree.
-		if rec.Kind == domain.KindWorker && saved == generated {
+		// Besides saveRequestedBranch, only a task preparation saves a branch
+		// before its worktree, and its start has no fetch step.
+		fetchStep := slices.ContainsFunc(rec.ProvisionSteps, func(step domain.SessionProvisionStep) bool {
+			return step.ID == domain.SessionProvisionStepFetch
+		})
+		if rec.Kind == domain.KindWorker && saved == generated && !fetchStep {
 			return ""
 		}
 		return saved
