@@ -155,6 +155,7 @@ import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSess
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
+import { APP_DISPLAY_NAME, appDisplayName, appIconPath } from "./main/app-identity";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
@@ -275,6 +276,7 @@ import { createAwakeTrayMonitor } from "./main/awake-tray";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
+import { registerArtifactMediaIpc } from "./main/artifact-media-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
@@ -377,14 +379,11 @@ const ignoreStdStreamError = (err: NodeJS.ErrnoException): void => {
 process.stdout.on("error", ignoreStdStreamError);
 process.stderr.on("error", ignoreStdStreamError);
 
-// The name shown in window titles, the menu bar, the dock, and the About panel.
-// Packaged bundle and installer filenames are unchanged.
-const APP_DISPLAY_NAME = "Orchestrator.inc";
-
 // Must run before app ready so the About panel and default-menu role labels use it.
 // Unpackaged runs get a distinct name so the dev window, dock menu, and About
 // panel never impersonate the installed app (#3642).
-app.setName(app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`);
+const APP_NAME = appDisplayName(app.isPackaged, process.env);
+app.setName(APP_NAME);
 
 // An unsigned dev Electron is a new app to macOS whenever its binary changes, so Chromium's
 // keychain-held cookie key prompted on start. Dev runs use the stand-in key; packaged keep the keychain.
@@ -1033,12 +1032,13 @@ function privacyGuidePreloadPath(): string {
 // the orange "DEV" variant so they are recognisable and never impersonate the
 // installed app's taskbar/dock icon (#3642).
 function windowIconPath(): string | undefined {
-	if (!app.isPackaged) return path.join(__dirname, "../../assets/icon-dev.png");
-	const iconFile = process.platform === "win32" ? "icon.ico" : "icon.png";
-	const candidate = path.join(process.resourcesPath, iconFile);
-	if (existsSync(candidate)) return candidate;
-	const fallback = path.join(process.resourcesPath, "icon.png");
-	return existsSync(fallback) ? fallback : undefined;
+	return appIconPath({
+		packaged: app.isPackaged,
+		platform: process.platform,
+		mainDir: __dirname,
+		resourcesPath: process.resourcesPath,
+		exists: existsSync,
+	});
 }
 
 // Electron 44 removed clipboard.writeImage in favour of the W3C-style
@@ -1434,7 +1434,7 @@ async function createWindowInternal(): Promise<void> {
 		...(restoredWindowState ? { x: restoredWindowState.bounds.x, y: restoredWindowState.bounds.y } : {}),
 		minWidth: 960,
 		minHeight: 640,
-		title: app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`,
+		title: APP_NAME,
 		icon: windowIconPath(),
 		backgroundColor: NATIVE_WINDOW_BACKGROUND_DARK,
 		// Shown once the renderer has loaded (showWhenRendererLoaded below), so the
@@ -4209,8 +4209,8 @@ ipcMain.handle("menu:action", (event, action: string) => {
 		case "help.about":
 			void dialog.showMessageBox(win, {
 				type: "info",
-				title: `About ${APP_DISPLAY_NAME}`,
-				message: APP_DISPLAY_NAME,
+				title: `About ${APP_NAME}`,
+				message: APP_NAME,
 				detail: `Version ${app.getVersion()}`,
 				buttons: ["OK"],
 			});
@@ -4825,6 +4825,19 @@ registerChatImageIpc({
 	downloadsDirectory: () => app.getPath("downloads"),
 	appName: app.getName(),
 });
+app.once("will-quit", registerArtifactMediaIpc({
+	ipcMain,
+	dialog,
+	downloadsDirectory: () => app.getPath("downloads"),
+	appName: app.getName(),
+	isTrustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
+	apiBases: () => [
+		...(daemonStatus.state === "ready" && daemonStatus.port ? [`http://127.0.0.1:${daemonStatus.port}`] : []),
+		...remoteRegistry.apiBases(),
+	],
+	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
+	rendererOrigin: () => rendererOriginOf(rendererUrl()),
+}));
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
@@ -5972,6 +5985,10 @@ void app.whenReady().then(async () => {
 	};
 	bindArtifactSnapshotsAtStartup(0);
 	applyRuntimeAppIcon();
+	// Dev only: a signal quits fully instead of hiding to the tray. Before ready, Electron's own handlers would win.
+	if (!app.isPackaged) {
+		for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => desktopQuit.quitCompletely());
+	}
 	notificationsEnabled = initialUiSettings.notificationsEnabled;
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;

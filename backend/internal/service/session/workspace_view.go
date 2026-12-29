@@ -12,11 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 )
 
 // maxRecentCommits caps a recent-mode view, which lists a branch's newest
 // first-parent commits because it has no base to measure from.
-const maxRecentCommits = 50
+const maxRecentCommits = workspacereader.MaxRecentCommits
 
 // WorkspaceView selects whose changes a review reads. The zero value is the
 // checked-out worktree. Branch names a local branch, and PRNumber (narrowed by

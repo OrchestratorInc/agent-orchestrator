@@ -10,6 +10,7 @@ import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { SharedDocumentSelections } from "./SharedArtifactSelection";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
+import { LocalArtifactFileContext } from "./MediaContextMenu";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
@@ -17,6 +18,7 @@ import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
 import { useArtifactZoomRegistration } from "../lib/artifact-zoom";
 import { fileMediaKind } from "../lib/file-media";
+import { LOCAL_HOST } from "../lib/hosts";
 import { cn } from "../lib/utils";
 
 // Mirrors FileContentPane's own canRender* extension checks: a markdown, SVG,
@@ -138,6 +140,8 @@ export function ArtifactFileView({
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
 	);
+	const onThisComputer = !cloud && (!hostId || hostId === LOCAL_HOST);
+	const localFile = useMemo(() => (onThisComputer ? { sessionId, path } : null), [onThisComputer, sessionId, path]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [mediaDrawn, setMediaDrawn] = useState(false);
 	const [mediaBoxLayer, setMediaBoxLayer] = useState<HTMLElement | null>(null);
@@ -205,7 +209,9 @@ export function ArtifactFileView({
 						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
+						<LocalArtifactFileContext.Provider value={localFile}>
 						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} draftKeys={draftKeys} />
+						</LocalArtifactFileContext.Provider>
 						</LocalMediaDrawnContext.Provider>
 						</LocalMediaCommentsContext.Provider>
 						</LocalMediaBoxLayerContext.Provider>

@@ -40,6 +40,10 @@ const linkComments = vi.hoisted(() => ({
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { listArtifactShareComments: linkComments.list, createArtifactShareThread: linkComments.create }, ready: true, baseUrl: "https://cp.test", userId: "u-1" }),
 }));
+vi.mock("../lib/cloud-cp/renderer-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/cloud-cp/renderer-client")>()),
+	cloudCpFetch: async () => new Response(null),
+}));
 vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady: () => true }));
 vi.mock("./office/OfficePreview", () => ({ OfficePreview: ({ kind, version }: { kind: string; version: string }) => <span data-testid="office-preview">{`${kind} ${version}`}</span> }));
 vi.mock("./ReadOnlyFileView", () => ({
@@ -124,6 +128,26 @@ describe("ArtifactFileView", () => {
 		useArtifactCommentsStore.getState().addThread(key, owner, { place, body });
 
 	const RAW_URL = "http://ao-preview-artifact.abc123.localhost:3001/notes.txt?raw=true";
+
+	it.each([
+		["demo.png", false],
+		["demo.mp4", false],
+		["demo.mp4", true],
+	])("offers %s in the file manager by session and path, unless it is a Cloud file (%s)", async (path, cloud) => {
+		const reveal = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({ id: "file-manager", name: "Finder", kind: "file_manager" });
+		fetchMock.mockImplementation(() => Promise.resolve(new Response("x")));
+		const { container } = renderWithQuery(<ArtifactFileView artifactName={path} cloud={cloud} path={path} rawUrl={cloud ? `https://cp.test/api/cloud/v1/artifact-files/a/${path}` : `http://ao-preview-artifact.abc123.localhost:3001/${path}?raw=true`} sessionId="sess-1" />);
+		await waitFor(() => expect(container.querySelector("img, video")).toBeInTheDocument());
+		fireEvent.contextMenu(container.querySelector("img, video")!);
+		expect(await screen.findByRole("menuitem", { name: /^Save/ })).toBeInTheDocument();
+		const item = screen.queryByRole("menuitem", { name: /^Show in/ });
+		if (cloud) expect(item).not.toBeInTheDocument();
+		else {
+			await userEvent.click(item!);
+			expect(reveal).toHaveBeenCalledExactlyOnceWith({ sessionId: "sess-1", path, targetId: "file-manager" });
+		}
+		reveal.mockRestore();
+	});
 
 	it.each([
 		["screenshot.png", "img"],

@@ -1,6 +1,8 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 import { backOr } from "../../lib/backNavigation";
 import { CloudSignIn } from "../../lib/cloud/components";
 import { useCloud } from "../../lib/cloud/CloudProvider";
@@ -15,7 +17,6 @@ import { placementFor } from "../../lib/localProject/placement";
 import { useNewLocalProject } from "../../lib/localProject/useNewLocalProject";
 import { useFormFocus } from "../../lib/formFocus";
 import { useLeaveSheetThen } from "../../lib/sheetHandoff";
-import { Spinner } from "../../lib/Spinner";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
@@ -98,6 +99,7 @@ function LocalBody({ initialHostId, placement, onCreated, onCancel, onBusyChange
 function CloudBody({ placement, onCreated, onCancel, onBusyChange, leaveFor }: BodyProps & { leaveFor(open: () => void): void }) {
 	const router = useRouter();
 	const cloud = useCloud();
+	const { retry, retrying } = useRefreshActions(cloud.refresh);
 	const openProject = useCallback((id: string) => onCreated(CLOUD_HOST_ID, id), [onCreated]);
 	// Coding agents are connected in Orchestrator Cloud's settings.
 	const connectAgent = useCallback(() => leaveFor(() => router.push("/settings/cloud")), [leaveFor, router]);
@@ -117,11 +119,11 @@ function CloudBody({ placement, onCreated, onCancel, onBusyChange, leaveFor }: B
 				icon="warning"
 				title="Couldn't reach Orchestrator Cloud"
 				message={cloud.error ?? undefined}
-				action={<Button title="Try again" icon="refresh" onPress={() => void cloud.refresh()} />}
+				action={<Button title="Try again" icon="refresh" loading={retrying} onPress={retry} />}
 			/>
 		);
 	} else if (!project.org) {
-		body = <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" /></View>;
+		body = <View style={styles.center}><LoadingState label="Loading Orchestrator Cloud" /></View>;
 	} else {
 		body = <NewProjectForm project={project} onConnectAgent={connectAgent} placement={placement} focus={focus} />;
 	}

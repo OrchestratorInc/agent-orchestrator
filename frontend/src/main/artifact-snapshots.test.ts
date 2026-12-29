@@ -47,7 +47,7 @@ describe("artifactSnapshotKey", () => {
 
 	it("keeps a 16:9 snapshot's key and URL as they were, and names a 5:4 tile's snapshot apart", () => {
 		// A job that names no shape keeps the 16:9 key; it changes only with ARTIFACT_SNAPSHOT_VERSION.
-		expect(artifactSnapshotKey(job())).toBe("6963adb2c4d3abb4311fd8a04f80651026135676");
+		expect(artifactSnapshotKey(job())).toBe("2353a95d77616d02deb8b93e37f8817f90355cab");
 		expect(artifactSnapshotKey(job({ size: "16:9" }))).toBe(artifactSnapshotKey(job()));
 		expect(artifactSnapshotUrl(job({ size: "16:9" }))).toBe(artifactSnapshotUrl(job()));
 		expect(artifactSnapshotKey(job({ size: "5:4" }))).not.toBe(artifactSnapshotKey(job()));
