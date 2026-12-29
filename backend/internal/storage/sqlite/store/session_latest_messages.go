@@ -14,9 +14,10 @@ const unmarkedSQL = `ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 
 // digestLeadSQL is its first 8 characters, lowercased.
 const digestLeadSQL = `lower(substr(` + unmarkedSQL + `, 1, 8))`
 
-// onlyDotsSQL is whether text is only an ellipsis, inside any emphasis.
+// onlyDotsSQL is whether text is only an ellipsis, inside any emphasis and not indented as code.
 func onlyDotsSQL(text string) string {
-	return `(trim(` + text + `, char(32, 9, 10, 13, 42, 95, 46, 8230)) = '' AND (instr(` + text + `, '...') > 0 OR instr(` + text + `, char(8230)) > 0))`
+	return `(trim(` + text + `, char(32, 9, 10, 13, 42, 95, 46, 8230)) = '' AND (instr(` + text + `, '...') > 0 OR instr(` + text + `, char(8230)) > 0)
+    AND substr(ltrim(` + text + `, char(10, 13)), 1, 4) <> '    ' AND substr(ltrim(` + text + `, char(10, 13)), 1, 1) <> char(9))`
 }
 
 // hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
@@ -87,6 +88,9 @@ SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id
       WHERE c.scope = 'project' AND a.conversation_id = c.id AND a.branch_id = c.active_branch_id AND a.provider_item_id <> ''
       AND a.provider_item_id >= 'orchestrator-message:' AND a.provider_item_id < 'orchestrator-message;'
       AND NOT (` + onlyDotsSQL("a.summary") + ` AND COALESCE(json_extract(a.detail_json, '$.orchestratorMessage.detail'), '') = '')
+      AND NOT (json_extract(a.detail_json, '$.orchestratorMessage.kind') = 'digest'
+        AND EXISTS (SELECT 1 FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE ` + onlyDotsSQL("value") + `)
+        AND NOT EXISTS (SELECT 1 FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE value <> '' AND NOT ` + onlyDotsSQL("value") + `))
       AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = a.turn_id AND (
         d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
       ORDER BY a.sequence DESC LIMIT 1))

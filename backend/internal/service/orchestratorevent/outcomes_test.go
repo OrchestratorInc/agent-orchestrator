@@ -1069,6 +1069,7 @@ func TestARoutinesResultIsToldWithoutTheEllipsisItsWakeEndedWith(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newOutcomeRig(t)
+			r.wants.Routines = true
 			r.addWorkerRoutine("rt_brief", "Morning brief")
 			workers := &fakeRoutineWorkers{f: r.flow}
 			r.h.SetRoutineWorkers(workers)
@@ -1082,6 +1083,10 @@ func TestARoutinesResultIsToldWithoutTheEllipsisItsWakeEndedWith(t *testing.T) {
 			}
 			if strings.Contains(said, "…") || strings.Count(said, "One PR is failing CI.") != 1 {
 				t.Fatalf("said = %q, want only the routine's result", said)
+			}
+			toDigest := name != "told" && name != "digest turned off"
+			if (len(r.shown) == 0) != toDigest || (len(r.alerts) == 0) != toDigest {
+				t.Fatalf("chat %+v alerts %+v, want them only when it is told, not left to the digest", r.shown, r.alerts)
 			}
 		})
 	}

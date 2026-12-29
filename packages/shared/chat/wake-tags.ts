@@ -38,6 +38,11 @@ export function isPlaceholderText(text: string, streaming = false): boolean {
 	return ONLY_DOTS.test(said) || (streaming && MAY_BECOME_DOTS.test(said));
 }
 
+/** Whether a reply still streaming draws nothing: it is blank, or may yet turn out to be only an ellipsis or hidden for its tag. */
+export function drawsNothingYet(text: string): boolean {
+	return text.trim() === "" || isPlaceholderText(text, true) || opensWithHiddenTag(text, true);
+}
+
 /** Whether a recorded tell has nothing for the user: only an ellipsis, or one that kept AO from reading the silent tag after it. */
 export function isEmptyTell(text: string): boolean {
 	const said = withoutLeadingDots(text);

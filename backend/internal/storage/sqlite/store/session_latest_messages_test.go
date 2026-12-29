@@ -163,6 +163,11 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	wake("digest-dots", "…")
 	deliver("digest-dots", "While you were away", `{"kind":"digest","text":"While you were away","items":["…","Audit is clean."]}`)
 	expect("digest whose first line is only an ellipsis", "Audit is clean.")
+	wake("digest-only-dots", "…")
+	deliver("digest-only-dots", "While you were away", `{"kind":"digest","text":"While you were away","items":["…","..."]}`)
+	expect("digest of only ellipses", "Audit is clean.")
+	turn("code-dots", domain.MessageOriginHuman, "    ...")
+	expect("ellipsis indented as code", "    ...")
 	turn("ends-in-dots", domain.MessageOriginHuman, "Nothing new since the merge.")
 
 	open := func(n string) {

@@ -270,6 +270,12 @@ describe("a saved page shown before the live read", () => {
 		expect(view.items.filter((item) => item.kind === "message" && item.streaming)).toEqual([]);
 	});
 
+	it("leaves out an ellipsis from a turn that was running, not one that answered a finished turn", () => {
+		const dots = (id: string, turnId: string) => ({ kind: "message", id, turnId, role: "assistant", text: "…", streaming: false });
+		const view = savedPageView({ ...midTurn, items: [dots("answer", "t0"), dots("before-reply", "t1")] } as unknown as ConversationPage);
+		expect(view.items.map((item) => item.id)).toEqual(["answer"]);
+	});
+
 	it("is the page itself when nothing in it was live", () => {
 		const settled = page("done");
 		expect(savedPageView(settled)).toBe(settled);
