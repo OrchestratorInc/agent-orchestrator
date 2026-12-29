@@ -37,7 +37,12 @@ export function viewOf(branch: FilesBranch): WorkspaceView | undefined {
 export function branchOfRow(row: WorkspaceBranch): FilesBranch {
 	if (row.checkedOut) return CHECKED_OUT;
 	if (row.kind === "pull_request") return { kind: "pull_request", number: row.prNumber ?? 0, url: row.prUrl ?? "", branch: row.name };
-	return { kind: "branch", name: row.kind === "remote" ? `refs/remotes/${row.name}` : row.name };
+	const name = row.kind === "remote"
+		? `refs/remotes/${row.name}`
+		: row.name.startsWith("refs/remotes/") || row.name.startsWith("refs/heads/")
+			? `refs/heads/${row.name}`
+			: row.name;
+	return { kind: "branch", name };
 }
 
 /** One id per branch, so a list row and a pick can be matched. */
@@ -50,7 +55,7 @@ export function branchId(branch: FilesBranch): string {
 /** The branch as the trigger names it. `checkedOutName` is the worktree's branch, when known. */
 export function branchLabel(branch: FilesBranch, checkedOutName?: string): string {
 	if (branch.kind === "pull_request") return `PR #${branch.number}`;
-	if (branch.kind === "branch") return branch.name.replace(/^refs\/remotes\//, "");
+	if (branch.kind === "branch") return branch.name.replace(/^refs\/(?:heads|remotes)\//, "");
 	return checkedOutName || "Checked out";
 }
 
@@ -230,7 +235,7 @@ export function selectionGroups(
  */
 export function annotationContext(selection: FilesSelection): { source: string; scope: string } {
 	const { branch, changes } = normalizeSelection(selection);
-	const source = branch.kind === "branch" ? `Branch ${branch.name.replace(/^refs\/remotes\//, "")}`
+	const source = branch.kind === "branch" ? `Branch ${branch.name.replace(/^refs\/(?:heads|remotes)\//, "")}`
 		: branch.kind === "pull_request" ? `PR #${branch.number}${branch.url ? ` (${branch.url})` : ""}`
 		: "Workspace";
 	const scope = changes.kind === "commits" ? (changes.sha ? `commit ${shortSha(changes.sha)}` : "committed")

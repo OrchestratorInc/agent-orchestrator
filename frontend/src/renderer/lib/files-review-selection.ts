@@ -234,7 +234,7 @@ export function buildReviewTarget({
 		workspaceVersion: branch.kind === "checked_out" ? manifest?.workspaceVersion : undefined,
 		selectionKey: workspaceSelectionKey(view, shas),
 		openable: true,
-  source: changes.kind === "commits" ? { kind: "snapshot" as const, view: { ...view, expectedTipSha: history?.view?.tipSha ?? view?.expectedTipSha, expectedBaseSha: history?.view?.baseSha || undefined }, commitShas: [...shas], label: `${branch.kind === "branch" ? branch.name.replace(/^refs\/remotes\//, "") : branch.kind === "pull_request" ? `PR #${branch.number}` : "Committed"} · ${shas.length===1 ? shas[0].slice(0,7) : shas.length>1 ? `${shas.length} commits` : history?.view?.tipSha?.slice(0,7) ?? "all"}` } : undefined,
+  source: changes.kind === "commits" ? { kind: "snapshot" as const, view: { ...view, expectedTipSha: history?.view?.tipSha ?? view?.expectedTipSha, expectedBaseSha: history?.view?.baseSha || undefined }, commitShas: [...shas], label: `${branch.kind === "branch" ? branchDisplayName(branch.name) : branch.kind === "pull_request" ? `PR #${branch.number}` : "Committed"} · ${shas.length===1 ? shas[0].slice(0,7) : shas.length>1 ? `${shas.length} commits` : history?.view?.tipSha?.slice(0,7) ?? "all"}` } : undefined,
 	};
 	const awaitingHistory = (): ReviewTarget => (historyError ? { ...base, state: "error", error: historyError } : { ...base, state: "pending" });
 
@@ -282,9 +282,13 @@ export function scopeFiles(manifest: WorkspaceFilesResponse, scope: ScopeKind, l
 	}
 }
 
+export function branchDisplayName(name: string): string {
+	return name.replace(/^refs\/(?:heads|remotes)\//, "");
+}
+
 /** Names the branch a review comment is about, for the agent. */
 export function annotationSource(branch: FilesBranchTarget): string {
-	if (branch.kind === "branch") return `Branch ${branch.name}`;
+	if (branch.kind === "branch") return `Branch ${branchDisplayName(branch.name)}`;
 	if (branch.kind === "pull_request") return `PR #${branch.number} (${branch.url})`;
 	return "Workspace";
 }
@@ -304,7 +308,12 @@ export function branchRowId(row: WorkspaceBranch): string {
 export function branchTargetOf(row: WorkspaceBranch): FilesBranchTarget {
 	if (row.checkedOut) return CHECKED_OUT_BRANCH;
 	if (row.kind === "pull_request") return { kind: "pull_request", number: row.prNumber ?? 0, url: row.prUrl ?? "", branch: row.name, tipSha: row.tipSha };
-	return { kind: "branch", name: row.kind === "remote" ? `refs/remotes/${row.name}` : row.name, tipSha: row.tipSha };
+	const name = row.kind === "remote"
+		? `refs/remotes/${row.name}`
+		: row.name.startsWith("refs/remotes/") || row.name.startsWith("refs/heads/")
+			? `refs/heads/${row.name}`
+			: row.name;
+	return { kind: "branch", name, tipSha: row.tipSha };
 }
 
 /**
@@ -316,8 +325,17 @@ export function findBranchRow(rows: readonly WorkspaceBranch[], branch: FilesBra
 	switch (branch.kind) {
 		case "checked_out":
 			return rows.find((row) => row.checkedOut);
-		case "branch":
-			return rows.find((row) => (row.kind === "local" && row.name === branch.name) || (row.kind === "remote" && `refs/remotes/${row.name}` === branch.name));
+		case "branch": {
+			if (branch.name.startsWith("refs/heads/")) {
+				const localName = branch.name.slice("refs/heads/".length);
+				return rows.find((row) => row.kind === "local" && row.name === localName);
+			}
+			if (branch.name.startsWith("refs/remotes/")) {
+				const remoteName = branch.name.slice("refs/remotes/".length);
+				return rows.find((row) => row.kind === "remote" && row.name === remoteName);
+			}
+			return rows.find((row) => row.kind === "local" && row.name === branch.name);
+		}
 		case "pull_request": {
 			const isPR = (row: WorkspaceBranch) => (branch.url ? row.prUrl === branch.url : row.prNumber === branch.number);
 			return rows.find((row) => row.kind === "pull_request" && isPR(row)) ?? rows.find((row) => row.kind === "local" && isPR(row));

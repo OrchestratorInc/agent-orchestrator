@@ -3,6 +3,7 @@ import type { WorkspaceBranch, WorkspaceFileSummary, WorkspaceManifest } from ".
 import { formatFileAnnotationMessage } from "../../../shared/files/file-annotations";
 import {
 	annotationContext,
+	branchId,
 	branchLabel,
 	branchOfRow,
 	changesLabel,
@@ -131,6 +132,20 @@ describe("branches", () => {
 		expect(branchLabel(pr)).toBe("PR #7");
 		expect(viewOf({ kind: "checked_out" })).toBeUndefined();
 		expect(branchLabel({ kind: "checked_out" }, "feat")).toBe("feat");
+	});
+
+	it("keeps a local branch starting with refs/remotes/ distinct from the matching remote row", () => {
+		const local = branchOfRow(row({ kind: "local", name: "refs/remotes/origin/reports" }));
+		const remote = branchOfRow(row({ kind: "remote", name: "origin/reports" }));
+		expect(local).toEqual({ kind: "branch", name: "refs/heads/refs/remotes/origin/reports" });
+		expect(remote).toEqual({ kind: "branch", name: "refs/remotes/origin/reports" });
+		expect(branchId(local)).not.toBe(branchId(remote));
+		expect(viewOf(local)).toEqual({ branch: "refs/heads/refs/remotes/origin/reports" });
+		expect(viewOf(remote)).toEqual({ branch: "refs/remotes/origin/reports" });
+		expect(branchLabel(local)).toBe("refs/remotes/origin/reports");
+		expect(branchLabel(remote)).toBe("origin/reports");
+		expect(annotationContext({ branch: local, changes: { kind: "commits" } })).toEqual({ source: "Branch refs/remotes/origin/reports", scope: "committed" });
+		expect(selectionFromParams(selectionParams({ branch: local, changes: { kind: "commits" } }))).toEqual({ branch: local, changes: { kind: "commits" } });
 	});
 });
 
