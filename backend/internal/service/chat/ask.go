@@ -20,6 +20,9 @@ type askQuestion struct {
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
+	// settle acts on the user's answer before the question closes; an error keeps it open. Nil for the
+	// agent's own questions.
+	settle func(ctx context.Context, answers []askuser.Answer) error
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -41,13 +44,9 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 // A question still open after that stays in the chat, and its answer reaches
 // the agent as the user's next message.
 func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Question, wait time.Duration) (askuser.Response, error) {
-	questions, err := askuser.Validate(questions)
-	if err != nil {
-		return askuser.Response{}, err
-	}
-	requestID := askRequestPrefix + c.newID()
 	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
-	if err := c.showAskQuestion(ctx, requestID, question); err != nil {
+	requestID, err := c.showQuestion(ctx, askRequestPrefix, question)
+	if err != nil {
 		return askuser.Response{}, err
 	}
 
@@ -133,6 +132,17 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 	}
 }
 
+// showQuestion draws question as a pending question in the chat and returns its request id.
+func (c *Controller) showQuestion(ctx context.Context, idPrefix string, question *askQuestion) (string, error) {
+	questions, err := askuser.Validate(question.questions)
+	if err != nil {
+		return "", err
+	}
+	question.questions = questions
+	requestID := idPrefix + c.newID()
+	return requestID, c.showAskQuestion(ctx, requestID, question)
+}
+
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
@@ -151,11 +161,20 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 			result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: answers}
 		}
 	}
-	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+	reopen := func() {
 		c.mu.Lock()
 		c.askQuestions[requestID] = question
 		c.mu.Unlock()
+	}
+	if question.settle != nil && result.Status == askuser.StatusAnswered {
+		if err := question.settle(ctx, result.Answers); err != nil {
+			reopen()
+			return true, err
+		}
+	}
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		reopen()
 		return true, errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.mu.Lock()

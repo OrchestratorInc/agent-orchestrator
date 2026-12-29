@@ -329,6 +329,9 @@ type sessionLifecycle interface {
 	WaitBackgroundWorkers(ctx context.Context) error
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
+	StopOrchestratorsForQuit(ctx context.Context) error
+	ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, error)
+	ForceStopWorkersForShutdown(ctx context.Context, dataDir string, hostRoot func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 	KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
@@ -489,6 +492,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	}
 	sessionSvc := sessionsvc.NewWithDeps(deps)
 	mgr.SetBranchStateRecorder(sessionSvc)
+	mgr.SetMovedToChat(sessionSvc.OrchestratorMovedToChat)
 	// Triggering a review spawns a reviewer over the worker's worktree, resolved
 	// from the reviewer registry (distinct from the worker agent set). The
 	// reviewer posts its review to the PR itself, so the service needs no SCM

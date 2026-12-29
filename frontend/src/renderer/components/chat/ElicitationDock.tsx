@@ -1100,6 +1100,11 @@ export function otherAnswerFields(properties: PropertyEntry[]): Map<string, stri
 	return fields;
 }
 
+export function otherAnswerLabel(property: PropertyEntry[1]): string | undefined {
+	const marker = isRecord(property._meta) ? property._meta[CUSTOM_ANSWER_META_KEY] : undefined;
+	return isRecord(marker) && typeof marker.label === "string" && marker.label.trim() ? marker.label.trim() : undefined;
+}
+
 function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
 	const values: Record<string, InputValue> = {};
 	for (const [name, property] of properties) {

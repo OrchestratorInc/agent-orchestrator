@@ -475,6 +475,9 @@ type Manager struct {
 	forkRetry ForkRetrier
 	// forkWorkspaces holds new forks' worktree paths until their setup runs.
 	forkWorkspaces sync.Map
+	// movedToChat is told of a session that left its terminal, before the messages that waited for it are sent, and
+	// whether its work goes on in Chat.
+	movedToChat func(ctx context.Context, id domain.SessionID, carriesWork bool)
 	// transferLocks serializes work on one session's move; see lockTransfer.
 	transferLocks sync.Map
 	// agentReadiness is late-bound by SetAgentReadiness.
@@ -619,10 +622,10 @@ type Manager struct {
 	// daemon-lifetime worker is started by Reconcile; terminal transition paths
 	// also make one immediate delivery attempt so tests and in-process callers do
 	// not depend on the boot worker.
-	transitionDeliveryMu        sync.Mutex
-	transitionDeliveryRunning   bool
-	transitionDeliveryWake      chan struct{}
-	transitionDeliveryAttemptMu sync.Mutex
+	transitionDeliveryMu       sync.Mutex
+	transitionDeliveryRunning  bool
+	transitionDeliveryWake     chan struct{}
+	transitionDeliveryAttempts sync.Map
 	// resumingMoves names the account moves whose stopped request is being
 	// resumed, so only one goroutine does it. transitionMu guards it.
 	resumingMoves map[string]bool
@@ -4409,6 +4412,7 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return errors.Errorf("retire replacement %s: end subagents: %w", id, err)
 	}
+	m.saveTerminalHistory(rec)
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
 	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
