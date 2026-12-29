@@ -131,7 +131,7 @@ func lastCommit(details *domain.PullRequestDetails) domain.PullRequestCommit {
 
 // reviewAddressed says what the author did about the account's review, or returns "" while the author may still be at it.
 func reviewAddressed(prLabel string, b domain.PRReviewBaseline, now time.Time) string {
-	if b.Head == "" || b.ThreadsAt.IsZero() || now.Before(b.QuietAt()) || b.ThreadsAt.Before(b.QuietAt()) {
+	if b.Head == "" || b.ThreadsAt.IsZero() || now.Before(b.QuietAt()) || b.ThreadsAt.Before(b.QuietAt()) || b.ReviewAt.Before(b.DeclinedAt) {
 		return ""
 	}
 	since := ""

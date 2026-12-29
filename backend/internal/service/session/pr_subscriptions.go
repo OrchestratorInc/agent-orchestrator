@@ -186,6 +186,7 @@ func reviewBaseline(ctx context.Context, store prSubscriptionStore, id domain.Se
 	if err != nil {
 		return baseline, err
 	}
+	woken := false
 	for _, sub := range subs {
 		if sub.PRURL != pr.URL || !sub.WantsEvent(domain.PREventReviewAddressed) {
 			continue
@@ -193,17 +194,17 @@ func reviewBaseline(ctx context.Context, store prSubscriptionStore, id domain.Se
 		if automatic && sub.ClosedAt.IsZero() {
 			return baseline, domain.ErrReviewWatchKept
 		}
-		if automatic && sub.FiredSummary == domain.PRSubscriptionDeclined && baseline.DeclinedAt.IsZero() {
+		if automatic && sub.FiredSummary == domain.PRSubscriptionDeclined && sub.ClosedAt.After(baseline.DeclinedAt) {
 			baseline.DeclinedAt = sub.ClosedAt
 		}
 		seen := sub.Baseline.Review
 		if sub.Status == domain.PRSubscriptionActive && seen.Head != "" {
-			seen.Automatic = automatic
+			seen.Automatic, seen.DeclinedAt = automatic, time.Time{}
 			return seen, nil
 		}
-		if sub.FiredEvent == domain.PREventReviewAddressed {
+		if !woken && sub.FiredEvent == domain.PREventReviewAddressed {
+			woken = true
 			baseline.ReviewID, baseline.ReviewAt, baseline.SinceHead = seen.ReviewID, seen.ReviewAt, seen.Head
-			break
 		}
 	}
 	return baseline, nil

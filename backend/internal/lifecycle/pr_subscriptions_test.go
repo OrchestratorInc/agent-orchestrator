@@ -832,6 +832,34 @@ func TestReviewSessionWakesOnceTheAuthorAddressedItsReview(t *testing.T) {
 		r.want(r.look(time.Minute, "c1"), 1, "requested again")
 	})
 
+	t.Run("a watch replaced while a new request waits for quiet", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads, r.own.RequestID = prwatch.WatchedThreads{Mine: 2}, "request-1"
+		r.look(0, "c1")
+		r.own.RequestID = "request-2"
+		r.want(r.look(time.Minute, "c2"), 0, "just pushed and requested")
+		for id, sub := range r.st.subs {
+			delete(r.st.subs, id)
+			sub.ID, sub.Baseline.Review.Automatic = "sub_explicit", false
+			r.st.subs[sub.ID] = sub
+		}
+		r.want(r.look(5*time.Minute, "c2"), 1, "quiet")
+		r.want(r.look(time.Hour, "c2"), 1, "the same request again")
+	})
+
+	t.Run("a declined review that a partial read cannot find", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Standing, r.own.ReviewsPartial, r.own.Threads = nil, true, answered
+		sub := watch("sub_a", domain.PREventReviewAddressed)
+		sub.Baseline.Review = domain.PRReviewBaseline{Automatic: true, DeclinedAt: r.now}
+		if _, err := r.st.CreatePRSubscription(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+		r.look(0, "c1")
+		r.look(time.Minute, "c2")
+		r.want(r.look(time.Hour, "c2"), 0, "no review after the cancellation is known")
+	})
+
 	t.Run("a PR that no session attached", func(t *testing.T) {
 		r := newReviewing(t)
 		r.own.Threads, r.st.unattached = answered, true
