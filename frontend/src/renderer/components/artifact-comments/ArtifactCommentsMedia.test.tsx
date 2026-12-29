@@ -4,6 +4,7 @@ import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { artifactCommentAnchorKey, videoCommentAnchor } from "../../../shared/artifact-comments";
 import { forgetMediaPlayback, mediaPlaybackKey, mediaPlayerState, rememberMediaSource, rememberMediaTime } from "../../lib/media-playback";
+import { WAITING_SPINNER_DELAY_MS } from "../VideoPlayer";
 import { artifactCommentsKind } from "./ArtifactComments";
 import { ArtifactCommentsMedia, ArtifactVideoPlayer } from "./ArtifactCommentsMedia";
 
@@ -24,7 +25,10 @@ beforeEach(() => {
 	vi.restoreAllMocks();
 	forgetMediaPlayback();
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
 
 describe("artifactCommentsKind", () => {
 	it("follows the share host: elements, lines, images and videos; no audio, PDF or Mermaid", () => {
@@ -212,7 +216,8 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		expect(state.paused).toBe(true);
 	});
 
-	it("shows the spinner until a pending autoplay starts, and whenever playback waits for data", () => {
+	it("shows the initial spinner immediately but delays later playback waits", () => {
+		vi.useFakeTimers();
 		const state = stubVideo();
 		const ready = vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(0);
 		render(<ArtifactVideoPlayer src="https://share.test/a.mp4" title="a.mp4" />);
@@ -227,11 +232,13 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		state.paused = false;
 		for (const done of [fireEvent.playing, fireEvent.canPlay, fireEvent.canPlayThrough, fireEvent.loadedData, fireEvent.error]) {
 			fireEvent.waiting(video);
+			act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
 			expect(loading()).toBe(true);
 			done(video);
 			expect(loading()).toBe(false);
 		}
 		fireEvent.stalled(video);
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
 		expect(loading()).toBe(true);
 		ready.mockReturnValue(2);
 		fireEvent.pause(video);
@@ -240,6 +247,33 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		expect(loading()).toBe(false);
 		fireEvent.loadStart(video);
 		expect(loading()).toBe(true);
+	});
+
+	it("announces a blocked paused seek until the frame lands, without flashing on retained replay", () => {
+		vi.useFakeTimers();
+		const state = stubVideo();
+		render(<ArtifactVideoPlayer src="https://share.test/a.mp4" title="a.mp4" />);
+		const video = screen.getByLabelText("a.mp4");
+		state.paused = false;
+		fireEvent.play(video);
+		fireEvent.playing(video);
+		fireEvent.waiting(video);
+		expect(screen.queryByRole("status")).toBeNull();
+		fireEvent.playing(video);
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
+		expect(screen.queryByRole("status")).toBeNull();
+
+		state.paused = true;
+		fireEvent.pause(video);
+		const seeking = vi.spyOn(HTMLMediaElement.prototype, "seeking", "get").mockReturnValue(true);
+		fireEvent.seeking(video);
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
+		expect(screen.getByRole("status")).toHaveAccessibleName();
+		seeking.mockReturnValue(false);
+		vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+		fireEvent.seeked(video);
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
 	});
 
 	it("clears the spinner at the first frame of a video that doesn't autoplay", () => {

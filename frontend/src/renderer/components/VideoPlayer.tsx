@@ -61,18 +61,29 @@ export function handleSeekKey(key: string, video: HTMLVideoElement, duration: nu
  * A click goes through to the video, which plays or pauses. The play mark is
  * decorative; the spinner is announced with `loadingLabel`.
  */
-export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLabel: string; paused: boolean; waiting: boolean }) {
-	if (!waiting && !paused) return null;
+export function VideoStageStatus({ loadingLabel, paused, waiting, initial = false }: { loadingLabel: string; paused: boolean; waiting: boolean; initial?: boolean }) {
+	// The spinner shows only once a wait outlasts WAITING_SPINNER_DELAY_MS.
+	const [waitShown, setWaitShown] = useState(false);
+	useEffect(() => {
+		if (!waiting || initial) return;
+		const timer = window.setTimeout(() => setWaitShown(true), WAITING_SPINNER_DELAY_MS);
+		return () => {
+			window.clearTimeout(timer);
+			setWaitShown(false);
+		};
+	}, [waiting, initial]);
+	const busy = initial || (waiting && waitShown);
+	if (!busy && !paused) return null;
 	return (
 		<div className="pointer-events-none absolute inset-0 flex items-center justify-center">
 			<div
-				aria-hidden={waiting ? undefined : true}
-				aria-label={waiting ? loadingLabel : undefined}
+				aria-hidden={busy ? undefined : true}
+				aria-label={busy ? loadingLabel : undefined}
 				className="flex size-control-lg items-center justify-center rounded-(--radius-control) text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]"
-				data-video-status={waiting ? "waiting" : "paused"}
-				role={waiting ? "status" : undefined}
+				data-video-status={busy ? "waiting" : "paused"}
+				role={busy ? "status" : undefined}
 			>
-				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-lg animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-lg" />}
+				{busy ? <LoaderCircle aria-hidden="true" className="size-icon-lg animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-lg" />}
 			</div>
 		</div>
 	);
@@ -150,16 +161,6 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		setDuration(0);
 		setBuffered([]);
 	}
-	// The spinner shows only once a wait outlasts WAITING_SPINNER_DELAY_MS.
-	const [waitShown, setWaitShown] = useState(false);
-	useEffect(() => {
-		if (!waiting) return;
-		const timer = window.setTimeout(() => setWaitShown(true), WAITING_SPINNER_DELAY_MS);
-		return () => {
-			window.clearTimeout(timer);
-			setWaitShown(false);
-		};
-	}, [waiting]);
 	const seekable = Number.isFinite(duration) && duration > 0;
 	// Whether an event comes from the element showing the current file version.
 	// Compared by its source, not videoRef: a hidden <Activity> detaches refs, and
@@ -345,7 +346,10 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						setPlaying(false);
 						setAutoplay(false);
 					}}
-					onError={onError}
+					onError={() => {
+						setWaiting(false);
+						onError?.();
+					}}
 					onLoadedData={() => setFrameReady(true)}
 					onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
 					onPause={(event) => {
@@ -372,6 +376,9 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					}}
 					onProgress={(event) => syncBuffered(event.currentTarget)}
 					onSeeked={() => setWaiting(false)}
+					onSeeking={(event) => {
+						if (event.currentTarget.paused && event.currentTarget.seeking) setWaiting(true);
+					}}
 					onTimeUpdate={(event) => {
 						setTime(seekTarget(event.currentTarget));
 						syncBuffered(event.currentTarget);
@@ -396,7 +403,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					<Skeleton aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-none motion-reduce:animate-none" data-media-loading="" />
 				) : null}
 				{/* A video about to autoplay shows no mark before it starts. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting && waitShown} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting} />
 			</div>
 			<TooltipProvider>
 				<div className={cn("flex shrink-0 flex-col pt-1.5", controlsClassName)}>

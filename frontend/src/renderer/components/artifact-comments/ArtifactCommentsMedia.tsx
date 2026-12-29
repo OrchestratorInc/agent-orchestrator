@@ -178,7 +178,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const [started, setStarted] = useState(false);
 	// Until the first frame shows (for one about to autoplay, until it plays), and
 	// whenever playback waits for data: the mark in the middle is a spinner then.
-	const [loading, setLoading] = useState(kind === "video");
+	const [loading, setLoading] = useState<"initial" | "waiting" | false>(kind === "video" && "initial");
+	const waitForFrame = () => setLoading((current) => current || "waiting");
 	const [muted, setMuted] = useState(restored?.muted ?? false);
 	const [fullscreen, setFullscreen] = useState(false);
 	const seekTrackRef = useRef<HTMLDivElement>(null);
@@ -623,7 +624,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					onLoadStart={(event) => {
 						// A reload aborts the seek a queued one waited behind; it would replay over the restored moment.
 						dropQueuedSeek(event.currentTarget);
-						setLoading(true);
+						setLoading("initial");
 						setBuffered([]);
 					}}
 					onLoadedData={(event) => showWhenReady(event.currentTarget)}
@@ -655,18 +656,24 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					}}
 					onPlaying={() => setLoading(false)}
 					onProgress={(event) => syncBuffered(event.currentTarget)}
-					onSeeked={(event) => noteTime(seekTarget(event.currentTarget))}
+					onSeeked={(event) => {
+						const video = event.currentTarget;
+						noteTime(seekTarget(video));
+						if (video.paused && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(false);
+					}}
+					onSeeking={(event) => {
+						if (event.currentTarget.paused && event.currentTarget.seeking) waitForFrame();
+					}}
 					onStalled={(event) => {
 						// A stalled download with frames still in hand keeps showing them.
-						if (event.currentTarget.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(true);
+						if (event.currentTarget.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) waitForFrame();
 					}}
 					onTimeUpdate={(event) => {
 						noteTime(seekTarget(event.currentTarget));
 						syncBuffered(event.currentTarget);
 					}}
 					onWaiting={(event) => {
-						// A paused video being scrubbed keeps its play mark.
-						if (!event.currentTarget.paused) setLoading(true);
+						if (!event.currentTarget.paused) waitForFrame();
 					}}
 					loop={loop}
 					onVolumeChange={(event) => {
@@ -680,7 +687,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					src={src}
 				/>
 				{/* A spinner while it loads (a video about to autoplay included); otherwise a play mark when paused, except in comment mode, where the frame stays clear to draw on. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !shouldAutoplay)} waiting={loading} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !shouldAutoplay)} initial={loading === "initial"} waiting={loading === "waiting"} />
 				{overlay}
 			</div>
 			<TooltipProvider>
