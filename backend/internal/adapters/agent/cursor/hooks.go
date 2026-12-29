@@ -535,8 +535,14 @@ func removeCursorWorkspaceTrustAt(trustPath, absWorkspace string) error {
 	if err := json.Unmarshal(data, &trust); err != nil {
 		return errors.Errorf("decode %s: %w", trustPath, err)
 	}
+	if !trust.AOManaged {
+		return nil
+	}
 	rel, err := filepath.Rel(absWorkspace, trust.WorkspacePath)
-	if !trust.AOManaged || err != nil || !filepath.IsLocal(rel) {
+	if err != nil {
+		return errors.Errorf("compare trusted folder in %s: %w", trustPath, err)
+	}
+	if !filepath.IsLocal(rel) {
 		return nil
 	}
 	if err := os.Remove(trustPath); err != nil && !errors.Is(err, os.ErrNotExist) {
