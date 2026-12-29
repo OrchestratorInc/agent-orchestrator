@@ -114,27 +114,38 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 	}, [enqueue, held, read, revision]);
 
 	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[]) => {
+		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
 		const attempt = async (retry: boolean): Promise<void> => {
 			const source = await read();
+			if (source.fingerprint !== seen.current) {
+				revert();
+				seen.current = source.fingerprint;
+				past.current = [];
+				future.current = [];
+				setReloads((count) => count + 1);
+				useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
+				return;
+			}
 			const content = applyArtifactTextChanges(source.content, changes);
 			if (content === null) {
-				page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
+				revert();
 				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
 				return;
 			}
-			const changedElsewhere = source.fingerprint !== seen.current;
 			try {
 				await write(source, content);
 			} catch (error) {
 				if (retry && isStale(error)) return attempt(false);
-				page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
 				throw error;
 			}
-			past.current = [...(changedElsewhere ? [] : past.current), source.content].slice(-MAX_UNDO);
+			past.current = [...past.current, source.content].slice(-MAX_UNDO);
 			future.current = [];
-			if (changedElsewhere || frameRef.current !== page) setReloads((count) => count + 1);
+			if (frameRef.current !== page) setReloads((count) => count + 1);
 		};
-		enqueue(() => attempt(true));
+		enqueue(() => attempt(true).catch((error: unknown) => {
+			revert();
+			throw error;
+		}));
 	}, [enqueue, read, t, write]);
 
 	const stepHistory = useCallback((redo: boolean) => enqueue(async () => {

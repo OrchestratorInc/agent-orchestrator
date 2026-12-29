@@ -6,11 +6,16 @@ type PageText = SourceText & { path: string; turn: number; text: string };
 
 const SPACE = " \\t\\n\\f\\r";
 const LEADING_SPACE = new RegExp(`^[${SPACE}]*`);
-const TRAILING_SPACE = new RegExp(`[${SPACE}]*$`);
 const NOT_SPACE = new RegExp(`[^${SPACE}]`);
 const MARKER = /\uE000(\d+)\uE001/g;
 /** Elements whose content is not markup, or not shown as the page's text. */
 const RAW_ELEMENTS = new Set(["script", "style", "textarea", "title", "noscript", "iframe", "xmp", "noembed", "noframes"]);
+
+function trailingSpace(text: string): string {
+	let end = text.length;
+	while (end > 0 && " \t\n\f\r".includes(text[end - 1]!)) end -= 1;
+	return text.slice(end);
+}
 
 function tagEnd(source: string, from: number): number {
 	let quote = "";
@@ -45,7 +50,7 @@ function sourceTexts(source: string): SourceText[] {
 		texts.push({
 			start: textStart,
 			coreStart: textStart + LEADING_SPACE.exec(raw)![0].length,
-			coreEnd: end - TRAILING_SPACE.exec(raw)![0].length,
+			coreEnd: end - trailingSpace(raw).length,
 			end,
 		});
 	};
@@ -144,7 +149,7 @@ export function applyArtifactTextChanges(source: string, changes: readonly Artif
 	let result = source;
 	for (const [place, { before, after }] of Array.from(edits).sort(([a], [b]) => b.start - a.start)) {
 		const lead = LEADING_SPACE.exec(before)![0];
-		const trail = TRAILING_SPACE.exec(before)![0];
+		const trail = trailingSpace(before);
 		const keepsLead = after.startsWith(lead);
 		const kept = keepsLead ? after.slice(lead.length) : after;
 		const keepsTrail = kept.endsWith(trail);

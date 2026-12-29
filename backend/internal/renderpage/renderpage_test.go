@@ -257,6 +257,8 @@ func TestInjectLeavesTheCanvasToAPageWithItsOwnBackground(t *testing.T) {
 		`<!doctype html><p style="color:#333">hi</p>`,
 		`<!doctype html><style>body .card { background: #fff }</style><div class="card">hi</div>`,
 		`<!doctype html><!-- body { background: red } --><p>hi</p>`,
+		`<!doctype html><style>html{--background-color:red}</style><p>hi</p>`,
+		`<!doctype html><style>body::before{background:red}</style><p>hi</p>`,
 	} {
 		if !strings.Contains(inject(page), themeCanvasCSS) {
 			t.Errorf("page without its own background is missing the theme background: %q", page)

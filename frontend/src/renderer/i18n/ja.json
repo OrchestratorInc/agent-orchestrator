@@ -2878,6 +2878,7 @@
 	"artifacts.editText.on": "ページ上のテキストを編集",
 	"artifacts.editText.off": "テキストの編集を終了",
 	"artifacts.editText.failed": "編集を保存できませんでした",
+	"artifacts.editText.changedDetail": "編集中にファイルが変更されました。ページには最新の内容が表示されています。もう一度編集してください。",
 	"artifacts.editText.unavailable": "このテキストはここでは編集できません",
 	"artifacts.editText.unavailableDetail": "ページのスクリプトが書き込んでいます。エージェントに変更を依頼してください。",
 	"artifacts.editText.undoUnavailable": "最後の編集のあとにファイルが変更されました。元に戻すにはバージョン履歴を使ってください。",

@@ -2942,6 +2942,7 @@
 	"artifacts.editText.on": "Editar texto na página",
 	"artifacts.editText.off": "Parar de editar texto",
 	"artifacts.editText.failed": "Não foi possível salvar sua edição",
+	"artifacts.editText.changedDetail": "O arquivo mudou enquanto você editava. A página agora mostra a versão atual; faça sua edição de novo.",
 	"artifacts.editText.unavailable": "Este texto não pode ser editado aqui",
 	"artifacts.editText.unavailableDetail": "Um script da página o escreve. Peça ao agente para alterá-lo.",
 	"artifacts.editText.undoUnavailable": "O arquivo mudou desde a sua última edição. Use o histórico de versões para voltar.",

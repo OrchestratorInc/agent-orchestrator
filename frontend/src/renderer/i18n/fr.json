@@ -2942,6 +2942,7 @@
 	"artifacts.editText.on": "Modifier le texte sur la page",
 	"artifacts.editText.off": "Arrêter de modifier le texte",
 	"artifacts.editText.failed": "Impossible d'enregistrer votre modification",
+	"artifacts.editText.changedDetail": "Le fichier a changé pendant votre modification. La page affiche maintenant la version actuelle ; refaites votre modification.",
 	"artifacts.editText.unavailable": "Ce texte ne peut pas être modifié ici",
 	"artifacts.editText.unavailableDetail": "Un script de la page l'écrit. Demandez à l'agent de le modifier.",
 	"artifacts.editText.undoUnavailable": "Le fichier a changé depuis votre dernière modification. Utilisez l'historique des versions pour revenir en arrière.",

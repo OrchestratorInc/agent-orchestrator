@@ -2860,6 +2860,7 @@
 	"artifacts.editText.on": "在页面上编辑文本",
 	"artifacts.editText.off": "停止编辑文本",
 	"artifacts.editText.failed": "无法保存你的编辑",
+	"artifacts.editText.changedDetail": "你编辑时文件已更改。页面现在显示的是最新内容，请重新编辑。",
 	"artifacts.editText.unavailable": "无法在此处编辑这段文本",
 	"artifacts.editText.unavailableDetail": "它由页面上的脚本生成。请让智能体修改。",
 	"artifacts.editText.undoUnavailable": "文件在你上次编辑后已更改。请使用版本历史记录返回。",

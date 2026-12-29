@@ -3398,6 +3398,7 @@
 	"artifacts.editText.on": "Sayfadaki metni düzenle",
 	"artifacts.editText.off": "Metin düzenlemeyi bırak",
 	"artifacts.editText.failed": "Düzenlemeniz kaydedilemedi",
+	"artifacts.editText.changedDetail": "Siz düzenlerken dosya değişti. Sayfa artık güncel hâlini gösteriyor; düzenlemenizi yeniden yapın.",
 	"artifacts.editText.unavailable": "Bu metin burada düzenlenemez",
 	"artifacts.editText.unavailableDetail": "Metni sayfadaki bir betik yazıyor. Değiştirmesini ajandan isteyin.",
 	"artifacts.editText.undoUnavailable": "Dosya son düzenlemenizden sonra değişti. Geri dönmek için sürüm geçmişini kullanın.",

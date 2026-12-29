@@ -3455,6 +3455,7 @@
 	"artifacts.editText.on": "Редактировать текст на странице",
 	"artifacts.editText.off": "Закончить редактирование текста",
 	"artifacts.editText.failed": "Не удалось сохранить изменение",
+	"artifacts.editText.changedDetail": "Файл изменился, пока вы его правили. На странице теперь его текущая версия — внесите правку ещё раз.",
 	"artifacts.editText.unavailable": "Этот текст нельзя изменить здесь",
 	"artifacts.editText.unavailableDetail": "Его создаёт скрипт на странице. Попросите агента изменить его.",
 	"artifacts.editText.undoUnavailable": "Файл изменился после вашей последней правки. Чтобы вернуться, используйте историю версий.",

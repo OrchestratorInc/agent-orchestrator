@@ -2878,6 +2878,7 @@
 	"artifacts.editText.on": "Text auf der Seite bearbeiten",
 	"artifacts.editText.off": "Textbearbeitung beenden",
 	"artifacts.editText.failed": "Ihre Änderung konnte nicht gespeichert werden",
+	"artifacts.editText.changedDetail": "Die Datei wurde während Ihrer Bearbeitung geändert. Die Seite zeigt jetzt die aktuelle Fassung; nehmen Sie Ihre Änderung erneut vor.",
 	"artifacts.editText.unavailable": "Dieser Text kann hier nicht bearbeitet werden",
 	"artifacts.editText.unavailableDetail": "Ein Skript auf der Seite erzeugt ihn. Bitten Sie den Agenten, ihn zu ändern.",
 	"artifacts.editText.undoUnavailable": "Die Datei wurde seit Ihrer letzten Änderung geändert. Nutzen Sie den Versionsverlauf, um zurückzugehen.",

@@ -3476,6 +3476,7 @@
 	"artifacts.editText.on": "Edit text on the page",
 	"artifacts.editText.off": "Stop editing text",
 	"artifacts.editText.failed": "Couldn't save your edit",
+	"artifacts.editText.changedDetail": "The file changed while you were editing. The page now shows it; make your edit again.",
 	"artifacts.editText.unavailable": "This text can't be edited here",
 	"artifacts.editText.unavailableDetail": "A script on the page writes it. Ask the agent to change it.",
 	"artifacts.editText.undoUnavailable": "The file changed since your last edit. Use Version history to go back.",
