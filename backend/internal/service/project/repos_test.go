@@ -874,7 +874,9 @@ func TestEmptyCloneWorkspaceBeforeAndAfterFirstCommit(t *testing.T) {
 		t.Fatalf("new workspace missed the user's first commit or changed session history: %+v", next)
 	}
 	gitIn(t, child, "worktree", "remove", wt.Path)
-	gitIn(t, child, "update-ref", "refs/remotes/origin/ao/first", commit)
+	gitIn(t, child, "remote", "add", "upstream", "../empty.git")
+	gitIn(t, child, "config", "checkout.defaultRemote", "upstream")
+	gitIn(t, child, "update-ref", "refs/remotes/upstream/ao/first", commit)
 	gitIn(t, child, "branch", "-D", wt.Branch)
 	restore(wt)
 	if strings.TrimSpace(gitIn(t, wt.Path, "rev-parse", "HEAD")) != commit {

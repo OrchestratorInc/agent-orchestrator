@@ -1762,8 +1762,8 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		return baseRef, nil
 	}
 	if refs.restoreUnborn {
-		requested := "refs/remotes/origin/" + branch
-		if exists, err := w.refExists(ctx, repo, requested); err != nil {
+		resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
+		if _, requested, exists, err := resolver.FindCachedRemoteBranch(ctx, repo, branch); err != nil {
 			return "", err
 		} else if exists {
 			return "", w.addNewBranchWorktree(ctx, repo, branch, path, requested, force)
