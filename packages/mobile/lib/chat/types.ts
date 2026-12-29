@@ -193,6 +193,7 @@ export type ActivityDetail = {
 	terminalInputTruncated?: boolean;
 	processId?: number;
 	parentProviderItemId?: string;
+	childTurn?: boolean;
 	nestedAgent?: boolean;
 	providerToolName?: string;
 	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
