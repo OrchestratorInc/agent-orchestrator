@@ -3854,7 +3854,7 @@ export const ChatComposer = memo(function ChatComposer({
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
 		plainPasteShortcut.current = isPlainPasteShortcut(event);
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-		const empty = !hasDraft && !editingQueuedTurnId && editor.current?.getSnapshot().text === "";
+		const empty = !hasDraft && !editingQueuedTurnId && !hasPendingWork() && pendingArtifactReads.current.size === 0 && editor.current?.getSnapshot().text === "";
 		if (empty && answerQuestionByNumber(event, questionDock.current)) return;
 		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
 		const typing = !event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete");

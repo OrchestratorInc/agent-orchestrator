@@ -105,6 +105,7 @@ export function SideComposer({
 	onCompact,
 	focusKey,
 	questionDock,
+	hasPendingFiles,
 	queuedDock,
 	onNavigate,
 	filePaths,
@@ -137,6 +138,7 @@ export function SideComposer({
 	onCompact?: () => void;
 	focusKey: number;
 	questionDock?: RefObject<HTMLElement | null>;
+	hasPendingFiles?: () => boolean;
 	queuedDock?: ReactNode;
 	onNavigate?: (annotation: ChatAnnotationSummaryItem) => void;
 	/** Workspace paths `@` completes from; absent, `@` stays plain text. */
@@ -396,7 +398,7 @@ export function SideComposer({
 						}}
 						onCompositionChange={() => {}}
 						onKeyDown={(event) => {
-							const empty = editor.current?.getSnapshot().text === "" && !files.length && !draft.attachments.length && !draft.references.length;
+							const empty = editor.current?.getSnapshot().text === "" && !files.length && !draft.attachments.length && !draft.references.length && !hasPendingFiles?.();
 							if (empty && answerQuestionByNumber(event, questionDock?.current ?? null)) return;
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 								const liveTrigger = editor.current?.getSnapshot().trigger;
@@ -2582,6 +2584,7 @@ export function useIndependentSideChats(
 							skills={skills}
 							focusKey={focusKey}
 							questionDock={questionDock}
+							hasPendingFiles={() => stagingFiles.current.has(activeId)}
 							onFocusSide={canCreate ? () => void create(undefined, true).catch(() => undefined) : undefined}
 							onRemoveReference={(id) =>
 								operationCurrent(activeId)() && setDrafts((current) => ({
