@@ -1054,6 +1054,7 @@ type SessionArtifact struct {
 	FileMtime      int64
 	PreviousPaths  string
 	CreatedAt      time.Time
+	SavedAt        sql.NullTime
 }
 
 type SessionArtifactVersion struct {
