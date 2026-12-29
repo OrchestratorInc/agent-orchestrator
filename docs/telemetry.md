@@ -2044,11 +2044,11 @@ so `step_index` is an order, not a dense funnel:
 - `dependencies` shows only when git or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened while
-  the first project is being added, only while the GitHub CLI needs
-  installing or signing in. Your tools is always shown, so it is never
-  passed over as `already_done`. The clone dialog
-  outside onboarding sends nothing.
+- `github_auth` counts a view when Your tools offers GitHub sign-in, even
+  when the authentication check failed and only manual sign-in is available.
+  The clone dialog also counts this step during first-project setup when
+  GitHub CLI needs installing or signing in. Outside onboarding the clone
+  dialog sends nothing. Your tools is never passed over as `already_done`.
 - `import_chats` is not reachable today.
 
 Every step is identified by `step` and its position in the flow,
