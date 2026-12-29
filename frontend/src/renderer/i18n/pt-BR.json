@@ -8046,6 +8046,8 @@
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
+	"dictation.microphoneNotConnected": "O microfone selecionado não está conectado. Conecte-o ou escolha outro em {{settings}} → {{dictation}}.",
+	"dictation.microphoneFailed": "Não foi possível iniciar o microfone.",
 	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models.",
 	"dictation.mobileEngine": "Celular",
 	"dictation.mobileEngineDescription": "Compartilha esta configuração de idioma e usa o reconhecimento de voz do sistema do celular.",

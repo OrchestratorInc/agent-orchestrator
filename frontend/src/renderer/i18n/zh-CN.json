@@ -7757,6 +7757,8 @@
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
+	"dictation.microphoneNotConnected": "所选麦克风未连接。请连接它，或在 {{settings}} → {{dictation}} 中选择其他麦克风。",
+	"dictation.microphoneFailed": "无法启动麦克风。",
 	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models.",
 	"dictation.mobileEngine": "移动端",
 	"dictation.mobileEngineDescription": "共享此语言设置，并使用手机的系统语音识别功能。",
