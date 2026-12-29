@@ -1176,7 +1176,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const launcherTabs: InspectorLauncherItem[] = LAUNCHER_ORDER
 		.map((id) => id === "sideChat" && sideChatTabs
 			? sideChatTabs.create ? VIEW_DEFS.find(entry => entry.id === id) : undefined
-			: availableById.get(id))
+			: availableById.get(id) ?? (id === openLauncherSubmenu ? VIEW_DEFS.find((entry) => entry.id === id) : undefined))
 		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
 		.map((entry) => ({
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
