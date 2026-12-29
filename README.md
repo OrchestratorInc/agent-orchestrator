@@ -242,14 +242,19 @@ curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 
 The installer puts the CLI under `~/.ao/host` and creates `~/.local/bin/ao` unless another program already uses that path. If `~/.local/bin` is missing from your `PATH` or another `ao` takes precedence, use the full path the installer prints in place of `ao` below.
 
-Outside an Orchestrator session, run these commands from your repository. Wait for setup to succeed before starting the task, and replace the example with your own brief.
+Outside an Orchestrator session, run setup from your repository.
 
 ```bash
 ao setup --json
+```
+
+`ao setup` starts or reuses the daemon, checks your tools, selects an agent and registers the project. Start the task only after setup succeeds and the output shows `"ready": true`. Replace the example brief with your own.
+
+```bash
 ao task start "Fix the flaky login test" --worker --wait
 ```
 
-`ao setup` starts or reuses the daemon, checks your tools, selects an agent and registers the project. Like **New task** on the board, `--worker` sends the brief directly to one worker. Omit `--worker` to send it to the project’s orchestrator, which can split it among workers. `--wait` confirms startup.
+Like **New task** on the board, `--worker` sends the brief directly to one worker. Omit `--worker` to send it to the project’s orchestrator, which can split it among workers. `--wait` confirms startup. The task may still be running.
 
 If you switch repositories inside an Orchestrator session, `AO_PROJECT_ID` takes precedence over the current directory. To target the new repository, run `ao setup --path /absolute/path/to/repo --json` as shown in `install.md`. Then add `--project <project-id>` to `ao task start`, using the `project.id` from the setup output.
 
