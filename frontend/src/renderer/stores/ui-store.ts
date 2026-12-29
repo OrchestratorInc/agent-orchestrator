@@ -386,6 +386,8 @@ export type UiState = {
 	openOrchestratorOnProjectClick: boolean;
 	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
 	archiveOnMergeNoticeSeen: boolean;
+	/** The one-time offer of Orchestrator V2 was answered, or V2 was already on. It never opens by itself again. */
+	orchestratorV2OfferSeen: boolean;
 	prSettingsHintSeen: boolean;
 	followUpLineHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
@@ -407,6 +409,13 @@ export type UiState = {
 	// One-time archive-on-merge behavior change notice is showing; transient shell notices wait.
 	archiveOnMergeNoticeOpen: boolean;
 	setArchiveOnMergeNoticeOpen: (open: boolean) => void;
+	/** First-run onboarding is finished, skipped or was never due, so one-time offers may show. */
+	firstRunOnboardingSettled: boolean;
+	settleFirstRunOnboarding: () => void;
+	/** What opened the Try Orchestrator V2 pop-up: the one-time offer or the switch in Settings. Null while closed. */
+	orchestratorV2Intro: "offer" | "settings" | null;
+	openOrchestratorV2Intro: (from: "offer" | "settings") => void;
+	closeOrchestratorV2Intro: () => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -501,6 +510,7 @@ export type UiState = {
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markArchiveOnMergeNoticeSeen: () => void;
+	markOrchestratorV2OfferSeen: () => void;
 	markPrSettingsHintSeen: () => void;
 	markFollowUpLineHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
@@ -647,6 +657,7 @@ const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
 export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
+export const orchestratorV2OfferSeenStorageKey = "ao.orchestratorV2OfferSeen";
 export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 export const followUpLineHintSeenStorageKey = "ao.followUpLineHintSeen";
 const renderMathStorageKey = "ao.renderMath";
@@ -888,6 +899,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
+	orchestratorV2OfferSeen: getLocalStorage()?.getItem(orchestratorV2OfferSeenStorageKey) === "true",
 	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	followUpLineHintSeen: getLocalStorage()?.getItem(followUpLineHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
@@ -900,6 +912,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
 	archiveOnMergeNoticeOpen: false,
 	setArchiveOnMergeNoticeOpen: (open) => set({ archiveOnMergeNoticeOpen: open }),
+	firstRunOnboardingSettled: false,
+	settleFirstRunOnboarding: () => set({ firstRunOnboardingSettled: true }),
+	orchestratorV2Intro: null,
+	openOrchestratorV2Intro: (from) => set({ orchestratorV2Intro: from }),
+	closeOrchestratorV2Intro: () => set({ orchestratorV2Intro: null }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -1101,6 +1118,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
 		}
 		set({ archiveOnMergeNoticeSeen: true });
+	},
+	markOrchestratorV2OfferSeen: () => {
+		try {
+			getLocalStorage()?.setItem(orchestratorV2OfferSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; in memory it still never opens again this run.
+		}
+		set({ orchestratorV2OfferSeen: true });
 	},
 	markPrSettingsHintSeen: () => {
 		try {
