@@ -306,7 +306,7 @@ function DesktopSessionCard({
 		session,
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
 	);
-	const termination = useTerminateSessionState(session.id, session.hostId, live);
+	const termination = useTerminateSessionState(session.id, session.hostId, live && !hostLabel);
 	// The card links PRs by their browser URL; the PR view keys them by the session's PR URL.
 	const openPRFor = onOpenPR
 		? (href: string) => {
