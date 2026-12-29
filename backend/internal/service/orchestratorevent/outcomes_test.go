@@ -42,30 +42,61 @@ type outcomeRig struct {
 	questions map[string]string
 	// subagentTurns are the turns that brought a subagent's results.
 	subagentTurns map[string]bool
+	// sessionMessageTurns are turns opened by another session's direct message.
+	sessionMessageTurns map[string]bool
+	sessionMsgErr       *error
+	replyErr            *error
+	questionErr         *error
 	// recordErr fails the next chat message.
 	recordErr error
 }
 
 type replyStore struct {
 	OutcomeStore
-	replies   map[string]string
-	turnOver  *bool
-	turnState *domain.TurnState
-	users     map[string][]string
-	resent    map[string]string
-	open      map[string]string
-	subagents map[string]bool
+	replies         map[string]string
+	turnOver        *bool
+	turnState       *domain.TurnState
+	users           map[string][]string
+	resent          map[string]string
+	open            map[string]string
+	subagents       map[string]bool
+	sessionMessages map[string]bool
+	sessionMsgErr   *error
+	replyErr        *error
+	questionErr     *error
 }
 
 func (s replyStore) TurnFromSubagent(_ context.Context, turnID string) (bool, error) {
 	return s.subagents[turnID], nil
 }
 
+func (s replyStore) TurnFromSessionMessage(ctx context.Context, turnID string) (bool, error) {
+	if s.sessionMsgErr != nil && *s.sessionMsgErr != nil {
+		err := *s.sessionMsgErr
+		*s.sessionMsgErr = nil
+		return false, err
+	}
+	if s.sessionMessages[turnID] {
+		return true, nil
+	}
+	return s.OutcomeStore.TurnFromSessionMessage(ctx, turnID)
+}
+
 func (s replyStore) OpenQuestionText(_ context.Context, turnID string) (string, error) {
+	if s.questionErr != nil && *s.questionErr != nil {
+		err := *s.questionErr
+		*s.questionErr = nil
+		return "", err
+	}
 	return s.open[turnID], nil
 }
 
 func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
+	if s.replyErr != nil && *s.replyErr != nil {
+		err := *s.replyErr
+		*s.replyErr = nil
+		return "", "", err
+	}
 	if !*s.turnOver {
 		return "", "", nil
 	}
@@ -82,12 +113,12 @@ func (s replyStore) WakeTurnUser(_ context.Context, turnID string) (string, bool
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, questions: map[string]string{}, subagentTurns: map[string]bool{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, questions: map[string]string{}, subagentTurns: map[string]bool{}, sessionMessageTurns: map[string]bool{}, sessionMsgErr: new(error), replyErr: new(error), questionErr: new(error), turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent, open: r.questions, subagents: r.subagentTurns}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent, open: r.questions, subagents: r.subagentTurns, sessionMessages: r.sessionMessageTurns, sessionMsgErr: r.sessionMsgErr, replyErr: r.replyErr, questionErr: r.questionErr}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
 			if err := r.recordErr; err != nil {
 				r.recordErr = nil
@@ -1384,4 +1415,145 @@ func TestASubagentsAnswerIsNotHeldWhilePausedOrTheUserIsActive(t *testing.T) {
 	if len(r.notes) != 1 || res.Held {
 		t.Fatalf("notes %+v result %+v, want it shown at once", r.notes, res)
 	}
+}
+
+func TestDirectWorkerMessageReplyIsToldInV2(t *testing.T) {
+	replied := func(r *outcomeRig, turnID, lastReply, finalReply string, byUser bool) {
+		r.t.Helper()
+		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		*r.turnOver = true
+		r.sessionMessageTurns[turnID] = true
+		r.replies[turnID] = finalReply
+		r.o.TurnReplied(r.ctx, orchestrator, turnID, lastReply, byUser)
+	}
+
+	t.Run("long untagged answer is told once with full detail", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		long := "Run the two commands below to recover the cluster.\n\n" + strings.Repeat("kubectl rollout restart deploy/api --namespace=prod\n", 32)
+		replied(r, "turn-worker-long", long, long, false)
+		replied(r, "turn-worker-long", long, long, false)
+		if len(r.notes) != 1 || len(r.alerts) != 0 {
+			t.Fatalf("notes = %+v alerts = %+v, want one tell and no alerts", r.notes, r.alerts)
+		}
+		if r.notes[0].TurnID != "turn-worker-long" || r.notes[0].Text != "Run the two commands below to recover the cluster." || !strings.Contains(r.notes[0].Detail, "kubectl rollout restart") {
+			t.Fatalf("tell = %+v, want headline and detail on turn-worker-long", r.notes[0])
+		}
+	})
+
+	t.Run("tags, pre-tool narration, question cards, and user-joined turns", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			last     string
+			final    string
+			card     string
+			byUser   bool
+			told     string
+			digest   string
+			notified int
+		}{
+			"now tag":                 {last: "[now] Build is green.", final: "[now] Build is green.", told: "Build is green."},
+			"ask tag notifies":        {last: "[ask] Deploy to staging?", final: "[ask] Deploy to staging?", told: "Deploy to staging?", notified: 1},
+			"silent tag stays quiet":  {last: "[silent] Internal sync.", final: "[silent] Internal sync."},
+			"digest tag queues":       {last: "[digest] Synced branch.", final: "[digest] Synced branch.", digest: "Synced branch."},
+			"ended on tool call":      {last: "Checking the worker logs.", final: ""},
+			"repeats open card":       {last: "Deploy to staging?", final: "Deploy to staging?", card: "Deploy to staging?\nYes\nNo"},
+			"news beside open card":   {last: "[now] Staging build passed.", final: "[now] Staging build passed.", card: "Deploy to staging?\nYes\nNo", told: "Staging build passed."},
+			"user joined shows reply": {last: "Here is the summary.", final: "Here is the summary.", byUser: true},
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := newOutcomeRig(t)
+				if tc.card != "" {
+					r.questions["turn-w"] = tc.card
+				}
+				replied(r, "turn-w", tc.last, tc.final, tc.byUser)
+				told := ""
+				for _, note := range r.notes {
+					told += note.Text
+				}
+				if digest := strings.Join(r.pendingDigestTexts(), "|"); told != tc.told || digest != tc.digest || len(r.alerts) != tc.notified {
+					t.Fatalf("told %q digest %q alerts %+v; want %q, %q, %d", told, digest, r.alerts, tc.told, tc.digest, tc.notified)
+				}
+			})
+		}
+	})
+
+	t.Run("respects quiet window and retries failed chat write", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.userWrites()
+		replied(r, "turn-held", "Migration commands ready.", "Migration commands ready.", false)
+		if len(r.notes) != 0 || r.held() != 1 {
+			t.Fatalf("while user writes: notes = %+v held = %d, want held", r.notes, r.held())
+		}
+		r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+		r.tick(r.h)
+		if len(r.notes) != 1 || r.notes[0].Text != "Migration commands ready." {
+			t.Fatalf("after quiet window: notes = %+v, want released tell", r.notes)
+		}
+
+		r = newOutcomeRig(t)
+		r.recordErr = errors.New("chat write failed")
+		replied(r, "turn-retry", "Cluster recovered.", "Cluster recovered.", false)
+		if len(r.notes) != 0 {
+			t.Fatalf("notes = %+v, want failure queued for retry", r.notes)
+		}
+		r.tick(r.h)
+		if len(r.notes) != 1 || r.notes[0].Text != "Cluster recovered." {
+			t.Fatalf("after retry tick: notes = %+v, want retried tell", r.notes)
+		}
+	})
+
+	t.Run("retries failed prerequisite reads and survives restart after write failure", func(t *testing.T) {
+		for name, inject := range map[string]func(*outcomeRig){
+			"TurnFromSessionMessage": func(r *outcomeRig) { *r.sessionMsgErr = errors.New("db busy") },
+			"WakeTurnReply":          func(r *outcomeRig) { *r.replyErr = errors.New("db busy") },
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := newOutcomeRig(t)
+				inject(r)
+				replied(r, "turn-read-err", "Commands ready.", "Commands ready.", false)
+				if len(r.notes) != 0 {
+					t.Fatalf("notes = %+v, want no tell before read recovers", r.notes)
+				}
+				r.tick(r.h)
+				if len(r.notes) != 1 || r.notes[0].Text != "Commands ready." {
+					t.Fatalf("after recovery tick: notes = %+v, want tell", r.notes)
+				}
+			})
+		}
+
+		r := newOutcomeRig(t)
+		r.questions["turn-card-err"] = "Deploy to staging?\nYes\nNo"
+		*r.questionErr = errors.New("db busy")
+		replied(r, "turn-card-err", "Deploy to staging?", "Deploy to staging?", false)
+		if len(r.notes) != 0 {
+			t.Fatalf("notes = %+v, want no tell while open question read failed", r.notes)
+		}
+		r.tick(r.h)
+		if len(r.notes) != 0 {
+			t.Fatalf("after recovery tick: notes = %+v, want repeated card suppressed", r.notes)
+		}
+
+		r = newOutcomeRig(t)
+		r.recordErr = errors.New("chat write failed")
+		replied(r, "turn-restart", "Persisted answer.", "Persisted answer.", false)
+		if len(r.notes) != 0 {
+			t.Fatalf("notes = %+v, want failure persisted", r.notes)
+		}
+		r.o = NewOutcomes(r.o.d)
+		r.h = r.healthLoop(domain.OrchestratorModeV2)
+		r.h.AddTickHook(r.o)
+		r.tick(r.h)
+		if len(r.notes) != 1 || r.notes[0].Text != "Persisted answer." {
+			t.Fatalf("after restart tick: notes = %+v, want restored tell", r.notes)
+		}
+		r.o = NewOutcomes(r.o.d)
+		r.h = r.healthLoop(domain.OrchestratorModeV2)
+		r.h.AddTickHook(r.o)
+		r.tick(r.h)
+		if len(r.notes) != 1 {
+			t.Fatalf("after second restart: notes = %+v, want persisted wake forgotten", r.notes)
+		}
+	})
 }
