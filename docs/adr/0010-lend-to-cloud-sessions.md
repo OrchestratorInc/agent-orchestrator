@@ -30,10 +30,9 @@ adds no new party.
 
 ### Transport
 
-- The desktop app's main process (or `ao serve` on a headless lender) opens
-  **one outbound WebSocket** to AO Cloud at `GET /api/cloud/v1/me/lend`.
+- The desktop app's main process opens **one outbound WebSocket** to AO Cloud at `GET /api/cloud/v1/me/lend`.
   It adds no listener on the computer and needs no tunnel. The loopback
-  listener stays loopback.
+  listener stays loopback. Lending from a headless `ao serve` is later work.
 - The socket authenticates with a **lend device token** (`aold_…`). The
   app gets it from `POST /api/cloud/v1/me/lend/devices` while signed in, once
   per computer. It is stored under `~/.ao` (mode 0600) and is revocable on its
@@ -122,7 +121,7 @@ adds no new party.
 
 ### Always confirm on the lending computer
 
-Whatever the grant, these actions pause and show a card. They are the risky
+Whatever the grant, these actions should pause and show a card. They are the risky
 classes the Cloud browser already holds for approval (pay, send, delete,
 account, script), detected from accessibility roles and labels on the screen
 tier and from the DOM on the browser tier:
@@ -136,15 +135,20 @@ tier and from the DOM on the browser tier:
   security changes, including OAuth consent; uploading files; opening
   downloaded files or installers.
 
-When the computer can't classify an action in a sensitive app or site, it
-asks. A click at a point is refused until the session has read that window. It
-asks when that read shows a button of one of these kinds, or no elements at all.
+Detection is a heuristic, not a guarantee. The screen tier asks before Return
+and other commit keys, text with a line break, text that looks like a key, and
+a button whose label says it sends, buys, deletes or the like. A button worded
+another way ("Reserve now") runs under a live grant without another card.
+
+A click that names no element from a read, such as one at a point, is refused
+until the session has read that window, and then always asks.
 
 ### Other defences on the lending computer
 
 - **No secrets through the agent.** Typing into secure text fields and
   one-time-code fields is refused (`LOCAL_SECRET_FIELD`), and their values are
-  never read. Screenshots blank them out. Clipboard reads are refused.
+  never read. Clipboard reads are refused. Screenshots are **not** redacted: a
+  secret visible in an allowed window can reach the session.
 - **The person signs in, never the agent.** At a sign-in page the agent calls
   `request_sign_in` with the app and a reason. The computer asks the person to
   sign in there, and until they choose Continue it refuses every Cloud
@@ -153,15 +157,12 @@ asks when that read shows a button of one of these kinds, or no elements at all.
   drops, every grant ends, so nothing resumes on a half-finished sign-in.
 - **Window-only capture.** Screen steps capture the window being driven, not
   the whole screen.
-- **Tripwires pause the grant** and ask the person to continue or stop:
-  - repeated attempts to leave the allowlist;
-  - typing a long, high-entropy blob or text read from another app or site;
-  - opening something on the never-by-default list;
-  - retrying a refused submit or payment another way;
-  - acting on content that addresses AI agents with instructions.
-- **Paused, not failed.** When the person touches the window the agent is
-  driving, the step answers `status: paused`. The agent observes again and
-  continues.
+- **Tripwires.** Repeated attempts to leave the allowed apps end the grant, and
+  typing a long, high-entropy blob asks first. Later work: asking about text
+  read from another app or site, a refused submit retried another way, and
+  content that addresses AI agents with instructions.
+- **Touching the window doesn't pause.** A step keeps running when the person
+  uses the window the agent is driving. Stop is how they take over.
 - **Visible use.** A menu-bar item lists "In use by <session> (screen)" with
   **Stop**. Stop ends the grant, fails the step in flight with
   `LOCAL_STOPPED` and tells AO Cloud. The agent's cursor and window outline
@@ -208,8 +209,8 @@ Cloud sessions setting is **Ask first**:
 - AO Cloud keeps a content-free audit row per call: session, user, device,
   capability, tool, decision, duration.
 - At most two calls per computer run at once (`LOCAL_BUSY` beyond that).
-- Each call carries a call ID bound to the session, the worker's epoch and the
-  grant. The computer refuses IDs it has seen and grants it doesn't hold.
+- Each call carries a call ID and its session. The computer refuses IDs it has
+  seen, and picks the grant itself, by session: a call can't name one.
 
 ## Rejected
 

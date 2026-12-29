@@ -8,17 +8,24 @@ import {
 	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, namedElement, otherSelector, parseElements, planCall,
 	readsIn, ScopeRefusal, type Snapshot, TEXT_TOOLS, tokenSnapshot, windowIdOf, type WindowRef,
 } from "./cloud-lend-scope";
+import type { TrayMessageKey } from "./tray-catalog.generated";
 
 export type LendRows = { screen: boolean; browser: boolean };
 
 export type GrantChoice = "once" | "minutes" | "task" | "deny";
 
+/** What a step does, worded in the person's language when its card is shown. */
+export type LendStep = {
+	key: Exclude<Extract<TrayMessageKey, `cloudLend.step${string}`>, "cloudLend.stepInApp">;
+	vars?: Record<string, string | number>;
+};
+
 /** What the person is asked. */
 export type LendCard =
-	| { kind: "grant"; session: SessionRef; task: string; why: string; step: string; app: string; sensitive: boolean }
-	| { kind: "add-app"; session: SessionRef; why: string; step: string; app: string; sensitive: boolean }
+	| { kind: "grant"; session: SessionRef; task: string; why: string; step: LendStep; app: string; sensitive: boolean }
+	| { kind: "add-app"; session: SessionRef; why: string; step: LendStep; app: string; sensitive: boolean }
 	| { kind: "budget"; session: SessionRef; used: number }
-	| { kind: "confirm"; session: SessionRef; why: string; step: string; app: string; reason: ConfirmReason; label?: string }
+	| { kind: "confirm"; session: SessionRef; why: string; step: LendStep; app: string; reason: ConfirmReason; label?: string }
 	| { kind: "sign-in"; session: SessionRef; why: string; app: string };
 
 export type ConfirmReason = "submit" | "button" | "blob" | "point";
@@ -223,20 +230,23 @@ export function looksLikeBlob(tool: string, args: Record<string, unknown>): bool
 	});
 }
 
-function describeStep(tool: string, args: Record<string, unknown>, button?: string): string {
+function describeStep(tool: string, args: Record<string, unknown>, button?: string, point?: boolean): LendStep {
 	switch (tool) {
-		case "type_text": return `Type ${JSON.stringify(String(args.text ?? "").slice(0, 80))}`;
-		case "press_key": return `Press ${String(args.key ?? "a key")}`;
-		case "click": {
-			if (!button) return "Click";
-			return args.x === undefined ? `Click “${button}”` : `Click a point in the window that has “${button}”`;
+		case "type_text": case "set_value": return { key: "cloudLend.stepType", vars: { text: JSON.stringify(String(args.text ?? args.value ?? "").slice(0, 80)) } };
+		case "press_key": case "hotkey": {
+			const keys = [args.key, ...(Array.isArray(args.keys) ? args.keys : [])].filter((key) => typeof key === "string").join("+");
+			return { key: "cloudLend.stepPress", vars: { key: keys.replace(/[\p{C}\s]+/gu, " ").slice(0, 40) } };
 		}
-		case "launch_app": return `Open ${namedApp(args) ?? "an app"}`;
-		case "bring_to_front": return "Bring a window to the front";
-		case "get_window_state": return "Look at a window";
-		case "list_windows": return "List open windows";
-		case "run_steps": return `Take ${Array.isArray(args.steps) ? args.steps.length : "several"} actions`;
-		default: return tool;
+		case "click": return button ? { key: point ? "cloudLend.stepClickPoint" : "cloudLend.stepClickButton", vars: { label: button } } : { key: "cloudLend.stepClick" };
+		case "double_click": return { key: "cloudLend.stepDoubleClick" };
+		case "right_click": return { key: "cloudLend.stepRightClick" };
+		case "scroll": return { key: "cloudLend.stepScroll" };
+		case "drag": return { key: "cloudLend.stepDrag" };
+		case "launch_app": return { key: "cloudLend.stepOpen", vars: { app: namedApp(args) ?? "" } };
+		case "bring_to_front": return { key: "cloudLend.stepFront" };
+		case "get_window_state": return { key: "cloudLend.stepLook" };
+		case "list_windows": return { key: "cloudLend.stepWindows" };
+		default: return { key: "cloudLend.stepBatch", vars: { count: Array.isArray(args.steps) ? args.steps.length : 0 } };
 	}
 }
 
@@ -429,12 +439,12 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(namedElement(action.args));
 			if (!element && CLICK_TOOLS.has(action.tool)) {
-				// A point could be any button there, so one that sends or pays makes it ask.
+				// Nothing read says what is there, so it always asks, and names a button there that sends or pays.
 				const read = lastRead(known, window);
 				if (!read) {
 					throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer doesn't know what is there. Read that window by pid and window_id with get_window_state first, and use an element_token from it if you can.`);
 				}
-				if (!read.elements?.size) unseen = true;
+				unseen = true;
 				for (const item of read.elements?.values() ?? []) button ??= consequentialLabel(item);
 			}
 			if (!element) continue;
@@ -463,7 +473,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		if (signal.aborted) throw signal.reason;
 		const { app, names, button, unseen, steps = 1 } = resolved;
 		if (steps > STEP_BUDGET) throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `One call takes at most ${STEP_BUDGET} steps.`);
-		const step = describeStep(call.tool, args, button);
+		const step = describeStep(call.tool, args, button, unseen);
 		let grant = sessionGrant(call.session.id);
 		if (!grant) {
 			if (!app && call.tool !== "list_windows") {

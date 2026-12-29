@@ -21,7 +21,8 @@ const clip = (text: string, limit = 300) => (text.length > limit ? `${text.slice
 export function cardDialog(card: LendCard, locale: AppLocale): { options: MessageBoxOptions; answer(response: number): GrantChoice | boolean } {
 	const t = cloudLendText(locale);
 	const session = clip(card.session.title || card.session.id, 80);
-	const step = "step" in card ? clip(card.app ? t("cloudLend.stepInApp", { step: card.step, app: card.app }) : card.step) : "";
+	const does = "step" in card ? t(card.step.key, card.step.vars) : "";
+	const step = "step" in card ? clip(card.app ? t("cloudLend.stepInApp", { step: does, app: card.app }) : does) : "";
 	const warning = "sensitive" in card && card.sensitive ? `\n\n⚠ ${t("cloudLend.sensitive", { app: card.app })}` : "";
 	const yesNo = (message: string, detail: string): ReturnType<typeof cardDialog> => ({
 		options: { type: "question", message, detail, buttons: [t("cloudLend.allow"), t("cloudLend.deny")], defaultId: 1, cancelId: 1, noLink: true },

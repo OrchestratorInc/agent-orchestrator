@@ -4,11 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { LendSocket } from "./cloud-lend";
-import { installCloudLend } from "./cloud-lend-main";
+import { type CloudLendMainOptions, installCloudLend } from "./cloud-lend-main";
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
-async function setup() {
+async function setup(overrides: Partial<CloudLendMainOptions> = {}) {
 	const dir = await mkdtemp(path.join(os.tmpdir(), "cloud-lend-main-"));
 	const handlers = new Map<string, Handler>();
 	const sockets: Array<{ url: string; closed: boolean; emit: (event: string, ...args: unknown[]) => void; sent: string[] }> = [];
@@ -44,6 +44,7 @@ async function setup() {
 		inUse: vi.fn(),
 		changed,
 		log: vi.fn(),
+		...overrides,
 	});
 	await lend.ready;
 	const invoke = (channel: string, ...args: unknown[]) => (handlers.get(channel) as Handler)({ sender: "shell" }, ...args);
@@ -72,6 +73,30 @@ describe("cloud lend in the app", () => {
 		const saving = invoke("cloudLend:setScreen", false);
 		expect(sockets[0].closed).toBe(true);
 		await saving;
+	});
+
+	it("runs nothing when Allow is chosen after it was switched off but before that is saved", async () => {
+		let choose: (value: { response: number }) => void = () => undefined;
+		const showMessageBox = vi.fn(() => new Promise<{ response: number }>((resolve) => { choose = resolve; }));
+		const ran: string[] = [];
+		const { invoke, sockets } = await setup({
+			showMessageBox,
+			computerUse: async (_route, _hostId, body) => {
+				ran.push((body as { tool: string }).tool);
+				return { tool: "list_windows", result: { windows: [{ pid: 7, window_id: 1, app_name: "Simulator" }] }, images: [] };
+			},
+		});
+		await invoke("cloudLend:setScreen", true);
+		await vi.waitFor(() => expect(sockets).toHaveLength(1));
+		sockets[0].emit("open");
+		sockets[0].emit("message", Buffer.from(`${JSON.stringify({
+			type: "call", callId: "c1", session: { id: "s1", title: "s1" }, task: "t", capability: "screen", tool: "scroll", arguments: { pid: 7, window_id: 1 }, why: "w",
+		})}\n`));
+		await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
+		const saving = invoke("cloudLend:setScreen", false);
+		choose({ response: 0 });
+		expect(await saving).toMatchObject({ screen: false });
+		expect(ran).not.toContain("scroll");
 	});
 
 	it("answers only the app's own windows", async () => {

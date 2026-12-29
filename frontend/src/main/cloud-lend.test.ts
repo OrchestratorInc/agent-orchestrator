@@ -530,7 +530,7 @@ describe("window scope", () => {
 		const byIndex = await harness.step(socket, "c3", "run_steps", { pid: 7, window_id: 1, steps: [{ set_value: { element_index: 2, value: "x" } }] });
 		expect(byIndex.error).toMatchObject({ code: "LOCAL_SECRET_FIELD" });
 		const send = await harness.step(socket, "c4", "click", { element_token: "s5:3" });
-		expect(harness.cards.at(-1)).toMatchObject({ kind: "confirm", reason: "button", label: "Send", step: "Click “Send”" });
+		expect(harness.cards.at(-1)).toMatchObject({ kind: "confirm", reason: "button", label: "Send", step: { key: "cloudLend.stepClickButton", vars: { label: "Send" } } });
 		expect(send.error).toMatchObject({ code: "LOCAL_CONFIRMATION_DENIED" });
 		const search = await harness.step(socket, "c5", "type_text", { element_token: "s5:4", text: "weather" });
 		expect(search).toMatchObject({ status: "ok" });
@@ -554,8 +554,11 @@ describe("window scope", () => {
 		await step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
 		const same = await step(socket, "c2", "run_steps", { pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:4", target: { element_token: "s5:4" } } }] });
 		expect(same).toMatchObject({ status: "ok" });
+		const byIndex = { pid: 7, window_id: 1, element_index: 4 };
+		expect(await step(socket, "c3", "click", { ...byIndex, target: { element_index: 4 } })).toMatchObject({ status: "ok" });
 		for (const [index, [tool, args]] of ([
 			["run_steps", { pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:4", target: { element_token: "s5:2" } } }] }],
+			["click", { ...byIndex, target: { element_index: 2 } }],
 			["click", { element_token: "s5:4", element_index: 3 }],
 			["click", { element_token: "s5:4", x: 5, y: 5 }],
 			["run_steps", { pid: 7, window_id: 1, steps: [{ double_click: { element_index: 4, target: { name: "Send" } } }] }],
@@ -576,12 +579,12 @@ describe("window scope", () => {
 		expect(cards.at(-1)).toMatchObject({ kind: "confirm", reason: "button", label: "Send" });
 	});
 
-	it("never clicks a point in a window this session hasn't read, and asks when the read shows no elements", async () => {
+	it("never clicks a point in a window this session hasn't read, and always asks before one in a window it has", async () => {
 		const { deps, open, step, cards, calls } = setup({ confirm: false });
 		const run = deps.computerUse;
 		deps.computerUse = vi.fn(async (route, host, body, signal) =>
 			(body as { tool?: string })?.tool === "get_window_state"
-				? { tool: "get_window_state", images: [], result: { pid: 7, window_id: 1, snapshot_id: "s6" } }
+				? { tool: "get_window_state", images: [], result: { pid: 7, window_id: 1, snapshot_id: "s6", elements: [{ element_index: 1, role: "AXButton", label: "Next" }] } }
 				: run(route, host, body, signal));
 		const socket = await open();
 		await step(socket, "c1", "scroll", { pid: 7, window_id: 1 });
@@ -591,6 +594,7 @@ describe("window scope", () => {
 		await step(socket, "c4", "get_window_state", { pid: 7, window_id: 1 });
 		expect(await step(socket, "c5", "click", point)).toMatchObject({ error: { code: "LOCAL_CONFIRMATION_DENIED" } });
 		expect(cards.at(-1)).toMatchObject({ kind: "confirm", reason: "point" });
+		expect(await step(socket, "c6", "run_steps", { pid: 7, window_id: 1, steps: [{ click: { x: 5, y: 5 } }] })).toMatchObject({ error: { code: "LOCAL_CONFIRMATION_DENIED" } });
 		expect(ran(calls, "click")).toHaveLength(0);
 	});
 
