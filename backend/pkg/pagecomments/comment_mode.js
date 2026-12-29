@@ -299,17 +299,27 @@ function createCommentMode(notify, zoomOf) {
       var el = elementOf(node);
       return Boolean(el && el.closest && el.closest(CONTROLS));
     }
+    function rangeIntersectsControl(range) {
+      if (inControl(range.commonAncestorContainer) || inControl(range.startContainer) || inControl(range.endContainer)) return true;
+      var common = elementOf(range.commonAncestorContainer);
+      if (!common || !common.querySelectorAll) return false;
+      var controls = common.querySelectorAll(CONTROLS);
+      for (var i = 0; i < controls.length; i++) {
+        if (range.intersectsNode(controls[i])) return true;
+      }
+      return false;
+    }
     function pickSelection() {
       if (!picking && !select) return;
       if (!picking && selectPressControl) return;
       var range = pageSelection();
       if (!range) return;
-      if (!picking && inControl(range.commonAncestorContainer)) return;
+      if (!picking && rangeIntersectsControl(range)) return;
       // The longest quote a comment sends whole (MAX_SELECTION_LENGTH in artifact-comment-batch.ts).
       var quoted = rangeText(range, 1200);
       var text = quoted.text.replace(/\s+/g, " ").trim();
       if (!text) {
-        clearSelection();
+        if (picking) clearSelection();
         return;
       }
       var pick = range.cloneRange();
@@ -317,7 +327,7 @@ function createCommentMode(notify, zoomOf) {
       pick.setStart(quoted.first.node, quoted.first.offset);
       if (quoted.cut) pick.setEnd(quoted.cut.node, quoted.cut.offset);
       remember(text, pick);
-      clearSelection();
+      if (picking) clearSelection();
       pendingRange = pick;
       picked = pick;
       paintPending();
@@ -569,12 +579,17 @@ function createCommentMode(notify, zoomOf) {
           if (!select || commentUi(e.target)) return;
           if (type === "mousedown") {
             if (!primary(e)) return;
+            pressing = true;
             selectPressControl = inControl(e.target);
             if (pendingQuote !== null || picked !== null) notify("ao/commentDismiss", {});
           } else if (type === "mouseup" && primary(e)) {
-            if (!selectPressControl) scheduleSelectionPick();
+            var fromControl = selectPressControl;
+            selectPressControl = false;
+            pressing = false;
+            if (!fromControl) scheduleSelectionPick();
           } else if (type === "pointercancel") {
             selectPressControl = false;
+            pressing = false;
           }
           return;
         }
