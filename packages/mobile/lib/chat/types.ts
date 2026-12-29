@@ -338,6 +338,8 @@ export type McpServer = { name: string; status: string; error?: string; failureR
 
 export type BatchedDelivery = { turnId: string; deliveredWithTurnId: string; steerActivityId?: string };
 
+export type ConversationHiddenRow = { id: string; sequence: number; revision: number };
+
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
@@ -351,6 +353,8 @@ export type ConversationSnapshot = {
 	hasMoreBefore: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
+	/** Rows the chat does not show (a returned steer), which the pushed rows' digest still counts. */
+	hiddenRows?: ConversationHiddenRow[];
 	/** Absent on older hosts. */
 	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
