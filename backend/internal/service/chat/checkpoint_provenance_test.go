@@ -368,11 +368,13 @@ func TestCheckpointSupersededSteer(t *testing.T) {
 	// the snapshot. Only the receiving turn's steer activity carries the text.
 	turns, messages := poisonedRows(domain.TurnStateCompleted)
 	latest := turns[0].RequestedAt
+	turns[0].StartedAt = &latest
+	turns[0].RequestedAt = latest.Add(-3 * time.Second)
 	turns[1].RequestedAt = latest.Add(-time.Minute)
 	turns[1].ProviderTurnID = "receiving-turn"
 	messages[2].Sequence, messages[0].Sequence, messages[1].Sequence = 1, 3, 4
 	steer, err := makeSteerActivity("steer", ports.ChatUserMessage{Text: "change direction"}, "queued",
-		steerProviderInput{Text: "change direction"})
+		steerProviderInput{Text: "provider instructions\nchange direction"})
 	if err != nil {
 		t.Fatal(err)
 	}

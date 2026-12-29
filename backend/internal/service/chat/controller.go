@@ -957,8 +957,12 @@ func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(
 				newest = turn
 			}
 		}
+		before := latest.RequestedAt
 		if newest == nil && role == domain.MessageRoleUser {
-			newest = priorSteerTurn(sessionID, turns, activities, *text, observedAt, latest.RequestedAt)
+			if latest.StartedAt != nil && !latest.StartedAt.IsZero() {
+				before = *latest.StartedAt
+			}
+			newest = priorSteerTurn(sessionID, turns, activities, *text, observedAt, before)
 		}
 		if newest == nil || newest.State != domain.TurnStateCompleted {
 			return
@@ -967,7 +971,7 @@ func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(
 			p.requireNewerTurn = true
 			return
 		}
-		if observedAt.Before(latest.RequestedAt) && newest.RequestedAt.Before(latest.RequestedAt) {
+		if observedAt.Before(before) && newest.RequestedAt.Before(latest.RequestedAt) {
 			*text = ""
 		}
 	}
@@ -995,7 +999,7 @@ func priorSteerTurn(
 			turn.State != domain.TurnStateCompleted || turn.ProviderTurnID == "" || !turn.RequestedAt.Before(before) {
 			continue
 		}
-		if input, ok := steerInput(activity); ok && nativeHistoryTextMatches(text, input.text) {
+		if input, ok := steerInput(activity); ok && (nativeHistoryTextMatches(text, input.text) || nativeHistoryTextMatches(text, input.rawText)) {
 			return turn
 		}
 	}
