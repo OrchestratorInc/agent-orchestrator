@@ -70,6 +70,28 @@ describe("FileMediaPreview", () => {
 		expect(onAccessRefused).toHaveBeenCalledTimes(1);
 	});
 
+	it("retries a failed replay at zero even if the opening seek never finished", () => {
+		const source = { kind: "artifact" as const, cloud: true, rawUrl: "https://cp.test/replay.mp4", onAccessRefused: vi.fn() };
+		render(<FileMediaPreview kind="video" path="replay.mp4" sessionId="replay" source={source} version={1} />);
+		const video = screen.getByLabelText<HTMLVideoElement>("replay.mp4");
+		video.currentTime = 45;
+		fireEvent.timeUpdate(video);
+		fireEvent.ended(video);
+
+		video.currentTime = 0;
+		Object.defineProperty(video, "seeking", { value: true });
+		fireEvent.seeking(video);
+		fireEvent.play(video);
+		fireEvent.error(video);
+		expect(source.onAccessRefused).toHaveBeenCalledTimes(1);
+
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		const retry = screen.getByLabelText<HTMLVideoElement>("replay.mp4");
+		fireEvent.loadedMetadata(retry);
+		expect(retry.currentTime).toBe(0);
+		expect(retry).toHaveAttribute("autoplay");
+	});
+
 	it("loads cloud media without CORS, which a localhost control plane does not send", () => {
 		const source = { kind: "artifact" as const, cloud: true, rawUrl: "http://127.0.0.1:8081/api/cloud/v1/artifact-files/t/demo.mp4?v=1", onAccessRefused: vi.fn() };
 		render(<FileMediaPreview kind="video" path="demo.mp4" sessionId="session-1" source={source} version={1} />);

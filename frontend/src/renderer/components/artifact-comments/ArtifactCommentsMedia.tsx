@@ -662,7 +662,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						if (video.paused && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(false);
 					}}
 					onSeeking={(event) => {
-						if (event.currentTarget.paused && event.currentTarget.seeking) waitForFrame();
+						const video = event.currentTarget;
+						if (!video.seeking) return;
+						// A failed replay can remount on Retry before seeked or timeupdate records the return to zero.
+						noteTime(seekTarget(video));
+						if (video.paused) waitForFrame();
 					}}
 					onStalled={(event) => {
 						// A stalled download with frames still in hand keeps showing them.
