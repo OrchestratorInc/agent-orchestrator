@@ -637,9 +637,11 @@ type ConversationTurn struct {
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt is a snapshot-only fact independent of timeline pagination.
-	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
-	State          TurnState `json:"state"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is a snapshot-only fact: the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool      `json:"userPrompted,omitempty"`
+	State        TurnState `json:"state"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`

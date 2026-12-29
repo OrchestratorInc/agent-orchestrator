@@ -180,6 +180,7 @@ import {
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
 	OrchestratorV2Marker,
+	PendingV2Marker,
 	ProviderSwitchMarker,
 	ContinuedMarker,
 	HumanMessage,
@@ -270,7 +271,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
@@ -336,6 +337,7 @@ import {
 	can,
 	isCompaction,
 	orchestratorModeMarker,
+	pendingV2MarkerId,
 	isSteer,
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
@@ -1661,11 +1663,12 @@ function ChatWorkspaceContent({
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
+	const waitsInChat = queuedInChat || (quietWork && Boolean(session?.cloud) && turn?.state === "running");
 	// The daemon sends the user's message ahead of background work, so it waits in the chat, not the
 	// dock, unless a failed turn they started or joined holds the queue.
 	const queuedInline = quietWork && !session?.cloud && !(sendResumesQueue &&
 		(!(wakeTurnIds ?? daemonTurnIds(snapshot)).has(latestSettledTurn?.id ?? "") ||
-			snapshot.items.some((item) => item.turnId === latestSettledTurn?.id && isHumanSteer(item)))) || queuedInChat;
+			snapshot.items.some((item) => item.turnId === latestSettledTurn?.id && isHumanSteer(item)))) || waitsInChat;
 	const visibleQueuedMessages = useMemo(
 		() => queuedInline ? [] : [
 			...queuedMessages.filter(
@@ -2742,22 +2745,22 @@ function ChatWorkspaceContent({
 		[activeRemoteHostId, assetBaseUrl, queuedLocalBaseUrl, snapshot.sessionId],
 	);
 	const queuedPromptActions = useMemo(() => {
-		const waiting = queuedInChat ? [...queuedMessages, ...pendingQueuedMessages] : queuedMessages;
-		if (!queuedInline || (newWorkDisabled && !queuedInChat) || waiting.length === 0) return undefined;
+		const waiting = waitsInChat ? [...queuedMessages, ...pendingQueuedMessages] : queuedMessages;
+		if (!queuedInline || (newWorkDisabled && !waitsInChat) || waiting.length === 0) return undefined;
 		return new Map(waiting.map(({ turnId, message }): [string, QueuedPromptAction] => [turnId, {
 			onEdit: !newWorkDisabled && !turnId.startsWith("local:") && draftPersistenceAvailable && onEditQueuedTurn && (canEditQueuedMessage?.(message) ?? true)
 				? () => beginQueuedEdit(turnId, message.text) : undefined,
 			onDelete: !newWorkDisabled && !turnId.startsWith("local:") && onCancelQueuedTurn && (canCancelQueuedMessage?.(message) ?? true)
 				? () => handleCancelQueuedTurn(turnId) : undefined,
 			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnId === turnId || promoteQueuedTurnPendingTurnId === turnId,
-			...(queuedInChat ? {
+			...(waitsInChat ? {
 				waits: true,
 				error: queuedSteerFailures[turnId],
 				...(canSteerQueuedMessage && !turnId.startsWith("local:") && !steeringQueuedTurnIds?.has(turnId) && (maySteerQueuedMessage?.(message) ?? true)
 					? { onSteer: () => void promoteQueuedTurn(turnId), steerHint } : {}),
 			} : {}),
 		}]));
-	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, queuedInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
+	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, waitsInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
 	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
 	const composerQueuedDock = useMemo(
 		() =>
@@ -3281,6 +3284,7 @@ function ChatWorkspaceContent({
 									workerUpdates={sessionRole === "orchestrator"}
 									hideWakeTurns={quietWork}
 									queuedInline={queuedInline}
+									queuedWaits={waitsInChat}
 									wakeTurnIds={wakeTurnIds}
 									annotationNavigationRef={annotationNavigationRef}
 									composerReserveRef={composerReserveRef}
@@ -3816,7 +3820,7 @@ function turnFlowItems(group: TimelineGroup): ConversationItem[] {
 	const hasTerminalFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error);
 	return group.items.filter((item) => {
 		if (group.subagents?.stepIds.has(item.id)) return false;
-		if (item.id === group.liveProviderFailure?.id) return false;
+		if (item.id === group.liveProviderFailure?.id && !group.liveRowElsewhere) return false;
 		if (hasTerminalFailure && item.kind === "activity" && item.activityKind === "error" && item.summary === group.outcome?.error) return false;
 		return !(
 			hasTerminalFailure &&
@@ -4611,6 +4615,7 @@ export function Timeline({
 	workerUpdates = false,
 	hideWakeTurns = false,
 	queuedInline = false,
+	queuedWaits = false,
 	wakeTurnIds,
 	openingStartedAt,
 	openingStartupLabel,
@@ -4695,6 +4700,7 @@ export function Timeline({
 	hideWakeTurns?: boolean;
 	/** The user's waiting messages show here instead of in the queue dock. */
 	queuedInline?: boolean;
+	queuedWaits?: boolean;
 	/** The turns AO opened; read from the snapshot when not given. */
 	wakeTurnIds?: ReadonlySet<string>;
 	/** When the brief that started this chat was sent; see ChatWorkspaceProps. */
@@ -5871,6 +5877,8 @@ export function Timeline({
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const collapseEmptyTurns = useContext(BubbleReplies);
+	const botEraBubbles = useContext(BotEraLook)?.bubbles;
+	const drawsBubbles = collapseEmptyTurns || Boolean(botEraBubbles);
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
@@ -5911,7 +5919,7 @@ export function Timeline({
 				? { ...group, liveStartupLabel: pendingTurnLabel }
 				: group)
 			// A bot is working from the moment its message is sent, before the daemon has the turn or the agent is up.
-			.map((group) => collapseEmptyTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho)
+			.map((group) => collapseEmptyTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho) && !(queuedWaits && waiting.has(group.turnId))
 				? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt }
 				: group));
 		// A bubbles chat draws no card for a routine's hidden worker, so the record of its
@@ -5922,7 +5930,7 @@ export function Timeline({
 			.filter(stillDraws);
 		const every = drawn;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
-		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
+		const queuedPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
 			(group.turnId?.startsWith("local:") || snapshot.turns.some((turn) => turn.id === group.turnId && turn.state === "queued"))) : undefined;
 		const retried = new Map(snapshot.turns.map((turn) => [turn.id, turn.retryOfTurnId]));
 		// Work sent again after a stop carries on what its first turn was for.
@@ -5933,9 +5941,14 @@ export function Timeline({
 			const since = given.filter((item) => item.turnId === group.turnId && item.sequence >= group.anchor && !answers.has(item.id));
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
+		const facts = { ...turnFacts(snapshot.turns), open: running };
+		const ruledItems = (group: TimelineGroup) => daemonTurns ? shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId), facts) : group.items;
+		const typesReply = (group: TimelineGroup) => { const tail = ruledItems(group).at(-1); return tail?.kind === "message" && tail.role === "assistant" && tail.streaming && tail.text.trim() !== ""; };
+		// A waiting message takes the working row only when no running turn draws its own.
+		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && ((Boolean(group.liveStartupLabel || group.liveProviderFailure) && ruledItems(group).some((item) => !answers.has(item.id))) || typesReply(group) || userAwaits(...awaitedWork(group)))) ? undefined : queuedPrompt;
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
-				const ruled = shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId));
+				const ruled = ruledItems(group);
 				const items = ruled.some((item) => answers.has(item.id)) ? ruled.filter((item) => !answers.has(item.id)) : ruled;
 				const awaited = group === nextPrompt || (group.live && !nextPrompt && userAwaits(...awaitedWork(group)));
 				const answered = group.live && group.turnId !== undefined && daemonTurns.has(group.turnId) && group.items.length > 0 &&
@@ -5944,7 +5957,12 @@ export function Timeline({
 				if (items === group.items) return [awaited ? { ...turn, awaited } : turn];
 				return items.length > 0 || awaited ? [{ ...turn, awaited, items: [...items] }] : [];
 			})
-			: drawn;
+			// In V1, a stretch the chat spent in V2 still shows only what V2 showed.
+			: !wakeTurnIds ? drawn : drawn.flatMap((group) => {
+				const items = shownWakeItems(group.items, group.outcome, wakeTurnIds, false, facts);
+				if (items === group.items) return [group];
+				return items.length > 0 || group.live ? [{ ...group, items: [...items] }] : [];
+			});
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
 		// so the daemon's records of it would only repeat them: its termination while the row
@@ -5975,11 +5993,12 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
-		return { ...collapsed, visibleGroups: withLiveRowLast(collapsed.visibleGroups, hideWakeTurns) };
-	}, [grouped, hideWakeTurns]);
+		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);
+		return { ...collapsed, visibleGroups: withLiveRowLast(sharing, hideWakeTurns) };
+	}, [drawsBubbles, grouped, hideWakeTurns]);
 	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -6422,6 +6441,7 @@ export function Timeline({
 	// while its members hold, so the row gaps and the stamped messages update only when a stamp comes or goes.
 	const timeStamped = useStableSet(useMemo(() => (bubbleReplies ? timeStampedMessageIds(groups.flatMap((group) => group.items.filter(stampable)), stampedSince) : NO_TIME_STAMPS), [bubbleReplies, groups, stampedSince]));
 	const timeStamps = useTimeStamps(timeStamped);
+	const pendingMarker = useMemo(() => pendingV2MarkerId(snapshot), [snapshot]);
 	const continuesTurn = useMemo(() => groups.map((_, index) => continuesTurnAbove(groups, index)), [groups]);
 	const rowGapsAbove = useMemo(
 		() => (paddedRows
@@ -7830,6 +7850,7 @@ export function Timeline({
 				data-telemetry-surface="chat"
 				style={virtualized ? { overflowAnchor: "none" } : undefined}
 			>
+				<PendingV2Marker.Provider value={pendingMarker}>
 				{/* Before the settle snapshot: its restore reads how far this one moved the view. */}
 				<HistoryAnchorSnapshot historyKey={`${oldestRow}:${hasOlder ? 1 : 0}`} capture={captureHistoryAnchor} restore={restoreHistoryAnchor} />
 				<TurnSettleSnapshot liveKey={groups.find((group) => group.live)?.key} capture={captureSettle} restore={restoreSettle} />
@@ -8043,6 +8064,7 @@ export function Timeline({
 						data-testid="chat-prompt-spacer"
 					/>
 				</div>
+				</PendingV2Marker.Provider>
 			</div>
 			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
 			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
@@ -8548,7 +8570,7 @@ const TurnGroup = memo(function TurnGroup({
 				)
 		: undefined;
 	// Setup and a provider retry say so on the live row before anything else.
-	const liveRowTaken = Boolean(startup || group.liveStartupLabel || group.liveProviderFailure);
+	const liveRowTaken = Boolean(startup || group.liveStartupLabel || group.liveProviderFailure || group.liveRowElsewhere);
 	// A compaction under way takes over the live row ("Compacting conversation 1m")
 	// instead of drawing a row of its own; its row joins the turn when it settles.
 	// While the live row says something else, it keeps its own running row.
@@ -8809,7 +8831,7 @@ const TurnGroup = memo(function TurnGroup({
 	const tailItem = tail?.items[0];
 	const quiet = hideWakeTurns && !group.awaited;
 	const typing = Boolean(quiet && tailIsReply && tailItem?.kind === "message" && tailItem.streaming && !rendersNothing(tail!));
-	const showsLiveRow = Boolean(group.live) && (!quiet || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
+	const showsLiveRow = Boolean(group.live) && !group.liveRowElsewhere && (!quiet || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
 	const planStep = group.live && !quiet ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
 	const replyReplacesStatus = !quiet && !group.answered && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
 		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
@@ -8975,7 +8997,7 @@ const TurnGroup = memo(function TurnGroup({
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			{!workingAboveReply && !replyReplacesStatus && (liveRowOnly || !group.liveRowBelow) && !group.splitBySteer ? (
+			{!workingAboveReply && !replyReplacesStatus && (!group.liveRowElsewhere || startup) && (liveRowOnly || !group.liveRowBelow) && !group.splitBySteer ? (
 				<AnimatePresence initial={false} mode="popLayout">
 					{workingRow ? (
 						<LiveRowPresence
@@ -9337,7 +9359,9 @@ function BotEraGroup({ look, bot, bubbles, children }: { look: { face: ReactNode
 	if (!look && !bot) {
 		return (
 			<HideTurnChanges.Provider value={false}>
-				<BubbleReplies.Provider value={false}>{children}</BubbleReplies.Provider>
+				<LiveWorkingMarkOverride.Provider value={undefined}>
+					<BubbleReplies.Provider value={false}>{children}</BubbleReplies.Provider>
+				</LiveWorkingMarkOverride.Provider>
 			</HideTurnChanges.Provider>
 		);
 	}
@@ -9528,6 +9552,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.awaited === b.awaited &&
 		a.answered === b.answered &&
 		a.liveRowBelow === b.liveRowBelow &&
+		a.liveRowElsewhere === b.liveRowElsewhere &&
 		(a.liveRowOf === b.liveRowOf || Boolean(a.liveRowOf && b.liveRowOf && sameGroup(a.liveRowOf, b.liveRowOf))) &&
 		a.switchReplacesOutcome === b.switchReplacesOutcome &&
 		a.switchPending === b.switchPending &&
@@ -9869,6 +9894,8 @@ type TimelineGroup = {
 	liveRowBelow?: true;
 	/** That last row: the turn whose working row it draws. */
 	liveRowOf?: TimelineGroup;
+	/** A turn running below this one draws the chat's working row, so this one draws none. */
+	liveRowElsewhere?: true;
 	outcome?: {
 		/**
 		 * `unknown`: the controller stopped while the turn ran, so nothing reported how it ended.
@@ -10431,24 +10458,47 @@ function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: Readonl
 	return merged.length === groups.length ? groups : merged;
 }
 
-/** A live turn's working row goes under what arrived after the turn, as the chat's last row. */
+const drawsLiveRow = (group: TimelineGroup, quietWork: boolean) =>
+	Boolean(group.live && !group.folded && (!quietWork || group.awaited || group.liveProviderFailure));
+
+/** Turns running at once share one working row: the last one's, or the last with rows when that one has none yet. */
+function withOneLiveRow(groups: TimelineGroup[], quietWork: boolean): TimelineGroup[] {
+	const draws = (group: TimelineGroup) => drawsLiveRow(group, quietWork);
+	if (groups.filter(draws).length < 2) return groups;
+	const withRows = groups.findLastIndex((group) => draws(group) && group.items.length > 0);
+	const keeps = withRows < 0 ? groups.findLastIndex(draws) : withRows;
+	const displaced = new Set(groups.filter((group, index) => index !== keeps && draws(group)).map((group) => group.key));
+	return groups.flatMap((group, index) => {
+		if (index === keeps) return [group];
+		const held = group.turnCompactions?.liveRowGroup;
+		const freed = held && displaced.has(held)
+			? { ...group, turnCompactions: { items: group.turnCompactions!.items } }
+			: group;
+		if (!draws(group)) return [freed];
+		return group.items.length > 0 || group.plan ? [{ ...freed, liveRowElsewhere: true as const }] : [];
+	});
+}
+
+/** A live turn's working row goes under what arrived after the turn, but above a switch line: that turn began before it. */
 function withLiveRowLast(groups: TimelineGroup[], quietWork: boolean): TimelineGroup[] {
-	const at = groups.findLastIndex((group) => group.live && !group.folded && (!quietWork || group.awaited || Boolean(group.liveProviderFailure)));
+	const at = groups.findLastIndex((group) => !group.liveRowElsewhere && drawsLiveRow(group, quietWork));
 	const turn = groups[at];
 	if (!turn || turn.items.length === 0 || turn.liveStartupLabel) return groups;
-	if (!groups.slice(at + 1).some((group) => group.items.length > 0)) return groups;
+	const line = groups.findIndex((group, index) => index > at && group.items.some(orchestratorModeMarker));
+	const end = line < 0 ? groups.length : line;
+	if (!groups.slice(at + 1, end).some((group) => group.items.length > 0)) return groups;
 	const above: TimelineGroup = { ...turn, liveRowBelow: true };
 	const row: TimelineGroup = {
 		key: `${turn.key}:live-row`,
 		turnId: turn.turnId,
-		anchor: groups.at(-1)!.anchor + 0.0005,
+		anchor: groups[end - 1]!.anchor + 0.0005,
 		items: [],
 		live: true,
 		liveStartedAt: turn.liveStartedAt,
 		awaited: turn.awaited,
 		liveRowOf: above,
 	};
-	return [...groups.slice(0, at), above, ...groups.slice(at + 1), row];
+	return [...groups.slice(0, at), above, ...groups.slice(at + 1, end), row, ...groups.slice(end)];
 }
 
 function collapseEmptyModeSwitches(groups: TimelineGroup[]) {

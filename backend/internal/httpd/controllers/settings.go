@@ -21,6 +21,7 @@ type SettingsService interface {
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetBrowserScripts(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetBackgroundCI(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -46,6 +47,8 @@ type SettingsController struct {
 	// Orchestrators marks each orchestrator's conversation when Orchestrator
 	// V2 is turned off; nil leaves the conversations unmarked.
 	Orchestrators OrchestratorModeMarker
+	// BrowserScriptsAvailable reports whether the desktop can run scripts; nil means it can.
+	BrowserScriptsAvailable func() bool
 }
 
 // OrchestratorModeMarker marks, in each project's orchestrator conversation,
@@ -60,6 +63,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	r.Patch("/settings/browser-scripts", c.setBrowserScripts)
 	c.registerSharedSkills(r)
 	r.Patch("/settings/background-ci", c.setBackgroundCI)
 	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
@@ -161,6 +165,21 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+func (c *SettingsController) browserScripts(snapshot settingssvc.Snapshot) *bool {
+	if c.BrowserScriptsAvailable != nil && !c.BrowserScriptsAvailable() {
+		return nil
+	}
+	return &snapshot.BrowserScripts
+}
+
+func (c *SettingsController) setBrowserScripts(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/browser-scripts")
+		return
+	}
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/browser-scripts", "BROWSER_SCRIPTS_INVALID", nil, c.Svc.SetBrowserScripts)
+}
+
 func (c *SettingsController) setBackgroundCI(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/background-ci")
@@ -200,7 +219,7 @@ func (c *SettingsController) patchOptionalSwitch(w http.ResponseWriter, r *http.
 		return
 	}
 	snapshot, err := set(r.Context(), *req.Enabled)
-	if errors.Is(err, unsupported) {
+	if err != nil && errors.Is(err, unsupported) {
 		// The service has the setter but its store cannot save it.
 		apispec.NotImplemented(w, r, "PATCH", path)
 		return
@@ -523,6 +542,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ClaudeInChrome:         claudeInChromeModeToWire(snapshot.ClaudeInChrome),
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
+		BrowserScripts:         c.browserScripts(snapshot),
 		BackgroundCI:           snapshot.BackgroundCI,
 		NotificationsRevamp:    snapshot.NotificationsRevamp,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),

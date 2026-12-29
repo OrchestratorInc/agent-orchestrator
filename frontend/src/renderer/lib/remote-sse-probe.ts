@@ -38,7 +38,8 @@ export function probeRemoteSse(
 		};
 		source.onmessage = delivered;
 		for (const name of eventNames) source.addEventListener(name, delivered);
-		for (const name of ["ready", "cursor", "heartbeat"]) source.addEventListener(name, verify);
+		// A caller that also routes one of these gets it through `delivered`, which verifies too.
+		for (const name of ["ready", "cursor", "heartbeat"]) if (!eventNames.includes(name)) source.addEventListener(name, verify);
 		source.onerror = fail;
 		timeout = setTimeout(fail, 15_000);
 	} catch {
