@@ -420,15 +420,17 @@ export function startCloudLend(deps: CloudLendDeps) {
 		for (const action of plan.actions) {
 			const other = otherSelector(action);
 			if (other) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: point at the element once, with its element_token, not also with ${other}.`);
-			const element = elementOf(known, action.token, action.index, action.window);
+			// A pid alone names no window when its app has several open.
+			const oneWindow = action.window?.windowId || listed.filter((item) => windowIdOf(item.pid) === action.window?.pid).length === 1;
+			const window = oneWindow ? action.window : undefined;
+			const element = elementOf(known, action.token, action.index, window);
 			if (!element && (TEXT_TOOLS.has(action.tool) || action.token || action.index !== undefined)) {
 				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer can't tell which element that is. Read the window with get_window_state and use an element_token from it.`);
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(namedElement(action.args));
 			if (!element && CLICK_TOOLS.has(action.tool)) {
 				// A point could be any button there, so one that sends or pays makes it ask.
-				const oneWindow = action.window?.windowId || listed.filter((item) => windowIdOf(item.pid) === action.window?.pid).length === 1;
-				const read = oneWindow ? lastRead(known, action.window) : undefined;
+				const read = lastRead(known, window);
 				if (!read) {
 					throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer doesn't know what is there. Read that window by pid and window_id with get_window_state first, and use an element_token from it if you can.`);
 				}

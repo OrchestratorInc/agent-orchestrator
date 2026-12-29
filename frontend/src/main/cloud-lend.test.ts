@@ -204,6 +204,18 @@ describe("cloud lend", () => {
 		expect(deps.ask).toHaveBeenCalledTimes(1);
 	});
 
+	it("doesn't run a step whose grant expired while its confirmation was open", async () => {
+		const { deps, open, step, advance, calls } = setup({ answer: "minutes" });
+		const socket = await open();
+		await step(socket, "c1", "scroll", { pid: 7 });
+		deps.confirm = vi.fn(async () => {
+			advance(16 * 60_000);
+			return true;
+		});
+		expect(await step(socket, "c2", "press_key", { pid: 7, key: "Return" })).toMatchObject({ error: { code: "LOCAL_STOPPED" } });
+		expect(calls.filter((call) => (call.body as { tool?: string })?.tool === "press_key")).toHaveLength(0);
+	});
+
 	it("a 15-minute grant expires, and a turn's end ends a task grant", async () => {
 		const minutes = setup({ answer: "minutes" });
 		let socket = await minutes.open();
@@ -569,6 +581,26 @@ describe("window scope", () => {
 		expect(await step(socket, "c5", "click", point)).toMatchObject({ error: { code: "LOCAL_CONFIRMATION_DENIED" } });
 		expect(cards.at(-1)).toMatchObject({ kind: "confirm", reason: "point" });
 		expect(ran(calls, "click")).toHaveLength(0);
+	});
+
+	it("needs the window_id for an element_index or a point when the app has several windows", async () => {
+		const harness = withReads(setup());
+		const run = harness.deps.computerUse;
+		harness.deps.computerUse = vi.fn(async (route, host, body, signal) =>
+			(body as { tool?: string })?.tool === "list_windows"
+				? { ...WINDOWS, result: { windows: [...WINDOWS.result.windows, { pid: 7, window_id: 3, app_name: "Simulator", title: "iPad" }] } }
+				: run(route, host, body, signal));
+		const socket = await harness.open();
+		await harness.step(socket, "read", "get_window_state", { pid: 7, window_id: 1 });
+		for (const [index, [tool, args]] of ([
+			["set_value", { pid: 7, element_index: 4, value: "x" }],
+			["click", { pid: 7, element_index: 4 }],
+			["click", { pid: 7, x: 5, y: 5 }],
+			["run_steps", { pid: 7, steps: [{ click: { element_index: 4 } }] }],
+		] as const).entries()) {
+			expect((await harness.step(socket, `pid-${index}`, tool, args)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		}
+		expect(await harness.step(socket, "named", "set_value", { pid: 7, window_id: 1, element_index: 4, value: "x" })).toMatchObject({ status: "ok" });
 	});
 
 	it("confirms a consequential button found by its name", async () => {
