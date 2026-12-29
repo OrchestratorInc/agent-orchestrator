@@ -372,7 +372,7 @@ function ReviewDetailContent() {
 		if (!post) return;
 		const { comment } = target;
 		await post({ number: providerPR.number, url: providerPR.url }, body, comment.kind === "inline" ? comment.threadId : undefined);
-		setReplyTarget(undefined);
+		setReplyTarget((current) => current === target ? undefined : current);
 		await reload();
 	};
 	const hostKey = routeHostId ?? currentHostId ?? "";

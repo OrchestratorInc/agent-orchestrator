@@ -16,6 +16,7 @@ const fixtures = vi.hoisted(() => ({
 	getSessionPR: vi.fn(async (): Promise<unknown[]> => []),
 	loadPRDetails: vi.fn(async (): Promise<void> => {}),
 	sendMessage: vi.fn(async () => {}),
+	postPRComment: vi.fn(async () => {}),
 	triggerSessionReview: vi.fn(async () => ({ created: true })),
 	mergeSessionPR: vi.fn(async (): Promise<unknown> => ({ queued: false })),
 	changePRState: vi.fn(async (): Promise<string | undefined> => undefined),
@@ -79,6 +80,7 @@ vi.mock("./api", () => ({
 		reviewerSurface: fixtures.reviewerSurface,
 	} as unknown as SessionReviews)),
 	getSessionPR: fixtures.getSessionPR,
+	postPRComment: fixtures.postPRComment,
 	loadPRDetails: fixtures.loadPRDetails,
 	getSession: fixtures.getSession,
 	sessionTitle: (session: DashboardSession) => session.displayName ?? session.id,
@@ -993,6 +995,26 @@ describe("the PR page", () => {
 			await render();
 			await act(async () => { await byType("SwipeToMerge")[0].props.onMerge(); });
 			expect(byType("PRNextStepDock")[0]?.props.error ?? renderer!.root.findAll((node) => node.props.testID === "pr-dock-error").length).toBeTruthy();
+		});
+
+		it("leaves a reopened reply in place when an earlier post finishes", async () => {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			const post = Promise.withResolvers<void>();
+			fixtures.postPRComment.mockReturnValueOnce(post.promise);
+			await render("comments");
+			const comment = { key: "c1", kind: "conversation" };
+			const reply = () => renderer!.root.find((node) => typeof node.props.onReply === "function").props.onReply({ comment });
+			const dock = () => byType("ReviewReplyDock")[0];
+			act(() => { reply(); });
+			let pending!: Promise<void>;
+			act(() => { pending = dock().props.onSend("First reply"); });
+			act(() => { dock().props.onClose(); });
+			act(() => { reply(); });
+			const reopened = dock().props.target;
+			await act(async () => { post.resolve(); await pending; });
+			expect(dock().props.target).toBe(reopened);
+			await act(async () => { await dock().props.onSend("Second reply"); });
+			expect(byType("ReviewReplyDock")).toHaveLength(0);
 		});
 
 		it("gives the bottom to the reply box while a reply is written", async () => {
