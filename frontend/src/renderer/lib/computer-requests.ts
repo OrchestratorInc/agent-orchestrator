@@ -10,10 +10,9 @@ async function call<T>(baseUrl: string, account: string, path: string, body?: un
 		cache: "no-store",
 		signal: AbortSignal.timeout(45_000),
 	}, account);
-	const answer = await response.json().catch(() => ({})) as T & { code?: string; message?: string; error?: { code?: string; message?: string } };
+	const answer = await response.json().catch(() => ({})) as T & { code?: string; message?: string };
 	if (!response.ok && !(path === "" && computerRequestsAbsent(response.status))) {
-		const error = answer.error ?? answer;
-		throw new AoError(error.code ?? "COMPUTER_REQUEST_FAILED", error.message ?? `Orchestrator Cloud answered ${response.status}.`);
+		throw new AoError(answer.code ?? "COMPUTER_REQUEST_FAILED", answer.message ?? `Orchestrator Cloud answered ${response.status}.`);
 	}
 	return { status: response.status, body: answer };
 }

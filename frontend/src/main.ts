@@ -5361,6 +5361,7 @@ function notifyRenderersOfCloudSession(
 	signIn?: import("./shared/cloud-account").CloudSignInContext,
 ): void {
 	pendingCloudSignIn.note(account, signIn);
+	cloudLend?.refresh();
 	// Share URLs belong to the account that made them: they go when it signs
 	// out or someone else signs in. The first notice of a run has no account
 	// to compare with; the store itself never shows another account's (its

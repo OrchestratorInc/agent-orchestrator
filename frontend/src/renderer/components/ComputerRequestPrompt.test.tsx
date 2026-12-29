@@ -43,7 +43,7 @@ it("answers the exact task it showed, without taking focus", async () => {
 
 it("signs a machine that turns out signed out in first, and never opens a link that isn't for its code", async () => {
 	const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-	mocks.answer = { status: 409, body: { code: "HOST_SIGNED_OUT", message: "Sign in on build-box first." } };
+	mocks.answer = { status: 409, body: { error: "Conflict", code: "HOST_SIGNED_OUT", message: "Sign in on build-box first." } };
 	mocks.one = { ...task, signedOut: true };
 	mocks.link = { url: "https://evil.test/device?user_code=OTHER", code: "WXYZ-7788", expiresAt: "2026-12-29T00:10:00Z" };
 	open();

@@ -78,6 +78,28 @@ describe("cloud lend device", () => {
 		expect(JSON.parse(await readFile(path.join(dir, CLOUD_LEND_FILE), "utf8"))).toMatchObject({ rows: { screen: true } });
 	});
 
+	it("stays off when switching off can't be saved, and says the saved switch is still on", async () => {
+		const { dir, deps, device } = await setup();
+		await device.setScreen(true);
+		await writeFile(path.join(dir, "file"), "");
+		deps.dataDir = () => path.join(dir, "file", "below");
+		await expect(device.setScreen(false)).rejects.toThrow();
+		expect(device.rows().screen).toBe(false);
+		expect((await device.status()).screen).toBe(true);
+	});
+
+	it("ends off when switched off while it was still registering", async () => {
+		let answer: (value: { status: number; body: string }) => void = () => undefined;
+		const { device } = await setup({ request: () => new Promise((resolve) => { answer = resolve; }) });
+		const on = device.setScreen(true);
+		const off = device.setScreen(false);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		answer({ status: 201, body: JSON.stringify({ token: "aold_x" }) });
+		await Promise.all([on, off]);
+		expect(device.rows().screen).toBe(false);
+		expect((await device.status()).screen).toBe(false);
+	});
+
 	it("forgets a revoked token and switches the row off", async () => {
 		const { device, deps } = await setup();
 		await device.setScreen(true);

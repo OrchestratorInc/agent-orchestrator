@@ -39,7 +39,10 @@ const OFF: LendRows = { screen: false, browser: false };
 
 export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 	let stored: Stored | undefined;
-	let writing = Promise.resolve();
+	let changing: Promise<unknown> = Promise.resolve();
+	/** Switching off counts at once; the file, and what Settings shows, follow. */
+	let held = false;
+	let latest = 0;
 	const file = () => path.join(deps.dataDir(), CLOUD_LEND_FILE);
 
 	const load = async (): Promise<Stored> => {
@@ -62,16 +65,25 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 		return stored;
 	};
 
-	const save = (next: Stored) => {
+	const save = async (next: Stored) => {
+		await mkdir(deps.dataDir(), { recursive: true, mode: 0o700 });
+		const staging = `${file()}.${process.pid}.tmp`;
+		await writeFile(staging, JSON.stringify(next), { mode: 0o600 });
+		await chmod(staging, 0o600);
+		await rename(staging, file());
 		stored = next;
-		writing = writing.catch(() => undefined).then(async () => {
-			await mkdir(deps.dataDir(), { recursive: true, mode: 0o700 });
-			const staging = `${file()}.${process.pid}.tmp`;
-			await writeFile(staging, JSON.stringify(next), { mode: 0o600 });
-			await chmod(staging, 0o600);
-			await rename(staging, file());
+	};
+
+	/** One change at a time, each from what the one before it saved. */
+	const change = (on: boolean, next: (current: Stored) => Promise<Stored> | Stored): Promise<void> => {
+		const mine = ++latest;
+		if (!on) held = true;
+		const run = changing.catch(() => undefined).then(async () => {
+			await save(await next(await load()));
+			if (mine === latest) held = false;
 		});
-		return writing;
+		changing = run;
+		return run;
 	};
 
 	const register = async (current: Stored, account: string): Promise<Stored> => {
@@ -100,18 +112,20 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 		},
 		/** The rows now, for the lender (sync: loaded before it starts). */
 		rows(): LendRows {
-			return stored ? { ...stored.rows } : { ...OFF };
+			return stored && !held ? { ...stored.rows } : { ...OFF };
 		},
 		load,
 		/** Switches the screen row; switching it on registers this computer first. */
-		async setScreen(on: boolean): Promise<void> {
-			let current = await load();
-			if (on) {
-				const account = await deps.account();
-				if (!account) throw new AoError("CLOUD_LEND_SIGNED_OUT", "Sign in to Orchestrator Cloud to use this.");
-				if (!current.token || current.account !== account) current = await register(current, account);
-			}
-			await save({ ...current, rows: { screen: on, browser: false } });
+		setScreen(on: boolean): Promise<void> {
+			return change(on, async (saved) => {
+				let current = saved;
+				if (on) {
+					const account = await deps.account();
+					if (!account) throw new AoError("CLOUD_LEND_SIGNED_OUT", "Sign in to Orchestrator Cloud to use this.");
+					if (!current.token || current.account !== account) current = await register(current, account);
+				}
+				return { ...current, rows: { screen: on, browser: false } };
+			});
 		},
 		/** This computer's device and token for the signed-in account, if registered. */
 		async device(): Promise<{ deviceId: string; token: string } | null> {
@@ -124,9 +138,8 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 			}
 		},
 		/** AO Cloud revoked the token: forget it and switch every row off. */
-		async forget(): Promise<void> {
-			const current = await load();
-			await save({ version: 1, deviceId: current.deviceId, rows: { ...OFF } });
+		forget(): Promise<void> {
+			return change(false, (current) => ({ version: 1, deviceId: current.deviceId, rows: { ...OFF } }));
 		},
 	};
 }

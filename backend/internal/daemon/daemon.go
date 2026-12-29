@@ -1728,7 +1728,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			}
 			return state.AccountTokenOwner
 		},
-		DesktopUser: func() string { return telemetryIdentity.Snapshot().CloudUserID },
+		DesktopUser: func() string {
+			if telemetryIdentity == nil {
+				return ""
+			}
+			return telemetryIdentity.Snapshot().CloudUserID
+		},
 	}
 	defer cloudSignIn.Close()
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{

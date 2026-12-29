@@ -118,6 +118,14 @@ export function namedElement(args: Record<string, unknown>): ElementInfo {
 	return { role: text(["role"]) || "button", label: text(["name", "label", "title", "text"]) };
 }
 
+/** A second way of pointing at an element beside its token or index, which the driver might follow instead. */
+export function otherSelector(action: LendAction): string | undefined {
+	if (action.token && action.index !== undefined && Number(action.token.split(":")[1]) !== action.index) return "element_index";
+	if (!TEXT_TOOLS.has(action.tool)) return undefined;
+	const given = [action.args, record(action.args.target)];
+	return ["role", "name", "label", "title", "x", "y"].find((key) => given.some((item) => isSet(item, key)));
+}
+
 /** A run_steps step's tool and arguments, written {tool, args} or {<tool>: args}. */
 function stepAction(step: Record<string, unknown>): { name: string; args: Record<string, unknown> } {
 	if (typeof step.tool === "string") return { name: step.tool, args: record(step.args) };
@@ -224,7 +232,7 @@ export function parseElements(state: Record<string, unknown>): Map<number, Eleme
 			if (!Number.isInteger(index)) continue;
 			const label = ["label", "title", "name", "identifier", "description", "placeholder"]
 				.map((key) => element[key]).filter((value): value is string => typeof value === "string" && !!value).join(" ");
-			elements.set(index, { role: String(element.role ?? element.subrole ?? ""), label });
+			elements.set(index, { role: [element.role, element.subrole].filter((value) => typeof value === "string" && value).join(" "), label });
 		}
 		return elements;
 	}

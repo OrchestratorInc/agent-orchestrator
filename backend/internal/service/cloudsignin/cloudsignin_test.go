@@ -51,7 +51,12 @@ cat "` + dir + `/answer"
 		t.Fatal(err)
 	}
 	refused(domain.CloudSignInOtherAccount, ErrOtherAccount)
-	if err := os.Remove(login); err != nil {
+	if err := os.WriteFile(login, []byte(`{"userId":"user_1","refreshToken":"r"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused(domain.CloudSignInSignedIn, ErrSignedIn)
+	// Expired: the owner can sign it in again.
+	if err := os.WriteFile(login, []byte(`{"userId":"user_1","refreshToken":""}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

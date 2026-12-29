@@ -58,7 +58,11 @@ func (s *Service) State() (domain.CloudSignInState, domain.CloudSignInOutcome) {
 	s.mu.Lock()
 	outcome := s.outcome
 	s.mu.Unlock()
-	owner, desktop, saved := s.Owner(), s.DesktopUser(), s.savedUser()
+	owner, desktop := s.Owner(), s.DesktopUser()
+	saved, expired := s.savedUser()
+	if expired && saved == owner {
+		saved = ""
+	}
 	switch {
 	case owner == "":
 		return domain.CloudSignInUnknown, outcome
@@ -70,16 +74,18 @@ func (s *Service) State() (domain.CloudSignInState, domain.CloudSignInOutcome) {
 	return domain.CloudSignInSignedOut, outcome
 }
 
-func (s *Service) savedUser() string {
+// savedUser is the account ao login saved, and whether that sign-in expired.
+func (s *Service) savedUser() (string, bool) {
 	data, err := os.ReadFile(filepath.Join(s.DataDir, "cli-login.json")) //nolint:gosec // fixed file under the AO data dir.
 	if err != nil {
-		return ""
+		return "", false
 	}
 	var login struct {
-		UserID string `json:"userId"`
+		UserID       string `json:"userId"`
+		RefreshToken string `json:"refreshToken"`
 	}
 	_ = json.Unmarshal(data, &login)
-	return login.UserID
+	return login.UserID, login.RefreshToken == ""
 }
 
 // Start asks the sign-in provider for a new link and code, ending an earlier attempt. The sign-in is kept only

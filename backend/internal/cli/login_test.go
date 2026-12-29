@@ -475,6 +475,9 @@ func TestHostsSaysWhenNotSignedInOrTheSignInExpired(t *testing.T) {
 	if _, err := f.exec(t, "hosts"); !errors.Is(err, errSignInExpired) {
 		t.Fatalf("err = %v, want %v", err, errSignInExpired)
 	}
+	if login, err := readCLILogin(); err != nil || login.RefreshToken != "" || login.UserID == "" {
+		t.Fatalf("saved sign-in = %+v, %v; want the account without its token", login, err)
+	}
 }
 
 func TestRemoteOnAddsThisMachineToTheAccount(t *testing.T) {

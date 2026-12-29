@@ -5,7 +5,7 @@
 // computer: the row, the grant, its apps and budget, and the confirmations.
 // AO Cloud and the sandbox can't switch any of it on or widen it.
 import {
-	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, namedElement, parseElements, planCall,
+	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, namedElement, otherSelector, parseElements, planCall,
 	readsIn, ScopeRefusal, type Snapshot, TEXT_TOOLS, tokenSnapshot, windowIdOf, type WindowRef,
 } from "./cloud-lend-scope";
 
@@ -86,7 +86,6 @@ const CLOSE_REPLACED = 4001;
 const CLOSE_REVOKED = 4003;
 const MAX_RESULT_BYTES = 1 << 20;
 const MAX_IMAGE_BASE64 = Math.ceil((10 * 1024 * 1024) / 3) * 4;
-const MAX_SEEN_CALLS = 500;
 /** Out-of-scope attempts in one grant before it pauses (a tripwire). */
 const OUT_OF_SCOPE_TRIPWIRE = 3;
 /** Window reads remembered per session, to place element tokens and indexes. */
@@ -177,6 +176,8 @@ type Resolved = {
 	names: string[];
 	/** The label of a button the step clicks that sends, pays or deletes something. */
 	button?: string;
+	/** How many of the grant's steps it takes: a batch counts each of its actions. */
+	steps?: number;
 };
 
 /** Keys and text that commit something (send, submit): always confirmed. */
@@ -224,7 +225,10 @@ function describeStep(tool: string, args: Record<string, unknown>, button?: stri
 	switch (tool) {
 		case "type_text": return `Type ${JSON.stringify(String(args.text ?? "").slice(0, 80))}`;
 		case "press_key": return `Press ${String(args.key ?? "a key")}`;
-		case "click": return button ? `Click “${button}”` : "Click";
+		case "click": {
+			if (!button) return "Click";
+			return args.x === undefined ? `Click “${button}”` : `Click a point in the window that has “${button}”`;
+		}
 		case "launch_app": return `Open ${namedApp(args) ?? "an app"}`;
 		case "bring_to_front": return "Bring a window to the front";
 		case "get_window_state": return "Look at a window";
@@ -240,7 +244,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const grants = new Map<string, LendGrant>();
 	const strikes = new Map<string, number>();
 	const snapshots = new Map<string, Map<string, Snapshot>>();
-	const seen: string[] = [];
+	const seen = new Set<string>();
 	const running = new Map<string, Running>();
 	const sessions = new Map<string, SessionRef>();
 	// One card at a time per session: a second step waits for the first answer.
@@ -356,16 +360,16 @@ export function startCloudLend(deps: CloudLendDeps) {
 		}
 	};
 
+	const lastRead = (known: Map<string, Snapshot>, window: WindowRef | undefined): Snapshot | undefined => window && [...known.values()].reverse().find((item) =>
+		(!window.pid || item.pid === window.pid) && (!window.windowId || item.windowId === window.windowId));
+
 	/** The element an action points at, from the read its token or index came from. */
 	const elementOf = (known: Map<string, Snapshot>, token: string | undefined, index: number | undefined, window: WindowRef | undefined): ElementInfo | undefined => {
 		if (token) {
 			const snapshot = tokenSnapshot(token);
 			return snapshot ? known.get(snapshot)?.elements?.get(Number(token.split(":")[1])) : undefined;
 		}
-		if (index === undefined || !window) return undefined;
-		const last = [...known.values()].reverse().find((item) =>
-			(!window.pid || item.pid === window.pid) && (!window.windowId || item.windowId === window.windowId));
-		return last?.elements?.get(index);
+		return index === undefined ? undefined : lastRead(known, window)?.elements?.get(index);
 	};
 
 	/**
@@ -411,18 +415,24 @@ export function startCloudLend(deps: CloudLendDeps) {
 		}
 		let button: string | undefined;
 		for (const action of plan.actions) {
+			const other = otherSelector(action);
+			if (other) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: point at the element once, with its element_token, not also with ${other}.`);
 			const element = elementOf(known, action.token, action.index, action.window);
 			if (!element && (TEXT_TOOLS.has(action.tool) || action.token || action.index !== undefined)) {
 				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer can't tell which element that is. Read the window with get_window_state and use an element_token from it.`);
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(namedElement(action.args));
+			if (!element && CLICK_TOOLS.has(action.tool)) {
+				// A point could be any button there, so one that sends or pays makes it ask.
+				for (const item of lastRead(known, action.window)?.elements?.values() ?? []) button ??= consequentialLabel(item);
+			}
 			if (!element) continue;
 			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
 				throw new ScopeRefusal("LOCAL_SECRET_FIELD", "That field takes a password, PIN or one-time code. Cloud sessions never type into one. Use request_sign_in so the person signs in themselves.");
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);
 		}
-		return { app, names, button };
+		return { app, names, button, steps: Math.max(1, plan.actions.length) };
 	};
 
 	const outOfScope = (grant: LendGrant, message: string): never => {
@@ -440,7 +450,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 	/** Finds or asks for the grant this step runs under, checks it covers the step, and counts the step. */
 	const admit = async (call: Call, args: Record<string, unknown>, resolved: Resolved, signal: AbortSignal): Promise<LendGrant> => {
 		if (signal.aborted) throw signal.reason;
-		const { app, names, button } = resolved;
+		const { app, names, button, steps = 1 } = resolved;
 		const step = describeStep(call.tool, args, button);
 		let grant = sessionGrant(call.session.id);
 		if (!grant) {
@@ -455,7 +465,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			grant = {
 				grantId: newId(), sessionId: call.session.id, capability: "screen", state: "active",
 				scope: { apps: app ? [app] : [] }, endsWithTurn: true,
-				stepBudget: choice === "once" ? 1 : STEP_BUDGET, stepsUsed: 0, task: call.task ?? "",
+				stepBudget: choice === "once" ? steps : STEP_BUDGET, stepsUsed: 0, task: call.task ?? "",
 				...(choice === "once" ? { once: true } : {}),
 				...(choice === "minutes" ? { expiresAt: new Date(now() + GRANT_MINUTES * 60_000).toISOString() } : {}),
 			};
@@ -471,7 +481,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 			grant.scope.apps.push(app);
 			reportGrant(grant);
 		}
-		if (grant.stepsUsed >= grant.stepBudget) {
+		if (grant.stepsUsed + steps > grant.stepBudget) {
+			if (steps > STEP_BUDGET) throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `One call takes at most ${STEP_BUDGET} steps.`);
 			const more = !grant.once && await waitForPerson(call, signal, () => deps.confirm({ kind: "budget", session: call.session, used: grant.stepsUsed }, signal));
 			if (!more) {
 				endGrant(grant);
@@ -487,7 +498,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (!allowed) throw new LendRefusal("denied", "LOCAL_CONFIRMATION_DENIED", "The person didn't confirm this step.");
 		}
 		if (!live(grant)) throw new LendRefusal("failed", "LOCAL_STOPPED", "The grant ended while the person was asked.");
-		grant.stepsUsed += 1;
+		grant.stepsUsed += steps;
 		if (grant.once) grant.state = "ended";
 		reportGrant(grant);
 		return grant;
@@ -532,7 +543,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			.filter((image) => typeof image.data === "string" && image.data.length <= MAX_IMAGE_BASE64)
 			.map((image) => ({ mediaType: image.mimeType === "image/jpeg" ? "image/jpeg" : "image/png", data: image.data as string }));
 		let result: unknown = answer.stepError ? { result: answer.result, stepError: answer.stepError } : answer.result ?? {};
-		if (JSON.stringify(result).length > MAX_RESULT_BYTES) result = { truncated: true, message: "The step's output was over 1 MiB." };
+		if (Buffer.byteLength(JSON.stringify(result), "utf8") > MAX_RESULT_BYTES) result = { truncated: true, message: "The step's output was over 1 MiB." };
 		return { callId: call.callId, status: "ok", ranOn: ranOn(app), result, images };
 	};
 
@@ -613,9 +624,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 				return send({ type: "pong" });
 			case "call": {
 				const call = message as unknown as Call;
-				if (typeof call.callId !== "string" || !call.session?.id || seen.includes(call.callId)) return;
-				seen.push(call.callId);
-				if (seen.length > MAX_SEEN_CALLS) seen.shift();
+				if (typeof call.callId !== "string" || !call.session?.id || seen.has(call.callId)) return;
+				seen.add(call.callId);
 				void runCall(call).then((result) => send({ type: "result", result }));
 				return;
 			}
@@ -626,6 +636,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			case "turn-ended": {
 				const sessionId = String(message.sessionId ?? "");
+				const ended = new LendRefusal("failed", "LOCAL_STOPPED", "The turn that asked for this step ended.");
+				for (const run of running.values()) if (run.sessionId === sessionId) run.controller.abort(ended);
 				for (const grant of [...grants.values()]) {
 					if (grant.sessionId === sessionId && grant.endsWithTurn) endGrant(grant);
 				}
@@ -653,7 +665,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 		const mine = ++generation;
 		dial(mine).catch((error: unknown) => {
 			deps.log?.("[cloud-lend] could not connect", error);
-			if (mine === generation) scheduleReconnect();
+			if (mine !== generation) return;
+			deps.state?.("unreachable");
+			scheduleReconnect();
 		});
 	};
 
@@ -661,9 +675,12 @@ export function startCloudLend(deps: CloudLendDeps) {
 		if (stopped || !deps.rows().screen) return;
 		const [base, device] = await Promise.all([deps.controlPlane(), deps.device()]);
 		if (mine !== generation || stopped || !deps.rows().screen) return;
-		if (!base || !device) return;
+		if (!device) return;
+		if (!base) throw new Error("AO Cloud's address isn't known yet");
 		const url = new URL("/api/cloud/v1/me/lend", base);
-		url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+		const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+		if (url.protocol !== "https:" && !loopback) throw new Error("the lending key goes only to an https address");
+		url.protocol = loopback ? "ws:" : "wss:";
 		const opened = deps.connect(url.toString(), { authorization: `Bearer ${device.token}` });
 		socket = opened;
 		deviceId = device.deviceId;

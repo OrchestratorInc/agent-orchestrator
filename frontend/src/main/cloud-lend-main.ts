@@ -95,6 +95,8 @@ export function installCloudLend(options: CloudLendMainOptions) {
 		try {
 			await device.setScreen(on === true);
 		} catch (error) {
+			// Off that couldn't be saved still stops lending now.
+			if (on !== true) lend?.update();
 			const code = (error as { code?: string }).code ?? "CLOUD_LEND_FAILED";
 			return { ...(await view()), error: { code, message: (error as Error).message } };
 		}

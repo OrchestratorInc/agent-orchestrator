@@ -422,6 +422,14 @@ func (c *commandContext) accountSession(ctx context.Context) (*cliLogin, workOSD
 		return nil, workOSDeviceSession{}, errNotSignedIn
 	}
 	session, err := refreshWorkOSSession(ctx, login)
+	if errors.Is(err, errSignInExpired) {
+		// The daemon reads a sign-in with no refresh token as signed out.
+		login.RefreshToken = ""
+		if saveErr := writeCLILogin(login); saveErr != nil {
+			return nil, workOSDeviceSession{}, saveErr
+		}
+		return nil, workOSDeviceSession{}, err
+	}
 	if err != nil {
 		return nil, workOSDeviceSession{}, err
 	}
@@ -467,6 +475,9 @@ func updateCLILogin(ctx context.Context, from *cliLogin, change func(*cliLogin))
 }
 
 func refreshWorkOSSession(ctx context.Context, login *cliLogin) (workOSDeviceSession, error) {
+	if login.RefreshToken == "" {
+		return workOSDeviceSession{}, errSignInExpired
+	}
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {login.ClientID},

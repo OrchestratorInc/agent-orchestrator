@@ -276,6 +276,51 @@ describe("cloud lend", () => {
 		expect(harness.calls.filter((call) => (call.body as { tool?: string })?.tool === "click")).toHaveLength(0);
 	});
 
+	it("grants nothing when the turn ends while the card is open", async () => {
+		const harness = setup();
+		let answer: (choice: GrantChoice) => void = () => undefined;
+		harness.deps.ask = vi.fn(() => new Promise<GrantChoice>((resolve) => { answer = resolve; }));
+		const socket = await harness.open();
+		const late = harness.step(socket, "c1", "click", { pid: 7, window_id: 1 });
+		await vi.waitFor(() => expect(harness.deps.ask).toHaveBeenCalled());
+		socket.receive({ type: "turn-ended", sessionId: "s1" });
+		answer("task");
+		expect(await late).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(harness.lend.grants()).toEqual([]);
+		expect(harness.calls.filter((call) => (call.body as { tool: string }).tool === "click")).toHaveLength(0);
+	});
+
+	it("counts each action of a batch as a step", async () => {
+		const { open, step, cards } = setup();
+		const socket = await open();
+		const batch = (count: number) => ({ pid: 7, window_id: 1, steps: Array.from({ length: count }, () => ({ click: { x: 1, y: 1 } })) });
+		await step(socket, "c1", "run_steps", batch(STEP_BUDGET - 1));
+		await step(socket, "c2", "run_steps", batch(1));
+		expect(cards.map((card) => card.kind)).toEqual(["grant"]);
+		await step(socket, "c3", "run_steps", batch(2));
+		expect(cards.map((card) => card.kind)).toEqual(["grant", "budget"]);
+		expect(await step(socket, "c4", "run_steps", batch(STEP_BUDGET + 1))).toMatchObject({ status: "denied", error: { code: "LOCAL_BUDGET_EXHAUSTED" } });
+	});
+
+	it("sends its key only to https or this computer, and tries again when the address isn't known yet", async () => {
+		vi.useFakeTimers();
+		try {
+			const { deps, sockets } = setup();
+			const second = { ...deps, controlPlane: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce("http://cloud.example").mockResolvedValue("http://127.0.0.1:8080") };
+			await vi.advanceTimersByTimeAsync(0);
+			sockets.length = 0;
+			startCloudLend(second);
+			await vi.advanceTimersByTimeAsync(1_500);
+			expect(second.controlPlane).toHaveBeenCalledTimes(2);
+			expect(sockets).toHaveLength(0);
+			await vi.advanceTimersByTimeAsync(2_500);
+			expect(sockets.map((socket) => socket.url)).toEqual(["ws://127.0.0.1:8080/api/cloud/v1/me/lend"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("keeps one connection when the switch goes off and on while it waits to reconnect", async () => {
 		vi.useFakeTimers();
 		try {
@@ -386,7 +431,6 @@ describe("window scope", () => {
 			{ pid: 7, window_id: 1, steps: [{ tool: "scroll", args: {}, click: { x: 1, y: 1 } }] },
 			{ pid: 7, window_id: 1, steps: [{ press_key: "Return" }] },
 			{ pid: 7, window_id: 1, steps: [{ click: { element_index: 3, target: { element_index: 2 } } }] },
-			{ pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:3", target: { element_token: "s5:2" } } }] },
 		].entries()) {
 			const refused = await step(socket, `batch-${index}`, "run_steps", args);
 			expect(refused.error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
@@ -408,10 +452,12 @@ describe("window scope", () => {
 
 	it("offers only the lent tools, and refuses the others", async () => {
 		const harness = setup();
-		harness.deps.computerUse = vi.fn(async (route) => (route === "tools" ? [{ name: "click" }, { name: "get_desktop_state" }, { name: "screenshot" }] : { result: {} }));
+		const run = harness.deps.computerUse;
+		harness.deps.computerUse = vi.fn(async (route, host, body, signal) =>
+			(route === "tools" ? [{ name: "click" }, { name: "get_desktop_state" }, { name: "screenshot" }] : run(route, host, body, signal)));
 		const socket = await harness.open();
 		expect((await harness.step(socket, "c0", "tools")).result).toEqual({ tools: [{ name: "click" }, expect.objectContaining({ name: "request_sign_in" })] });
-		await harness.step(socket, "c1", "click", { pid: 7 });
+		expect(await harness.step(socket, "c1", "click", { pid: 7 })).toMatchObject({ status: "ok" });
 		for (const tool of ["screenshot", "get_desktop_state"]) {
 			const refused = await harness.step(socket, tool, tool);
 			expect(refused).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
@@ -459,6 +505,32 @@ describe("window scope", () => {
 			expect(unread.error, JSON.stringify(target)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 		}
 		expect(ran(harness.calls, "type_text")).toHaveLength(1);
+	});
+
+	it("refuses an element pointed at in two ways, which the driver might read differently", async () => {
+		const { open, step, calls } = withReads(setup());
+		const socket = await open();
+		await step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
+		const same = await step(socket, "c2", "run_steps", { pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:4", target: { element_token: "s5:4" } } }] });
+		expect(same).toMatchObject({ status: "ok" });
+		for (const [index, [tool, args]] of ([
+			["run_steps", { pid: 7, window_id: 1, steps: [{ click: { element_token: "s5:4", target: { element_token: "s5:2" } } }] }],
+			["click", { element_token: "s5:4", element_index: 3 }],
+			["type_text", { element_token: "s5:4", target: { element_index: 2 }, text: "x" }],
+			["type_text", { element_token: "s5:4", name: "Password", text: "x" }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ set_value: { element_token: "s5:4", x: 1, y: 1, value: "x" } }] }],
+		] as const).entries()) {
+			expect((await step(socket, `two-${index}`, tool, args)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		}
+		expect(ran(calls, "type_text")).toHaveLength(0);
+	});
+
+	it("confirms a click at a point in a window with a Send button", async () => {
+		const { open, step, cards } = withReads(setup({ confirm: false }));
+		const socket = await open();
+		await step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
+		expect(await step(socket, "c2", "click", { pid: 7, window_id: 1, x: 5, y: 5 })).toMatchObject({ error: { code: "LOCAL_CONFIRMATION_DENIED" } });
+		expect(cards.at(-1)).toMatchObject({ kind: "confirm", reason: "button", label: "Send" });
 	});
 
 	it("confirms a consequential button found by its name", async () => {
@@ -532,6 +604,8 @@ describe("window scope", () => {
 		expect(parseElements({ elements: [{ element_index: 2, role: "AXButton", label: "Clear" }] })?.get(2)).toEqual({ role: "AXButton", label: "Clear" });
 		expect(parseElements({ tree_markdown: "    - [12] AXButton (7) [id=Seven actions=[press]]" })?.get(12)).toEqual({ role: "AXButton", label: "7 Seven" });
 		expect(isSecretField({ role: "AXSecureTextField", label: "" })).toBe(true);
+		const secure = parseElements({ elements: [{ element_index: 3, role: "AXTextField", subrole: "AXSecureTextField" }] })?.get(3);
+		expect(secure && isSecretField(secure)).toBe(true);
 		expect(isSecretField({ role: "AXTextField", label: "Verification code" })).toBe(true);
 		expect(isSecretField({ role: "AXTextField", label: "Pinned notes" })).toBe(false);
 		expect(() => planCall("click", { scope: "desktop", x: 1, y: 1 })).toThrow(/whole screen/);
