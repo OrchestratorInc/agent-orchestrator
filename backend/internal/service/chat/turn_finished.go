@@ -98,7 +98,7 @@ func turnFinishedNotifies(rec domain.SessionRecord, start domain.TurnStart) bool
 
 // replyExcerpt is the start of the agent's reply on one line.
 func replyExcerpt(reply string) string {
-	text := strings.Join(strings.Fields(reply), " ")
+	text := domain.PlainText(reply)
 	if utf8.RuneCountInString(text) <= turnFinishedReplyRunes {
 		return text
 	}

@@ -956,7 +956,8 @@ it("automatically reveals a remote preview after session data finishes loading",
 		return { viewId, url, title: "Orchestrator preview", canGoBack: false, canGoForward: false, isLoading: false };
 	});
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-		const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+		const { pathname: path, searchParams } = new URL(input instanceof Request ? input.url : String(input));
+		if (searchParams.get("kind") === "subagent") return Response.json({ sessions: [] });
 		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
 		if (path.endsWith("/sessions")) {
 			sessionReads++;

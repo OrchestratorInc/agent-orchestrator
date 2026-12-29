@@ -24,6 +24,7 @@ import { AttachmentLightbox } from "./AttachmentLightbox";
 import { COMPOSER_CHIP_LINK_CLASS, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
+import { cellWrap } from "../../lib/stream-islands";
 
 /** Thumbnails in a gallery share one height so the row reads as a set. */
 const InGallery = createContext(false);
@@ -132,6 +133,7 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 			<span
 				className={cn(
 					"text-muted-foreground",
+					cellWrap(label || rawUrl || "") === "anywhere" && "wrap-anywhere",
 					inGallery && "inline-flex h-40 items-center rounded-md border border-border px-3",
 					inAttachmentRow && ATTACHMENT_TILE_CLASS,
 				)}

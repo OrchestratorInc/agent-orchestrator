@@ -167,6 +167,16 @@ type FollowUpIDParam struct {
 	FollowUpID string `path:"followUpId" description:"Follow-up identifier."`
 }
 
+// ListPRSubscriptionsQuery is the query for GET /sessions/{sessionId}/pr/subscriptions.
+type ListPRSubscriptionsQuery struct {
+	All bool `query:"all,omitempty" description:"Include fired and canceled subscriptions."`
+}
+
+// PRSubscriptionIDParam is the {subscriptionId} path parameter.
+type PRSubscriptionIDParam struct {
+	SubscriptionID string `path:"subscriptionId" description:"PR subscription identifier."`
+}
+
 // HTTP response envelopes for the projects surface — the SINGLE definition of
 // each wire shape. The handlers encode these (envelope.WriteJSON), and
 // apispec.Build reflects these same types into openapi.yaml, so the served
@@ -691,6 +701,9 @@ type SessionView struct {
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
 	TerminalGeneration string `json:"terminalGeneration,omitempty"`
+	// StartedByUser is set when the user started the session themselves. On a
+	// subagent it marks a chat they opened in a tab beside its parent session.
+	StartedByUser bool `json:"startedByUser,omitempty"`
 	// PreviewURL is the browser preview target the desktop app opens for this
 	// session, set via POST /sessions/{sessionId}/preview. Empty (omitted) when
 	// no preview has been requested. Pulled from the json:"-" domain Metadata.
@@ -732,21 +745,23 @@ type SessionView struct {
 	// LastEventAt is when something a person would notice last happened: an
 	// activity-state transition, a PR lifecycle or CI change, or a review
 	// submission. Derived at read time; see domain.Session.LastEventAt.
-	LastEventAt   time.Time             `json:"lastEventAt"`
-	PRs           []SessionPRFacts      `json:"prs"`
-	ArtifactFiles []SessionArtifactView `json:"artifactFiles,omitempty"`
+	LastEventAt                   time.Time             `json:"lastEventAt"`
+	PRs                           []SessionPRFacts      `json:"prs"`
+	ArtifactFiles                 []SessionArtifactView `json:"artifactFiles,omitempty"`
+	ArtifactDeleteKeepsOtherFiles bool                  `json:"artifactDeleteKeepsOtherFiles,omitempty" description:"Set when the kill route takes deleteArtifactFiles, so archiving deletes only the artifacts counted and keeps the other files in the session's artifact directory. Absent from a daemon that can only delete the whole directory."`
 }
 
 // SessionArtifactView is one inferred file artifact for a session.
 type SessionArtifactView struct {
 	// ID is the artifact's identity. It stays the same when the file is
 	// renamed or moved; empty for a file AO has not tracked yet.
-	ID        string                     `json:"id,omitempty"`
-	Path      string                     `json:"path"`
-	Name      string                     `json:"name"`
-	Kind      domain.SessionArtifactKind `json:"kind" enum:"html,markdown,file"`
-	Size      int64                      `json:"size"`
-	UpdatedAt time.Time                  `json:"updatedAt"`
+	ID          string                     `json:"id,omitempty"`
+	DeleteToken string                     `json:"deleteToken,omitempty" description:"Opaque file identity to echo when archiving with deleteArtifactFiles."`
+	Path        string                     `json:"path"`
+	Name        string                     `json:"name"`
+	Kind        domain.SessionArtifactKind `json:"kind" enum:"html,markdown,file"`
+	Size        int64                      `json:"size"`
+	UpdatedAt   time.Time                  `json:"updatedAt"`
 	// Registered is set on a file the agent registered with ao artifact add. A
 	// session with no registered file falls back to showing its root files.
 	Registered bool `json:"registered,omitempty"`
@@ -901,7 +916,9 @@ type SpawnSessionRequest struct {
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
 	// ApprovalMode overrides the project/default policy for this spawn.
 	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Prompt       string                `json:"prompt,omitempty" maxLength:"102400"`
+	// Prompt is the opening message. A subagent started without one, from outside
+	// any session, is a chat the user opens in a tab beside its parent session.
+	Prompt string `json:"prompt,omitempty" maxLength:"102400"`
 	// Model is an optional agent model override scoped to this single spawn. Empty
 	// keeps the resolved project/role default. The daemon validates that the
 	// selected harness can honor the model before launching.
@@ -1679,13 +1696,22 @@ type InterfaceTransitionNoticeAckResponse struct {
 
 // KillSessionRequest is the optional body of POST /api/v1/sessions/{sessionId}/kill.
 // DeleteArtifacts empties the session's artifact directory once it is
-// terminated. Only the archive dialog sets it; the CLI and the reaper never do.
+// terminated, and DeleteArtifactFiles deletes only the files it names. Only
+// the archive dialog sets them; the CLI and the reaper never do.
 type KillSessionRequest struct {
-	DeleteArtifacts bool `json:"deleteArtifacts,omitempty"`
+	DeleteArtifacts     bool              `json:"deleteArtifacts,omitempty"`
+	DeleteArtifactFiles []ArtifactFileRef `json:"deleteArtifactFiles,omitempty" description:"Deletes only these artifact files, with their saved versions, once the session is archived, and keeps its other files. Each is a file of the session's artifactFiles, by its path, id and deleteToken, and a bundle goes only with every file in it named. If any named file is no longer at its path with that id and token, or a bundle holds a file not named, nothing is deleted and artifactsDeleted is false. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles."`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.
 	CallerSessionID domain.SessionID `json:"callerSessionId,omitempty"`
+}
+
+// ArtifactFileRef names one artifact file of a session by its path and its ID.
+type ArtifactFileRef struct {
+	Path        string `json:"path"`
+	ID          string `json:"id"`
+	DeleteToken string `json:"deleteToken"`
 }
 
 // KillSessionResponse is the body of POST /api/v1/sessions/{sessionId}/kill.
@@ -1695,6 +1721,7 @@ type KillSessionResponse struct {
 	Freed            bool             `json:"freed,omitempty"`
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
+	KeptArtifactIDs  []string         `json:"keptArtifactIds,omitempty" description:"IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.
@@ -1881,6 +1908,24 @@ type SessionPRFacts struct {
 	// Absent when the PR's base branch has no open PR in a live session, e.g.
 	// the default branch.
 	StackParent int `json:"stackParent,omitempty"`
+	// Title, the diff totals and the check counts let a client draw a PR's row
+	// from the session list alone. Each is absent until the provider reported it.
+	Title        string `json:"title,omitempty"`
+	Additions    int    `json:"additions,omitempty"`
+	Deletions    int    `json:"deletions,omitempty"`
+	ChangedFiles int    `json:"changedFiles,omitempty"`
+	// Checks counts an open PR's head-commit checks by where they stand.
+	Checks *SessionPRCheckCounts `json:"checks,omitempty"`
+}
+
+// SessionPRCheckCounts is how many of a PR's checks stand where; running
+// includes queued ones.
+type SessionPRCheckCounts struct {
+	Passed    int `json:"passed"`
+	Failed    int `json:"failed"`
+	Running   int `json:"running"`
+	Skipped   int `json:"skipped"`
+	Cancelled int `json:"cancelled"`
 }
 
 // SessionPRSummary is the concise desktop SCM read model returned by GET
@@ -2280,6 +2325,55 @@ type ClaimPRResponse struct {
 	PRs           []SessionPRFacts   `json:"prs"`
 	BranchChanged bool               `json:"branchChanged"`
 	TakenOverFrom []domain.SessionID `json:"takenOverFrom"`
+}
+
+// CreatePRSubscriptionRequest is the body of POST /sessions/{sessionId}/pr/subscriptions.
+type CreatePRSubscriptionRequest struct {
+	PR      string   `json:"pr,omitempty"`
+	Events  []string `json:"events" minItems:"1"`
+	Note    string   `json:"note,omitempty"`
+	HeadSHA string   `json:"headSha,omitempty"`
+}
+
+// PRSubscriptionDTO is one PR event subscription owned by a worker session.
+type PRSubscriptionDTO struct {
+	ID           string           `json:"id"`
+	SessionID    domain.SessionID `json:"sessionId"`
+	PRURL        string           `json:"prUrl"`
+	PRNumber     int              `json:"prNumber"`
+	Events       []string         `json:"events"`
+	Note         string           `json:"note,omitempty"`
+	HeadSHA      string           `json:"headSha,omitempty"`
+	Status       string           `json:"status" enum:"active,pending,fired,canceled"`
+	FiredEvent   string           `json:"firedEvent,omitempty"`
+	FiredSummary string           `json:"firedSummary,omitempty"`
+	CreatedAt    time.Time        `json:"createdAt"`
+	ClosedAt     *time.Time       `json:"closedAt,omitempty"`
+}
+
+// PRSubscriptionCurrentState reports the PR's latest observed state when a subscription is created.
+type PRSubscriptionCurrentState struct {
+	CI           string `json:"ci"`
+	Review       string `json:"review"`
+	Mergeability string `json:"mergeability"`
+	HeadSHA      string `json:"headSha,omitempty"`
+}
+
+// CreatePRSubscriptionResponse is the body of POST /sessions/{sessionId}/pr/subscriptions.
+type CreatePRSubscriptionResponse struct {
+	Subscription PRSubscriptionDTO          `json:"subscription"`
+	CurrentState PRSubscriptionCurrentState `json:"currentState"`
+	Next         string                     `json:"next"`
+}
+
+// ListPRSubscriptionsResponse is the body of GET /sessions/{sessionId}/pr/subscriptions.
+type ListPRSubscriptionsResponse struct {
+	Subscriptions []PRSubscriptionDTO `json:"subscriptions"`
+}
+
+// CancelPRSubscriptionResponse is the body of DELETE /sessions/{sessionId}/pr/subscriptions/{subscriptionId}.
+type CancelPRSubscriptionResponse struct {
+	Subscription PRSubscriptionDTO `json:"subscription"`
 }
 
 // SetActivityRequest is the body of POST /api/v1/sessions/{sessionId}/activity.
@@ -4052,6 +4146,7 @@ type MobileStatusResponse struct {
 	SecurePairing            SecurePairingStatus `json:"securePairing"`
 	KeepAwake                KeepAwakeStatus     `json:"keepAwake"`
 	RequireDeviceCredentials bool                `json:"requireDeviceCredentials"`
+	ViewOnly                 bool                `json:"viewOnly"`
 	PasswordLastUsedAt       *time.Time          `json:"passwordLastUsedAt,omitempty"`
 }
 
@@ -4078,6 +4173,11 @@ type PairDeviceResponse struct {
 
 // SetRequireDeviceCredentialsRequest turns the pairing password off or on.
 type SetRequireDeviceCredentialsRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// SetViewOnlyRequest gives the account's devices view only or full access.
+type SetViewOnlyRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
@@ -4975,11 +5075,14 @@ type ConversationSnapshotResponse struct {
 	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
-	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
-	Turns                            []ConversationTurnResponse        `json:"turns"`
-	Messages                         []ConversationMessageResponse     `json:"messages"`
-	Activities                       []ConversationActivityResponse    `json:"activities"`
-	BranchPoints                     []ConversationBranchPointResponse `json:"branchPoints,omitempty"`
+	NativeForkAvailableAfterSequence int64                          `json:"nativeForkAvailableAfterSequence"`
+	Turns                            []ConversationTurnResponse     `json:"turns"`
+	Messages                         []ConversationMessageResponse  `json:"messages"`
+	Activities                       []ConversationActivityResponse `json:"activities"`
+	// OpenQuestions are pending questions older than the page's oldest row, so a
+	// client reading a short tail still knows what the chat waits on.
+	OpenQuestions []ConversationActivityResponse    `json:"openQuestions,omitempty"`
+	BranchPoints  []ConversationBranchPointResponse `json:"branchPoints,omitempty"`
 	// BranchMaterialization says whether the selected provider branch preserved
 	// native history or was rebuilt from AO's bounded text transcript. Omitted for
 	// conversations that have no durable branch metadata yet.
@@ -5392,8 +5495,7 @@ type SettingsResponse struct {
 	CommitAttribution bool `json:"commitAttribution" description:"Beta: new sessions add a Co-authored-by: orchestrator-inc[bot] trailer to commits and an Generated by Orchestrator line to PR bodies, unless the project turns them off."`
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
-	// Canvas is the design canvas (Developer mode).
-	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
+	BackgroundCI bool `json:"backgroundCi" description:"Allow PR event subscriptions and mid-turn CI feedback on this machine."`
 	// NotificationsRevamp mirrors the app's Notifications revamp preview.
 	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
@@ -5579,8 +5681,8 @@ type ClaudeInChromeOverrideDTO struct {
 	On        bool   `json:"on"`
 }
 
-// UpdateCanvasRequest switches the design canvas.
-type UpdateCanvasRequest struct {
+// UpdateBackgroundCIRequest switches Background CI.
+type UpdateBackgroundCIRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
@@ -5621,9 +5723,10 @@ type TriggerReviewRequest struct {
 	Source string `json:"source,omitempty" enum:"manual,agent" description:"Who requested the pass: manual (a person, the default) or agent (an AO session through the CLI)."`
 	// RejectReviewedHead is the CLI's same-commit policy. Omitting it keeps the
 	// reuse behavior the desktop app relies on.
-	RejectReviewedHead bool `json:"rejectReviewedHead,omitempty" description:"Return 409 instead of reusing when every open PR head is already being reviewed or already has a review."`
-	Rerun              bool `json:"rerun,omitempty" description:"Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead."`
-	EnableAutoInject   bool `json:"enableAutoInject,omitempty" description:"Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker."`
+	RejectReviewedHead bool   `json:"rejectReviewedHead,omitempty" description:"Return 409 instead of reusing when every open PR head is already being reviewed or already has a review."`
+	Rerun              bool   `json:"rerun,omitempty" description:"Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead."`
+	EnableAutoInject   bool   `json:"enableAutoInject,omitempty" description:"Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker."`
+	Instructions       string `json:"instructions,omitempty" maxLength:"4000" description:"Focus for this pass only, given to the reviewer as guidance on where to look. It does not change the reviewer's rules, its verdict or later passes. A trigger that carries it is refused rather than reusing a pass that was not given it."`
 }
 
 // ResolveReviewCommentRequest is the body of POST /api/v1/sessions/{sessionId}/reviews/comments/resolve.

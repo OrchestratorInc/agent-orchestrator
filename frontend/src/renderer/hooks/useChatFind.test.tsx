@@ -156,7 +156,7 @@ describe("find in chat interactions", () => {
 
 	it("distinguishes an error from no matches and supports retry", async () => {
 		get.mockRejectedValueOnce(new Error("Offline")); render(<Harness />); await openAndSearch();
-		expect(screen.getByText("Search incomplete")).toBeInTheDocument(); expect(screen.queryByText("No results")).not.toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("Offline"); expect(screen.queryByText("No results")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Retry" })); await tick(); expect(screen.getByText("1/2")).toBeInTheDocument();
 	});
 

@@ -4410,14 +4410,15 @@ func (s *Store) FailPendingApprovals(ctx context.Context, conversationID string,
 // FailPendingInputs closes structured input requests after the provider call
 // waiting for them has gone away. Keeping this separate from approvals preserves
 // the activity-kind boundary even though both use the same pending/resolved state
-// machine.
-func (s *Store) FailPendingInputs(ctx context.Context, conversationID string, now time.Time) error {
+// machine. Requests whose id starts with a non-empty keptPrefix stay open.
+func (s *Store) FailPendingInputs(ctx context.Context, conversationID, keptPrefix string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 	if err := q.FailPendingConversationInputs(ctx,
 		gen.FailPendingConversationInputsParams{
 			UpdatedAt:      now,
 			ConversationID: conversationID,
+			KeptPrefix:     keptPrefix,
 		}); err != nil {
 		return errors.Errorf("fail pending inputs for %s: %w", conversationID, err)
 	}
@@ -4928,6 +4929,8 @@ type ConversationSnapshot struct {
 	// AfterSequence is the floor a range read applied, or zero.
 	AfterSequence     int64
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	// OpenQuestions are pending questions older than the page, oldest first.
+	OpenQuestions []domain.ConversationActivity
 }
 
 // DefaultConversationPageSize is the standard number of messages in a conversation page.
@@ -5339,6 +5342,17 @@ func (s *Store) loadConversationSnapshotRange(
 	for i := len(activityRows) - 1; i >= 0; i-- {
 		if activityRows[i].Sequence >= oldest && activityRows[i].Sequence > floor {
 			snapshot.Activities = append(snapshot.Activities, activityToDomain(activityRows[i]))
+		}
+	}
+	if hasMore {
+		questions, err := s.qr.SelectOpenConversationQuestions(ctx, gen.SelectOpenConversationQuestionsParams{
+			ConversationID: conversationID, AfterSequence: floor, BeforeSequence: oldest,
+		})
+		if err != nil {
+			return ConversationSnapshot{}, errors.Errorf("select open questions: %w", err)
+		}
+		for _, row := range questions {
+			snapshot.OpenQuestions = append(snapshot.OpenQuestions, activityToDomain(row))
 		}
 	}
 	return snapshot, nil

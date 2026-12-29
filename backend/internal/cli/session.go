@@ -105,6 +105,8 @@ type sessionDTO struct {
 	StatusReadiness string `json:"statusReadiness,omitempty"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
+	// StartedByUser marks, on a subagent, a chat the user opened in a tab.
+	StartedByUser bool `json:"startedByUser,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.

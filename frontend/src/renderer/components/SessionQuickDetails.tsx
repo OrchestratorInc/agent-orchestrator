@@ -32,7 +32,7 @@ import {
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
-import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
@@ -82,6 +82,7 @@ import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { QuickSessionControls } from "./SessionInspector";
 import { QuickAccountRow } from "./SessionQuickAccount";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -183,6 +184,11 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 				loaded: true,
 			};
 		}
+		// Until the worktree is read, a lone unfinished PR's own diff against its base stands in for it.
+		const [pr] = session.prs;
+		if (!session.needsResume && session.prs.length === 1 && (pr.state === "open" || pr.state === "draft") && pr.changedFiles) {
+			return { files: pr.changedFiles, additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, loaded: true };
+		}
 		return { files: 0, additions: 0, deletions: 0, loaded: false };
 	}
 
@@ -240,7 +246,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
-	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
+	const canvasAvailable = !session.cloud && !hostId;
 	// The inspector beside this card keeps the canvas current; no second stream.
 	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);
@@ -251,9 +257,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
-	// The session's PR summary has each PR's title and lists its checks, so a row
-	// can name the PR and say how far its checks have got. The sidebar reads the
-	// same cached query.
+	// The session list's facts already name each PR and count its checks, so a row
+	// is complete at once. The PR summary, the sidebar's cached query too, adds the
+	// reviewers and what the row's menu needs.
 	const scmSummary = useSessionScmSummary(
 		session.id,
 		prs.length > 0,
@@ -525,9 +531,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
-			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
+			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row
+			    (styles.css hides it once the row is there). A bot's card holds no room: its chat may never fill the row. */}
+			{connectorsRef ? (
+				<div data-quick-details-connectors-slot="">
+					<div ref={connectorsRef} />
+					{heading ? null : <QuickRowSkeleton />}
+				</div>
+			) : null}
 
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
@@ -541,7 +552,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const summary = prSummary(pr);
-							const effectiveState = pr.state === "open" && summary?.state === "merged" ? "merged" : pr.state;
+							const effectiveState = summary?.state === "merged" ? "merged" : pr.state;
 							const PrIcon = prIcons[effectiveState].icon;
 							const effectiveFacts = summary
 								? {
@@ -551,9 +562,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									review: pr.review && pr.review !== "none" ? pr.review : (summary.review?.decision ?? pr.review),
 								}
 								: pr;
-							const status = prQuickStatus(effectiveFacts, summary?.ci.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
+							const status = prQuickStatus(effectiveFacts, summary?.ci.checks ?? pr.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
 							const number = t("pr.others.short", { number: pr.number });
-							const fullTitle = summary?.title?.trim();
+							const fullTitle = (summary?.title || pr.title)?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
 							// Everyone who has reviewed or commented, from their submitted reviews: a
 							// request still unanswered isn't shown, and a re-request doesn't hide

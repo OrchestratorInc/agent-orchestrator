@@ -1,4 +1,4 @@
-import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
@@ -32,6 +32,7 @@ import { BotMascot } from "./BotMascot";
 import { BOT_PANEL_FOLLOW_UPS_ID, BotPanel } from "./BotPanel";
 import { type BotView, useBotOps } from "./bot-ops";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { SessionLinkFallbackContext } from "../../lib/use-session-link-navigation";
 import { opensInPanel, sessionTabView, type SessionOpenOptions } from "../../lib/session-panel";
 
 const NO_SESSIONS: WorkspaceSession[] = [];
@@ -136,13 +137,15 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// A session with a chat opens beside the bot's own; a terminal needs its page.
 	const panelSessions = useMemo(() => botSessions.filter(opensInPanel), [botSessions]);
 	const queryClient = useQueryClient();
+	const fallback = useContext(SessionLinkFallbackContext);
 	const openSessionInPanel = useCallback((sessionId: string) => {
 		const otherChat = !hostId && sessionId !== home?.id && (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? [])
 			.some((workspace) => workspace.sessions.some((session) => session.id === sessionId && opensInPanel(session)));
 		if (!otherChat && !panelSessions.some((session) => session.id === sessionId)) return false;
 		openView(sessionTabView(sessionId));
+		fallback?.cancel();
 		return true;
-	}, [home?.id, hostId, openView, panelSessions, queryClient]);
+	}, [fallback, home?.id, hostId, openView, panelSessions, queryClient]);
 	const openSession = useCallback((sessionId: string, options?: SessionOpenOptions) => {
 		if (options?.mainView || !openSessionInPanel(sessionId)) openSessionPage(sessionId);
 	}, [openSessionInPanel, openSessionPage]);
