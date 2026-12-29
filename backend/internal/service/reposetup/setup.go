@@ -2,6 +2,7 @@ package reposetup
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 )
 
 // A folder is added to a bot only when it is ready: a Git repo with a commit
@@ -27,6 +29,7 @@ const (
 	// GapNoRemote is a Git repo with no origin remote: work could not be
 	// pushed or reviewed in a PR.
 	GapNoRemote RepoGapID = "no_remote"
+	GapNoCommit RepoGapID = "no_commit"
 )
 
 // RepoOptionID is one way to fix a gap.
@@ -36,6 +39,7 @@ const (
 	// OptionCreateGitHub sets up Git if needed, creates a GitHub repository
 	// and pushes to it.
 	OptionCreateGitHub RepoOptionID = "create_github"
+	OptionFirstCommit  RepoOptionID = "first_commit"
 	// OptionPickOther drops the folder for another one. The app handles it;
 	// there is nothing to apply.
 	OptionPickOther RepoOptionID = "pick_other"
@@ -54,14 +58,14 @@ type RepoInputField struct {
 
 // RepoOption is a fix the user can pick.
 type RepoOption struct {
-	ID          RepoOptionID     `json:"id" enum:"create_github,pick_other"`
+	ID          RepoOptionID     `json:"id" enum:"create_github,first_commit,pick_other"`
 	Recommended bool             `json:"recommended,omitempty"`
 	Inputs      []RepoInputField `json:"inputs,omitempty"`
 }
 
 // RepoGap is one missing thing with its fixes.
 type RepoGap struct {
-	ID      RepoGapID    `json:"id" enum:"not_git,no_remote"`
+	ID      RepoGapID    `json:"id" enum:"not_git,no_remote,no_commit"`
 	Options []RepoOption `json:"options"`
 }
 
@@ -80,10 +84,11 @@ type RepoCheck struct {
 
 // RepoSetupInput runs or previews one option for a folder.
 type RepoSetupInput struct { //nolint:revive // the API schema takes this name
-	Path   string       `json:"path"`
-	Option RepoOptionID `json:"option"`
-	Owner  string       `json:"owner,omitempty"`
-	Name   string       `json:"name,omitempty"`
+	Path         string       `json:"path"`
+	Option       RepoOptionID `json:"option"`
+	Confirmation string       `json:"confirmation,omitempty"`
+	Owner        string       `json:"owner,omitempty"`
+	Name         string       `json:"name,omitempty"`
 	// Private defaults to true.
 	Private *bool `json:"private,omitempty"`
 	// Gitignore adds the suggested .gitignore before the first commit
@@ -106,8 +111,10 @@ type RepoFileGroup struct {
 // RepoPlan previews an option: where the repository goes and what the first
 // commit holds.
 type RepoPlan struct {
-	Repository string `json:"repository"`
-	Private    bool   `json:"private"`
+	Branch       string `json:"branch,omitempty"`
+	Confirmation string `json:"confirmation,omitempty"`
+	Repository   string `json:"repository"`
+	Private      bool   `json:"private"`
 	// NewCommit is false when the folder is already a repo and only the
 	// remote is added.
 	NewCommit     bool            `json:"newCommit"`
@@ -174,8 +181,8 @@ func (s *Service) CheckRepo(ctx context.Context, path string) (RepoCheck, error)
 	if err := s.finishPending(ctx, path); err != nil {
 		return RepoCheck{}, err
 	}
-	check, _, err := s.git.checkRepo(ctx, path)
-	if err != nil || check.Ready {
+	check, facts, err := s.git.checkRepo(ctx, path)
+	if err != nil || facts.OriginURL != "" {
 		return check, err
 	}
 	check.Owners = s.git.githubOwners(ctx)
@@ -188,15 +195,24 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 	if err != nil {
 		return RepoPlan{}, err
 	}
-	repository, private, err := githubTarget(check, in)
+	plan := RepoPlan{Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}, Secrets: []string{}}
+	if in.Option == OptionFirstCommit {
+		branch, confirmation, err := firstCommitTarget(ctx, facts)
+		if err != nil {
+			return RepoPlan{}, err
+		}
+		plan.NewCommit = true
+		plan.Branch = branch
+		plan.Confirmation = confirmation
+		plan.Steps = []string{"first_commit"}
+		return plan, nil
+	}
+	plan.Repository, plan.Private, err = githubTarget(check, in)
 	if err != nil {
 		return RepoPlan{}, err
 	}
-	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}, Secrets: []string{}}
 	withRemote := func() RepoPlan {
-		if facts.OriginURL == "" {
-			plan.Steps = append(plan.Steps, "github_created", "pushed")
-		}
+		plan.Steps = append(plan.Steps, "github_created", "pushed")
 		return plan
 	}
 	if facts.Kind == FolderRepo {
@@ -227,9 +243,7 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 	return withRemote(), nil
 }
 
-// ApplyRepoSetup runs an option: Git with a first commit on main if the
-// folder has none, then a new GitHub repository as its origin, pushed. A
-// folder that is ready already is left as it is.
+// ApplyRepoSetup runs the chosen option and leaves a ready folder alone.
 func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSetupResult, error) {
 	return s.ApplyRepoSetupWithProgress(ctx, in, nil)
 }
@@ -261,6 +275,22 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	}
 	if check.Ready {
 		return RepoSetupResult{Steps: []RepoSetupStep{}, Check: check}, nil
+	}
+	if in.Option == OptionFirstCommit {
+		branch, confirmation, err := firstCommitTarget(ctx, facts)
+		if err != nil {
+			return RepoSetupResult{}, err
+		}
+		if in.Confirmation != confirmation {
+			return RepoSetupResult{}, ErrRepoOptionInvalid
+		}
+		onStep("first_commit")
+		after, err := s.git.commitEmptyTree(ctx, facts, branch)
+		if err != nil {
+			return RepoSetupResult{}, err
+		}
+		onStep("")
+		return RepoSetupResult{Steps: []RepoSetupStep{{ID: "first_commit", Detail: "0"}}, Check: after}, nil
 	}
 	repository, private, err := githubTarget(check, in)
 	if err != nil {
@@ -376,11 +406,64 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 		if len(facts.NestedRepos) > 0 {
 			return RepoCheck{}, facts, errors.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
 		}
-		check.Gaps = []RepoGap{{ID: GapNotGit, Options: repoOptions(check.Name)}}
+		if facts.Kind == FolderUnborn && facts.OriginURL != "" {
+			check.Gaps = []RepoGap{{ID: GapNoCommit, Options: []RepoOption{
+				{ID: OptionFirstCommit, Recommended: true}, {ID: OptionPickOther},
+			}}}
+		} else {
+			check.Gaps = []RepoGap{{ID: GapNotGit, Options: repoOptions(check.Name)}}
+		}
 	default:
 		return RepoCheck{}, facts, errors.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
 	}
 	return check, facts, nil
+}
+
+func firstCommitTarget(ctx context.Context, facts FolderFacts) (string, string, error) {
+	if facts.Kind != FolderUnborn || facts.OriginURL == "" {
+		return "", "", ErrRepoOptionInvalid
+	}
+	ref, err := gitOutput(ctx, facts.Path, "symbolic-ref", "--quiet", "HEAD")
+	branch, ok := strings.CutPrefix(ref, "refs/heads/")
+	if err != nil || !ok || branch == "" {
+		return "", "", ErrRepoOptionInvalid
+	}
+	target := facts.Path + "\x00" + ref + "\x00" + facts.OriginURL
+	return branch, fmt.Sprintf("%x", sha256.Sum256([]byte(target))), nil
+}
+
+func (g folderGit) commitEmptyTree(ctx context.Context, facts FolderFacts, branch string) (RepoCheck, error) {
+	path := facts.Path
+	tree, err := gitOutput(ctx, path, "mktree")
+	if err != nil {
+		return RepoCheck{}, errors.Errorf("%w: empty tree: %w", errFolderInitGitFailure, err)
+	}
+	args := append(g.commitIdentity(ctx, path, false), "commit-tree", tree, "-m", "Initial commit")
+	commit, err := gitOutput(ctx, path, args...)
+	if err != nil {
+		return RepoCheck{}, errors.Errorf("%w: initial commit: %w", errFolderInitGitFailure, err)
+	}
+	ref := "refs/heads/" + branch
+	if err := ctx.Err(); err != nil {
+		return RepoCheck{}, err
+	}
+	finish := context.WithoutCancel(ctx)
+	if _, err := gitOutput(finish, path, "update-ref", "--no-deref", ref, commit, ""); err != nil {
+		return RepoCheck{}, errors.Errorf("%w: initial branch: %w", errFolderInitGitFailure, err)
+	}
+	after, current, err := g.checkRepo(ctx, path)
+	head, headErr := gitOutput(ctx, path, "symbolic-ref", "--quiet", "HEAD")
+	if err == nil && headErr == nil && head == ref && after.Ready && current.OriginURL == facts.OriginURL {
+		if _, err = gitOutput(finish, path, "config", "--local", gitdefault.ManagedDefaultConfigKey, branch); err == nil {
+			return after, nil
+		}
+		err = errors.Errorf("%w: record initial branch: %w", errFolderInitGitFailure, err)
+	}
+	if err == nil {
+		err = ErrRepoOptionInvalid
+	}
+	_, rollback := gitOutput(finish, path, "update-ref", "--no-deref", "-d", ref, commit)
+	return RepoCheck{}, errors.Join(err, rollback)
 }
 
 func repoOptions(name string) []RepoOption {
@@ -414,7 +497,7 @@ func (g folderGit) githubOwners(ctx context.Context) []string {
 
 // githubTarget validates the create_github option for a folder with a gap.
 func githubTarget(check RepoCheck, in RepoSetupInput) (string, bool, error) {
-	if in.Option != OptionCreateGitHub || len(check.Gaps) == 0 {
+	if in.Option != OptionCreateGitHub || len(check.Gaps) == 0 || check.Gaps[0].ID == GapNoCommit {
 		return "", false, ErrRepoOptionInvalid
 	}
 	owner := strings.TrimSpace(in.Owner)

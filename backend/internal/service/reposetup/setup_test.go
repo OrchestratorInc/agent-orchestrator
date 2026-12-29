@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 )
 
 // fakeGitHub stands in for gh: it knows one user and one org, records repo
@@ -683,4 +685,106 @@ func TestApplyRepoSetupLeavesAnIndexItCouldNotInstallForTheNextCheck(t *testing.
 	if left := pendingIndexes(t, dir); len(left) != 0 {
 		t.Fatalf("pending index left behind: %v", left)
 	}
+}
+
+func TestSetupEmptyClone(t *testing.T) {
+	isolateGit(t)
+	svc := New(Deps{GH: func(context.Context, string, ...string) (string, error) {
+		t.Fatal("empty clone setup contacted GitHub")
+		return "", nil
+	}})
+	ctx := t.Context()
+	root := t.TempDir()
+	remote := filepath.Join(root, "origin.git")
+	path := filepath.Join(root, "renamed")
+	runGit(t, root, "init", "--bare", "-b", "trunk", remote)
+	runGit(t, root, "clone", remote, path)
+	check, err := svc.CheckRepo(ctx, path)
+	if err != nil || check.Ready || len(check.Gaps) != 1 || check.Gaps[0].ID != GapNoCommit {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if opts := check.Gaps[0].Options; len(opts) != 2 || opts[0].ID != OptionFirstCommit || len(opts[0].Inputs) != 0 || opts[1].ID != OptionPickOther {
+		t.Fatalf("options = %+v", opts)
+	}
+	in := RepoSetupInput{Path: path, Option: OptionFirstCommit}
+	plan, err := svc.PlanRepoSetup(ctx, in)
+	if err != nil || !plan.NewCommit || plan.Branch != "trunk" || plan.Repository != "" || strings.Join(plan.Steps, ",") != "first_commit" || plan.Confirmation == "" {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	if _, err := svc.ApplyRepoSetup(ctx, in); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("unconfirmed apply = %v", err)
+	}
+	in.Confirmation = plan.Confirmation
+	writeFile(t, filepath.Join(path, ".env"), "staged")
+	runGit(t, path, "add", ".env")
+	writeFile(t, filepath.Join(path, ".env"), "unstaged")
+	writeFile(t, filepath.Join(path, "notes"), "untracked")
+	before := runGit(t, path, "status", "--porcelain")
+	var progress []string
+	result, err := svc.ApplyRepoSetupWithProgress(ctx, in, func(p RepoSetupProgress) { progress = append(progress, p.Step+":"+p.State) })
+	if err != nil || !result.Check.Ready || result.Repository != "" || result.URL != "" || strings.Join(progress, ",") != "first_commit:running,first_commit:done" {
+		t.Fatalf("apply = %+v, %v, %v", result, progress, err)
+	}
+	if runGit(t, path, "ls-tree", "HEAD") != "" || runGit(t, path, "show", ":.env") != "staged" || runGit(t, path, "status", "--porcelain") != before {
+		t.Fatal("commit included files or changed user staging")
+	}
+	if runGit(t, path, "remote", "get-url", "origin") != remote || runGit(t, remote, "for-each-ref") != "" || runGit(t, path, "branch", "--show-current") != "trunk" {
+		t.Fatal("changed the branch or remote")
+	}
+	if resolved, err := gitdefault.New("git", nil).Inspect(ctx, path); err != nil || resolved.Ref != "refs/heads/trunk" {
+		t.Fatalf("default before first push = %+v, %v", resolved, err)
+	}
+	if result, err := svc.ApplyRepoSetup(ctx, in); err != nil || !result.Check.Ready || len(result.Steps) != 0 {
+		t.Fatalf("repeat apply = %+v, %v", result, err)
+	}
+}
+
+func TestFirstCommitRechecksBeforeApplying(t *testing.T) {
+	isolateGit(t)
+	ctx := t.Context()
+	path := unbornWithStaging(t)
+	svc := New(Deps{GH: func(context.Context, string, ...string) (string, error) {
+		t.Fatal("unexpected GitHub call")
+		return "", nil
+	}})
+	create := RepoSetupInput{Path: path, Option: OptionCreateGitHub, Owner: "me"}
+	if _, err := svc.PlanRepoSetup(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	origin := "git@example.com:team/other.git"
+	runGit(t, path, "remote", "add", "origin", origin)
+	if _, err := svc.ApplyRepoSetup(ctx, create); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("stale create = %v", err)
+	}
+	in := RepoSetupInput{Path: path, Option: OptionFirstCommit}
+	plan, err := svc.PlanRepoSetup(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Confirmation = plan.Confirmation
+	runGit(t, path, "symbolic-ref", "HEAD", "refs/heads/changed")
+	if _, err := svc.ApplyRepoSetup(ctx, in); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("branch changed = %v", err)
+	}
+	runGit(t, path, "symbolic-ref", "HEAD", "refs/heads/"+plan.Branch)
+	runGit(t, path, "remote", "set-url", "origin", "git@example.com:team/replacement.git")
+	if _, err := svc.ApplyRepoSetup(ctx, in); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("origin changed = %v", err)
+	}
+	runGit(t, path, "remote", "remove", "origin")
+	if _, err := svc.ApplyRepoSetup(ctx, in); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("lost origin = %v", err)
+	}
+	runGit(t, path, "remote", "add", "origin", origin)
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, err := svc.ApplyRepoSetupWithProgress(canceled, in, func(RepoSetupProgress) { cancel() }); err == nil {
+		t.Fatal("expected cancellation")
+	}
+	assertStagingUntouched(t, path)
+	writeFile(t, filepath.Join(path, ".git", "config.lock"), "")
+	if _, err := svc.ApplyRepoSetup(ctx, in); err == nil {
+		t.Fatal("expected recording the default branch to fail")
+	}
+	assertStagingUntouched(t, path)
 }

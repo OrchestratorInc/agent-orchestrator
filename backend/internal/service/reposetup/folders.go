@@ -505,7 +505,7 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 			return facts, errors.Errorf("%w: stage files: %w", errFolderInitGitFailure, err)
 		}
 	}
-	commit := append(g.commitIdentity(ctx, path), "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "Initial commit")
+	commit := append(g.commitIdentity(ctx, path, true), "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "Initial commit")
 	if _, err := index.git(ctx, commit...); err != nil {
 		return facts, errors.Errorf("%w: initial commit: %w", errFolderInitGitFailure, err)
 	}
@@ -697,17 +697,19 @@ func finishPendingIndex(ctx context.Context, repo string) error {
 // one it is their GitHub noreply address, as GitHub's own web commits use, so
 // a pushed first commit is still theirs; Orchestrator's placeholder is left
 // only for a folder set up with neither, so the commit never fails.
-func (g folderGit) commitIdentity(ctx context.Context, path string) []string {
+func (g folderGit) commitIdentity(ctx context.Context, path string, useGitHub bool) []string {
 	name, nameErr := gitOutput(ctx, path, "config", "user.name")
 	email, emailErr := gitOutput(ctx, path, "config", "user.email")
 	if nameErr == nil && emailErr == nil && name != "" && email != "" {
 		return nil
 	}
-	if out, err := g.gh(ctx, "", "api", "user", "--jq", ".id,.login"); err == nil {
-		id, login, ok := strings.Cut(strings.TrimSpace(out), "\n")
-		login = strings.TrimSpace(login)
-		if ok && id != "" && githubNamePart(login) {
-			return []string{"-c", "user.name=" + login, "-c", "user.email=" + id + "+" + login + "@users.noreply.github.com"}
+	if useGitHub {
+		if out, err := g.gh(ctx, "", "api", "user", "--jq", ".id,.login"); err == nil {
+			id, login, ok := strings.Cut(strings.TrimSpace(out), "\n")
+			login = strings.TrimSpace(login)
+			if ok && id != "" && githubNamePart(login) {
+				return []string{"-c", "user.name=" + login, "-c", "user.email=" + id + "+" + login + "@users.noreply.github.com"}
+			}
 		}
 	}
 	return []string{"-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com"}

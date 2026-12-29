@@ -38607,6 +38607,7 @@ components:
           enum:
           - not_git
           - no_remote
+          - no_commit
           type: string
         options:
           items:
@@ -38641,6 +38642,7 @@ components:
         id:
           enum:
           - create_github
+          - first_commit
           - pick_other
           type: string
         inputs:
@@ -38654,6 +38656,10 @@ components:
       type: object
     ReposetupRepoPlan:
       properties:
+        branch:
+          type: string
+        confirmation:
+          type: string
         gitignore:
           type: string
         included:
@@ -38696,6 +38702,8 @@ components:
       type: object
     ReposetupRepoSetupInput:
       properties:
+        confirmation:
+          type: string
         gitignore:
           type:
           - "null"

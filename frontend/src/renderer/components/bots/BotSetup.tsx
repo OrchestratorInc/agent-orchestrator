@@ -518,7 +518,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 				names: paths.map(nameOf),
 				paths,
 				...(setUp.length
-					? { onGitHub: setUp.map((repo) => ({ path: repo.path, name: nameOf(repo.path), repository: repo.repository, url: repo.url, ...(repo.private === undefined ? {} : { private: repo.private }) })) }
+					? { onGitHub: setUp.flatMap((repo) => repo.repository ? [{ ...repo, name: nameOf(repo.path), repository: repo.repository }] : []) }
 					: {}),
 			}),
 		);
