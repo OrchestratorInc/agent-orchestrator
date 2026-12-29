@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,6 +168,12 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
 	r.runs[req.RequestID] = rn
 	r.mu.Unlock()
+
+	if err := validateTestPlan(req.Platform, req.TestPlan); err != nil {
+		runCancel()
+		r.removeRun(req.RequestID)
+		return Status{}, err
+	}
 
 	p, err := r.platformFor(ctx, req.Platform)
 	if err != nil {
@@ -325,6 +332,23 @@ func (r *Runner) platformFor(ctx context.Context, platform string) (Platform, er
 
 var validRequestID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+func validateTestPlan(platform, testPlan string) error {
+	if testPlan == "" {
+		return errors.New("test plan is required")
+	}
+	switch platform {
+	case "android":
+		if !validAndroidComponent.MatchString(testPlan) {
+			return fmt.Errorf("invalid Android test component %q: expected package/runner format", testPlan)
+		}
+	case "ios":
+		if !validIOSBundleID.MatchString(testPlan) {
+			return fmt.Errorf("invalid iOS test bundle identifier %q", testPlan)
+		}
+	}
+	return nil
+}
+
 func localBuildName(requestID string) string {
 	return "build-" + requestID
 }
@@ -397,7 +421,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	case "android":
 		ext = ".apk"
 	case "ios":
-		ext = ".xctest"
+		ext = ".app"
 	default:
 		ext = ""
 	}
@@ -515,12 +539,14 @@ func (a *AndroidPlatform) VerifyBuild(_ context.Context, localName string) (stri
 func (a *AndroidPlatform) Install(ctx context.Context, deviceID, artifactPath string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "install", "-r", artifactPath)
+	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "install", "-r", "-t", artifactPath)
 	if err != nil {
 		return fmt.Errorf("adb install failed on %s: %s: %w", deviceID, string(out), err)
 	}
 	return nil
 }
+
+var validAndroidComponent = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+(/\.[a-zA-Z][a-zA-Z0-9_]*|/[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)*)?$`)
 
 func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -530,12 +556,49 @@ func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string
 	if err != nil {
 		return Result{Passed: false, Summary: "test execution failed", Logs: logs + "\n" + err.Error()}, nil
 	}
-	passed := strings.Contains(logs, "OK (") || strings.Contains(logs, "INSTRUMENTATION_CODE: -1")
-	summary := "Tests completed"
-	if !passed {
-		summary = "Tests failed"
+	return ParseAndroidResult(logs), nil
+}
+
+var androidOKPattern = regexp.MustCompile(`OK \((\d+) tests?\)`)
+var androidRunPattern = regexp.MustCompile(`Tests run:\s*(\d+),\s*Failures:\s*(\d+)`)
+
+func ParseAndroidResult(logs string) Result {
+	if logs == "" {
+		return Result{Passed: false, Summary: "empty instrumentation output"}
 	}
-	return Result{Passed: passed, Summary: summary, Logs: logs}, nil
+
+	if m := androidOKPattern.FindStringSubmatch(logs); m != nil {
+		count, _ := strconv.Atoi(m[1])
+		if count == 0 {
+			return Result{Passed: false, Summary: "no tests executed (OK with zero count)", Logs: logs}
+		}
+		return Result{
+			Passed:  true,
+			Summary: fmt.Sprintf("all %d tests passed", count),
+			Logs:    logs,
+			Metrics: map[string]string{"tests": strconv.Itoa(count), "failed": "0"},
+		}
+	}
+
+	if strings.Contains(logs, "FAILURES!!!") {
+		if m := androidRunPattern.FindStringSubmatch(logs); m != nil {
+			total, _ := strconv.Atoi(m[1])
+			failed, _ := strconv.Atoi(m[2])
+			return Result{
+				Passed:  false,
+				Summary: fmt.Sprintf("%d tests, %d failed", total, failed),
+				Logs:    logs,
+				Metrics: map[string]string{"tests": strconv.Itoa(total), "failed": strconv.Itoa(failed)},
+			}
+		}
+		return Result{Passed: false, Summary: "tests failed", Logs: logs}
+	}
+
+	if strings.Contains(logs, "INSTRUMENTATION_ABORTED") {
+		return Result{Passed: false, Summary: "instrumentation aborted", Logs: logs}
+	}
+
+	return Result{Passed: false, Summary: "no passing test evidence in output", Logs: logs}
 }
 
 func (a *AndroidPlatform) exec(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -568,7 +631,7 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 }
 
 func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (string, error) {
-	path := filepath.Join(i.BuildDir, localName+".xctest")
+	path := filepath.Join(i.BuildDir, localName+".app")
 	if i.run != nil {
 		return path, nil
 	}
@@ -588,15 +651,20 @@ func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID, artifactPat
 	return nil
 }
 
+var validIOSBundleID = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
+
 func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	resultBundle := fmt.Sprintf("/tmp/devicetest-%s-%d.xcresult", deviceID, time.Now().UnixNano())
+	resultBundle := filepath.Join(os.TempDir(), fmt.Sprintf("devicetest-%s-%d.xcresult", deviceID, time.Now().UnixNano()))
+
+	xctestrunPath := filepath.Join(i.BuildDir, "test-"+deviceID+".xctestrun")
 
 	out, err := i.exec(ctx, "xcodebuild", "test-without-building",
-		"-xctestrun", testPlan,
-		"-destination", "id="+deviceID,
+		"-xctestrun", xctestrunPath,
+		"-destination", "platform=iOS,id="+deviceID,
+		"-only-testing:"+testPlan,
 		"-resultBundlePath", resultBundle,
 	)
 	launchLogs := string(out)
@@ -604,7 +672,7 @@ func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan st
 	resultOut, err2 := i.exec(ctx, "xcresulttool", "get", "--format", "json", "--path", resultBundle)
 	if err2 != nil {
 		if err != nil {
-			return Result{Passed: false, Summary: "xcodebuild failed and xcresult missing", Logs: launchLogs}, nil
+			return Result{Passed: false, Summary: "test execution failed and xcresult missing", Logs: launchLogs}, nil
 		}
 		return Result{Passed: false, Summary: "xcresult bundle missing or unreadable", Logs: launchLogs}, nil
 	}

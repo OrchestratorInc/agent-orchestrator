@@ -140,7 +140,7 @@ func TestBuildRefRequired(t *testing.T) {
 		RequestID: "00000000-0000-0000-0000-000000000003",
 		Platform:  "android",
 		DeviceID:  "serial-X",
-		TestPlan:  "test",
+		TestPlan:  "com.example.test/runner",
 	})
 	if err == nil || err.Error() != "build reference is required" {
 		t.Fatalf("expected build required error, got: %v", err)
@@ -157,7 +157,7 @@ func TestBuildVerificationFailed(t *testing.T) {
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "pr-999",
-		TestPlan:  "test",
+		TestPlan:  "com.example.test/runner",
 	})
 	if err == nil {
 		t.Fatal("expected error for missing build")
@@ -178,7 +178,7 @@ func TestInstallFailureFails(t *testing.T) {
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "build-1",
-		TestPlan:  "test",
+		TestPlan:  "com.example.test/runner",
 	})
 	status := waitForResult(t, r, "00000000-0000-0000-0000-000000000005")
 	if status.Result.Passed {
@@ -219,7 +219,7 @@ func TestIOSUnavailable(t *testing.T) {
 		Platform:  "ios",
 		DeviceID:  "UDID-123",
 		BuildRef:  "build-1",
-		TestPlan:  "UITests",
+		TestPlan:  "com.example.UITests",
 	})
 	if err == nil {
 		t.Fatal("expected error for unavailable ios")
@@ -247,7 +247,7 @@ func TestUnsupportedPlatform(t *testing.T) {
 		Platform:  "windows",
 		DeviceID:  "device-1",
 		BuildRef:  "build-1",
-		TestPlan:  "test",
+		TestPlan:  "com.example.test/runner",
 	})
 	if err == nil || err.Error() != `unsupported platform "windows"` {
 		t.Fatalf("expected unsupported platform error, got: %v", err)
@@ -304,11 +304,11 @@ func TestTwoDistinctRunsIsolated(t *testing.T) {
 	r := NewRunner(android, ios)
 	_, _ = r.StartTest(context.Background(), StartRequest{
 		RequestID: "00000000-0000-0000-0000-00000000000b", Platform: "android", DeviceID: "serial-A",
-		BuildRef: "build-a", TestPlan: "android-test",
+		BuildRef: "build-a", TestPlan: "com.example.android/runner",
 	})
 	_, _ = r.StartTest(context.Background(), StartRequest{
 		RequestID: "00000000-0000-0000-0000-00000000000c", Platform: "ios", DeviceID: "UDID-B",
-		BuildRef: "build-b", TestPlan: "ios-test",
+		BuildRef: "build-b", TestPlan: "com.example.UITests",
 	})
 
 	statusA := waitForResult(t, r, "00000000-0000-0000-0000-00000000000b")
@@ -1423,7 +1423,7 @@ func TestSweepPreservesUnexpiredAtCapacity(t *testing.T) {
 
 	probeID := "00000000-0000-0000-0000-000000000042"
 	status, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: probeID, Platform: "android", BuildRef: "b", DeviceID: "d", TestPlan: "t",
+		RequestID: probeID, Platform: "android", BuildRef: "b", DeviceID: "d", TestPlan: "com.test.runner",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1435,7 +1435,7 @@ func TestSweepPreservesUnexpiredAtCapacity(t *testing.T) {
 	newID := "00000000-0000-0000-1111-000000000000"
 	runner.CancelTestWithExpiry(newID, expiry)
 	status, err = runner.StartTest(context.Background(), StartRequest{
-		RequestID: newID, Platform: "android", BuildRef: "b", DeviceID: "d", TestPlan: "t",
+		RequestID: newID, Platform: "android", BuildRef: "b", DeviceID: "d", TestPlan: "com.test.runner",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1455,7 +1455,7 @@ func TestSweepRemovesExpiredEntries(t *testing.T) {
 	runner.CancelTestWithExpiry("00000000-0000-0000-0000-000000000100", time.Now().Add(time.Hour))
 
 	status, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: expiredID, Platform: "android", BuildRef: "b", DeviceID: "d", TestPlan: "t",
+		RequestID: expiredID, Platform: "android", BuildRef: "b", DeviceID: "d", TestPlan: "com.test.runner",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1764,6 +1764,408 @@ func TestBuildURLTransportErrorRedacted(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "fetching build artifact") {
 		t.Fatalf("expected fixed error message, got: %s", err.Error())
+	}
+}
+
+func TestParseAndroidResultAllPassed(t *testing.T) {
+	logs := `INSTRUMENTATION_STATUS: class=com.example.LoginTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: numtests=5
+INSTRUMENTATION_STATUS: test=testLoginSuccess
+INSTRUMENTATION_STATUS_CODE: 0
+
+Test results for InstrumentationTestRunner=.....
+Time: 3.456
+
+OK (5 tests)
+
+
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if !r.Passed {
+		t.Fatal("expected passed")
+	}
+	if r.Summary != "all 5 tests passed" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["tests"] != "5" || r.Metrics["failed"] != "0" {
+		t.Fatalf("metrics = %v", r.Metrics)
+	}
+}
+
+func TestParseAndroidResultWithFailures(t *testing.T) {
+	logs := `Tests run: 8, Failures: 2
+
+FAILURES!!!
+
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("expected failure")
+	}
+	if r.Summary != "8 tests, 2 failed" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["tests"] != "8" || r.Metrics["failed"] != "2" {
+		t.Fatalf("metrics = %v", r.Metrics)
+	}
+}
+
+func TestParseAndroidResultInstrumentationCodeMinusOneWithoutOK(t *testing.T) {
+	logs := `INSTRUMENTATION_STATUS: id=InstrumentationTestRunner
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("INSTRUMENTATION_CODE: -1 alone must not pass")
+	}
+	if r.Summary != "no passing test evidence in output" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultZeroTests(t *testing.T) {
+	logs := `OK (0 tests)
+
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("zero tests must not pass")
+	}
+	if r.Summary != "no tests executed (OK with zero count)" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultAborted(t *testing.T) {
+	logs := `INSTRUMENTATION_ABORTED: com.example.test/runner`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("aborted must not pass")
+	}
+	if r.Summary != "instrumentation aborted" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultMalformed(t *testing.T) {
+	r := ParseAndroidResult("random garbage output from device")
+	if r.Passed {
+		t.Fatal("malformed output must not pass")
+	}
+	if r.Summary != "no passing test evidence in output" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultEmpty(t *testing.T) {
+	r := ParseAndroidResult("")
+	if r.Passed {
+		t.Fatal("empty output must not pass")
+	}
+	if r.Summary != "empty instrumentation output" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestAndroidTestPlanValidation(t *testing.T) {
+	android := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
+	r := NewRunner(android, nil)
+
+	for _, tc := range []struct {
+		plan    string
+		wantErr bool
+	}{
+		{"com.example.test/androidx.test.runner.AndroidJUnitRunner", false},
+		{"com.example.test/.MyRunner", false},
+		{"com.example.test", false},
+		{"rm -rf /", true},
+		{"com.test; echo pwned", true},
+		{"../../../etc/passwd", true},
+		{"/data/local/tmp/test.apk", true},
+		{"", true},
+	} {
+		_, err := r.StartTest(context.Background(), StartRequest{
+			RequestID: "00000000-0000-0000-0000-0000000000a0",
+			Platform:  "android",
+			DeviceID:  "serial-X",
+			BuildRef:  "build-1",
+			TestPlan:  tc.plan,
+		})
+		if tc.wantErr && err == nil {
+			t.Errorf("plan %q: expected error", tc.plan)
+		}
+		if !tc.wantErr && err != nil {
+			t.Errorf("plan %q: unexpected error: %v", tc.plan, err)
+		}
+		r.removeRun("00000000-0000-0000-0000-0000000000a0")
+	}
+}
+
+func TestIOSTestPlanValidation(t *testing.T) {
+	ios := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
+	r := NewRunner(nil, ios)
+
+	for _, tc := range []struct {
+		plan    string
+		wantErr bool
+	}{
+		{"com.example.UITests", false},
+		{"com.example.app-tests", false},
+		{"rm -rf /", true},
+		{"/path/to/tests.xctestrun", true},
+		{"../../../etc/passwd", true},
+		{"", true},
+		{"singleword", true},
+	} {
+		_, err := r.StartTest(context.Background(), StartRequest{
+			RequestID: "00000000-0000-0000-0000-0000000000b0",
+			Platform:  "ios",
+			DeviceID:  "00008101-001A2B3C4D5E6F",
+			BuildRef:  "build-1",
+			TestPlan:  tc.plan,
+		})
+		if tc.wantErr && err == nil {
+			t.Errorf("plan %q: expected error", tc.plan)
+		}
+		if !tc.wantErr && err != nil {
+			t.Errorf("plan %q: unexpected error: %v", tc.plan, err)
+		}
+		r.removeRun("00000000-0000-0000-0000-0000000000b0")
+	}
+}
+
+func TestAndroidInstallUsesTestFlag(t *testing.T) {
+	var gotArgs []string
+	android := &AndroidPlatform{
+		BuildDir: t.TempDir(),
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "adb" {
+				return nil, nil
+			}
+			for _, a := range args {
+				if a == "install" {
+					gotArgs = args
+					return []byte("Success"), nil
+				}
+			}
+			return nil, nil
+		},
+	}
+	err := android.Install(context.Background(), "serial-X", "/builds/test.apk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, a := range gotArgs {
+		if a == "-t" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("install args missing -t flag: %v", gotArgs)
+	}
+}
+
+func TestIOSBuildArtifactExtension(t *testing.T) {
+	buildDir := t.TempDir()
+	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+	_, err := ios.VerifyBuild(context.Background(), "build-test")
+	if err == nil {
+		t.Fatal("expected error for missing .app")
+	}
+	if !strings.Contains(err.Error(), ".app") {
+		t.Fatalf("error should reference .app, got: %v", err)
+	}
+}
+
+func TestAndroidFakeToolSuccessFixture(t *testing.T) {
+	fakeADB := filepath.Join(t.TempDir(), "adb")
+	os.WriteFile(fakeADB, []byte(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    version)
+      echo "Android Debug Bridge version 1.0.41"; exit 0 ;;
+    install)
+      echo "Success"; exit 0 ;;
+    instrument)
+      cat <<'RESULT'
+INSTRUMENTATION_STATUS: class=com.example.LoginTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: numtests=3
+INSTRUMENTATION_STATUS: test=testLogin
+INSTRUMENTATION_STATUS_CODE: 0
+
+Test results for InstrumentationTestRunner=...
+Time: 1.234
+
+OK (3 tests)
+
+
+INSTRUMENTATION_CODE: -1
+RESULT
+      exit 0 ;;
+  esac
+done
+`), 0o755)
+
+	buildDir := t.TempDir()
+	os.WriteFile(filepath.Join(buildDir, "build-00000000-0000-0000-0000-0000000000c0.apk"), []byte("fake"), 0o644)
+
+	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-0000000000c0",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.example.test/androidx.test.runner.AndroidJUnitRunner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := waitForResult(t, runner, "00000000-0000-0000-0000-0000000000c0")
+	if !status.Result.Passed {
+		t.Fatalf("expected pass, got: %+v", status.Result)
+	}
+	if status.Result.Summary != "all 3 tests passed" {
+		t.Fatalf("summary = %q", status.Result.Summary)
+	}
+}
+
+func TestAndroidFakeToolFailureFixture(t *testing.T) {
+	fakeADB := filepath.Join(t.TempDir(), "adb")
+	os.WriteFile(fakeADB, []byte(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    version)
+      echo "Android Debug Bridge version 1.0.41"; exit 0 ;;
+    install)
+      echo "Success"; exit 0 ;;
+    instrument)
+      cat <<'RESULT'
+Tests run: 5, Failures: 2
+
+FAILURES!!!
+
+INSTRUMENTATION_CODE: -1
+RESULT
+      exit 0 ;;
+  esac
+done
+`), 0o755)
+
+	buildDir := t.TempDir()
+	os.WriteFile(filepath.Join(buildDir, "build-00000000-0000-0000-0000-0000000000c1.apk"), []byte("fake"), 0o644)
+
+	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-0000000000c1",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.example.test/androidx.test.runner.AndroidJUnitRunner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := waitForResult(t, runner, "00000000-0000-0000-0000-0000000000c1")
+	if status.Result.Passed {
+		t.Fatal("expected failure")
+	}
+	if status.Result.Summary != "5 tests, 2 failed" {
+		t.Fatalf("summary = %q", status.Result.Summary)
+	}
+}
+
+func TestAndroidFakeToolMissingBuildFixture(t *testing.T) {
+	fakeADB := filepath.Join(t.TempDir(), "adb")
+	os.WriteFile(fakeADB, []byte("#!/bin/sh\necho 'Android Debug Bridge version 1.0.41'\n"), 0o755)
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-0000000000c2",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "missing-build",
+		TestPlan:  "com.example.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for missing build")
+	}
+	if !strings.Contains(err.Error(), "build artifact not found") {
+		t.Fatalf("error = %q", err.Error())
+	}
+}
+
+func TestAndroidFakeToolCancelledFixture(t *testing.T) {
+	bp := &blockingPlatform{
+		installStarted: make(chan struct{}),
+		ctxDone:        make(chan struct{}),
+	}
+	runner := NewRunner(bp, nil)
+
+	reqID := "00000000-0000-0000-0000-0000000000c3"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.example.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	<-bp.installStarted
+	runner.CancelTest(reqID)
+	<-bp.ctxDone
+
+	status := waitForResult(t, runner, reqID)
+	if !status.Cancelled {
+		t.Fatal("expected cancelled")
+	}
+	if status.Result.Passed {
+		t.Fatal("cancelled must not pass")
+	}
+}
+
+func TestAndroidFakeToolExpiryFixture(t *testing.T) {
+	bp := &blockingPlatform{
+		installStarted: make(chan struct{}),
+		ctxDone:        make(chan struct{}),
+	}
+	runner := NewRunner(bp, nil)
+
+	reqID := "00000000-0000-0000-0000-0000000000c4"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.example.test/runner",
+		ExpiresAt: time.Now().Add(100 * time.Millisecond),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	<-bp.installStarted
+	<-bp.ctxDone
+
+	status := waitForResult(t, runner, reqID)
+	if !status.Cancelled {
+		t.Fatal("expected cancelled on expiry")
+	}
+	if status.Result.Passed {
+		t.Fatal("expired must not pass")
 	}
 }
 
