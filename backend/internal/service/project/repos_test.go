@@ -826,23 +826,23 @@ func TestEmptyCloneWorkspaceBeforeAndAfterFirstCommit(t *testing.T) {
 	}
 	first := spawn("first")
 	wt := first.Worktrees[1]
-	if wt.BaseSHA != "" || wt.CreationSHA != "" || strings.TrimSpace(gitIn(t, wt.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/first" {
+	if wt.BaseSHA != "" || wt.CreationSHA != ports.UnbornCreationSHA || strings.TrimSpace(gitIn(t, wt.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/first" {
 		t.Fatalf("empty worktree = %+v", wt)
 	}
 	if spawn("first").Worktrees[1].Path != wt.Path || gitIn(t, child, "for-each-ref") != "" || strings.TrimSpace(gitIn(t, child, "symbolic-ref", "HEAD")) != "refs/heads/trunk" {
 		t.Fatal("reopening changed the empty checkout")
 	}
-	restore := func() {
+	restore := func(row ports.WorkspaceRepoInfo) {
 		t.Helper()
-		gitIn(t, child, "worktree", "remove", wt.Path)
 		_, err := ws.Restore(ctx, ports.WorkspaceConfig{
-			ProjectID: p.ID, SessionID: wt.SessionID, Branch: wt.Branch, RepoPath: child, Path: wt.Path, RestoreUnborn: wt.Unborn,
+			ProjectID: p.ID, SessionID: row.SessionID, Branch: row.Branch, RepoPath: child, Path: row.Path, RestoreUnborn: row.CreationSHA == ports.UnbornCreationSHA,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	restore()
+	gitIn(t, child, "worktree", "remove", wt.Path)
+	restore(wt)
 	if gitIn(t, child, "for-each-ref") != "" || strings.TrimSpace(gitIn(t, wt.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/first" {
 		t.Fatal("restoring an empty worktree changed its branch or created a ref")
 	}
@@ -856,23 +856,29 @@ func TestEmptyCloneWorkspaceBeforeAndAfterFirstCommit(t *testing.T) {
 		return strings.TrimSpace(gitIn(t, dir, "rev-parse", "HEAD"))
 	}
 	commit := commitFile(wt.Path, "session.txt")
-	restore()
+	if err := ws.ForceDestroy(ctx, ports.WorkspaceInfo{RepoPath: child, Path: wt.Path, Branch: wt.Branch, SessionID: wt.SessionID, ProjectID: p.ID}); err != nil {
+		t.Fatal(err)
+	}
 	independent := spawn("independent").Worktrees[1]
+	restore(wt)
 	if independent.BaseSHA != "" || strings.TrimSpace(gitIn(t, child, "for-each-ref", "--format=%(refname)")) != "refs/heads/ao/first" || gitIn(t, wt.Path, "show", "HEAD:session.txt") != "session.txt" {
 		t.Fatalf("new workspace reused or changed another session's history: %+v", independent)
 	}
 	gitIn(t, child, "worktree", "remove", independent.Path)
 	source := commitFile(child, "source.txt")
-	if _, err := ws.Restore(ctx, ports.WorkspaceConfig{
-		ProjectID: p.ID, SessionID: independent.SessionID, Branch: independent.Branch, RepoPath: child, Path: independent.Path, RestoreUnborn: independent.Unborn,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	restore(independent)
 	if strings.TrimSpace(gitIn(t, independent.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/independent" || gitIn(t, independent.Path, "ls-files") != "" || gitIn(t, child, "for-each-ref", "refs/heads/ao/independent") != "" {
 		t.Fatal("restoring an empty session took the later source commit")
 	}
 	if next := spawn("second").Worktrees[1]; next.BaseSHA != source || gitIn(t, next.Path, "show", "HEAD:source.txt") != "source.txt" || strings.TrimSpace(gitIn(t, wt.Path, "rev-parse", "HEAD")) != commit {
 		t.Fatalf("new workspace missed the user's first commit or changed session history: %+v", next)
+	}
+	gitIn(t, child, "worktree", "remove", wt.Path)
+	gitIn(t, child, "update-ref", "refs/remotes/origin/ao/first", commit)
+	gitIn(t, child, "branch", "-D", wt.Branch)
+	restore(wt)
+	if strings.TrimSpace(gitIn(t, wt.Path, "rev-parse", "HEAD")) != commit {
+		t.Fatal("restore missed the session's tracking ref")
 	}
 	if gitIn(t, filepath.Join(f.src, "empty.git"), "for-each-ref") != "" {
 		t.Fatal("remote changed")

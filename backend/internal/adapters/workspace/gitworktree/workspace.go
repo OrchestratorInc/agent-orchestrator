@@ -612,7 +612,9 @@ type workspaceProjectAdd struct {
 
 func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.WorkspaceProjectConfig, repo workspaceProjectRepo, branch string, recovered bool) workspaceProjectAdd {
 	creationSHA := ""
-	if cfg.FreshBranch && repo.unbornBranch == "" {
+	if repo.unbornBranch != "" {
+		creationSHA = ports.UnbornCreationSHA
+	} else if cfg.FreshBranch {
 		localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
 		if err != nil {
 			return workspaceProjectAdd{err: err}
@@ -628,7 +630,7 @@ func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.Works
 	}
 	add := workspaceProjectAdd{info: ports.WorkspaceRepoInfo{
 		RepoName: repo.name, RepoPath: repo.repoPath, Path: repo.outputPath,
-		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef, Unborn: repo.unbornBranch != "",
+		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
 		SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
 	}}
 	if repo.unbornBranch == "" {
@@ -1758,6 +1760,14 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 			return "", errors.Errorf("gitworktree: worktree add existing branch %q: %w", branch, err)
 		}
 		return baseRef, nil
+	}
+	if refs.restoreUnborn {
+		requested := "refs/remotes/origin/" + branch
+		if exists, err := w.refExists(ctx, repo, requested); err != nil {
+			return "", err
+		} else if exists {
+			return "", w.addNewBranchWorktree(ctx, repo, branch, path, requested, force)
+		}
 	}
 	if refs.restoreUnborn || refs.unbornBranch != "" {
 		if !refs.restoreUnborn && gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo) != refs.unbornBranch {

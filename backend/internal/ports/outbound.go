@@ -777,6 +777,9 @@ type WorkspaceProjectRepoConfig struct {
 	BaseRef    string
 }
 
+// UnbornCreationSHA records Git's null object ID for a worktree created without a commit.
+const UnbornCreationSHA = "0000000000000000000000000000000000000000"
+
 // WorkspaceProjectInfo returns the root worktree plus every child worktree.
 // Worktrees are ordered root first, then children in creation order.
 type WorkspaceProjectInfo struct {
@@ -791,7 +794,6 @@ type WorkspaceRepoInfo struct {
 	RepoPath string
 	Path     string
 	Branch   string
-	Unborn   bool
 	BaseSHA  string
 	// CreationSHA pins a speculative branch's initial tip for safe cleanup.
 	// BaseSHA stays the comparison base and may be a different commit.

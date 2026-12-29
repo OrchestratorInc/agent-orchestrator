@@ -11901,7 +11901,7 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	st.worktrees["mer-1"] = []domain.SessionWorktreeRecord{
 		{SessionID: "mer-1", RepoName: domain.RootWorkspaceRepoName, Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/main", WorktreePath: "/ws/mer-1", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
 		{SessionID: "mer-1", RepoName: "api", Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/dev", WorktreePath: "/ws/mer-1/api", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
-		{SessionID: "mer-1", RepoName: "empty", Branch: "ao/mer-1", RepoPath: "/repo/empty", WorktreePath: "/ws/mer-1/empty", State: "removed"},
+		{SessionID: "mer-1", RepoName: "empty", Branch: "ao/mer-1", CreationSHA: ports.UnbornCreationSHA, RepoPath: "/repo/empty", WorktreePath: "/ws/mer-1/empty", State: "removed"},
 	}
 
 	if err := m.RestoreAll(ctx); err != nil {
@@ -11989,6 +11989,13 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	}
 	if len(rows) != 2 {
 		t.Fatalf("workspace project rows after RestoreAll = %v, want root and registered child", rows)
+	}
+	reloaded, err := m.workspaceProjectRestoreRows(ctx, st.projects["mer"], st.sessions["mer-1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreWorkspaceProjectRows(ctx, reloaded); err != nil || ws.restoreConfigs[len(ws.restoreConfigs)-1].RestoreUnborn {
+		t.Fatalf("backfilled child lost its unknown base: %v", err)
 	}
 	states := map[string]string{}
 	for _, row := range rows {

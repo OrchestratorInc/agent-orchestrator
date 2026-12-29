@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -79,7 +80,7 @@ func New(binary string, run Runner) *Resolver {
 	return &Resolver{binary: binary, run: run, lookPath: exec.LookPath}
 }
 
-// UnbornCloneBranch returns an unborn source branch when only other checked-out branches have history.
+// UnbornCloneBranch returns an unborn source branch when only other worktrees or session branches have history.
 func (r *Resolver) UnbornCloneBranch(ctx context.Context, repo string) string {
 	head, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "HEAD")
 	ref := strings.TrimSpace(string(head))
@@ -93,7 +94,10 @@ func (r *Resolver) UnbornCloneBranch(ctx context.Context, repo string) string {
 	}
 	for _, line := range nonEmptyLines(string(refs)) {
 		name, path, _ := strings.Cut(line, "\t")
-		if name == ref || !strings.HasPrefix(name, "refs/heads/") || path == "" {
+		local, ok := strings.CutPrefix(name, "refs/heads/")
+		prefix, _, namespaced := strings.Cut(local, "/")
+		sessionBranch := namespaced && contains(domain.SessionBranchPrefixes, prefix)
+		if name == ref || !ok || (path == "" && !sessionBranch) {
 			return ""
 		}
 	}
