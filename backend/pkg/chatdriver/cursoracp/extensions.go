@@ -174,9 +174,14 @@ func handleCreatePlan(
 	if name == "" {
 		name = "proposed changes"
 	}
+	var detail json.RawMessage
+	if text := strings.TrimSpace(strings.TrimSpace(params.Overview) + "\n\n" + strings.TrimSpace(params.Plan)); text != "" {
+		detail, _ = json.Marshal(map[string]any{"toolKind": "switch_mode", "input": map[string]any{"plan": text}})
+	}
 	selected, err := bridge.RequestApproval(ctx, acpdriver.ClientApprovalRequest{
 		Summary:      "Approve Cursor plan: " + name,
 		ActivityKind: domain.ActivityKindPlan,
+		Detail:       detail,
 		Decisions: []ports.ChatDecisionOption{
 			{ID: "accept", Label: "Approve plan"},
 			{ID: "reject", Label: "Reject plan"},
