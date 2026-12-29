@@ -1867,6 +1867,67 @@ func TestParseAndroidResultEmpty(t *testing.T) {
 	}
 }
 
+func TestParseAndroidResultAbortBeforeOK(t *testing.T) {
+	logs := `INSTRUMENTATION_ABORTED: com.example.test/runner
+OK (3 tests)
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("abort takes precedence over OK")
+	}
+	if r.Summary != "instrumentation aborted" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultFailuresBeforeOK(t *testing.T) {
+	logs := `Tests run: 5, Failures: 2
+
+FAILURES!!!
+
+OK (3 tests)
+
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("FAILURES takes precedence over OK")
+	}
+	if r.Summary != "5 tests, 2 failed" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultOverflowCount(t *testing.T) {
+	logs := `OK (99999999999 tests)
+
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("overflow count must not pass")
+	}
+	if r.Summary != "unreasonable test count in output" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseAndroidResultSkippedOnly(t *testing.T) {
+	logs := `Tests run: 4, Failures: 0, Errors: 0, Skipped: 4
+
+OK (4 tests)
+
+INSTRUMENTATION_CODE: -1`
+	r := ParseAndroidResult(logs)
+	if r.Passed {
+		t.Fatal("all-skipped must not pass")
+	}
+	if r.Summary != "all 4 tests were skipped" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["skipped"] != "4" {
+		t.Fatalf("metrics = %v", r.Metrics)
+	}
+}
+
 func TestAndroidTestPlanValidation(t *testing.T) {
 	android := &fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}
 	r := NewRunner(android, nil)
@@ -1975,6 +2036,68 @@ func TestIOSBuildArtifactExtension(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), ".app") {
 		t.Fatalf("error should reference .app, got: %v", err)
+	}
+}
+
+func TestIOSXctestrunRequired(t *testing.T) {
+	buildDir := t.TempDir()
+	os.WriteFile(filepath.Join(buildDir, "build-test.app"), []byte("fake app"), 0o644)
+	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+	_, err := ios.VerifyBuild(context.Background(), "build-test")
+	if err == nil {
+		t.Fatal("expected error for missing .xctestrun")
+	}
+	if !strings.Contains(err.Error(), ".xctestrun") {
+		t.Fatalf("error should reference .xctestrun, got: %v", err)
+	}
+}
+
+func TestIOSXctestrunRequestSpecific(t *testing.T) {
+	buildDir := t.TempDir()
+	os.WriteFile(filepath.Join(buildDir, "build-req1.app"), []byte("app"), 0o644)
+	os.WriteFile(filepath.Join(buildDir, "build-req1.xctestrun"), []byte("xctestrun"), 0o644)
+	os.WriteFile(filepath.Join(buildDir, "build-req2.app"), []byte("app"), 0o644)
+	os.WriteFile(filepath.Join(buildDir, "build-req2.xctestrun"), []byte("xctestrun2"), 0o644)
+
+	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+	_, err := ios.VerifyBuild(context.Background(), "build-req1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ios.xctestrunPath != filepath.Join(buildDir, "build-req1.xctestrun") {
+		t.Fatalf("xctestrunPath = %q, want req1-specific", ios.xctestrunPath)
+	}
+	_, err = ios.VerifyBuild(context.Background(), "build-req2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ios.xctestrunPath != filepath.Join(buildDir, "build-req2.xctestrun") {
+		t.Fatalf("xctestrunPath = %q, want req2-specific", ios.xctestrunPath)
+	}
+}
+
+func TestIOSLaunchFailedOverridesPassingXCResult(t *testing.T) {
+	callNum := 0
+	ios := &IOSPhysicalPlatform{
+		BuildDir:      t.TempDir(),
+		xctestrunPath: "/fake/test.xctestrun",
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			callNum++
+			if callNum == 1 {
+				return []byte("xcodebuild output"), fmt.Errorf("exit status 65")
+			}
+			return []byte(`{"actions":[{"actionResult":{"status":"succeeded","metrics":{"testsCount":5,"testsFailedCount":0,"testsSkippedCount":0}}}]}`), nil
+		},
+	}
+	result, err := ios.RunTest(context.Background(), "UDID-123", "com.example.UITests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Passed {
+		t.Fatal("launch failure must override passing xcresult")
+	}
+	if result.Summary != "xcodebuild exited with error despite passing xcresult" {
+		t.Fatalf("summary = %q", result.Summary)
 	}
 }
 

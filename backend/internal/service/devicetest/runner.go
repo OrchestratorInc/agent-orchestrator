@@ -561,29 +561,30 @@ func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string
 
 var androidOKPattern = regexp.MustCompile(`OK \((\d+) tests?\)`)
 var androidRunPattern = regexp.MustCompile(`Tests run:\s*(\d+),\s*Failures:\s*(\d+)`)
+var androidSkippedPattern = regexp.MustCompile(`Tests run:\s*(\d+),\s*Failures:\s*0,\s*Errors:\s*0,\s*Skipped:\s*(\d+)`)
+
+const maxReasonableTestCount = 1_000_000
 
 func ParseAndroidResult(logs string) Result {
 	if logs == "" {
 		return Result{Passed: false, Summary: "empty instrumentation output"}
 	}
 
-	if m := androidOKPattern.FindStringSubmatch(logs); m != nil {
-		count, _ := strconv.Atoi(m[1])
-		if count == 0 {
-			return Result{Passed: false, Summary: "no tests executed (OK with zero count)", Logs: logs}
-		}
-		return Result{
-			Passed:  true,
-			Summary: fmt.Sprintf("all %d tests passed", count),
-			Logs:    logs,
-			Metrics: map[string]string{"tests": strconv.Itoa(count), "failed": "0"},
-		}
+	hasAbort := strings.Contains(logs, "INSTRUMENTATION_ABORTED")
+	hasFailures := strings.Contains(logs, "FAILURES!!!")
+	hasOK := androidOKPattern.MatchString(logs)
+
+	if hasAbort {
+		return Result{Passed: false, Summary: "instrumentation aborted", Logs: logs}
 	}
 
-	if strings.Contains(logs, "FAILURES!!!") {
+	if hasFailures {
 		if m := androidRunPattern.FindStringSubmatch(logs); m != nil {
 			total, _ := strconv.Atoi(m[1])
 			failed, _ := strconv.Atoi(m[2])
+			if total > maxReasonableTestCount || failed > maxReasonableTestCount {
+				return Result{Passed: false, Summary: "unreasonable test count in output", Logs: logs}
+			}
 			return Result{
 				Passed:  false,
 				Summary: fmt.Sprintf("%d tests, %d failed", total, failed),
@@ -594,8 +595,36 @@ func ParseAndroidResult(logs string) Result {
 		return Result{Passed: false, Summary: "tests failed", Logs: logs}
 	}
 
-	if strings.Contains(logs, "INSTRUMENTATION_ABORTED") {
-		return Result{Passed: false, Summary: "instrumentation aborted", Logs: logs}
+	if hasOK {
+		if hasFailures {
+			return Result{Passed: false, Summary: "conflicting pass and failure markers in output", Logs: logs}
+		}
+		m := androidOKPattern.FindStringSubmatch(logs)
+		count, _ := strconv.Atoi(m[1])
+		if count == 0 {
+			return Result{Passed: false, Summary: "no tests executed (OK with zero count)", Logs: logs}
+		}
+		if count > maxReasonableTestCount {
+			return Result{Passed: false, Summary: "unreasonable test count in output", Logs: logs}
+		}
+		if sm := androidSkippedPattern.FindStringSubmatch(logs); sm != nil {
+			skipped, _ := strconv.Atoi(sm[2])
+			total, _ := strconv.Atoi(sm[1])
+			if skipped > 0 && skipped == total {
+				return Result{
+					Passed:  false,
+					Summary: fmt.Sprintf("all %d tests were skipped", total),
+					Logs:    logs,
+					Metrics: map[string]string{"tests": strconv.Itoa(total), "skipped": strconv.Itoa(skipped)},
+				}
+			}
+		}
+		return Result{
+			Passed:  true,
+			Summary: fmt.Sprintf("all %d tests passed", count),
+			Logs:    logs,
+			Metrics: map[string]string{"tests": strconv.Itoa(count), "failed": "0"},
+		}
 	}
 
 	return Result{Passed: false, Summary: "no passing test evidence in output", Logs: logs}
@@ -618,6 +647,7 @@ func (a *AndroidPlatform) adbPath() string {
 type IOSPhysicalPlatform struct {
 	DevicectlPath string
 	BuildDir      string
+	xctestrunPath string
 	run           func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
@@ -633,11 +663,17 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (string, error) {
 	path := filepath.Join(i.BuildDir, localName+".app")
 	if i.run != nil {
+		i.xctestrunPath = filepath.Join(i.BuildDir, localName+".xctestrun")
 		return path, nil
 	}
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("build artifact not found at %s: supply a buildURL for first-run provisioning", path)
 	}
+	xctestrun := filepath.Join(i.BuildDir, localName+".xctestrun")
+	if _, err := os.Stat(xctestrun); err != nil {
+		return "", fmt.Errorf("xctestrun not found at %s: build package must include a companion .xctestrun", xctestrun)
+	}
+	i.xctestrunPath = xctestrun
 	return path, nil
 }
 
@@ -659,7 +695,10 @@ func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan st
 
 	resultBundle := filepath.Join(os.TempDir(), fmt.Sprintf("devicetest-%s-%d.xcresult", deviceID, time.Now().UnixNano()))
 
-	xctestrunPath := filepath.Join(i.BuildDir, "test-"+deviceID+".xctestrun")
+	xctestrunPath := i.xctestrunPath
+	if xctestrunPath == "" {
+		return Result{Passed: false, Summary: "no xctestrun configuration available"}, fmt.Errorf("xctestrun path not set for this test request")
+	}
 
 	out, err := i.exec(ctx, "xcodebuild", "test-without-building",
 		"-xctestrun", xctestrunPath,
@@ -668,16 +707,25 @@ func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan st
 		"-resultBundlePath", resultBundle,
 	)
 	launchLogs := string(out)
+	launchFailed := err != nil
 
 	resultOut, err2 := i.exec(ctx, "xcresulttool", "get", "--format", "json", "--path", resultBundle)
 	if err2 != nil {
-		if err != nil {
+		if launchFailed {
 			return Result{Passed: false, Summary: "test execution failed and xcresult missing", Logs: launchLogs}, nil
 		}
 		return Result{Passed: false, Summary: "xcresult bundle missing or unreadable", Logs: launchLogs}, nil
 	}
 
-	return ParseXCResult(resultOut, launchLogs)
+	result, parseErr := ParseXCResult(resultOut, launchLogs)
+	if parseErr != nil {
+		return result, parseErr
+	}
+	if launchFailed && result.Passed {
+		result.Passed = false
+		result.Summary = "xcodebuild exited with error despite passing xcresult"
+	}
+	return result, nil
 }
 
 func (i *IOSPhysicalPlatform) exec(ctx context.Context, name string, args ...string) ([]byte, error) {

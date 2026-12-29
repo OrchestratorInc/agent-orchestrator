@@ -81,7 +81,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 	create.Flags().StringVar(&platform, "platform", "", "ios or android (required)")
 	create.Flags().StringVar(&buildRef, "build-ref", "", "session artifact path of the pinned build (required)")
 	create.Flags().StringVar(&buildDigest, "build-digest", "", "sha256:<hex> digest of the trusted build artifact (required)")
-	create.Flags().StringVar(&testPlan, "test-plan", "", "description of the proposed test (required)")
+	create.Flags().StringVar(&testPlan, "test-plan", "", "Android component (pkg/runner) or iOS bundle identifier (required)")
 	create.Flags().StringVar(&dataCapture, "data-capture", "", "what data the test captures")
 	_ = create.MarkFlagRequired("target")
 	_ = create.MarkFlagRequired("platform")
