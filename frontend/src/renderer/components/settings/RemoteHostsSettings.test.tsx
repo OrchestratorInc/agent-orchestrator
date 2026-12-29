@@ -52,16 +52,18 @@ afterEach(() => {
 	remotes.startHostUpdate.mockClear();
 });
 
-it("does not expose saved hosts or pairing controls before account sign-in", () => {
+it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 	account.status = "unauthenticated";
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
+	account.cloud = "https://cloud.example";
+	remotes.linkAccountHost.mockClear();
 	renderSettings();
-	// The row names the requirement; the action is a short ghost "Sign in".
-	expect(screen.getByText("Orchestrator Cloud")).toBeVisible();
-	expect(screen.getByText("Sign in to connect remote hosts.")).toBeVisible();
 	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
-	expect(remotes.list).not.toHaveBeenCalled();
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "https://box-a.example.ts.net" } });
+	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "secret123" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
+	expect(remotes.linkAccountHost).not.toHaveBeenCalled();
 });
 
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {
