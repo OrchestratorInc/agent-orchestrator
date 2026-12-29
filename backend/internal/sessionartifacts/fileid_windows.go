@@ -29,6 +29,11 @@ func quickIdentity(path string, _ fs.FileInfo) domain.FileIdentity {
 		return domain.FileIdentity{}
 	}
 	defer func() { _ = windows.CloseHandle(handle) }()
+	return handleIdentity(uintptr(handle), nil)
+}
+
+func handleIdentity(fd uintptr, _ fs.FileInfo) domain.FileIdentity {
+	handle := windows.Handle(fd)
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return domain.FileIdentity{}

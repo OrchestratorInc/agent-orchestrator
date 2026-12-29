@@ -623,14 +623,14 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 // cleanupForkLeftovers removes a fork's canvas, its starting-files ref, and
 // the agent's own session file made for it. The original's are never touched.
 // Its artifact files are left to the caller, which may be keeping them.
-func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile forkTranscript) {
+func (m *Manager) cleanupForkLeftovers(ctx context.Context, rec domain.SessionRecord, nativeFile forkTranscript) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	m.cleanupCanvasDir(rec.ID)
-	if project, err := m.loadSessionProject(context.Background(), rec); err == nil && project.Path != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if project, err := m.loadSessionProject(ctx, rec); err == nil && project.Path != "" {
 		_ = m.forkSeeds.Delete(ctx, project.Path, forkseed.BaseRef(string(rec.ID)))
-		cancel()
 	}
-	m.removeForkTranscript(rec, nativeFile)
+	m.removeForkTranscript(ctx, rec, nativeFile)
 }
 
 type forkTranscript struct {
@@ -645,9 +645,9 @@ type forkTranscript struct {
 	configDir string
 }
 
-func (m *Manager) forkTranscriptRecord(id domain.SessionID) (*os.Root, string) {
+func (m *Manager) forkTranscriptRecord(ctx context.Context, id domain.SessionID) (*os.Root, string) {
 	name := filepath.Base(string(id))
-	if m.dataDir == "" || name == "." || !filepath.IsLocal(name) || name != string(id) {
+	if ctx.Err() != nil || m.dataDir == "" || name == "." || !filepath.IsLocal(name) || name != string(id) {
 		return nil, ""
 	}
 	data, err := os.OpenRoot(m.dataDir)
@@ -697,7 +697,10 @@ func (m *Manager) locateForkTranscript(ctx context.Context, rec domain.SessionRe
 	return dir, rel
 }
 
-func (f forkTranscript) openFolder() (*os.Root, string) {
+func (f forkTranscript) openFolder(ctx context.Context) (*os.Root, string) {
+	if ctx.Err() != nil {
+		return nil, ""
+	}
 	config, err := os.OpenRoot(f.configDir)
 	if err != nil {
 		return nil, ""
@@ -710,7 +713,10 @@ func (f forkTranscript) openFolder() (*os.Root, string) {
 	return folder, filepath.Base(f.Path)
 }
 
-func (f *forkTranscript) fingerprint(folder *os.Root, name string) bool {
+func (f *forkTranscript) fingerprint(ctx context.Context, folder *os.Root, name string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	info, err := folder.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || f.Size <= 0 || info.Size() < f.Size {
 		return false
@@ -720,23 +726,20 @@ func (f *forkTranscript) fingerprint(folder *os.Root, name string) bool {
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	opened, id := sessionartifacts.StatIdentity(ctx, file)
+	if !os.SameFile(info, opened) || !id.SameFile(id) {
 		return false
 	}
-	f.File = sessionartifacts.Identity(file.Name())
-	if !f.File.SameFile(f.File) {
-		return false
-	}
+	f.File = id
 	// The agent can append turns, so compare the original prefix instead of modification time.
 	f.File.ModTime = 0
 	hash := sha256.New()
-	if _, err := io.CopyN(hash, file, f.Size); err != nil {
+	if _, err := io.CopyN(hash, contextReader{ctx, file}, f.Size); err != nil || ctx.Err() != nil {
 		return false
 	}
 	f.Digest = [sha256.Size]byte(hash.Sum(nil))
 	current, err := folder.Lstat(name)
-	return err == nil && os.SameFile(opened, current)
+	return err == nil && ctx.Err() == nil && os.SameFile(opened, current)
 }
 
 func (m *Manager) recordForkTranscript(ctx context.Context, rec domain.SessionRecord, sourceID domain.SessionID, native, workspace string, env map[string]string) {
@@ -752,7 +755,7 @@ func (m *Manager) recordForkTranscript(ctx context.Context, rec domain.SessionRe
 	if f.Path == "" {
 		return
 	}
-	folder, name := f.openFolder()
+	folder, name := f.openFolder(ctx)
 	if folder == nil {
 		return
 	}
@@ -762,13 +765,13 @@ func (m *Manager) recordForkTranscript(ctx context.Context, rec domain.SessionRe
 		return
 	}
 	f.Size = info.Size()
-	if !f.fingerprint(folder, name) {
+	if !f.fingerprint(ctx, folder, name) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Join(m.dataDir, "fork-transcripts"), 0o700); err != nil {
 		return
 	}
-	root, record := m.forkTranscriptRecord(rec.ID)
+	root, record := m.forkTranscriptRecord(ctx, rec.ID)
 	if root == nil {
 		return
 	}
@@ -791,7 +794,7 @@ func (m *Manager) recordForkTranscript(ctx context.Context, rec domain.SessionRe
 }
 
 func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionRecord, env map[string]string) forkTranscript {
-	root, record := m.forkTranscriptRecord(rec.ID)
+	root, record := m.forkTranscriptRecord(ctx, rec.ID)
 	if root == nil {
 		return forkTranscript{}
 	}
@@ -813,21 +816,21 @@ func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionR
 	return f
 }
 
-func (m *Manager) removeForkTranscript(rec domain.SessionRecord, f forkTranscript) {
-	if root, record := m.forkTranscriptRecord(rec.ID); root != nil {
+func (m *Manager) removeForkTranscript(ctx context.Context, rec domain.SessionRecord, f forkTranscript) {
+	if root, record := m.forkTranscriptRecord(ctx, rec.ID); root != nil {
 		_ = root.Remove(record)
 		_ = root.Close()
 	}
 	if f.configDir == "" {
 		return
 	}
-	folder, name := f.openFolder()
+	folder, name := f.openFolder(ctx)
 	if folder == nil {
 		return
 	}
 	defer func() { _ = folder.Close() }()
 	current := f
-	if !current.fingerprint(folder, name) || !current.File.SameFile(f.File) || current.Digest != f.Digest {
+	if !current.fingerprint(ctx, folder, name) || !current.File.SameFile(f.File) || current.Digest != f.Digest {
 		return
 	}
 	if err := folder.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {

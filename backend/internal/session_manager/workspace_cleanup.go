@@ -602,7 +602,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		return errors.Errorf("delete %s: %w", id, ErrNotFound)
 	}
 	if isFork {
-		m.cleanupForkLeftovers(rec, forkNative)
+		m.cleanupForkLeftovers(ctx, rec, forkNative)
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)

@@ -325,6 +325,53 @@ func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
 	}
 }
 
+func TestForkFingerprintUsesOpenedDirectory(t *testing.T) {
+	m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
+	fork := m.store.(lineageStore).sessions["mer-5"]
+	m.recordForkTranscript(t.Context(), fork, "mer-0", fork.Metadata.ProviderConversationID, fork.Metadata.WorkspacePath, nil)
+	saved := m.forkNativeSessionFile(t.Context(), fork, nil)
+	folder, name := saved.openFolder(t.Context())
+	if folder == nil {
+		t.Fatal("missing recorded fork transcript")
+	}
+	defer func() { _ = folder.Close() }()
+	moved := native + "-moved"
+	if err := os.Rename(native, moved); err != nil {
+		t.Skipf("cannot move an open directory: %v", err)
+	}
+	if err := os.Mkdir(native, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(moved, name), filepath.Join(native, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := folder.WriteFile(name, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := saved
+	if current.fingerprint(t.Context(), folder, name) && current.File.SameFile(saved.File) && current.Digest == saved.Digest {
+		t.Fatal("replacement inherited the original transcript's identity")
+	}
+}
+
+func TestCancelledForkCleanupPreservesTranscript(t *testing.T) {
+	m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
+	fork := m.store.(lineageStore).sessions["mer-5"]
+	m.recordForkTranscript(t.Context(), fork, "mer-0", fork.Metadata.ProviderConversationID, fork.Metadata.WorkspacePath, nil)
+	saved := m.forkNativeSessionFile(t.Context(), fork, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	m.removeForkTranscript(ctx, fork, saved)
+	path := filepath.Join(native, "native-mer-5.jsonl")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("cancelled cleanup lost the fork: %v", err)
+	}
+	m.cleanupForkLeftovers(ctx, fork, saved)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("post-delete cleanup left the verified fork: %v", err)
+	}
+}
+
 func TestDeletingForkPreservesUnverifiedTranscripts(t *testing.T) {
 	for _, scenario := range []string{"legacy", "corrupt", "source", "replaced", "rewritten", "symlink", "moved project", "moved records"} {
 		t.Run(scenario, func(t *testing.T) {
