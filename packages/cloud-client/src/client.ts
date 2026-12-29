@@ -666,13 +666,21 @@ export class CloudClient {
 
   listSessions(
     orgId: string,
-    options: PaginationOptions & { projectId?: string } = {},
+    options: PaginationOptions & {
+      projectId?: string;
+      pullRequest?: string;
+      q?: string;
+      archived?: "exclude";
+    } = {},
   ): Promise<SessionPage> {
     return this.request(
       this.withQuery(this.orgPath(orgId, "/sessions"), {
         cursor: options.cursor,
         limit: options.limit,
         projectId: options.projectId,
+        pullRequest: options.pullRequest,
+        q: options.q,
+        archived: options.archived,
       }),
       { signal: options.signal },
     );

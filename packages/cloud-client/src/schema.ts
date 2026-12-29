@@ -16385,6 +16385,12 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
                 projectId?: string;
+                /** @description Keeps the sessions that own exactly this github.com pull request, by its URL (`https://github.com/{owner}/{name}/pull/{number}`), however long ago they were active. A control plane that predates the parameter ignores it, so check each session's `prs`. */
+                pullRequest?: string;
+                /** @description Keeps the sessions where every word is part of the title, branch, project name or a pull request's `owner/name#number` or URL, or is the session's id, case insensitively. A control plane that predates the parameter ignores it. */
+                q?: string;
+                /** @description `exclude` leaves out archived (terminated) sessions. A control plane that predates the parameter ignores it. */
+                archived?: "exclude";
             };
             header?: never;
             path: {

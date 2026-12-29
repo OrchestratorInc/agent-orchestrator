@@ -2114,6 +2114,12 @@ export interface CloudCpDataRetentionChange extends CloudCpDataRetention {
 export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	/** Restrict the listing to one project. */
 	projectId?: string;
+	/** Only the sessions that own exactly this github.com pull request. An older control plane ignores it. */
+	pullRequest?: string;
+	/** Only the sessions every word matches: title, branch, project, pull request or id. An older control plane ignores it. */
+	q?: string;
+	/** Leave archived sessions out. An older control plane ignores it. */
+	archived?: "exclude";
 }
 
 /** GET /orgs/{orgId}/sessions/{sessionId}/move/preview: what move/export would push now. */

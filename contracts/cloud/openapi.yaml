@@ -3769,6 +3769,34 @@ paths:
           in: query
           schema:
             type: string
+        - name: pullRequest
+          in: query
+          description: >-
+            Keeps the sessions that own exactly this github.com pull request,
+            by its URL (`https://github.com/{owner}/{name}/pull/{number}`),
+            however long ago they were active. A control plane that predates
+            the parameter ignores it, so check each session's `prs`.
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: >-
+            Keeps the sessions where every word is part of the title, branch,
+            project name or a pull request's `owner/name#number` or URL, or is
+            the session's id, case insensitively. A control plane that predates
+            the parameter ignores it.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 200
+        - name: archived
+          in: query
+          description: >-
+            `exclude` leaves out archived (terminated) sessions. A control plane
+            that predates the parameter ignores it.
+          schema:
+            type: string
+            enum: [exclude]
       responses:
         "200":
           description: A page of sessions in the tenant.

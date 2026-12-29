@@ -1486,6 +1486,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions`, {
 				query: {
 					projectId: query?.projectId,
+					pullRequest: query?.pullRequest,
+					q: query?.q,
+					archived: query?.archived,
 					limit: query?.limit,
 					cursor: query?.cursor,
 				},
