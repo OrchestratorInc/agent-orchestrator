@@ -1165,6 +1165,9 @@ func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool) 
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
+
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }
@@ -1305,8 +1308,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	isolateForgeCLIs(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)

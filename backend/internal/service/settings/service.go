@@ -32,6 +32,7 @@ type Store interface {
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error
 	SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
@@ -63,7 +64,10 @@ type Snapshot struct {
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
-	BackgroundCI bool
+	// BrowserScripts lets agents run scripts in the Browser panel (Settings,
+	// Browser). Off puts every browser command back on agent-browser. On by default.
+	BrowserScripts bool
+	BackgroundCI   bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Settings, Developer mode), which the app keeps in step with its own
 	// switch. Off by default. While it is off the daemon records no
@@ -341,6 +345,22 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// BrowserScriptsEnabled reports whether agents may run scripts in the Browser
+// panel. A failed read counts as off, so it never undoes a person's off.
+func (s *Service) BrowserScriptsEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.BrowserScripts
+}
+
+// SetBrowserScripts switches browser scripts. It takes effect at the next
+// browser command.
+func (s *Service) SetBrowserScripts(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetBrowserScripts(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

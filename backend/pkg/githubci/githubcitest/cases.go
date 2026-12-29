@@ -15,6 +15,9 @@ func Cases() []Case {
 	passed := run("lint", "SUCCESS", 2, 1)
 	running := run("build", "", 1, 1)
 	running["status"], running["isRequired"] = "IN_PROGRESS", false
+	cancelledGate := run("ci-ok", "CANCELLED", 1, 1)
+	newRunPending := run("build", "", 2, 1)
+	newRunPending["status"] = "IN_PROGRESS"
 	unkeyedFailure := run("lint", "FAILURE", 1, 1)
 	delete(unkeyedFailure, "checkSuite")
 	unkeyedRunning := run("build", "", 1, 1)
@@ -24,6 +27,8 @@ func Cases() []Case {
 		{"optional check running", rollup("FAILURE", failed, running), contract.CIFailing, contract.CIPending},
 		{"new run passed", rollup("FAILURE", failed, passed), contract.CIPassing, contract.CIPassing},
 		{"new attempt passed", rollup("FAILURE", failed, run("lint", "SUCCESS", 1, 2)), contract.CIPassing, contract.CIPassing},
+		{"new run drops cancelled gate from older run", rollup("FAILURE", cancelledGate, newRunPending), contract.CIPending, contract.CIPending},
+		{"new attempt keeps failing sibling from attempt 1", rollup("FAILURE", failed, run("build", "FAILURE", 1, 1), run("build", "SUCCESS", 1, 2)), contract.CIFailing, contract.CIFailing},
 		{"source refused, readable failure", rollup("", unkeyedFailure), contract.CIFailing, contract.CIFailing},
 		{"source refused, readable running", rollup("", unkeyedFailure, unkeyedRunning), contract.CIFailing, contract.CIPending},
 	}

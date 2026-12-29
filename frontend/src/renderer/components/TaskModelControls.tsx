@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TaskComposerEffortControl, TaskComposerModelControl } from "@aoagents/product-ui";
 import { isRefreshingCatalog } from "../hooks/useAgentModelsQuery";
 import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
+import { namesCloudModel } from "../lib/cloud-model-catalog";
 import { agentLabel } from "../lib/agent-options";
 import { fallbackEffort } from "../lib/effort";
 import { listsModelVariants } from "../lib/model-variants";
@@ -75,6 +76,7 @@ export function TaskModelPicker({
 }) {
 	const { t } = useTranslation();
 
+	const namesModel = useCallback((id: string) => allowNativeSelection ? namesCloudModel(agentId, id) : isConcreteModelID(id), [agentId, allowNativeSelection]);
 	const pickerKey = JSON.stringify([allowNativeSelection, hostId, projectId, agentId]);
 	const models = catalog?.selectionMode === "mode" ? undefined : catalog?.models;
 	const displayModels = useMemo(() => (models ?? []).map((item) => ({
@@ -129,6 +131,7 @@ export function TaskModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
+			namesModel={namesModel}
 			allowCustom={allowNativeSelection ? catalog?.allowCustom : directEntry}
 			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : directEntry ? "direct" : catalog?.customModelEntry === "configured" ? "configured" : "none"}
 			onCustom={acceptsCustom ? onModelChange : undefined}

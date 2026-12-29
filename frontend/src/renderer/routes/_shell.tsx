@@ -22,11 +22,13 @@ import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
 import { NotificationRuntime } from "../components/NotificationCenter";
 import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
+import { BrowserTurnRuntime } from "../components/BrowserTurnRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
+import { OrchestratorV2IntroHost } from "../components/projectbots/OrchestratorV2IntroHost";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
@@ -628,7 +630,7 @@ function ShellLayout() {
 		setIsKeyboardShortcutsOpen(false);
 		useUiStore.getState().openGlobalSettings("shortcuts", { preserveProject: true });
 	}, []);
-	const routeParams = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const routeParams = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string; orchestratorId?: string };
 	const linkedScope = useLinkedSessionScope(routeParams.hostId ? undefined : routeParams.projectId, routeParams.sessionId);
 	const openShellTerminal = useOpenShellTerminal(routeParams.hostId);
 	const routeParamsRef = useRef(routeParams);
@@ -818,6 +820,11 @@ function ShellLayout() {
 	// The new chat page's project is a search param, so routeParams never carries it.
 	const newChatProject = useRouterState({
 		select: (state) => (isNewChatRoute ? (state.location.search as { project?: string }).project : undefined),
+	});
+	// An Orchestrator V2 page carries its project as orchestratorId and its host in the search.
+	const openOrchestratorId = routeParams.orchestratorId;
+	const openOrchestratorHost = useRouterState({
+		select: (state) => (openOrchestratorId ? (state.location.search as { host?: string }).host : undefined),
 	});
 	useEffect(() => {
 		if (!routeParams.hostId && routeParams.projectId) recordProjectOpened(routeParams.projectId);
@@ -1554,11 +1561,17 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
 					return;
 				}
-				let targetProject = isNewChatRoute ? newChatProject : scopedProjectId;
+				if (openOrchestratorId && openOrchestratorHost) {
+					requestNewTask(openOrchestratorId, openOrchestratorHost);
+					return;
+				}
+				// An orchestrator shared from another organization takes no new session.
+				const openOrchestrator = workspaces.some((workspace) => workspace.id === openOrchestratorId && workspace.shared) ? undefined : openOrchestratorId;
+				let targetProject = isNewChatRoute ? newChatProject : scopedProjectId ?? openOrchestrator;
 				if (!isNewChatRoute && !targetProject) {
 					targetProject = routeParams.sessionId
 						? queryClient.getQueryData<WorkspaceSession>(["session", routeParams.sessionId])?.workspaceId
-						: lastProjectId(workspaces);
+						: lastProjectId(openOrchestratorId ? workspaces.filter((workspace) => !workspace.shared && !workspace.standaloneAgent) : workspaces);
 				}
 				openNewTask({
 					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
@@ -1568,7 +1581,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					requestNewTask,
 				});
 			}),
-		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, routeParams.sessionId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, openOrchestratorHost, openOrchestratorId, queryClient, routeParams.hostId, routeParams.projectId, routeParams.sessionId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
@@ -2091,6 +2104,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<NotificationRuntime />
 				{firstRunOnboardingOpen || skipIntroScreens ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
+				<BrowserTurnRuntime />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
 				<CloudModelCatalogWarmer />
@@ -2125,6 +2139,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ArchiveOnMergeNotice />
+				<OrchestratorV2IntroHost />
 				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
 				<CloudAccessPrompt />

@@ -160,6 +160,25 @@ type ListFollowUpsResponse struct {
 	FollowUps []FollowUpResponse `json:"followUps"`
 }
 
+// NeedsYouItemResponse is one thing the user has to do for one of an orchestrator's workers.
+type NeedsYouItemResponse struct {
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind" enum:"permission,question,review,merge,failed,stuck"`
+	Title       string     `json:"title,omitempty" description:"One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind."`
+	More        int        `json:"more,omitempty" description:"How many further questions the question card has."`
+	Text        string     `json:"text,omitempty" description:"The whole text the title is taken from, without a question's choices."`
+	SessionID   string     `json:"sessionId"`
+	SessionName string     `json:"sessionName"`
+	ActivityID  string     `json:"activityId,omitempty" description:"The chat item that shows a question or permission request."`
+	PRURL       string     `json:"prUrl,omitempty"`
+	Since       *time.Time `json:"since,omitempty" description:"When it began to wait for the user. Missing when that is not known."`
+}
+
+// ListNeedsYouResponse is what waits for the user in an orchestrator's project: permission requests first, then the longest wait first.
+type ListNeedsYouResponse struct {
+	Items []NeedsYouItemResponse `json:"items"`
+}
+
 // ListFollowUpsQuery chooses whether closed follow-ups are listed.
 type ListFollowUpsQuery struct {
 	All bool `query:"all,omitempty" description:"Include fired and canceled follow-ups."`
@@ -1681,6 +1700,12 @@ type StartSessionInterfaceTransitionResponse struct {
 	OK         bool                           `json:"ok"`
 	SessionID  domain.SessionID               `json:"sessionId"`
 	Transition SessionInterfaceTransitionView `json:"transition"`
+	// ResumeTurnID is the usage-limited turn an account move that asked for
+	// resumeUsageLimit resumes: name it when resuming.
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
+	// ResumeHarness is the agent that turn belongs to. Name it too: two agents
+	// can share an account.
+	ResumeHarness domain.AgentHarness `json:"resumeHarness,omitempty"`
 }
 
 // CancelSessionInterfaceTransitionResponse acknowledges cancellation.
@@ -4441,6 +4466,12 @@ type ProviderSwitchRequest struct {
 	// handoff note hands its request over, which a failed turn's is otherwise left
 	// out of. It must still be the chat's latest turn, or the switch is refused.
 	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
+	// ResumeUsageLimit is ResumeTurnID for a caller that does not read the chat:
+	// it resumes the chat's latest request, or refuses the switch when that one
+	// did not stop at a usage limit. Message does not go with it. For the agent already
+	// running, Model, Effort and PermissionMode change and the request runs again as
+	// one step, or nothing changes.
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 	// Message is sent to the new agent as its first turn once the switch
 	// completes, in the same request. Attachments are sent separately.
 	Message *SendConversationMessageRequest `json:"message,omitempty"`
@@ -4456,7 +4487,9 @@ type ProviderSwitchResponse struct {
 	CancelledQueuedMessages int                              `json:"cancelledQueuedMessages,omitempty"`
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
 	SettingsUpdated         bool                             `json:"settingsUpdated,omitempty"`
-	Warnings                []string                         `json:"warnings,omitempty"`
+	// Resumed says the usage-limited request runs again on the agent already running.
+	Resumed  bool     `json:"resumed,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	// SwitchPending says Message is queued behind the agent still working and the
 	// switch has not run yet. A retry of that message says so too.
 	SwitchPending bool `json:"switchPending,omitempty"`
@@ -4663,6 +4696,14 @@ type RetryTurnResponse struct {
 	State          domain.TurnState `json:"state,omitempty" enum:"queued,running,completed,recovered,interrupted,failed"`
 }
 
+// ResumeUsageLimitRequest names what the caller means to resume. A field left out
+// takes what the session has now; one that no longer holds refuses the resume.
+type ResumeUsageLimitRequest struct {
+	TurnID    string `json:"turnId,omitempty" maxLength:"200"`
+	AccountID string `json:"accountId,omitempty" maxLength:"200"`
+	Harness   string `json:"harness,omitempty" maxLength:"64"`
+}
+
 // SetTurnAutoResumeRequest opts one usage-limited turn into a scheduled retry.
 type SetTurnAutoResumeRequest struct {
 	Enabled *bool `json:"enabled"`
@@ -4866,14 +4907,16 @@ type ConversationTurnResponse struct {
 	// HasRetryAttempt remains true when the attempt is outside the active branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt includes durable human prompts outside this timeline page.
-	HasHumanPrompt bool                            `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool                            `json:"hasEventPrompt,omitempty"`
-	ErrorMessage   string                          `json:"errorMessage,omitempty"`
-	FailureCode    string                          `json:"failureCode,omitempty" enum:"provider_key_missing,auth_required"`
-	UsageLimit     *ConversationUsageLimitResponse `json:"usageLimit,omitempty"`
-	RequestedAt    string                          `json:"requestedAt"`
-	StartedAt      *string                         `json:"startedAt,omitempty"`
-	CompletedAt    *string                         `json:"completedAt,omitempty"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is whether the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool                            `json:"userPrompted,omitempty"`
+	ErrorMessage string                          `json:"errorMessage,omitempty"`
+	FailureCode  string                          `json:"failureCode,omitempty" enum:"provider_key_missing,auth_required"`
+	UsageLimit   *ConversationUsageLimitResponse `json:"usageLimit,omitempty"`
+	RequestedAt  string                          `json:"requestedAt"`
+	StartedAt    *string                         `json:"startedAt,omitempty"`
+	CompletedAt  *string                         `json:"completedAt,omitempty"`
 	// RolledBack marks a turn an undo discarded. Its messages and activities are
 	// absent from this snapshot because the agent no longer remembers them; the turn
 	// is still reported so a client can say what was taken back rather than letting
@@ -5042,7 +5085,7 @@ type ConversationActivityResponse struct {
 	//   reasoning    text -- streamed while the model works, replaced by the
 	//                provider's settled summary when the item completes
 	//   mcp_tool     server, toolName, namespace, arguments, result, error, success,
-	//                progress
+	//                progress; output in place of result when outputSource is "tool"
 	//   plan         event "plan", explanation, steps[] with text and status
 	//   auto_review  reviewId, targetItemId, actionType, command, riskLevel,
 	//                rationale, decisionSource, status, durationMs
@@ -5062,6 +5105,19 @@ type ConversationActivityResponse struct {
 	// ProviderItemID is the stable parent key used by nested ACP transcripts.
 	ProviderItemID string `json:"providerItemId,omitempty"`
 	CreatedAt      string `json:"createdAt"`
+}
+
+// ConversationOutputQuery names the activity whose whole output is read.
+type ConversationOutputQuery struct {
+	Sequence int64 `query:"sequence" required:"true" minimum:"1" description:"The activity's conversation sequence, as its page row carries it."`
+}
+
+// ConversationOutputResponse is the whole command output of one activity: what
+// a page without outputLimit carries for it, without the rest of the page.
+type ConversationOutputResponse struct {
+	ID       string `json:"id" description:"The activity at that sequence. A client checks it is the row it asked about."`
+	Revision int64  `json:"revision"`
+	Output   string `json:"output,omitempty" description:"The whole output. Absent when the activity has no text output."`
 }
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
@@ -5517,7 +5573,9 @@ type SettingsResponse struct {
 	CommitAttribution bool `json:"commitAttribution" description:"Beta: new sessions add a Co-authored-by: orchestrator-inc[bot] trailer to commits and an Generated by Orchestrator line to PR bodies, unless the project turns them off."`
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
-	BackgroundCI bool `json:"backgroundCi" description:"Allow PR event subscriptions and mid-turn CI feedback on this machine."`
+	// BrowserScripts lets agents run scripts in the Browser panel.
+	BrowserScripts *bool `json:"browserScripts,omitempty" description:"Absent when the connected desktop app has no script engine. Agents can run a whole script in the Browser panel with browser_run (Settings, Browser). Off refuses it and puts every browser command back on agent-browser, from the next command."`
+	BackgroundCI   bool  `json:"backgroundCi" description:"Allow PR event subscriptions and mid-turn CI feedback on this machine."`
 	// NotificationsRevamp mirrors the app's Notifications revamp preview.
 	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
@@ -5663,6 +5721,11 @@ type LocalSkillsResponse struct {
 // PackSkillRequest names a skill folder or .zip the person picked to add to Cloud.
 type PackSkillRequest struct {
 	Path string `json:"path" description:"Absolute path of the skill folder or .zip file."`
+}
+
+// UpdateBrowserScriptsRequest switches browser scripts.
+type UpdateBrowserScriptsRequest struct {
+	Enabled *bool `json:"enabled"`
 }
 
 // UpdateSkillSharingRequest switches skill sharing.
@@ -6080,6 +6143,10 @@ type SwitchSessionAgentAccountRequest struct {
 	// StopTurn cancels a turn in progress, for an agent stuck waiting on the old
 	// account's limit. Otherwise the move waits for the turn to finish.
 	StopTurn bool `json:"stopTurn,omitempty"`
+	// ResumeUsageLimit says the caller resumes the request a usage limit stopped
+	// once the move completes: queued messages wait for it on the new account. With
+	// no such request the move is refused.
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 }
 
 // SessionImportRequest carries opaque handles returned by the local preview.

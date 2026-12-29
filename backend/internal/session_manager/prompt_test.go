@@ -573,6 +573,20 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPrompt_OnlyChatWorkersAskTheirV2OrchestratorFirst(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		got := buildSystemPromptText(systemPromptConfig{
+			Role: sessionPromptRoleWorker, Project: promptProject{ID: "mer", Name: "Mercury"}, OrchestratorSessionID: "mer-orchestrator", V2: true, Chat: chat,
+		})
+		if strings.Contains(got, "your orchestrator sees it first") != chat || strings.Contains(got, "ask questions as Worker Reports says") != chat {
+			t.Fatalf("chat = %v:\n%s", chat, got)
+		}
+		if strings.Contains(got, "When you have a question, need a decision, or cannot proceed, run `ao report --blocked") == chat {
+			t.Fatalf("chat = %v, blocked reports:\n%s", chat, got)
+		}
+	}
+}
+
 func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2 := orchestratorV2SystemPrompt(project)

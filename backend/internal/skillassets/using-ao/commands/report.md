@@ -88,7 +88,8 @@ session that started the worker, or else the project's live orchestrator. The
 worker's card shows "Waiting on orchestrator" ("Asked <session> …"), not the
 user's question mark, until that session answers it with `ao send` to the worker alone, or hands
 it to the user with [`ao session escalate <worker-id>`](session.md).
-Unanswered for 30 minutes, it becomes the user's question mark.
+Unanswered for 30 minutes, it becomes the user's question mark. Under
+Orchestrator V2, a worker in Chat gets there sooner: see below.
 
 Add `--for user` when only the user can answer. A note that addresses the user
 by name asks the user too: their first name (from git `user.name`) opening the
@@ -113,7 +114,15 @@ After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator, and do not hold up other
 projects' reports meanwhile. An orchestrator whose chat has no running agent is
 woken to take them, and its reports stay pending until it is.
-Under Orchestrator V2, `--blocked` (a question, or you cannot proceed) and
+Under Orchestrator V2, a worker in Chat asks questions with `ask_user`: the
+orchestrator sees the card first and answers what it can, and the user gets the
+rest in your chat. If the orchestrator leaves a `--blocked` report, or does not
+answer it within 3 minutes, the user is asked about it in your chat too. A
+question or `--blocked` report about work the user asked you for in your chat
+goes straight to them and does not wake the orchestrator. A worker in a terminal
+reports its questions with `--blocked`.
+
+Under Orchestrator V2, `--blocked` (you cannot proceed) and
 `--done` wake the orchestrator after a gather window of up to 20 seconds, so
 reports arriving together come in one wake. When the orchestrator's
 `doneReports` setting is `log`, a done report that nothing is waiting for does

@@ -217,10 +217,12 @@ func (f FileIdentity) SameFile(other FileIdentity) bool {
 // directory in a session's artifact directory. Path changes on a rename; ID
 // does not.
 type SessionArtifactRecord struct {
-	ID            string
-	SessionID     SessionID
-	Path          string
-	RegisteredAt  *time.Time
+	ID           string
+	SessionID    SessionID
+	Path         string
+	RegisteredAt *time.Time
+	// SavedAt is set only on files the user saved from chat.
+	SavedAt       *time.Time
 	File          FileIdentity
 	PreviousPaths []string
 	CreatedAt     time.Time

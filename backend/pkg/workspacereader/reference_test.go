@@ -1,8 +1,14 @@
 package workspacereader
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -246,4 +252,112 @@ func contextReference(side string, start, end int, lines []string) Reference {
 		ref.Lines = append(ref.Lines, ReferenceLine{Kind: "context", Side: side, OldNo: intPointer(n), NewNo: intPointer(n), Text: lines[n-1]})
 	}
 	return ref
+}
+
+func TestReplayRejectsParentlessLaterRun(t *testing.T) {
+	_, conflict, err := replayCommitRuns(context.Background(), nil, []commitRun{{first: "second", last: "second", base: "root"}, {first: "root", last: "root"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conflict == nil || conflict.Reason != CommitUnsupportedHistory || conflict.CommitSHA != "root" {
+		t.Fatalf("conflict = %+v, want unsupported history at the root commit", conflict)
+	}
+}
+
+func TestGitLogKeepsCommitIDsWhenDetailsTimeOut(t *testing.T) {
+	root, run := gitLogTestRepository(t)
+	run("init", "-q")
+	for i := range 4 {
+		if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte(strings.Repeat("line\n", i+1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run("add", ".")
+		run("commit", "-qm", fmt.Sprint(i))
+	}
+	execute := func(ctx context.Context, request GitCommand) (GitCommandResult, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, request.Args...)...)
+		out, err := cmd.Output()
+		if request.Args[0] == "log" && slices.Contains(request.Args, "--numstat") {
+			chunks := strings.Split(string(out), "\x1e")
+			if len(chunks) < 4 {
+				t.Fatalf("detail chunks: %d", len(chunks))
+			}
+			_, _ = io.WriteString(request.Stdout, "\x1e"+chunks[1]+"\x1e"+chunks[2]+"\x1e"+strings.SplitN(chunks[3], "\x00", 2)[0]+"\x00")
+			return GitCommandResult{}, context.DeadlineExceeded
+		}
+		_, _ = request.Stdout.Write(out)
+		return GitCommandResult{}, err
+	}
+	rows, truncated, err := ReadGitLog(context.Background(), execute, []string{"HEAD"}, GitLogOptions{MaxCommits: 4, MaxBytes: 1 << 20})
+	if err != nil || !truncated || len(rows) != 4 {
+		t.Fatalf("history: rows=%d truncated=%v err=%v", len(rows), truncated, err)
+	}
+	for i := range 2 {
+		if got := rows[i].Counts["file.txt"]; got != [2]int{1, 0} {
+			t.Fatalf("complete commit %d counts=%v", i, got)
+		}
+	}
+	if len(rows[2].Counts) != 0 || len(rows[3].Counts) != 0 {
+		t.Fatal("incomplete commits have counts")
+	}
+
+}
+
+func TestGitLogResumesAfterOversizedCommitDetails(t *testing.T) {
+	root, run := gitLogTestRepository(t)
+	run("init", "-q")
+	for i := range 40 {
+		files := 1
+		if i == 10 || i == 25 {
+			files = 300
+		}
+		for j := range files {
+			name := fmt.Sprintf("commit-%02d-file-%03d.txt", i, j)
+			if err := os.WriteFile(filepath.Join(root, name), []byte("line\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run("add", ".")
+		run("commit", "-qm", fmt.Sprint(i))
+	}
+	execute := func(ctx context.Context, request GitCommand) (GitCommandResult, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, request.Args...)...)
+		cmd.Stdout = request.Stdout
+		return GitCommandResult{}, cmd.Run()
+	}
+	rows, truncated, err := ReadGitLog(context.Background(), execute, []string{"HEAD"}, GitLogOptions{MaxCommits: 40, MaxBytes: 8 << 10})
+	if err != nil || !truncated || len(rows) != 40 {
+		t.Fatalf("history: rows=%d truncated=%v err=%v", len(rows), truncated, err)
+	}
+	for _, row := range rows {
+		if row.Subject == "10" || row.Subject == "25" {
+			if len(row.Statuses) == 0 || len(row.Statuses) >= 300 || len(row.Counts) != 0 {
+				t.Fatalf("oversized commit %s: statuses=%d counts=%d", row.Subject, len(row.Statuses), len(row.Counts))
+			}
+			continue
+		}
+		if len(row.Statuses) != 1 || len(row.Counts) != 1 {
+			t.Fatalf("commit %s statuses=%d counts=%d", row.Subject, len(row.Statuses), len(row.Counts))
+		}
+		for _, counts := range row.Counts {
+			if counts != [2]int{1, 0} {
+				t.Fatalf("commit %s counts=%v", row.Subject, counts)
+			}
+		}
+	}
+}
+
+func gitLogTestRepository(t *testing.T) (string, func(...string) string) {
+	t.Helper()
+	root := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgSign=false"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	return root, run
 }
