@@ -8,7 +8,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+type composerProbeMode int
+
 const (
+	probeDelivery composerProbeMode = iota
+	probeEnter
+	probeStop
+
 	// sendComposerDraftSamples is how many consecutive captures must show a draft
 	// before a send is refused. It mirrors the interface-transition drain
 	// (interfaceTransitionSurfaceIdleSamples): a single frame can misread provider
@@ -19,20 +25,16 @@ const (
 	sendComposerProbeLines = interfaceTransitionOutputLines
 )
 
-// composerHoldsDraft reports whether a TUI session's composer positively holds
-// an unsent human draft, so a send must not concatenate its payload with the
-// operator's half-typed text and submit both as one prompt (#5711).
-//
-// Only the screen can prove it. Recency cannot: an interrupt's Stop hook
+// Only the screen can prove a draft. An interrupt's Stop hook
 // refreshes LastActivityAt while the draft stays on screen. So when the harness
 // and runtime can read the screen, at least one capture always runs, as in the
 // interface-transition drain; lastInputAt only delays sampling until the last
 // keystroke has settled.
 //
-// It fails OPEN (returns false, so the send is delivered) on every case it
+// It fails OPEN (returns nil, so the send is delivered) on every case it
 // cannot prove: a non-TUI session, a durable state that cannot hold a draft
 // (anything but idle, waiting-input, or active), a harness or
-// runtime that cannot read the screen, a capture error, a provider-owned screen,
+// runtime that cannot read the screen, a capture error, an unknown screen,
 // a draft that does not persist across sendComposerDraftSamples captures, or a
 // probe that runs out of time.
 //
@@ -40,9 +42,9 @@ const (
 // composer-shaped screen can hold sends in retryable 409s while it does. That is
 // accepted: the operator keeps direct terminal access, and a refused send is
 // never written.
-func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionRecord, lastInputAt time.Time) bool {
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
-		return false
+func (m *Manager) probeComposer(ctx context.Context, rec domain.SessionRecord, lastInputAt time.Time, mode composerProbeMode) error {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || (mode == probeEnter && rec.Harness != domain.HarnessClaudeCode) {
+		return nil
 	}
 	// Idle, waiting-input, and active turns can all have an editable composer
 	// holding an unsent human follow-up draft: the Claude/Codex inspectors report
@@ -52,26 +54,26 @@ func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionReco
 	switch rec.Activity.State {
 	case domain.ActivityIdle, domain.ActivityWaitingInput, domain.ActivityActive:
 	default:
-		return false
+		return nil
 	}
 	if m.agents == nil {
-		return false
+		return nil
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
 	if !ok {
-		return false
+		return nil
 	}
 	surfaceInspector, ok := agent.(ports.TerminalSurfaceInspector)
 	if !ok {
-		return false
+		return nil
 	}
 	styledOutput, ok := m.runtime.(ports.StyledTerminalOutputReader)
 	if !ok {
-		return false
+		return nil
 	}
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID == "" {
-		return false
+		return nil
 	}
 
 	poll, settle, limit := m.composerProbeTiming()
@@ -97,14 +99,18 @@ func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionReco
 			if probeCtx.Err() != nil {
 				return m.composerProbeGaveUp(probeCtx, rec)
 			}
-			m.logger.Warn("send: composer draft check skipped, screen capture failed; delivering", "sessionID", rec.ID, "error", err)
-			return false
+			m.logger.Warn("send: composer check skipped, screen capture failed; delivering", "sessionID", rec.ID, "error", err)
+			return nil
 		}
-		if !composerFrameIsDraft(surfaceInspector.InspectTerminalSurface(output)) {
-			return false // one empty, unknown, or provider-owned frame delivers
+		frame := surfaceInspector.InspectTerminalSurface(output)
+		if mode != probeStop && rec.Harness == domain.HarnessClaudeCode && frame.Work == ports.TerminalSurfaceWorkBlocked {
+			return ports.ErrTerminalMessageNotReady
+		}
+		if mode == probeEnter || !composerFrameIsDraft(frame) {
+			return nil
 		}
 	}
-	return true
+	return ErrComposerBusy
 }
 
 // composerFrameIsDraft reports whether a single captured frame positively shows
@@ -145,9 +151,9 @@ func settleAfterInput(ctx context.Context, lastInputAt time.Time, settle time.Du
 
 // composerProbeGaveUp logs why the probe stopped early and delivers. A caller
 // that cancelled its context is refused a write by the guard itself.
-func (m *Manager) composerProbeGaveUp(probeCtx context.Context, rec domain.SessionRecord) bool {
-	m.logger.Warn("send: composer draft check did not finish; delivering", "sessionID", rec.ID, "error", probeCtx.Err())
-	return false
+func (m *Manager) composerProbeGaveUp(probeCtx context.Context, rec domain.SessionRecord) error {
+	m.logger.Warn("send: composer check did not finish; delivering", "sessionID", rec.ID, "error", probeCtx.Err())
+	return nil
 }
 
 // composerProbeTiming shares the interface-transition drain's timings: its poll
@@ -168,10 +174,6 @@ func (m *Manager) composerProbeTiming() (poll, settle, limit time.Duration) {
 	return poll, settle, limit
 }
 
-// composerBusyCheck builds the guard callback for a send. It returns whether the
-// composer holds a draft (so the send must be refused) and, when it does not, a
-// release the guard calls after the pane write.
-//
 // The multi-sample probe is read-only (lastTerminalInputAt, never a drain) so it
 // never drops the operator's keystrokes. But reading the last keystroke cannot
 // stop one arriving between the probe's final empty frame and the paste: the
@@ -182,21 +184,17 @@ func (m *Manager) composerProbeTiming() (poll, settle, limit time.Duration) {
 // that landed during the probe is caught by the fenced probe; one arriving after
 // waits until the write completes, so neither concatenates with the payload
 // (#5711).
-func (m *Manager) composerBusyCheck() func(context.Context, domain.SessionRecord) (bool, func()) {
-	return func(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
-		if m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)) {
-			return true, nil
-		}
-		fencedInputAt, release := m.fenceTerminalInput(rec)
-		if release == nil {
-			// Nothing to fence (non-TUI, no handle, or a gate without the fencer):
-			// deliver unsynchronized, exactly as before this mechanism existed.
-			return false, nil
-		}
-		if m.composerHoldsDraft(ctx, rec, fencedInputAt) {
-			release()
-			return true, nil
-		}
-		return false, release
+func (m *Manager) checkComposer(ctx context.Context, rec domain.SessionRecord, mode composerProbeMode) (func(), error) {
+	if err := m.probeComposer(ctx, rec, m.lastTerminalInputAt(rec), mode); err != nil {
+		return nil, err
 	}
+	fencedInputAt, release := m.fenceTerminalInput(rec)
+	if release == nil {
+		return nil, nil
+	}
+	if err := m.probeComposer(ctx, rec, fencedInputAt, mode); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
