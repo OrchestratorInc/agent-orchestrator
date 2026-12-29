@@ -6627,6 +6627,7 @@
 	"bots.question.skipped": "Ignorée",
 	"bots.question.sendFailed": "La réponse n’a pas pu être envoyée.",
 	"bots.question.unanswered": "Cette question est restée sans réponse.",
+	"bots.question.draftSaveFailed": "Impossible d’enregistrer le brouillon localement. Vos réponses restent ici jusqu’à ce que le stockage soit rétabli.",
 	"bots.repos.loadFailed": "Impossible de charger les dépôts.",
 	"bots.repos.fixed": "{{name}} fait partie du dossier de l’orchestrateur et ne peut pas être retiré.",
 	"bots.repos.add": "Ajouter un dépôt",

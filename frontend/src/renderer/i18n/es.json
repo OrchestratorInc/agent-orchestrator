@@ -6627,6 +6627,7 @@
 	"bots.question.skipped": "Omitida",
 	"bots.question.sendFailed": "No se pudo enviar la respuesta.",
 	"bots.question.unanswered": "Esta pregunta no se respondió.",
+	"bots.question.draftSaveFailed": "No se pudo guardar el borrador localmente. Tus respuestas permanecerán aquí hasta que el almacenamiento se recupere.",
 	"bots.repos.loadFailed": "No se pudieron cargar los repositorios.",
 	"bots.repos.fixed": "{{name}} forma parte de la carpeta del orquestador, así que no se puede quitar.",
 	"bots.repos.add": "Añadir repo",
