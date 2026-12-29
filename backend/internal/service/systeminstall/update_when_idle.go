@@ -210,7 +210,7 @@ func (s *Service) runIdleBatch(ctx context.Context, coordinator IdleUpdateCoordi
 		s.resumeAfterIdleBatch(target, coordinator, stopped)
 		return nil, false
 	}
-	if transitionErr := s.transitionAgentJob(job, StatusInstalling, "", "", ""); transitionErr != nil {
+	if transitionErr := s.transitionAgentJob(job, StatusInstalling, "", ""); transitionErr != nil {
 		release()
 		s.resumeAfterIdleBatch(target, coordinator, stopped)
 		s.finishIdleUpdate(job, run, StatusFailed, fmt.Sprintf("persist installing state: %v", transitionErr))
