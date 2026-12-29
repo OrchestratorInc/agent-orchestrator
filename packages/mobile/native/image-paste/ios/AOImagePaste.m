@@ -1,6 +1,7 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
 #import <UIKit/UIKit.h>
+#import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
@@ -10,6 +11,13 @@ static const NSUInteger AOMaxImageBytes = 10 * 1024 * 1024;
 // a large multi-photo copy isn't read and encoded only to be discarded in JS.
 static const NSUInteger AOMaxImages = 8;
 static const NSUInteger AOMaxBatchBytes = 25 * 1024 * 1024;
+// Capture launch once, before either picker or paste can create a preview.
+// A React bridge reload must not sweep this process's active files.
+static CFAbsoluteTime AOProcessStart;
+__attribute__((constructor)) static void AORecordProcessStart(void) {
+  AOProcessStart = CFAbsoluteTimeGetCurrent();
+}
+
 static char AOImagePasteTagKey;
 static char AOImagePasteModuleKey;
 static IMP AOOriginalPaste;
@@ -103,48 +111,58 @@ static NSString *AOPassthroughMimeType(NSString *identifier)
   return types[identifier];
 }
 
-/** Whether an item holds an image, from its type names alone: nothing is read. */
-static BOOL AOItemHasImage(UIPasteboard *pasteboard, NSInteger index)
+// A provider's advertised type does not guarantee readable image data.
+// Decode a small first-frame thumbnail off the main thread, keeping the
+// original bytes (including animation) for preview and submission.
+static BOOL AOReadableImage(NSData *data)
 {
-  for (NSString *identifier in [pasteboard pasteboardTypesForItemSet:[NSIndexSet indexSetWithIndex:index]].firstObject ?: @[]) {
-    if ([[UTType typeWithIdentifier:identifier] conformsToType:UTTypeImage]) return YES;
-  }
-  return NO;
+  CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+  if (!source) return NO;
+  NSDictionary *options = @{
+    (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+    (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @32,
+    (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES,
+  };
+  CGImageRef frame = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  BOOL readable = frame && CGImageSourceGetStatusAtIndex(source, 0) == kCGImageStatusComplete;
+  if (frame) CGImageRelease(frame);
+  CFRelease(source);
+  return readable;
 }
 
-/**
- * Reads one item on main, inside the user's Paste, and only as far as needed:
- * representations are produced on demand, and some are large (the TIFF of a Retina
- * screenshot over Universal Clipboard). Walks the types in the pasteboard's order
- * and stops at the first one the agents take as-is that fits. Failing that, keeps
- * one source to re-encode as JPEG: the first oversized one already read, else the
- * item's first image type (HEIC, TIFF). nil when the item holds no image.
- */
-static NSDictionary *AOReadImageItem(UIPasteboard *pasteboard, NSInteger index)
+// Keep the pasteboard snapshot from the user's gesture. Try usable formats in
+// provider order, retaining at most one oversized source for JPEG conversion.
+static void AOReadImageItem(NSItemProvider *provider, NSArray<NSString *> *types,
+                            NSUInteger index, NSData *source, NSUInteger oversized,
+                            void (^complete)(NSDictionary *))
 {
-  NSIndexSet *item = [NSIndexSet indexSetWithIndex:index];
-  NSString *firstImageType = nil;
-  NSData *source = nil;
-  NSUInteger oversized = 0;
-  for (NSString *identifier in [pasteboard pasteboardTypesForItemSet:item].firstObject ?: @[]) {
-    if (![[UTType typeWithIdentifier:identifier] conformsToType:UTTypeImage]) continue;
-    if (!firstImageType) firstImageType = identifier;
-    NSString *mimeType = AOPassthroughMimeType(identifier);
-    if (!mimeType) continue;
-    NSData *data = [pasteboard dataForPasteboardType:identifier inItemSet:item].firstObject;
-    if (![data isKindOfClass:NSData.class]) continue;
-    if (data.length <= AOMaxImageBytes) return @{@"mimeType" : mimeType, @"data" : data};
-    oversized = oversized ? MIN(oversized, data.length) : data.length;
-    if (!source) source = data;
+  if (index == types.count) {
+    NSMutableDictionary *read = [@{@"oversized": @(oversized)} mutableCopy];
+    if (source) read[@"source"] = source;
+    complete(read);
+    return;
   }
-  if (!firstImageType) return nil;
-  if (!source) {
-    NSData *data = [pasteboard dataForPasteboardType:firstImageType inItemSet:item].firstObject;
-    if ([data isKindOfClass:NSData.class]) source = data;
+  NSString *type = types[index];
+  NSString *mime = AOPassthroughMimeType(type);
+  if (!mime && source) {
+    complete(@{@"source": source, @"oversized": @(oversized)});
+    return;
   }
-  NSMutableDictionary *read = [@{@"oversized" : @(oversized)} mutableCopy];
-  if (source) read[@"source"] = source;
-  return read;
+  [provider loadDataRepresentationForTypeIdentifier:type completionHandler:^(NSData *data, NSError *error) {
+    if (data.length && mime && data.length <= AOMaxImageBytes) {
+      if (AOReadableImage(data)) {
+        complete(@{@"mimeType": mime, @"data": data});
+      } else {
+        // Try the next representation of this item, without treating failed
+        // bytes as an oversized original or shifting later batch indexes.
+        AOReadImageItem(provider, types, index + 1, source, oversized, complete);
+      }
+      return;
+    }
+    NSUInteger size = oversized;
+    if (mime && data.length) size = size ? MIN(size, data.length) : data.length;
+    AOReadImageItem(provider, types, index + 1, source ?: (data.length ? data : nil), size, complete);
+  }];
 }
 
 /**
@@ -177,8 +195,35 @@ RCT_EXPORT_MODULE(AOImagePaste)
 
 - (instancetype)init
 {
-  if (self = [super init]) _bindings = [NSMapTable strongToWeakObjectsMapTable];
+  if (self = [super init]) {
+    _bindings = [NSMapTable strongToWeakObjectsMapTable];
+    // An interrupted process can miss the paste and picker cleanup timers.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      NSFileManager *manager = NSFileManager.defaultManager;
+      NSURL *directory = manager.temporaryDirectory;
+      for (NSURL *file in [manager contentsOfDirectoryAtURL:directory includingPropertiesForKeys:@[NSURLCreationDateKey] options:0 error:nil]) {
+        if (![file.lastPathComponent hasPrefix:@"ao-input-preview-"]) continue;
+        NSDate *created = nil;
+        if ([file getResourceValue:&created forKey:NSURLCreationDateKey error:nil] && created && created.timeIntervalSinceReferenceDate < AOProcessStart) {
+          [manager removeItemAtURL:file error:nil];
+        }
+      }
+    });
+  }
   return self;
+}
+
+// A removed tile may outlive its account while a provider is still copying.
+// Only accept an ID, never a path supplied by the caller.
+RCT_EXPORT_METHOD(discardPreview:(NSString *)identifier)
+{
+  NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:identifier];
+  if (!uuid) return;
+  NSString *name = [@"ao-input-preview-" stringByAppendingString:uuid.UUIDString];
+  NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+  });
 }
 
 RCT_EXPORT_METHOD(attach:(nonnull NSNumber *)tag)
@@ -210,41 +255,89 @@ RCT_EXPORT_METHOD(detach:(nonnull NSNumber *)tag)
   }
 }
 
-- (void)pasteImagesForTag:(NSNumber *)tag
+// Process providers serially so a multi-image paste cannot start eight
+// simultaneous decodes. Release each original before loading the next one.
+- (void)prepareProviders:(NSArray<NSItemProvider *> *)providers
+                   types:(NSArray<NSArray<NSString *> *> *)types
+                     tag:(NSNumber *)tag
+                   batch:(NSString *)batch
+                  images:(NSMutableArray<NSDictionary *> *)images
+                previews:(NSMutableArray<NSURL *> *)previews
+                    held:(NSUInteger)held
+                    sent:(NSUInteger)sent
+                overflow:(NSString *)overflow
 {
-  UIPasteboard *pasteboard = UIPasteboard.generalPasteboard;
-  NSMutableArray<NSDictionary *> *items = [NSMutableArray new];
-  NSUInteger held = 0;
-  __block NSString *overflow = nil;
-  for (NSInteger index = 0; index < pasteboard.numberOfItems; index++) {
-    if (!AOItemHasImage(pasteboard, index)) continue;
-    if (items.count >= AOMaxImages) { overflow = @"count"; break; }
-    NSDictionary *read = AOReadImageItem(pasteboard, index);
-    if (!read) continue;
-    NSUInteger bytes = ((NSData *)(read[@"data"] ?: read[@"source"])).length;
-    // The first image is kept whatever its size: it is already read, and its JPEG may fit.
-    if (items.count && held + bytes > AOMaxBatchBytes) { overflow = @"size"; break; }
-    held += bytes;
-    [items addObject:read];
-  }
-  if (!items.count) return;
-  // Decoding, re-encoding and base64 can take a moment on a large photo; keep them off the UI.
-  __weak AOImagePaste *weakSelf = self;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    NSMutableArray<NSDictionary *> *images = [NSMutableArray new];
-    NSUInteger sent = 0;
-    for (NSDictionary *read in items) {
-      NSDictionary *image = AOEncodeImage(read);
-      NSUInteger bytes = image[@"data"] ? [image[@"bytes"] unsignedIntegerValue] : 0;
-      if (images.count && sent + bytes > AOMaxBatchBytes) { overflow = overflow ?: @"size"; break; }
-      sent += bytes;
-      [images addObject:image];
-    }
-    NSMutableDictionary *body = [@{@"tag" : tag, @"images" : images} mutableCopy];
+  NSUInteger index = images.count;
+  if (index == providers.count || [overflow isEqualToString:@"size"]) {
+    NSMutableDictionary *body = [@{@"tag": tag, @"batch": batch, @"images": images} mutableCopy];
     if (overflow) body[@"overflow"] = overflow;
     dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf sendEventWithName:@"AOImagePaste" body:body];
+      [self sendEventWithName:@"AOImagePaste" body:body];
+      // The first preview may still be visible while a later provider loads.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        for (NSURL *url in previews) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+      });
     });
+    return;
+  }
+  __weak AOImagePaste *weakSelf = self;
+  AOReadImageItem(providers[index], types[index], 0, nil, 0, ^(NSDictionary *read) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      @autoreleasepool {
+        NSData *data = read[@"data"];
+        NSUInteger bytes = (data ?: (NSData *)read[@"source"]).length;
+        // A single large original may still fit after conversion.
+        BOOL full = index && held + bytes > AOMaxBatchBytes;
+        NSUInteger encoded = 0;
+        if (!full) {
+          if (data.length) {
+            NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"ao-input-preview-" stringByAppendingString:NSUUID.UUID.UUIDString]]];
+            if ([data writeToURL:url options:NSDataWritingFileProtectionComplete error:nil]) {
+              [previews addObject:url];
+              dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf sendEventWithName:@"AOImagePaste" body:@{@"tag":tag, @"batch":batch, @"index":@(index), @"uri":url.absoluteString, @"mimeType":read[@"mimeType"]}];
+              });
+            }
+          }
+          NSDictionary *image = AOEncodeImage(read);
+          encoded = image[@"data"] ? [image[@"bytes"] unsignedIntegerValue] : 0;
+          full = sent + encoded > AOMaxBatchBytes;
+          if (!full) [images addObject:image];
+        }
+        [weakSelf prepareProviders:providers types:types tag:tag batch:batch images:images previews:previews
+                             held:held + bytes sent:sent + encoded overflow:full ? @"size" : overflow];
+      }
+    });
+  });
+}
+
+- (void)pasteImagesForTag:(NSNumber *)tag
+{
+  NSMutableArray<NSItemProvider *> *providers = [NSMutableArray new];
+  NSMutableArray<NSArray<NSString *> *> *types = [NSMutableArray new];
+  NSMutableArray<NSDictionary *> *previews = [NSMutableArray new];
+  NSString *overflow = nil;
+  for (NSItemProvider *provider in UIPasteboard.generalPasteboard.itemProviders) {
+    NSMutableArray<NSString *> *formats = [NSMutableArray new];
+    NSString *fallback = nil;
+    for (NSString *identifier in provider.registeredTypeIdentifiers) {
+      if (![[UTType typeWithIdentifier:identifier] conformsToType:UTTypeImage]) continue;
+      if (AOPassthroughMimeType(identifier)) [formats addObject:identifier];
+      else if (!fallback) fallback = identifier;
+    }
+    if (fallback) [formats addObject:fallback];
+    if (!formats.count) continue;
+    if (providers.count == AOMaxImages) { overflow = @"count"; break; }
+    [providers addObject:provider];
+    [types addObject:formats];
+    [previews addObject:@{@"mimeType": AOPassthroughMimeType(formats.firstObject) ?: @""}];
+  }
+  if (!providers.count) return;
+  NSString *batch = NSUUID.UUID.UUIDString;
+  [self sendEventWithName:@"AOImagePaste" body:@{@"tag":tag, @"batch":batch, @"pending":@YES, @"images":previews, @"overflow":overflow ?: @""}];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [self prepareProviders:providers types:types tag:tag batch:batch images:[NSMutableArray new]
+                  previews:[NSMutableArray new] held:0 sent:0 overflow:overflow];
   });
 }
 

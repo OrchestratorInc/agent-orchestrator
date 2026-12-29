@@ -94,6 +94,8 @@ export type SettingsModal =
 			showDiagnostics?: HarnessDiagnosticsRequest;
 			/** Visible label of one setting on the page to scroll to and highlight, e.g. a palette hit. */
 			focusSetting?: string;
+			/** Open Dictation on its Advanced models page. */
+			showDictationModels?: boolean;
 			/** Preserve the project form while global recovery settings is above it. */
 			returnTo?: Extract<SettingsModal, { scope: "project" }>;
 	}
@@ -169,7 +171,7 @@ export type InspectorSessionState = {
 	browserUnseen?: boolean;
 	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
 	subagentsAvailable?: boolean;
-	/** An artifact was registered while the user was busy in Browser or Files. */
+	/** An artifact was registered while the user was busy in the inspector. */
 	artifactsUnseen?: boolean;
 	/** The agent drew on the design canvas while Canvas was not visible. */
 	canvasUnseen?: boolean;
@@ -361,8 +363,6 @@ export type UiState = {
 	legacySidebar: boolean;
 	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
 	notificationsRevamp: boolean;
-	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
-	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
 	windowTranslucency: boolean;
 	/** Copy the terminal selection to the clipboard on mouse-up, like native terminals. Default on. */
@@ -433,6 +433,8 @@ export type UiState = {
 	newChatPageKey: number;
 	// Sends left to start their sessions in the background, shown on the new chat page of their host.
 	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
+	// The session last shown (its sessionUiKey); the new chat page suggests its folder.
+	lastOpenSessionKey: string | null;
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -489,7 +491,6 @@ export type UiState = {
 	setPointerCursor: (enabled: boolean) => void;
 	setLegacySidebar: (enabled: boolean) => boolean;
 	setNotificationsRevamp: (enabled: boolean) => void;
-	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
@@ -523,7 +524,7 @@ export type UiState = {
 	closeLeaveShare: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
-	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
+	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string; showDictationModels?: boolean }) => void;
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
@@ -637,7 +638,6 @@ const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
 const legacySidebarStorageKey = "ao.legacySidebar";
 export const notificationsRevampStorageKey = "ao.notificationsRevamp";
-const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
@@ -878,7 +878,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	pointerCursor: readStoredPointerCursor(),
 	legacySidebar: getLocalStorage()?.getItem(legacySidebarStorageKey) === "true",
 	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
-	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
 	terminalClickMode: initialTerminalClickMode(),
@@ -916,6 +915,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newChatResetNonce: 0,
 	newChatPageKey: 0,
 	newChatBackgroundStarts: [],
+	lastOpenSessionKey: null,
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
@@ -1077,10 +1077,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ notificationsRevamp });
 	},
-	setProjectInstructions: (projectInstructions) => {
-		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
-		set({ projectInstructions });
-	},
 	setWindowTranslucency: (windowTranslucency) => {
 		getLocalStorage()?.setItem(windowTranslucencyStorageKey, String(windowTranslucency));
 		set({ windowTranslucency });
@@ -1191,6 +1187,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			...(options?.startPairing && section === "mobile" ? { startPairing: true } : {}),
 			...(options?.showDiagnostics && options.focusAgentId ? { showDiagnostics: options.showDiagnostics } : {}),
 			...(options?.focusSetting ? { focusSetting: options.focusSetting } : {}),
+			...(options?.showDictationModels && section === "dictation" ? { showDictationModels: true } : {}),
 			...(options?.preserveProject && state.settingsModal?.scope === "project"
 				? { returnTo: state.settingsModal }
 				: options?.preserveProject && state.settingsModal?.scope === "global" && state.settingsModal.returnTo

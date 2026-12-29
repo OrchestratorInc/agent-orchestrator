@@ -656,6 +656,27 @@ func TestOwnSessionToolsCannotAimAtAnotherSession(t *testing.T) {
 	}
 }
 
+func TestPRWatchToolsRouteToCallerSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/sessions/ao-1/pr/subscriptions":         fixed(201, `{"subscription":{"id":"sub_1","sessionId":"ao-1","prUrl":"https://github.com/acme/repo/pull/42","prNumber":42,"events":["ci_passed"],"status":"active"},"currentState":{"ci":"pending","review":"none","mergeability":"unknown"},"next":"End your turn now."}`),
+		"GET /api/v1/sessions/ao-1/pr/subscriptions":          fixed(200, `{"subscriptions":[{"id":"sub_1","sessionId":"ao-1","prUrl":"https://github.com/acme/repo/pull/42","prNumber":42,"events":["ci_passed"],"status":"active"}]}`),
+		"DELETE /api/v1/sessions/ao-1/pr/subscriptions/sub_1": fixed(200, `{"subscription":{"id":"sub_1","sessionId":"ao-1","prUrl":"https://github.com/acme/repo/pull/42","prNumber":42,"events":["ci_passed"],"status":"canceled"}}`),
+	})
+	text, isError := callTool(t, "pr_watch", map[string]any{"events": []string{"ci_passed"}, "note": "Report green CI"})
+	if isError || !strings.Contains(text, `"sub_1"`) {
+		t.Fatalf("pr_watch: isError=%v text=%s", isError, text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/pr/subscriptions").body; !strings.Contains(body, `"ci_passed"`) || !strings.Contains(body, `"Report green CI"`) {
+		t.Fatalf("pr_watch body = %s", body)
+	}
+	if text, isError = callTool(t, "pr_watch_list", map[string]any{"all": true}); isError || !strings.Contains(text, `"sub_1"`) {
+		t.Fatalf("pr_watch_list: isError=%v text=%s", isError, text)
+	}
+	if text, isError = callTool(t, "pr_watch_cancel", map[string]any{"subscriptionId": "sub_1"}); isError || !strings.Contains(text, `"canceled"`) {
+		t.Fatalf("pr_watch_cancel: isError=%v text=%s", isError, text)
+	}
+}
+
 func TestABlankOrWrongTypedSessionNeverFallsBackToThisSession(t *testing.T) {
 	for name, id := range map[string]any{"number": 457, "blank": " "} {
 		t.Run(name, func(t *testing.T) {
@@ -1390,13 +1411,13 @@ func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 		hidden, listed []string
 	}{
 		"agent token": {token: "aoa_test",
-			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "report", "connector_list", "connector_propose"},
+			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "pr_watch", "pr_watch_list", "pr_watch_cancel", "report", "connector_list", "connector_propose"},
 			listed: []string{"session_list", "session_spawn", "session_send", "call"}},
 		"terminal tab of a chat": {session: "aa-47", shell: true,
-			hidden: []string{"session_rename", "session_move", "pr_claim", "report", "connector_propose"},
+			hidden: []string{"session_rename", "session_move", "pr_claim", "pr_watch", "pr_watch_list", "pr_watch_cancel", "report", "connector_propose"},
 			listed: []string{"html_preview", "html_render", "media_post", "connector_list", "session_list"}},
 		"no session and no token": {
-			hidden: []string{"html_render", "media_post", "session_rename", "session_move", "report", "connector_propose"},
+			hidden: []string{"html_render", "media_post", "session_rename", "session_move", "pr_watch", "pr_watch_list", "pr_watch_cancel", "report", "connector_propose"},
 			listed: []string{"connector_list", "session_list"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1455,10 +1476,11 @@ func TestReviewTriggerPassesThePullRequestURL(t *testing.T) {
 		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
 		"POST /api/v1/sessions/ao-2/reviews/trigger": fixed(201, `{"created":true,"reviews":[],"runs":[]}`),
 	})
-	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9"}); isError {
+	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9", "agent": "codex", "model": "gpt-6.3-astra", "instructions": "Recovery"}); isError {
 		t.Fatalf("review_trigger failed: %s", text)
 	}
-	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) {
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) || !strings.Contains(body, `"harness":"codex"`) ||
+		!strings.Contains(body, `"agentConfig":{"model":"gpt-6.3-astra"}`) || !strings.Contains(body, `"instructions":"Recovery"`) {
 		t.Fatalf("body = %s", body)
 	}
 }

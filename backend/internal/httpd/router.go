@@ -99,6 +99,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
+		guard.maySwitch = maySwitchCheck(deps.Sessions)
 	}
 	r.Use(guard.middleware)
 	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}
@@ -305,6 +306,7 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/remote-host/devices", c.PairDevice)
 	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
 	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
+	r.Post("/api/v1/mobile/view-only", c.ViewOnly)
 	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
 	r.Post("/api/v1/mobile/tailscale", c.Tailscale)
 }

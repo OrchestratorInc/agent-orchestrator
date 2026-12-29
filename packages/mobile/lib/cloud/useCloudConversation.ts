@@ -269,6 +269,7 @@ export function useCloudConversation(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
 	/** The reader's control-plane user id (GET /me), until the live stream says it. */
 	viewerUserId?: string;
+	managesOrg?: boolean;
 	/** The organization has a plan: a wake the used free hour refused is asked again. */
 	entitled?: boolean;
 }): CloudConversation {
@@ -313,8 +314,9 @@ export function useCloudConversation(input: {
 	const [liveReads, setLiveReads] = useState(0);
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them, as on the desktop.
-	const lockedSettings = useMemo(() => live && !live.canConfigure ? fromSessionChatSettings(live.chatSettings) : undefined, [live]);
 	const viewerUserId = live?.you || input.viewerUserId;
+	const settingsLocked = live ? !live.canConfigure : Boolean(session?.createdByUserId) && session?.createdByUserId !== viewerUserId && !input.managesOrg;
+	const lockedSettings = useMemo(() => settingsLocked ? fromSessionChatSettings(live?.chatSettings) : undefined, [live, settingsLocked]);
 	// The settings Cloud took from this phone, until the live state is read again.
 	const [taken, setTaken] = useState<{ live: CloudSessionLive; settings: CloudSessionChatSettings }>();
 	const canConfigure = live?.canConfigure === true;
@@ -812,7 +814,7 @@ export function useCloudConversation(input: {
 
 	// What a message sent now goes with, read again once a wait for the live settings ends.
 	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });
-	latest.current = { key: `${orgId}/${sessionId}`, ready: Boolean(live) && (Boolean(lockedSettings) || (approvalKnown && settingsRead === settingsOwner)), kept, models, session, settings, sentApproval };
+	latest.current = { key: `${orgId}/${sessionId}`, ready: settingsLocked || (Boolean(live) && approvalKnown && settingsRead === settingsOwner), kept, models, session, settings, sentApproval };
 	// The live state never came: messages go without waiting until it does.
 	const liveMissing = useRef<string | undefined>(undefined);
 	if (live) liveMissing.current = undefined;
@@ -1176,8 +1178,8 @@ export function useCloudConversation(input: {
 		models,
 		modelsLoading,
 		settings,
-		settingsLocked: Boolean(lockedSettings),
-		...(!lockedSettings && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
+		settingsLocked,
+		...(!settingsLocked && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
 		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
 		sending,

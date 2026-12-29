@@ -4,12 +4,24 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
+import { useUiStore } from "../stores/ui-store";
 
-const { getMock, patchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn() }));
+const { getMock, patchMock, hostGetMock, hostPatchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn(), hostGetMock: vi.fn(), hostPatchMock: vi.fn() }));
 vi.mock("../lib/api-client", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/api-client")>(),
 	apiClient: { GET: getMock, PATCH: patchMock },
 }));
+vi.mock("../lib/host-clients", async (importOriginal) => {
+	const hosts = ["box-a", "box-b"];
+	return {
+		...await importOriginal<typeof import("../lib/host-clients")>(),
+		connectedHosts: () => hosts,
+		clientForHost: (hostId: string) => ({
+			GET: () => hostGetMock(hostId),
+			PATCH: (path: string, init: unknown) => hostPatchMock(hostId, path, init),
+		}),
+	};
+});
 
 function renderInstructions(projectId = "p", onSaveState?: (state: ProjectSettingsSaveState) => void) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -243,5 +255,39 @@ describe("ProjectInstructionsSettings", () => {
 		});
 		expect(worker).toHaveValue("New worker.");
 		expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } });
+	});
+
+	it("never mixes instructions between hosts that hold the same project id", async () => {
+		useUiStore.setState({ remoteHosts: true });
+		const rules: Record<string, string> = { "box-a": "Alpha rules.", "box-b": "Beta rules." };
+		const projectOn = (hostId: string) => ({ id: "p", name: hostId, kind: "git", config: { agentRules: rules[hostId] } });
+		hostGetMock.mockReset().mockImplementation(async (hostId: string) => ({ data: { status: "ok", project: projectOn(hostId) } }));
+		hostPatchMock.mockReset().mockImplementation(async (hostId: string, _path: string, init: { body: { agentRules: string } }) => {
+			rules[hostId] = init.body.agentRules;
+			return { data: { project: projectOn(hostId) } };
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const view = (hostId?: string) => <QueryClientProvider client={client}><ProjectInstructionsSettings projectId="p" hostId={hostId} /></QueryClientProvider>;
+		const worker = () => screen.findByLabelText("Worker instructions");
+		const { rerender } = render(view());
+		expect(await worker()).toHaveValue("Skip local full builds.");
+
+		rerender(view("box-a"));
+		expect(await worker()).toHaveValue("Alpha rules.");
+		await userEvent.type(await worker(), " Saved.");
+		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(hostPatchMock).toHaveBeenCalledWith("box-a", "/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: { agentRules: "Alpha rules. Saved." },
+		}));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+		await userEvent.type(await worker(), " Draft.");
+
+		rerender(view("box-b"));
+		expect(await worker()).toHaveValue("Beta rules.");
+		rerender(view());
+		expect(await worker()).toHaveValue("Skip local full builds.");
+		expect(hostPatchMock).toHaveBeenCalledOnce();
+		expect(patchMock).not.toHaveBeenCalled();
 	});
 });
