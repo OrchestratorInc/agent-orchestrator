@@ -155,7 +155,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openSessionInPanel, openSessionPage]);
 	const openNeedsYou = useCallback((item: NeedsYouItem, options?: SessionOpenOptions) => {
 		if (!item.fromOrchestrator) {
-			if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, sessionHost), { messageId: item.activityId, text: "" });
+			if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, sessionHost), { messageId: item.activityId, text: "", docked: true });
 			openSession(item.sessionId, options);
 			return;
 		}
