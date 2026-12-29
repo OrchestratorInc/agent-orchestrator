@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "seed": 17,
+  "projects": 12,
+  "workers": { "short": 160, "medium": 120, "long": 40 },
+  "history": { "short": 300, "medium": 200, "long": 100 },
+  "cadence": [{ "everyMs": 250, "ticks": 40 }]
+}
