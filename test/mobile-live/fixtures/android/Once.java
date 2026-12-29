@@ -6,6 +6,7 @@ import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
@@ -25,9 +26,10 @@ public final class Once extends ContentProvider {
         File dir = getContext().getFilesDir();
         String name = uri.getLastPathSegment();
         try {
-            File marker = new File(dir, uri.getPathSegments().get(0));
+            int caller = Binder.getCallingUid();
+            File marker = new File(dir, uri.getPathSegments().get(0) + "-" + caller);
             boolean first = marker.createNewFile();
-            Log.i("MobileFixture", "open " + uri + " first=" + first);
+            Log.i("MobileFixture", "open " + uri + " uid=" + caller + " first=" + first);
             if (!first) throw new FileNotFoundException();
             SystemClock.sleep(Integer.parseInt(uri.getPathSegments().get(1)));
             File image = new File(dir, name);

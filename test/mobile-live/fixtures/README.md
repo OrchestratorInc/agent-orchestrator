@@ -30,9 +30,9 @@ adb -s "$serial" install "$assets/source.apk"
 adb -s "$serial" shell am start -n dev.orchestrator.mobilefixture/.Copy --es items mint --ei delay 3500
 ```
 
-Paste into the focused draft, leave during preparation and return. Check that the original draft has one Mint and every other draft is empty. Repeat the copy command for each fresh attempt. Exercise explicit removal and a disposable account change before completion. Use `--es items rose,bad,mint` for a multi-item clip. The delay applies to each first open in milliseconds, up to 10000. Metadata queries do not count as an open.
+Paste into the focused draft, leave during preparation and return. Check that the original draft has one Mint and every other draft is empty. Repeat the copy command for each fresh attempt. Exercise explicit removal and a disposable account change before completion. Use `--es items rose,bad,mint` for a multi-item clip. Each Android UID gets one read per URI. The delay applies to each first open in milliseconds, up to 10000. Metadata queries do not count as an open.
 
-Inspect `adb -s "$serial" logcat -d -s MobileFixture:I` for first and duplicate opens. Android clipboard previews or a keyboard can consume a one-read URI before the composer. Check the order before attributing a failed read to the app. The helper changes no Orchestrator permissions. Uninstall only your helper with `adb -s "$serial" uninstall dev.orchestrator.mobilefixture` after testing.
+Inspect `adb -s "$serial" logcat -d -s MobileFixture:I` for first and duplicate opens. Compare the logged UID with the QA app UID from `adb -s "$serial" shell pm list packages -U aoagents.dev.test`. Android clipboard previews and keyboards can read first under their own UIDs. A duplicate by the same UID fails even after the provider process restarts. The helper changes no Orchestrator permissions. Uninstall only your helper with `adb -s "$serial" uninstall dev.orchestrator.mobilefixture` after testing.
 
 ## Controlled reads and submissions
 
