@@ -519,6 +519,7 @@ func extractZip(archive, destDir, platform string) error {
 	if err := os.MkdirAll(absDestDir, 0o755); err != nil {
 		return err
 	}
+	prefix := absDestDir + string(filepath.Separator)
 	count := 0
 	for _, f := range r.File {
 		count++
@@ -531,12 +532,11 @@ func extractZip(archive, destDir, platform string) error {
 			return fmt.Errorf("unsafe path in archive: %q", f.Name)
 		}
 
-		candidate := filepath.Join(absDestDir, clean)
-		rel, relErr := filepath.Rel(absDestDir, candidate)
-		if relErr != nil || strings.HasPrefix(rel, "..") {
+		dest := filepath.Join(absDestDir, clean)
+		if !strings.HasPrefix(dest, prefix) {
 			return fmt.Errorf("path escapes extraction directory: %q", f.Name)
 		}
-		dest := filepath.Join(absDestDir, rel)
+		rel := dest[len(prefix):]
 
 		if f.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlinks not allowed in archive: %q", f.Name)
