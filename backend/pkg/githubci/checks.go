@@ -72,19 +72,22 @@ func summary(checks []Check, fallback contract.CIState, incomplete, waitForAll b
 // A cancelled check is also superseded while a newer run of its workflow is unfinished.
 func Current(checks []Check) []int {
 	newest := map[[2]string]int{}
-	unfinished := map[string]float64{}
 	for i, check := range checks {
 		if check.Workflow == "" {
 			continue
-		}
-		if check.State == contract.PRCheckQueued || check.State == contract.PRCheckInProgress {
-			unfinished[check.Workflow] = max(unfinished[check.Workflow], check.Run)
 		}
 		key := [2]string{check.Workflow, check.Name}
 		j, found := newest[key]
 		before := checks[j]
 		if !found || check.Run > before.Run || check.Run == before.Run && check.Attempt > before.Attempt {
 			newest[key] = i
+		}
+	}
+	unfinished := map[string]float64{}
+	for _, i := range newest {
+		check := checks[i]
+		if check.State == contract.PRCheckQueued || check.State == contract.PRCheckInProgress {
+			unfinished[check.Workflow] = max(unfinished[check.Workflow], check.Run)
 		}
 	}
 	out := make([]int, 0, len(checks))

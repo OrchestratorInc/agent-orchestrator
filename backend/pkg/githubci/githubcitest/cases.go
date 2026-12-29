@@ -30,6 +30,7 @@ func Cases() []Case {
 		{"new attempt passed", rollup("FAILURE", failed, run("lint", "SUCCESS", 1, 2)), contract.CIPassing, contract.CIPassing},
 		{"cancelled check, new run unfinished", rollup("FAILURE", cancelledGate, replacement), contract.CIPending, contract.CIPending},
 		{"cancelled check, new run failed", rollup("FAILURE", cancelledGate, replacement, failedAgain), contract.CIFailing, contract.CIPending},
+		{"cancelled check, unfinished run replaced by one without it", rollup("FAILURE", cancelledGate, replacement, run("build", "SUCCESS", 3, 1)), contract.CIFailing, contract.CIFailing},
 		{"cancelled check, new run finished without it", rollup("FAILURE", cancelledGate, passed), contract.CIFailing, contract.CIFailing},
 		{"source refused, readable failure", rollup("", unkeyedFailure), contract.CIFailing, contract.CIFailing},
 		{"source refused, readable running", rollup("", unkeyedFailure, unkeyedRunning), contract.CIFailing, contract.CIPending},
