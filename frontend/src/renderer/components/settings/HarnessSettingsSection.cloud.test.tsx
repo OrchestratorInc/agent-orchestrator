@@ -313,6 +313,15 @@ describe("Cloud harness tab", () => {
 		expect(screen.getByRole("button", { name: "Login" })).toHaveFocus();
 	});
 
+	it("opens a shortcut when Cloud confirms the harness is offered after the first selection", async () => {
+		layout.wide = true;
+		const refresh = await renderCloudPage("agy", "grok");
+		expect(screen.queryByRole("button", { name: "Open Grok details" })).toBeNull();
+		offering.me = { chatHarnesses: ["grok"], agentAccounts: false };
+		refresh();
+		expect(await screen.findByRole("heading", { name: "Grok" })).toBeInTheDocument();
+	});
+
 	it("shows only the Cloud load error for missing data", async () => {
 		organization.org = undefined;
 		organization.error = new Error("Organization unavailable");

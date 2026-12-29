@@ -167,9 +167,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const targetAgentId = focused && (!installed.has(focused) || (focused === "opencode" && upgraded)) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
 	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
 	const navigation = useHarnessNavigation({
-		agents: AGENT_OPTIONS.filter((id) => id === targetAgentId || (listed.has(id) && id !== otherOpenCode(targetAgentId ?? ""))),
+		agents: AGENT_OPTIONS,
+		isListed: (id) => listed.has(id) && id !== otherOpenCode(targetAgentId ?? ""),
 		readiness: readinessAgents,
-		search, target: targetAgentId, pinned: [authWorkflow?.agentId, uiLoginAgent],
+		search, target: targetAgentId, pinned: [authWorkflow?.agentId, uiLoginAgent, signedInAgent],
 		focusReady: !agents.isPending && (!targetAgentId || (!installers.isPending && !jobs.isPending && !authPlans.isPending)),
 		onFocus: (id) => {
 			const targetJob = jobMap.get(id);

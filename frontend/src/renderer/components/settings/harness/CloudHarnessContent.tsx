@@ -77,7 +77,7 @@ function CloudHarnessPages({ connections, pending, focusAgentId, onDetailChange,
 	const target = CLOUD_AGENT_PROVIDERS.find((id) => id === focusAgentId);
 	const navigation = useHarnessNavigation({
 		agents: listed, readiness, search, focusReady: !pending,
-		target, pinned: [target, loginAgent, pendingLoginAgent],
+		target, pinned: [loginAgent, pendingLoginAgent],
 		onSelect: (id) => { if (id !== loginAgent) closeLogin(); },
 		onLeaveAccount: closeLogin,
 		onDetailChange,

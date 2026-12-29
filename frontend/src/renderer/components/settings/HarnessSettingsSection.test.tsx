@@ -343,7 +343,9 @@ describe("HarnessSettingsSection", () => {
 
 	// The CLI's login is the computer's own account: a chat on another saved
 	// account is not fixed by it, so it keeps waiting.
-	it("keeps the chat waiting when the inline sign-in is not the session's account", async () => {
+	it("keeps a filtered sign-in confirmation visible and the chat waiting when the session uses another account", async () => {
+		vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined } as never);
 		act(() => useUiStore.setState({
 			settingsModal: { scope: "global", section: "harness", focusAgentId: "codex" },
 			loginReturn: { sessionId: "s1", agentId: "codex", accountId: "saved-codex" },
@@ -369,10 +371,14 @@ describe("HarnessSettingsSection", () => {
 			await userEvent.click(await findListRow("codex"));
 			const page = await findAgentRow("codex");
 			await userEvent.click(within(page).getByRole("button", { name: "Login" }));
+			fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "cursor" } });
 			await userEvent.click(await within(page).findByRole("button", { name: "ChatGPT in browser" }));
-			expect(await within(page).findByText("Connected")).toBeInTheDocument();
+			expect(await within(page).findByText("Connected", { selector: "[data-signed-in-announcer]" })).toBeInTheDocument();
 			expect(useUiStore.getState().loginReturn?.loggedInAt).toBeUndefined();
 			expect(useUiStore.getState().settingsModal).not.toBeNull();
+			expect(await findListRow("codex")).toHaveAttribute("aria-current", "true");
+			await userEvent.click(await findListRow("cursor"));
+			expect(screen.queryByRole("button", { name: "Open Codex details" })).toBeNull();
 		} finally {
 			act(() => useUiStore.setState({ loginReturn: null, settingsModal: null }));
 		}
@@ -924,7 +930,8 @@ describe("HarnessSettingsSection", () => {
 		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Latest version: 1.3.0"));
 	});
 
-	it("opens a failed update without a job of its own in the Account tab's update diagnostics", async () => {
+	it("opens failed update diagnostics even when search excludes the shortcut target before readiness loads", async () => {
+		vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
 		mockInstalledOperations("npm");
 		render(
 			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -933,6 +940,8 @@ describe("HarnessSettingsSection", () => {
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
+		fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "cursor" } });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Open Codex details" })).toHaveAttribute("aria-current", "true"));
 		const page = await waitFor(() => {
 			const detail = document.querySelector<HTMLElement>('div[data-agent="codex"]');
 			if (!detail) throw new Error("harness page codex has not opened");

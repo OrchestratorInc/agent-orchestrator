@@ -15,9 +15,10 @@ const AUTH_STATE_RANK = { authorized: 0, not_applicable: 0, unauthorized: 1, con
 const INSTALL_STATE_RANK = { installed: 0, unknown: 1, not_installed: 2 };
 
 export function useHarnessNavigation<Id extends AgentId>({
-	agents, readiness, search, target, pinned, focusReady = true, onFocus, onSelect, onLeaveAccount, onDetailChange,
+	agents, isListed, readiness, search, target, pinned, focusReady = true, onFocus, onSelect, onLeaveAccount, onDetailChange,
 }: {
 	agents: readonly Id[];
+	isListed?: (id: Id) => boolean;
 	readiness: ReadonlyMap<string, AgentInfo>;
 	search: string;
 	target?: Id | null;
@@ -31,13 +32,18 @@ export function useHarnessNavigation<Id extends AgentId>({
 	const layoutRef = useRef<HTMLDivElement>(null);
 	const detailRef = useRef<HTMLDivElement>(null);
 	const split = useWideLayout(layoutRef);
-	const [selected, setSelected] = useState<Id | null>(null);
+	const [selectedId, setSelected] = useState<Id | null>(null);
+	const selected = selectedId && agents.includes(selectedId) ? selectedId : null;
 	const [tab, setTab] = useState<HarnessDetailTab>("account");
 	const [highlight, setHighlight] = useState<Id | null>(null);
 	const focused = useRef(false);
 	const focusAction = useRef(false);
 	const query = search.trim().toLowerCase();
-	const rows = agents.filter((id) => pinned.includes(id) || agentLabel(id).toLowerCase().includes(query))
+	const rows = agents.filter((id) => {
+		if (id === target) return true;
+		if (isListed && !isListed(id)) return false;
+		return pinned.includes(id) || agentLabel(id).toLowerCase().includes(query);
+	})
 		.sort((left, right) => {
 			const a = readiness.get(left);
 			const b = readiness.get(right);
@@ -46,30 +52,33 @@ export function useHarnessNavigation<Id extends AgentId>({
 				|| INSTALL_STATE_RANK[a?.installation.state ?? "unknown"] - INSTALL_STATE_RANK[b?.installation.state ?? "unknown"]
 				|| AGENT_OPTIONS.indexOf(left) - AGENT_OPTIONS.indexOf(right);
 		});
-	const openDetail = (id: Id | null) => {
-		if (id !== target) focused.current = true;
+	const selectDetail = (id: Id | null) => {
 		onSelect(id);
 		setSelected(id);
 		setTab("account");
+	};
+	const openDetail = (id: Id | null) => {
+		if (id !== target) focused.current = true;
+		selectDetail(id);
 	};
 	const changeTab = (next: HarnessDetailTab) => {
 		if (next !== "account") onLeaveAccount();
 		setTab(next);
 	};
-	const match = selected && rows.includes(selected) ? selected : rows[0] ?? null;
+	const match = split && (!selected || !rows.includes(selected)) ? rows[0] ?? null : selected;
 	const shortcut = target && rows.includes(target) ? target : null;
-	const selectMatch = useEffectEvent(openDetail);
+	const selectMatch = useEffectEvent(selectDetail);
 	const openShortcut = useEffectEvent((id: Id) => {
 		focused.current = true;
 		focusAction.current = onFocus?.(id) ?? true;
-		openDetail(id);
+		selectDetail(id);
 		setHighlight(id);
 	});
 	useEffect(() => {
 		if (!focusReady) return;
 		if (shortcut && !focused.current) openShortcut(shortcut);
-		else if (split && match !== selected) selectMatch(match);
-	}, [focusReady, shortcut, split, match, selected]);
+		else if (match !== selectedId) selectMatch(match);
+	}, [focusReady, shortcut, match, selectedId]);
 	useEffect(() => {
 		if (!highlight) return;
 		const timer = window.setTimeout(() => setHighlight(null), FOCUS_HIGHLIGHT_MS);
