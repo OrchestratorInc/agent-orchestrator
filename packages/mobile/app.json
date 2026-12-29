@@ -76,6 +76,7 @@
 			"@sentry/react-native/expo",
 			"./plugins/withCircleDashedCheck",
 			"./plugins/withHarnessMenuIcons",
+			"./plugins/withOrchestratorNotificationIcons",
 			"./plugins/withAndroidDialogTheme",
 			"./plugins/withAndroidKeepNewIntent",
 			"./plugins/withAndroidHttp2Ping",

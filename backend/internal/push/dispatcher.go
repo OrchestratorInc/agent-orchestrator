@@ -2,9 +2,9 @@ package push
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +40,25 @@ type Sender interface {
 // (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
 type Attention interface {
 	Showing(kind string) bool
+}
+
+// Looks reports the look token ("colour" or "colour.character") of a project's
+// V2 orchestrator, empty when it has none.
+type Looks func(ctx context.Context, projectID domain.ProjectID) string
+
+var orchestratorCharacters = []string{"conductor", "drummer", "trumpeter", "listener", "arranger", "singer", "pianist", "guitarist", "tuner", "crash"}
+
+// orchestratorIcon names the drawable the phone app bundles for a look's
+// character. An unknown character is the conductor; no look is no icon.
+func orchestratorIcon(look string) string {
+	if look == "" {
+		return ""
+	}
+	_, character, _ := strings.Cut(look, ".")
+	if !slices.Contains(orchestratorCharacters, character) {
+		character = orchestratorCharacters[0]
+	}
+	return "orchestrator_" + character
 }
 
 // androidChannelID is the single high-importance channel the client registers so
@@ -85,6 +104,8 @@ type Dispatcher struct {
 	// attention, when set, holds back a push while the person is at a desktop
 	// that already shows them the notification.
 	attention Attention
+	// looks, when set, puts the orchestrator's character on its project's pushes.
+	looks Looks
 
 	// telemetry emits ao.notifications.sent (channel mobile_push) and holds
 	// out pushes for a held-out install. Nil sends and holds out nothing.
@@ -106,6 +127,12 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 // using shows it. It returns d so it can be chained onto NewDispatcher.
 func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
 	d.attention = a
+	return d
+}
+
+// WithLooks makes the dispatcher show a project's orchestrator on its pushes.
+func (d *Dispatcher) WithLooks(looks Looks) *Dispatcher {
+	d.looks = looks
 	return d
 }
 
@@ -159,6 +186,10 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 	if len(devices) == 0 {
 		return
 	}
+	icon := ""
+	if d.looks != nil && rec.ProjectID != "" {
+		icon = orchestratorIcon(d.looks(ctx, rec.ProjectID))
+	}
 	messages := make([]Message, 0, len(devices))
 	for _, dev := range devices {
 		// A row is a paired phone, not a push registration: it may have no token
@@ -169,7 +200,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 		if dev.Token == "" {
 			continue
 		}
-		messages = append(messages, messageFor(rec, dev.Token, d.hostID, dev.HostName))
+		msg := messageFor(rec, dev.Token, d.hostID, dev.HostName)
+		msg.Icon = icon
+		messages = append(messages, msg)
 	}
 	if len(messages) == 0 {
 		return
@@ -339,7 +372,8 @@ func messageFor(rec domain.NotificationRecord, token, hostID, hostName string) M
 	}
 	msg := Message{
 		To:        token,
-		Title:     fmt.Sprintf("%s · %s", label, rec.Title),
+		Title:     rec.Title,
+		Subtitle:  label,
 		Body:      rec.Body,
 		Sound:     "default",
 		Priority:  "high",

@@ -1646,7 +1646,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// for a notification the desktop is already showing.
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
-			WithAttention(desktopAttention)
+			WithAttention(desktopAttention).
+			WithLooks(func(ctx context.Context, id domain.ProjectID) string {
+				got, err := projectSvc.Get(ctx, id)
+				if err != nil || got.Project == nil || got.Project.Identity == nil || got.Project.Identity.OrchestratorID == "" {
+					return ""
+				}
+				return got.Project.Identity.Color
+			})
 		dispatcher.SetTelemetry(notificationTelemetry)
 		go func() {
 			defer sentryobs.RecoverBackground()

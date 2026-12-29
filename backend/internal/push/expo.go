@@ -24,11 +24,14 @@ const (
 type Message struct {
 	To        string         `json:"to"`
 	Title     string         `json:"title"`
+	Subtitle  string         `json:"subtitle,omitempty"`
 	Body      string         `json:"body"`
 	Data      map[string]any `json:"data,omitempty"`
 	Sound     string         `json:"sound,omitempty"`
 	Priority  string         `json:"priority,omitempty"`
 	ChannelID string         `json:"channelId,omitempty"`
+	// Icon names the Android drawable shown as the notification's icon.
+	Icon string `json:"icon,omitempty"`
 }
 
 // Ticket is Expo's synchronous per-message result. Status is "ok" or "error";

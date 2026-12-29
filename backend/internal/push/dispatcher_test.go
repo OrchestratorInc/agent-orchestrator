@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -135,7 +137,7 @@ func TestDispatcherSendsToAllDevicesWithDataBlob(t *testing.T) {
 		t.Fatalf("messages = %d, want 2", len(sender.gotMsgs))
 	}
 	m := sender.gotMsgs[0]
-	if m.Title != "h_machine_ · sess needs input" || m.Body == "" {
+	if m.Title != "sess needs input" || m.Subtitle != "h_machine_" || m.Body == "" {
 		t.Fatalf("message copy = %+v", m)
 	}
 	if m.Priority != "high" || m.Sound != "default" || m.ChannelID != "default" {
@@ -152,23 +154,26 @@ func TestMessageForLabelsEachHost(t *testing.T) {
 	rec := domain.NotificationRecord{Title: "Todo needs input"}
 	a := messageFor(rec, "ExponentPushToken[phone]", "h_a", "Host A")
 	b := messageFor(rec, "ExponentPushToken[phone]", "h_b", "Host B")
-	if a.Title != "Host A · Todo needs input" || b.Title != "Host B · Todo needs input" {
+	if a.Title != "Todo needs input" || b.Title != "Todo needs input" {
 		t.Fatalf("titles = %q, %q", a.Title, b.Title)
+	}
+	if a.Subtitle != "Host A" || b.Subtitle != "Host B" {
+		t.Fatalf("subtitles = %q, %q", a.Subtitle, b.Subtitle)
 	}
 	if a.Data["hostId"] != "h_a" || b.Data["hostId"] != "h_b" {
 		t.Fatalf("host data = %v, %v", a.Data, b.Data)
 	}
 	old := messageFor(rec, "ExponentPushToken[phone]", "h_1234567890", "")
-	if old.Title != "h_12345678 · Todo needs input" {
-		t.Fatalf("old registration title = %q", old.Title)
+	if old.Subtitle != "h_12345678" {
+		t.Fatalf("old registration subtitle = %q", old.Subtitle)
 	}
 	unsafe := messageFor(rec, "ExponentPushToken[phone]", "h_a", "Host\nA\x1b[0m\u202e")
-	if unsafe.Title != "Host A [0m · Todo needs input" {
-		t.Fatalf("unsafe host name in title = %q", unsafe.Title)
+	if unsafe.Subtitle != "Host A [0m" {
+		t.Fatalf("unsafe host name in subtitle = %q", unsafe.Subtitle)
 	}
 	long := messageFor(rec, "ExponentPushToken[phone]", "h_a", strings.Repeat("a", 41))
-	if long.Title != strings.Repeat("a", 40)+"… · Todo needs input" {
-		t.Fatalf("unbounded host name in title = %q", long.Title)
+	if long.Subtitle != strings.Repeat("a", 40)+"…" {
+		t.Fatalf("unbounded host name in subtitle = %q", long.Subtitle)
 	}
 }
 
@@ -847,5 +852,36 @@ func TestDispatchHeldBackForDesktopEmitsNoTelemetry(t *testing.T) {
 	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t"})
 	if sender.sent || len(sink.events) != 0 {
 		t.Fatalf("sent = %v, events = %+v; want neither for a held-back push", sender.sent, sink.events)
+	}
+}
+
+func TestOrchestratorIconIsBundled(t *testing.T) {
+	for look, want := range map[string]string{"amber.singer": "orchestrator_singer", "blue": "orchestrator_conductor", "blue.unknown": "orchestrator_conductor", "": ""} {
+		if got := orchestratorIcon(look); got != want {
+			t.Errorf("icon for %q = %q, want %q", look, got, want)
+		}
+	}
+	for _, character := range orchestratorCharacters {
+		name := "orchestrator_" + character + ".png"
+		if _, err := os.Stat(filepath.Join("..", "..", "..", "packages", "mobile", "assets", "icons", "orchestrators", name)); err != nil {
+			t.Errorf("phone app has no icon %s: %v", name, err)
+		}
+	}
+}
+
+func TestDispatchShowsTheOrchestrator(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender(nil)
+	d := NewDispatcher(&fakeSubscriber{}, store, sender, "h_a", nil).WithLooks(func(_ context.Context, id domain.ProjectID) string {
+		if id == "proj_v2" {
+			return "teal.tuner"
+		}
+		return ""
+	})
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n1", Title: "hi", ProjectID: "proj_v2"})
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n2", Title: "hi", ProjectID: "proj_v1"})
+	sent := sender.gotMsgs
+	if len(sent) != 2 || sent[0].Icon != "orchestrator_tuner" || sent[1].Icon != "" {
+		t.Fatalf("messages = %+v", sent)
 	}
 }
