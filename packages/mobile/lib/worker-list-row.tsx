@@ -666,10 +666,7 @@ const makeStyles = (t: Theme) =>
 		updatedUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
 		meta: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
-		// Pushed to the line's end. Gives way first when the line runs short: Yoga
-		// weighs shrinking by flexShrink times width, so the machine's far larger
-		// weight empties it before the project gives up much. The pill never shrinks.
-		machineChip: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1000, minWidth: 0, marginLeft: "auto", paddingLeft: space.sm },
+		machineChip: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, flexShrink: 1000, minWidth: 72, marginLeft: "auto", paddingLeft: space.sm },
 		machineChipWhole: { flexShrink: 0 },
 		project: { flexShrink: 1, minWidth: 0 },
 		shrink: { flexShrink: 1 },
