@@ -1854,9 +1854,8 @@ func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
 }
 
 type deviceProberFake struct {
-	mu     sync.Mutex
-	auth   domain.AgentAuthenticationObservation
-	probes int
+	mu   sync.Mutex
+	auth domain.AgentAuthenticationObservation
 }
 
 func (f *deviceProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
@@ -1865,10 +1864,8 @@ func (f *deviceProberFake) ResolveAgentBinary(_ context.Context, agentID string)
 func (f *deviceProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.probes++
 	return f.auth, nil
 }
-func (f *deviceProberFake) wasProbed() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.probes > 0 }
 func (f *deviceProberFake) set(state domain.AgentAuthenticationState, code string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1907,6 +1904,7 @@ func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			prober.set(tc.state, tc.code)
 			wait := func(what string, done func(LoginSnapshot) bool) LoginSnapshot {
 				t.Helper()
 				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -1919,8 +1917,6 @@ func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
 			}
 			wait("the approval link and code", func(s LoginSnapshot) bool { return s.LoginURL == link && s.DeviceCode == "ABV5-Z0VW" })
 			exit := func() { terminal.mu.Lock(); terminal.alive = false; terminal.mu.Unlock() }
-			wait("the check before login", func(LoginSnapshot) bool { return prober.wasProbed() })
-			prober.set(tc.state, tc.code)
 			exit()
 			if tc.opens == 2 {
 				wait("the connection", func(s LoginSnapshot) bool {

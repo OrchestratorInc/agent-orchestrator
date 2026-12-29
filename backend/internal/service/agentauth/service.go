@@ -228,7 +228,7 @@ type Service struct {
 	unclosedConnects map[string]string
 	// signedOutBefore reports, per harness that needs connecting, whether a
 	// fresh check found it signed out when its latest login started.
-	signedOutBefore map[string]chan bool
+	signedOutBefore map[string]bool
 	closed          bool
 	commandContext  func(context.Context, string, ...string) *exec.Cmd
 	loginTimeout    time.Duration
@@ -273,7 +273,7 @@ func NewWithAgentResolver(executables ExecutableFinder, agents AgentBinaryResolv
 		// never delays daemon startup. A value the user set there since is
 		// left in place.
 	}
-	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), unclosedConnects: make(map[string]string), signedOutBefore: make(map[string]chan bool), commandContext: process.CommandContext, loginTimeout: loginLifetime}
+	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), unclosedConnects: make(map[string]string), signedOutBefore: make(map[string]bool), commandContext: process.CommandContext, loginTimeout: loginLifetime}
 	if len(republish) > 0 {
 		go s.republishProviderKeys(republish)
 	}
@@ -384,39 +384,32 @@ var (
 	deviceConnectPoll    = 500 * time.Millisecond
 )
 
-const deviceConnectChecks = 4
+const (
+	deviceConnectChecks   = 4
+	signedOutCheckTimeout = 5 * time.Second
+)
 
 // noteSignedOut records whether agentID is signed out as its login starts. A
 // login can end without approval while an older sign-in still passes the check,
 // so only a sign-in that was missing before proves the user approved this one.
+// It finishes before the login opens, so it cannot see the new sign-in.
 func (s *Service) noteSignedOut(ctx context.Context, agentID string) {
-	result := make(chan bool, 1)
+	probeCtx, cancel := context.WithTimeout(ctx, signedOutCheckTimeout)
+	defer cancel()
+	auth, ok := s.settledSignInObservation(probeCtx, agentID)
+	signedOut := ok && auth.State == domain.AgentAuthenticationUnauthorized
 	s.mu.Lock()
-	s.signedOutBefore[agentID] = result
-	s.mu.Unlock()
-	// #nosec G118 -- The bounded check must continue after its HTTP request returns.
-	go func() {
-		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		result <- s.nativeSignInState(probeCtx, agentID) == domain.AgentAuthenticationUnauthorized
-	}()
+	defer s.mu.Unlock()
+	s.signedOutBefore[agentID] = signedOut
 }
 
 // wasSignedOut consumes noteSignedOut's answer; without one it is false.
-func (s *Service) wasSignedOut(ctx context.Context, agentID string) bool {
+func (s *Service) wasSignedOut(agentID string) bool {
 	s.mu.Lock()
-	result := s.signedOutBefore[agentID]
+	defer s.mu.Unlock()
+	signedOut := s.signedOutBefore[agentID]
 	delete(s.signedOutBefore, agentID)
-	s.mu.Unlock()
-	if result == nil {
-		return false
-	}
-	select {
-	case signedOut := <-result:
-		return signedOut
-	case <-ctx.Done():
-		return false
-	}
+	return signedOut
 }
 
 // connectAfterSignIn connects this computer in the background when the login
@@ -431,7 +424,7 @@ func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starti
 	}
 	ctx, cancel := context.WithTimeout(ctx, deviceConnectTimeout)
 	defer cancel()
-	if !s.wasSignedOut(ctx, agentID) || !s.deviceOffline(ctx, agentID) || ctx.Err() != nil {
+	if !s.wasSignedOut(agentID) || !s.deviceOffline(ctx, agentID) || ctx.Err() != nil {
 		return
 	}
 	plan, err := connectPlan(plan)
@@ -475,9 +468,19 @@ func (s *Service) closeConnectTerminal(ctx context.Context, terminal guidedAuthT
 	return closed
 }
 
+// settledSignInObservation checks once more after an inconclusive answer: a
+// recheck requested meanwhile marks the first one stale.
+func (s *Service) settledSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
+	if !ok && ctx.Err() == nil {
+		return s.nativeSignInObservation(ctx, agentID)
+	}
+	return auth, ok
+}
+
 // deviceOffline is false when the check fails, which proves neither state.
 func (s *Service) deviceOffline(ctx context.Context, agentID string) bool {
-	auth, ok := s.nativeSignInObservation(ctx, agentID)
+	auth, ok := s.settledSignInObservation(ctx, agentID)
 	return ok && auth.State == domain.AgentAuthenticationAuthorized &&
 		slices.ContainsFunc(auth.Diagnostics, func(step domain.AgentAuthDiagnostic) bool {
 			return step.Code == "perplexity_not_connected"

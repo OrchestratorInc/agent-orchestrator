@@ -882,7 +882,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			await closeAuthTerminal(workflow.terminal.handleId, hostId);
 			void queryClient.invalidateQueries({ queryKey: shellKey });
 			const checked = await checkAuth(workflow.agentId, { fresh: true });
-			if (workflow.action === "login" && agentAuthPlans.get(workflow.agentId)?.connectCommand && authWorkflowSucceeded(workflow, checked?.agent?.authStatus)) {
+			if (workflow.action === "login" && workflow.phase !== "unauthorized" && agentAuthPlans.get(workflow.agentId)?.connectCommand && authWorkflowSucceeded(workflow, checked?.agent?.authStatus)) {
 				await recordAgentSignIn(workflow.agentId, hostId).catch(() => undefined);
 				await checkAuth(workflow.agentId, { fresh: true });
 			}

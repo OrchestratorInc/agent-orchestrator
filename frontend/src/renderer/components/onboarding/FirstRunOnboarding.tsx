@@ -1240,9 +1240,12 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	// terminal on the user's behalf.
 	useVerifyWhileSigningIn(signingInAgent, signingInReady, verify);
 	const needsConnection = useCallback((agentId: string) => Boolean(authPlans.data?.find((plan) => plan.agentId === agentId)?.connectCommand), [authPlans.data]);
+	// A login that ended signed out was not approved, so a later sign-in made
+	// elsewhere must not connect this computer.
+	const unapprovedLogin = useRef<string | null>(null);
 	useEffect(() => {
 		if (!signingInAgent || !signingInReady || !workflow) return;
-		const connect = needsConnection(signingInAgent);
+		const connect = needsConnection(signingInAgent) && unapprovedLogin.current !== workflow.terminal.handleId;
 		void closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed")).then(async (closed) => {
 			if (closed && connect) await recordAgentSignIn(signingInAgent).catch(() => undefined);
 		});
@@ -1315,7 +1318,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 		if (await closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed"))) {
 			await verify([workflow.agentId]);
 			const signedIn = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.some((agent) => agent.id === workflow.agentId && agent.effectiveReadiness === "ready");
-			if (signedIn && needsConnection(workflow.agentId)) await recordAgentSignIn(workflow.agentId).catch(() => undefined);
+			if (signedIn && needsConnection(workflow.agentId) && unapprovedLogin.current !== workflow.terminal.handleId) await recordAgentSignIn(workflow.agentId).catch(() => undefined);
 			// Closed by the person before the harness was signed in.
 			if (attempt !== undefined) settleSignIn(workflow.agentId, "cancelled", attempt);
 		}
@@ -1503,7 +1506,11 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 							if (state === "exited" || state === "error") {
 								const agentId = workflow.agentId;
 								const attempt = onboardingActionAttempt("agent_sign_in", agentId);
-								void verify([agentId]).then(() => { if (attempt !== undefined) settleSignIn(agentId, "failed", attempt); });
+								void verify([agentId]).then(() => {
+									const agent = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((candidate) => candidate.id === agentId);
+									if (state === "exited" && agent?.authentication.state === "unauthorized") unapprovedLogin.current = workflow.terminal.handleId;
+									if (attempt !== undefined) settleSignIn(agentId, "failed", attempt);
+								});
 							}
 						}}
 					/>
