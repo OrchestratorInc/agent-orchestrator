@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	workerauggie "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/auggie"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -38,8 +39,10 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if strings.TrimSpace(inv.TaskPromptRoot) == "" {
 		return ports.ReviewCommandSpec{Argv: []string{binary}}, nil
 	}
+	argv := []string{binary, "--rules", inv.SystemPromptFile}
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
 	return ports.ReviewCommandSpec{
-		Argv:           []string{binary, "--rules", inv.SystemPromptFile},
+		Argv:           argv,
 		InitialMessage: inv.Prompt,
 	}, nil
 }

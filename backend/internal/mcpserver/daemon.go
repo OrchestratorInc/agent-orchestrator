@@ -43,8 +43,8 @@ type SessionConfig struct {
 	AgentBrowserURL    string
 	ComputerUse        bool
 	ComputerUseTarget  string
-	Canvas             bool
 	BrowserScriptsOff  bool
+	BackgroundCI       bool
 	ShellTerminal      bool
 	Token              string
 	DataDir            string
@@ -61,8 +61,8 @@ func SessionConfigFromEnv() SessionConfig {
 		AgentBrowserURL:    strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")),
 		ComputerUse:        os.Getenv(config.EnvComputerUse) == "1",
 		ComputerUseTarget:  strings.TrimSpace(os.Getenv(config.EnvComputerUseTarget)),
-		Canvas:             os.Getenv(config.EnvCanvas) == "1",
 		BrowserScriptsOff:  os.Getenv(config.EnvBrowserScripts) == "0",
+		BackgroundCI:       os.Getenv(config.EnvBackgroundCI) == "1",
 		ShellTerminal:      os.Getenv(caller.ShellTerminalEnv) != "",
 		Token:              strings.TrimSpace(os.Getenv(agentTokenEnv)),
 		DataDir:            os.Getenv("AO_DATA_DIR"),

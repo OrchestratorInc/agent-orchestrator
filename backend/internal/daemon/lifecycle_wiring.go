@@ -309,8 +309,8 @@ type sessionLifecycle interface {
 	SetDevicesOffered(offered func() bool)
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
-	SetCanvasEnabled(enabled func(context.Context) bool)
 	SetBrowserScripts(enabled func(context.Context) bool, available func() bool)
+	SetBackgroundCIEnabled(enabled func(context.Context) bool)
 	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
@@ -485,6 +485,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	// Guard the typed nil some tests pass, so reads list files by path instead.
 	if artifactVersions != nil {
 		deps.ArtifactTracker = artifactVersions
+		mgr.SetArtifactScanner(artifactVersions)
 	}
 	sessionSvc := sessionsvc.NewWithDeps(deps)
 	mgr.SetBranchStateRecorder(sessionSvc)
@@ -512,6 +513,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithReviewerChat(reviewerChat)),
 
 		InstalledReviewer: installedReviewer(agentReadiness),
+		ResolveConfig:     reviewerConfigResolver(mgr),
 		ChatRecoveryDone:  reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
@@ -757,6 +759,16 @@ func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Cont
 	}
 }
 
+func reviewerConfigResolver(mgr *sessionmanager.Manager) func(context.Context, reviewcore.ConfigRequest) (domain.AgentConfig, error) {
+	return func(ctx context.Context, req reviewcore.ConfigRequest) (domain.AgentConfig, error) {
+		mode := domain.SessionModeTUI
+		if req.InterfaceMode == domain.ReviewerInterfaceChat {
+			mode = domain.SessionModeChat
+		}
+		return mgr.ResolveNamedConfig(ctx, req.ProjectID, domain.AgentHarness(req.Harness), mode, req.Config, req.Named)
+	}
+}
+
 type reviewerAgentAuth struct {
 	readiness ports.AgentReadinessProvider
 }
@@ -982,6 +994,7 @@ func (c chatLauncher) RelaySessionChatTurnState(ctx context.Context, id domain.S
 func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	turn, err := c.svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
 		Text:               text,
+		Content:            sender.Content,
 		SenderSessionID:    string(sender.SessionID),
 		SenderDisplayName:  sender.AutomationName,
 		ClientMessageID:    string(sender.AutomationRunID),

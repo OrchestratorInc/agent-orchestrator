@@ -76,17 +76,18 @@ export function sideConversationMessage(message: SideMessage, turns: readonly Si
 /** A side activity in the main chat's shape. */
 export function sideConversationActivity(activity: SideActivity): ConversationActivity {
 	const kind = activity.kind === "input" ? "user_input" : activity.kind;
+	const fields = activity.detail && typeof activity.detail === "object" && !Array.isArray(activity.detail) ? activity.detail : {};
 	const detail =
 		activity.kind === "command" && activity.text
 			? {
-					...(activity.detail && typeof activity.detail === "object" && !Array.isArray(activity.detail)
-						? activity.detail
-						: {}),
+					...fields,
 					output: activity.text,
 					// The detail's own copy of the output may have been cut; this one was not.
 					outputTruncated: undefined,
 				}
-			: activity.detail;
+			: activity.input
+				? { ...fields, inputMode: activity.input.mode, message: activity.input.message, schema: activity.input.schema, url: activity.input.url }
+				: activity.detail;
 	return {
 		kind: "activity",
 		id: activity.id,
@@ -124,6 +125,7 @@ function sideConversationTurn(turn: SideTurn): ConversationTurn {
 		requestedAt: turn.createdAt,
 		startedAt: turn.startedAt ?? undefined,
 		completedAt: turn.completedAt ?? undefined,
+		artifacts: turn.artifacts as ConversationTurn["artifacts"],
 	};
 }
 

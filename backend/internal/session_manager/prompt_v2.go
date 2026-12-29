@@ -37,6 +37,7 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 			computerUsePrompt(user, ""),
 			computerUsePrompt(user, user),
 			placeholder.artifactPrompt(user, true),
+			backgroundCIOrchestratorPrompt,
 		},
 	}
 	withRules := buildSystemPromptText(cfg)

@@ -1,7 +1,7 @@
 # ao account
 
-List this machine's Claude Code, Codex, Antigravity (agy) and OpenCode subscription
-accounts, set the default account for new sessions, and move a session to another
+List this machine's Claude Code, Codex, Antigravity (agy), OpenCode and Grok
+subscription accounts, set the default account for new sessions, and move a session to another
 account.
 
 The commands act on the daemon of the machine they run on. On a remote host,
@@ -13,7 +13,7 @@ Adding, signing in, signing out, and removing accounts stay in the desktop app
 ## Syntax
 
 ```
-ao account ls [--agent claude-code|codex|agy|opencode] [--refresh] [--json]
+ao account ls [--agent claude-code|codex|agy|opencode|grok] [--refresh] [--json]
 ao account default <account-id> [--json]
 ao account show [session-id] [--json]
 ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m] [--json]
@@ -25,7 +25,7 @@ ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m
 
 | Command | Flag | Meaning | Default |
 |---|---|---|---|
-| `ls` | `--agent` | Only `claude-code`, `codex`, `agy` or `opencode` accounts (`opencode-v2` shares the OpenCode account) | All |
+| `ls` | `--agent` | Only `claude-code`, `codex`, `agy`, `opencode` or `grok` accounts (`opencode-v2` shares the OpenCode account) | All |
 | `ls` | `--refresh` | Read sign-in state and limits again instead of cached values | Off |
 | `switch` | `--stop-turn` | Stop a turn in progress now instead of waiting for it to finish | Off |
 | `switch` | `--wait` | Return only when the move completes or fails | Off |
@@ -76,6 +76,13 @@ OpenCode keeps one login for both OpenCode harnesses. Its account is this
 computer's own OpenCode 2 login (`device-opencode`), shown in `ao account ls`
 and read for plan limits in Usage → Limits. AO does not add, sign in or sign
 out OpenCode accounts from the account commands; use OpenCode's own login.
+
+## Grok account
+
+Grok has one account, this computer's own login (`device-grok`), listed to show
+its plan limits. Sessions do not bind to it, so `ao account default` refuses it,
+and no other Grok account can be added. AO reads the limits through the Grok CLI, and skips the read when the
+login is about to expire, because starting Grok then would renew it.
 
 ## Starting on an account
 

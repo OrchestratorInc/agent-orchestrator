@@ -93,6 +93,27 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 }
 
+// restoreAskQuestions takes over the ask_user questions left open by an earlier
+// daemon. The calls that asked them are gone, so an answer goes out as the
+// user's next message.
+func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivity) {
+	for _, activity := range activities {
+		if activity.Status != domain.ActivityStatusPending || !strings.HasPrefix(activity.RequestID, askRequestPrefix) {
+			continue
+		}
+		var detail struct {
+			Schema json.RawMessage `json:"schema"`
+		}
+		if json.Unmarshal(activity.Detail, &detail) != nil {
+			continue
+		}
+		if c.askQuestions == nil {
+			c.askQuestions = map[string]*askQuestion{}
+		}
+		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema)}
+	}
+}
+
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
@@ -124,15 +145,12 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 		question.answered <- result
 	}
 	c.mu.Unlock()
-	switch {
-	case waiting:
+	asMessage := !waiting && result.Status == askuser.StatusAnswered
+	if !asMessage || c.busy() {
 		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
-	case result.Status == askuser.StatusAnswered:
+	}
+	if asMessage {
 		return true, &ports.ChatInputAnswerMessage{Text: askuser.MessageText(result.Answers)}
-	case !c.busy():
-		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err == nil && !pending {
-			c.reportActivity(ctx, domain.ActivityIdle, "chat.input.resolved", c.now())
-		}
 	}
 	return true, nil
 }
@@ -169,6 +187,10 @@ func (c *Controller) closeAskQuestions(ctx context.Context, msg ports.ChatUserMe
 		if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 			c.log.Debug("close unanswered question failed", "session", c.sessionID, "request", requestID, "error", err)
 		}
+	}
+	// Outside a running turn, the message's own turn reports the activity.
+	if len(closed) > 0 && c.busy() {
+		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	}
 }
 

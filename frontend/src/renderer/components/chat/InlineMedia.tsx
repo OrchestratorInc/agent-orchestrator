@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Download, FilePlus, Maximize2 } from "@/components/app-icons";
+import { Download, FilePlus, Maximize2 } from "@/components/app-icons";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { localMediaSrc, requestVideoPoster, subscribeVideoPosters, videoPoster } from "../../lib/chat-media-warm";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -12,12 +12,12 @@ import { useUiStore } from "../../stores/ui-store";
 import type { MediaRef } from "../../types/conversation";
 import { VideoPlayer } from "../VideoPlayer";
 import { Button, type ButtonProps } from "../ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
+import { ChatImageMenu } from "../MediaContextMenu";
 import { Pressable } from "../ui/pressable";
 import { Skeleton } from "../ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { AttachmentLightbox } from "./AttachmentLightbox";
-import { copyChatImage } from "./chat-image-actions";
+import { saveChatImage } from "./chat-image-actions";
 import { useChatRemoteSession } from "./chat-image-source";
 import { formatAttachmentSize } from "./messageAttachments";
 
@@ -162,7 +162,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 
 	const save = () => {
 		setSaving(true);
-		void downloadMedia(src, fileName)
+		void (media.kind === "image" ? saveChatImage(src, { fileName }) : downloadMedia(src, fileName))
 			.catch((error: unknown) => {
 				console.error("save inline media", error);
 				showGlobalToast(t("chat.media.saveError"), undefined, "error");
@@ -225,28 +225,6 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 		</div>
 	);
 
-	const wrapPhotoMenu = (node: React.ReactNode) => (
-		<ContextMenu>
-			<ContextMenuTrigger asChild>{node}</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-40">
-				<ContextMenuItem
-					onSelect={() => {
-						void copyChatImage(src).catch((error: unknown) =>
-							showGlobalToast(t("chat.image.copyFailed"), error instanceof Error ? error.message : undefined, "error"),
-						);
-					}}
-				>
-					<Copy aria-hidden="true" />
-					{t("chat.image.copy")}
-				</ContextMenuItem>
-				<ContextMenuItem onSelect={save}>
-					<Download aria-hidden="true" />
-					{t("chat.image.save")}
-				</ContextMenuItem>
-			</ContextMenuContent>
-		</ContextMenu>
-	);
-
 	const photoBox = loaded ? undefined : photoBoxStyle(media);
 	const videoFrame = media.kind === "video" ? videoBox(media) : undefined;
 	const videoPreload = !remote && media.bytes > 0 && media.bytes <= INLINE_VIDEO_PRELOAD_BYTES ? "auto" : "metadata";
@@ -255,7 +233,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 		<figure className="my-1 min-w-0 max-w-full" data-inline-media={media.kind} aria-busy={media.kind === "image" && !loaded ? true : undefined}>
 			{media.kind === "image" ? (
 				<div className="group/media relative inline-block max-w-full align-top">
-					{wrapPhotoMenu(
+					<ChatImageMenu url={src} label={{ fileName }}>
 						<Pressable
 							onClick={() => setExpanded(true)}
 							aria-label={media.title ? t("chat.image.open", { name: media.title }) : t("chat.image.openUnnamed")}
@@ -284,8 +262,8 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 							{loaded ? null : (
 								<Skeleton aria-hidden="true" data-media-loading="" className="absolute inset-0 rounded-none motion-reduce:animate-none" />
 							)}
-						</Pressable>,
-					)}
+						</Pressable>
+					</ChatImageMenu>
 					{actionBar}
 				</div>
 			) : (
@@ -324,10 +302,10 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					kind={media.kind}
 					src={src}
 					name={media.title}
+					saveName={fileName}
 					details={details}
 					onSaveAsArtifact={!canSaveArtifact || media.kind !== "image" ? undefined : saveArtifact}
 					artifactBusy={savingArtifact}
-					wrapMedia={media.kind === "image" ? wrapPhotoMenu : undefined}
 				/>
 			) : null}
 		</figure>
