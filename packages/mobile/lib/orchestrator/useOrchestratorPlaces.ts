@@ -3,11 +3,13 @@ import { useCloud } from "../cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { defaultCloudAgent } from "../cloud/agents";
 import { useCloudProjectOffer } from "../cloud/useCanCreateCloudProject";
+import { useExperiment } from "../experiments/store";
 import { connectedSpawnHosts } from "../hostRoute";
 import { useOrchestratorModes } from "../orchestratorMode";
 import { useApp } from "../store";
 import type { CloudReadiness } from "./CloudGate";
 import { CLOUD_ORCHESTRATORS_FEATURE, machineOrchestrators, useCloudOrchestrators } from "./backend";
+import { ORCHESTRATOR_V2_EXPERIMENT } from "./useOrchestratorPresentation";
 import type { OrchestratorPlace } from "./NewOrchestratorFlow";
 
 /** Whether this phone's organization can make an orchestrator in Orchestrator Cloud. */
@@ -15,6 +17,12 @@ export function useCloudOrchestratorOffer(): boolean {
 	const offered = useCloudProjectOffer() === "yes";
 	const features = useCloud().org?.offering?.features;
 	return offered && Boolean(features?.includes(CLOUD_ORCHESTRATORS_FEATURE));
+}
+
+/** Whether something new in Cloud is an orchestrator here, not a project. */
+export function useMakesCloudOrchestrators(): boolean {
+	const on = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	return useCloudOrchestratorOffer() && on;
 }
 
 /** Whether Orchestrator Cloud can hold a new orchestrator now, or what it needs first. */

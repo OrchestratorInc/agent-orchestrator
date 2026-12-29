@@ -70,6 +70,7 @@ vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: "AccountExpired
 vi.mock("./experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("./orchestrator/useLatestMessages", () => ({ useReadLatestMessages: () => {} }));
 vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorNames: () => nameOf }; });
+vi.mock("./orchestrator/useProjectWords", async () => { const { PROJECT_WORDS } = await import("./orchestrator/words"); return { useProjectWords: () => PROJECT_WORDS, useFleetProjectWords: () => PROJECT_WORDS }; });
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));

@@ -123,6 +123,7 @@ import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./mes
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
+import { ORCHESTRATOR_WORDS, PROJECT_WORDS } from "../orchestrator/words";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
@@ -754,7 +755,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	});
 	const connectorShowing = Boolean(connectors.model && !connectors.dismissed && !cardShowing);
 	const connectorModel = connectorShowing ? connectors.model : null;
-	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss]);
+	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, words: orchestratorV2 ? ORCHESTRATOR_WORDS : PROJECT_WORDS, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss, orchestratorV2]);
 	const dismissConnector = connectors.dismiss;
 	const hiddenConnector = connectors.dismissed ? connectors.model : null;
 	const connectorRestore = useMemo(() => hiddenConnector ? {

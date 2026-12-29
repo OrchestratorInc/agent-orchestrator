@@ -48,7 +48,7 @@ describe("Interface affordances", () => {
 		it("marks the active project in the project picker", () => {
 			const switcher = source("./ProjectSwitcher.tsx");
 			expect(switcher).toContain('state: action.id === applied ? "on" : "off"');
-			expect(switcher).toContain("accessibilityLabel: `Project, ${label}`");
+			expect(switcher).toContain("accessibilityLabel: `${words.One}, ${label}`");
 		});
 
 		it("marks every collapsible row in the timeline as expandable", () => {

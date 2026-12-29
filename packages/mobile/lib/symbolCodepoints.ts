@@ -12,6 +12,7 @@ type RegistryAndroidSymbol = (typeof symbols)[keyof typeof symbols]["android"];
  * checks each value against the library's map.
  */
 const codepoints: Record<RegistryAndroidSymbol, number> = {
+	account_tree: 0xe97a,
 	settings: 0xe8b8,
 	notifications: 0xe7f4,
 	add: 0xe145,

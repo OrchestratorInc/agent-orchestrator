@@ -14,6 +14,7 @@ import type { AppSymbolName, IOSSymbol, symbols } from "./symbols";
  */
 export const materialDrawableNames = [
 	"account_circle",
+	"account_tree",
 	"add",
 	"add_comment",
 	"archive",

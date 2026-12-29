@@ -118,8 +118,7 @@ describe("BoardTabBar on Android", () => {
 		render();
 		const tab = withTag("board-tab-workers");
 		expect(modifier(tab, "size")).toBeUndefined();
-		expect(modifier(tab, "width")).toBe(72);
-		expect(modifier(tab, "defaultMinSize")).toEqual({ minHeight: 56 });
+		expect(modifier(tab, "defaultMinSize")).toEqual({ minWidth: 72, minHeight: 56 });
 	});
 
 	it("draws no press ripple, on the tabs or the round button, and keeps the tabs' semantics", () => {

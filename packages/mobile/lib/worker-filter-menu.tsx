@@ -2,6 +2,8 @@ import { Stack } from "expo-router";
 import { startTransition, type ReactElement } from "react";
 import { Platform, type ColorValue } from "react-native";
 import { haptics } from "./haptics";
+import { PROJECT_WORDS, type ProjectWords } from "./orchestrator/words";
+import { symbols } from "./symbols";
 import { toolbarIcon } from "./toolbarIcon";
 import { ALL_WORKER_PROJECTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
 
@@ -14,6 +16,7 @@ export type WorkerFilterMenuOptions = {
 	onSearch: () => void;
 	/** The Android dot that marks a filtered board. */
 	badgeColor: ColorValue;
+	words?: ProjectWords;
 };
 
 /**
@@ -37,8 +40,9 @@ export function workerFilterMenu({
 	onSelectProject,
 	onSearch,
 	badgeColor,
+	words = PROJECT_WORDS,
 }: WorkerFilterMenuOptions): ReactElement {
-	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
+	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId, words);
 	const filtered = selectedProjectId !== ALL_WORKER_PROJECTS;
 	const ios = Platform.OS === "ios";
 	return (
@@ -50,11 +54,11 @@ export function workerFilterMenu({
 		>
 			{filtered && !ios ? <Stack.Toolbar.Badge style={{ backgroundColor: badgeColor }} /> : null}
 			<Stack.Toolbar.MenuAction icon={ios ? "magnifyingglass" : undefined} onPress={onSearch}>Search</Stack.Toolbar.MenuAction>
-			{projects.length > 1 ? <Stack.Toolbar.Menu inline title="Project">
-				{workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
+			{projects.length > 1 ? <Stack.Toolbar.Menu inline title={words.One}>
+				{workerProjectOptions(projects, selectedEnvironmentId, words).map((project) => (
 					<Stack.Toolbar.MenuAction
 						key={project.id}
-						icon={ios ? "folder" : undefined}
+						icon={ios ? symbols[words.symbol].ios : undefined}
 						isOn={project.id === selectedProjectId}
 						onPress={() => {
 							haptics.select();

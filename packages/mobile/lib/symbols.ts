@@ -67,6 +67,7 @@ export const symbols = {
 	// Destinations and content
 	workers: { ios: "square.3.layers.3d", android: "stacks" },
 	projects: { ios: "folder", android: "folder" },
+	orchestrators: { ios: "point.3.connected.trianglepath.dotted", android: "account_tree" },
 	folder: { ios: "folder", android: "folder" },
 	file: { ios: "doc", android: "draft" },
 	fileText: { ios: "doc.text", android: "description" },

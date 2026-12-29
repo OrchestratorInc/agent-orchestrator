@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
 import type { ChatConfigOption, ChatSkill } from "./chat/types";
 import type { FastToggle } from "./effort-slider";
+import type { ProjectWords } from "./orchestrator/words";
 import type { WheelAccounts } from "./model-wheel-accounts";
 import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
@@ -15,7 +16,7 @@ export type SpawnComposerOption = {
 	 * mark, or a folder with a plus for creating a project. A machine's: a
 	 * computer, or a cloud for Orchestrator Cloud.
 	 */
-	icon?: "folder" | "message-square-plus" | "folder-plus" | "cloud";
+	icon?: "folder" | "orchestrator" | "message-square-plus" | "folder-plus" | "plus" | "cloud";
 	sectionBreakBefore?: boolean;
 	/** The name where the whole label has no room, such as a control's face. */
 	shortLabel?: string;
@@ -54,6 +55,7 @@ export type SpawnComposerControlsProps = {
 	hostId: string | null;
 	onSelectHost: (hostId: string) => void;
 	projects: readonly SpawnComposerOption[];
+	words?: ProjectWords;
 	projectId: string | null;
 	onSelectProject: (projectId: string) => void;
 	agents: readonly SpawnComposerOption[];

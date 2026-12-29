@@ -73,6 +73,8 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
+import { useProjectWords } from "../lib/orchestrator/useProjectWords";
+import { useMakesCloudOrchestrators } from "../lib/orchestrator/useOrchestratorPlaces";
 import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
@@ -230,6 +232,9 @@ function SpawnPage() {
 
 	const [projectId, setProjectId] = useState<string | null>(null);
 	const nameOf = useOrchestratorNames();
+	const words = useProjectWords(selectedHostId);
+	const makesCloudOrchestrators = useMakesCloudOrchestrators();
+	const projectIcon = words.kind === "orchestrator" ? "orchestrator" as const : "folder" as const;
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -687,7 +692,7 @@ function SpawnPage() {
 		...(planBlock ? [planBlock.continueOnCredits && !offerCredits ? `${planBlock.message} An owner or admin can let sessions run on usage credits.` : planBlock.message] : []),
 		...(offerCredits && creditOverflow.error ? [creditOverflow.error] : []),
 		...(cloudFileNotice ? [cloudFileNotice] : []),
-		...(!setupBlocked && cloudSelected && !cloudStandaloneOffered && projectsKnown && projects.length === 0 ? ["Create a cloud project first: choose New cloud project from the project menu."] : []),
+		...(!setupBlocked && cloudSelected && !cloudStandaloneOffered && projectsKnown && projects.length === 0 ? [makesCloudOrchestrators ? "Create an orchestrator first: choose New orchestrator from the menu below." : "Create a cloud project first: choose New cloud project from the project menu."] : []),
 	];
 	const notices = [...hostNotices, ...cloudNotices, ...(setupBlocked ? [] : spawnNotices({
 		// One line for a machine that is gone or refused this phone, in place of
@@ -966,7 +971,7 @@ function SpawnPage() {
 		if (nextProjectId === NEW_CLOUD_PROJECT) {
 			// A cloud project starts from a repository, on its own sheet over this
 			// page; the project menu offers it once it exists.
-			router.push({ pathname: "/cloud/new-project", params: { placement: "cloud" } });
+			router.push(makesCloudOrchestrators ? { pathname: "/orchestrator/new", params: { hostId: CLOUD_HOST_ID } } : { pathname: "/cloud/new-project", params: { placement: "cloud" } });
 			return;
 		}
 		if (!spawnModelSourceChanged({ projectId, agentId: harness }, { projectId: nextProjectId, agentId: harness })) return;
@@ -1344,7 +1349,7 @@ function SpawnPage() {
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
 	const unlistedProject = projectId && projectId !== STANDALONE_PROJECT && projectId !== NEW_CLOUD_PROJECT && !projects.some((item) => item.id === projectId)
-		? [{ id: projectId, label: projectId, icon: "folder" as const }]
+		? [{ id: projectId, label: projectId, icon: projectIcon }]
 		: [];
 
 	return (
@@ -1381,14 +1386,16 @@ function SpawnPage() {
 					hosts={hostOptions}
 					hostId={selectedHostId}
 					onSelectHost={edited(chooseHost)}
+					words={words}
 					projects={cloudSelected
 						// A cloud project is created from here; a standalone agent, where
 						// offered, needs none.
 						? cloudSpawnProjectOptions(
-							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const }))],
+							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: projectIcon }))],
 							cloudStandaloneOffered,
+							makesCloudOrchestrators,
 						)
-						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
+						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: projectIcon })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
 					projectId={projectId}
 					onSelectProject={edited(changeProject)}
 					agents={agents.filter((item) => item.selectable).map((item) => ({ id: item.id, label: item.label }))}

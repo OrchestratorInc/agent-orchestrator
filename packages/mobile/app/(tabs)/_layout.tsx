@@ -1,12 +1,13 @@
-import { usePathname, useRouter } from "expo-router";
+import { useNavigation, usePathname, useRouter } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { BoardTabBar } from "../../lib/BoardTabBar";
 import { reselectBoardTab } from "../../lib/boardTabReselect";
 import { boardTabs, boardTitle, workersForYou, type BoardTabName } from "../../lib/board-tabs";
 import { startNewTask } from "../../lib/newTaskAction";
 import { useOrchestratorIntro } from "../../lib/orchestrator/useOrchestratorIntro";
+import { useFleetProjectWords } from "../../lib/orchestrator/useProjectWords";
 import { useAppSelector } from "../../lib/store";
 import { symbols } from "../../lib/symbols";
 import { useTheme } from "../../lib/ThemeProvider";
@@ -38,6 +39,10 @@ export default function BoardTabsLayout() {
 	const lastTab = useRef<BoardTabName>("(workers)");
 	lastTab.current = boardTabs.find((tab) => tab.href === pathname)?.name ?? lastTab.current;
 	const selectedTab = lastTab.current;
+	const words = useFleetProjectWords();
+	const navigation = useNavigation();
+	const title = boardTitle(selectedTab, words);
+	useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
 	// The store changes on every poll; the tabs only need to change with the
 	// theme or the badge.
 	const tabs = useMemo(() => (
@@ -61,8 +66,8 @@ export default function BoardTabsLayout() {
 				{waiting > 0 ? <NativeTabs.Trigger.Badge>{String(waiting)}</NativeTabs.Trigger.Badge> : null}
 			</NativeTabs.Trigger>
 			<NativeTabs.Trigger name="(projects)" disableAutomaticContentInsets={android}>
-				<NativeTabs.Trigger.Icon sf={{ default: "folder", selected: "folder.fill" }} md={symbols.projects.android} />
-				<NativeTabs.Trigger.Label>{boardTitle("(projects)")}</NativeTabs.Trigger.Label>
+				<NativeTabs.Trigger.Icon sf={words.kind === "orchestrator" ? { default: symbols.orchestrators.ios, selected: "point.3.filled.connected.trianglepath.dotted" } : { default: "folder", selected: "folder.fill" }} md={symbols[words.symbol].android} />
+				<NativeTabs.Trigger.Label>{boardTitle("(projects)", words)}</NativeTabs.Trigger.Label>
 			</NativeTabs.Trigger>
 			{/* New task in the tab bar's own row: iOS 26 sets the search role's
 			    item apart from the tabs as a round button, and the compose glyph
@@ -99,6 +104,7 @@ export default function BoardTabsLayout() {
 					? reselectBoardTab(name)
 					: router.navigate(boardTabs.find((tab) => tab.name === name)!.href)}
 				waiting={waiting}
+				words={words}
 				onNewTask={() => startNewTask(() => router.push("/spawn"))}
 			/>
 		</View>

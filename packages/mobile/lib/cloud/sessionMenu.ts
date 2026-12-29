@@ -1,4 +1,5 @@
 import { conversationMenuItem, type ConversationMenuGroup, type ConversationMenuItem, type ConversationMenuState } from "../chat/conversationMenuModel";
+import { symbols } from "../symbols";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 
 /**
@@ -43,6 +44,8 @@ export type CloudSessionMenuState = {
 	 * these to a guest.
 	 */
 	shared?: boolean;
+	/** Its project shows as an orchestrator, whose page is its workers. */
+	showsOrchestrators?: boolean;
 	/**
 	 * This person may share it, as the desktop offers Share session: a session
 	 * of their own organization, where Cloud offers sharing, still running.
@@ -71,7 +74,7 @@ export function cloudSessionMenuGroups(state: CloudSessionMenuState): Conversati
 	const open: ConversationMenuItem[] = [
 		...(state.terminated || state.shared ? [] : [item("shell"), item("browser")]),
 		...(state.canShowAgentTerminal ? [item("agent_terminal")] : []),
-		...(state.projectName ? [{ ...item("project"), subtitle: state.projectName }] : []),
+		...(state.projectName ? [{ ...item("project"), ...(state.showsOrchestrators ? { label: "Workers", icon: symbols.workers } : {}), subtitle: state.projectName }] : []),
 		...(state.artifactCount ? [item("artifacts")] : []),
 	];
 	const worker: ConversationMenuItem[] = [

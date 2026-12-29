@@ -13,6 +13,8 @@ import { useCreditOverflow } from "../../../lib/cloud/credits";
 import { canManageCredits, cloudAgentsOffered, cloudCredits, cloudPlanView, CREDITS_DESKTOP_NOTE, creditsLabel, FREE_HOUR_USED_NOTE, freePlanSummary, PLAN_DESKTOP_NOTE, planLimitReached } from "../../../lib/cloud/plan";
 import { useCloudPlan, type CloudPlanState } from "../../../lib/cloud/planStore";
 import type { CloudGitHubInstallation, CloudOffering, CloudProviderConnection } from "../../../lib/cloud/types";
+import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
+import { useMakesCloudOrchestrators } from "../../../lib/orchestrator/useOrchestratorPlaces";
 import { haptics } from "../../../lib/haptics";
 import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
 import { useTheme } from "../../../lib/ThemeProvider";
@@ -157,6 +159,7 @@ function useGitHubAccess(client: CloudClient, orgId: string | undefined) {
  * Signing in and out stays in Settings' Account section.
  */
 export default function CloudSettingsScreen() {
+	const makesOrchestrators = useMakesCloudOrchestrators();
 	const t = useTheme();
 	const router = useRouter();
 	const glassInset = useGlassBarInset();
@@ -238,7 +241,7 @@ export default function CloudSettingsScreen() {
 				{agentsOffered ? githubSection(github) : null}
 
 				<SettingsSection>
-					{agentsOffered ? <SettingsButtonRow icon="add" label="New cloud project" onPress={() => router.push("/cloud/new-project")} testID="cloud-settings-new-project" /> : null}
+					{agentsOffered ? <SettingsButtonRow icon="add" label={makesOrchestrators ? "New orchestrator" : "New cloud project"} onPress={() => router.push(makesOrchestrators ? { pathname: "/orchestrator/new", params: { hostId: CLOUD_HOST_ID } } : "/cloud/new-project")} testID="cloud-settings-new-project" /> : null}
 					<SettingsButtonRow icon="shared" label="Open a shared session" onPress={() => router.push("/cloud/share")} testID="cloud-settings-open-share-link" />
 				</SettingsSection>
 			</SettingsForm>

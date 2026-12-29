@@ -28,7 +28,7 @@ export function referenceCandidates(board: Board, session: { id: string; project
 	const sessions = [
 		...orchestrators.map((row): SessionCandidate => {
 			const shown = orchestratorPresentation(mode, row.projectName, row.identity);
-			return { href: link(row.id), title: shown.kind === "orchestrator" ? shown.name : "Orchestrator", detail: "This project", harness: row.harness ?? undefined, look: shown.kind === "orchestrator" ? shown.look : undefined };
+			return { href: link(row.id), title: shown.kind === "orchestrator" ? shown.name : "Orchestrator", detail: shown.kind === "orchestrator" ? "Orchestrator" : "This project", harness: row.harness ?? undefined, look: shown.kind === "orchestrator" ? shown.look : undefined };
 		}),
 		...workers.map((row): SessionCandidate => ({ href: link(row.id), title: oneLine(sessionTitle(row)), detail: row.displayStatus ?? undefined, harness: row.harness ?? undefined })),
 	];

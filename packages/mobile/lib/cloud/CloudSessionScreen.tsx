@@ -101,6 +101,7 @@ import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { latestShownMessage } from "../orchestrator/latestMessage";
 import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
+import { useProjectWords } from "../orchestrator/useProjectWords";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
@@ -324,6 +325,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
 	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
 	const nameOf = useOrchestratorNames();
+	const showsOrchestrators = useProjectWords(CLOUD_HOST_ID).kind === "orchestrator";
 	const projectName = project ? nameOf({ hostId: CLOUD_HOST_ID, name: project.displayName, identity: cloudOrchestratorIdentity(project) }) : undefined;
 	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
 	const { scheme } = useThemeState();
@@ -818,7 +820,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
 		canShare,
-	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
+		showsOrchestrators,
+	}) : undefined, [showsOrchestrators, artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {

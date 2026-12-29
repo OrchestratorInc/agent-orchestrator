@@ -5,7 +5,9 @@ import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { hostRouteMatches } from "../../lib/hostRoute";
-import { useOrchestratorNames } from "../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames, useOrchestratorPresentation } from "../../lib/orchestrator/useOrchestratorPresentation";
+import { useFleetProjectWords, useProjectWords } from "../../lib/orchestrator/useProjectWords";
+import { PROJECT_WORDS } from "../../lib/orchestrator/words";
 import { orchestratorProjectSections, projectDetailSessions, projectPageStats } from "../../lib/orchestratorView";
 import { ProjectMachineIndicator, ProjectPageHeader } from "../../lib/project-card";
 import { FreshnessLine } from "../../lib/FreshnessLine";
@@ -65,7 +67,8 @@ function SharedProjectScreenContent({ orgId }: { orgId: string }) {
 	const { refreshShared } = useCloud();
 	const { entries, loaded, error } = useSharedProjects();
 	const entry = entries.find((item) => item.shared.orgId === orgId && item.shared.project.id === id);
-	const title = entry?.shared.project.displayName ?? "Project";
+	const words = useProjectWords(CLOUD_HOST_ID);
+	const title = entry?.shared.project.displayName ?? words.One;
 	useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
 	useBoardTabBeneath("(projects)");
 	const sessions = useMemo(() => entry ? projectDetailSessions(id ?? "", entry.sessions) : [], [entry, id]);
@@ -82,12 +85,12 @@ function SharedProjectScreenContent({ orgId }: { orgId: string }) {
 			{!entry ? (
 				!loaded ? (
 					<View style={styles.center}>
-						<LoadingState label="Loading project" />
+						<LoadingState label={`Loading ${words.one}`} />
 					</View>
 				) : error ? (
-					<EmptyState icon="warning" title="Couldn't load shared projects" message={error} action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />} />
+					<EmptyState icon="warning" title={`Couldn't load shared ${words.many}`} message={error} action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />} />
 				) : (
-					<EmptyState icon="folder" title="No longer shared with you" message="Ask its owner to share it again." />
+					<EmptyState icon={words.symbol} title="No longer shared with you" message="Ask its owner to share it again." />
 				)
 			) : (
 				<WorkerBoardList
@@ -137,7 +140,11 @@ function ProjectScreenContent() {
 	// On focus, not mount: coming back here from a task started elsewhere makes this the last project again.
 	useFocusEffect(useCallback(() => { if (hostMatches) rememberLastProject(currentHostId, listedProjectId); }, [currentHostId, hostMatches, listedProjectId]));
 	const nameOf = useOrchestratorNames();
-	const title = row ? nameOf({ ...row.project, hostId: currentHostId ?? undefined }) : "Project";
+	const hostWords = useProjectWords(routeHostId ?? currentHostId);
+	const boardWords = useFleetProjectWords();
+	const shown = useOrchestratorPresentation(currentHostId, row?.project.name ?? "", row?.project.identity);
+	const words = row && shown.kind === "project" ? PROJECT_WORDS : hostWords;
+	const title = row ? nameOf({ ...row.project, hostId: currentHostId ?? undefined }) : words.One;
 	// The native header's title, and this page's name in the back-history menu
 	// of a page opened from here.
 	useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
@@ -219,33 +226,33 @@ function ProjectScreenContent() {
 			{!hostMatches ? (
 				loading && !config ? (
 					<View style={styles.center}>
-						<LoadingState label="Loading project" />
+						<LoadingState label={`Loading ${words.one}`} />
 					</View>
 				) : (
 					<EmptyState
 						icon="server"
-						title="Project belongs to another machine"
-						message="Open it from that machine's project list."
+						title={`${words.One} belongs to another machine`}
+						message={`Open it from that machine's ${words.one} list.`}
 						// Back down to the board already beneath this page: navigating from
 						// here would stack a second board on top of it.
-						action={<Button title="Open projects" icon="folder" onPress={() => router.dismissTo("/projects")} />}
+						action={<Button title={`Open ${boardWords.many}`} icon={boardWords.symbol} onPress={() => router.dismissTo("/projects")} />}
 					/>
 				)
 			) : !row ? (
 				loading ? (
 					<View style={styles.center}>
-						<LoadingState label="Loading project" />
+						<LoadingState label={`Loading ${words.one}`} />
 					</View>
 				) : connection !== "open" ? (
 					linkHealth === "phone-offline" ? (
-						<EmptyState icon="wifi-off" title="You're offline" message="This project loads once this phone is back online." />
+						<EmptyState icon="wifi-off" title="You're offline" message={`This ${words.one} loads once this phone is back online.`} />
 					) : linkHealth === "reconnecting" ? (
-						<EmptyState icon="refresh-cw" title="Reconnecting…" message="This project loads once the app reconnects." />
+						<EmptyState icon="refresh-cw" title="Reconnecting…" message={`This ${words.one} loads once the app reconnects.`} />
 					) : (
-						<MachineOfflineState message="This project loads once the app reconnects." />
+						<MachineOfflineState message={`This ${words.one} loads once the app reconnects.`} />
 					)
 				) : (
-					<EmptyState icon="folder" title="Project not found" message="It may have been removed from Orchestrator." action={<Button title="Open projects" icon="folder" onPress={() => router.dismissTo("/projects")} />} />
+					<EmptyState icon={words.symbol} title={`${words.One} not found`} message="It may have been removed from Orchestrator." action={<Button title={`Open ${boardWords.many}`} icon={boardWords.symbol} onPress={() => router.dismissTo("/projects")} />} />
 				)
 			) : (
 				<WorkerBoardList
@@ -279,7 +286,7 @@ function ProjectScreenContent() {
 							<EmptyState
 								icon="moon"
 								title="No workers yet"
-								message="Start a task to put this project to work."
+								message={`Start a task to put this ${words.one} to work.`}
 								action={<Button title="Start task" icon="plus" onPress={startTask} />}
 							/>
 						</View>

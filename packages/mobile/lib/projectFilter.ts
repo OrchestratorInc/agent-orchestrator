@@ -1,5 +1,6 @@
 import type { DashboardSession, ProjectInfo } from "./api";
 import { isArchived } from "./agentsView";
+import { PROJECT_WORDS, type ProjectWords } from "./orchestrator/words";
 import { reconcileRows } from "./rowSharing";
 
 /** The board filter that means "every project". */
@@ -164,9 +165,10 @@ export function activeProjectLabel(
 	activeProjectId: string,
 	projects: readonly { id: string; name: string }[],
 	projectsKnown: boolean,
+	words: ProjectWords = PROJECT_WORDS,
 ): string {
 	const applied = resolveActiveProject(activeProjectId, projects, projectsKnown);
-	if (applied === ALL_PROJECTS) return "All projects";
+	if (applied === ALL_PROJECTS) return `All ${words.many}`;
 	return projects.find((p) => p.id === applied)?.name ?? applied;
 }
 

@@ -56,6 +56,7 @@ import { hostedProjectSections } from "../../../lib/hostedRows";
 import { useExperiment } from "../../../lib/experiments/store";
 import { orchestratorRows as v2OrchestratorRows } from "../../../lib/orchestrator/orchestratorList";
 import { useReadLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
+import { useFleetProjectWords } from "../../../lib/orchestrator/useProjectWords";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
@@ -203,8 +204,9 @@ export default function FleetScreen() {
 	const boardIdentityKey = `${workerEnvironmentId}|${workerProjectId}`;
 	const rowWidths = useMenuRowWidths();
 	const nameOf = useOrchestratorNames();
+	const words = useFleetProjectWords();
 	const namedProjects = useMemo(() => allProjects.map((project) => ({ ...project, name: nameOf(project) })), [allProjects, nameOf]);
-	const selectedProjectLabel = workerProjectLabel(namedProjects, workerProjectId, workerEnvironmentId);
+	const selectedProjectLabel = workerProjectLabel(namedProjects, workerProjectId, workerEnvironmentId, words);
 	const selectedEnvironmentLabel = environments.find((environment) => environment.id === workerEnvironmentId)?.name;
 	const selectedHost = hostStates.find((host) => host.hostId === workerEnvironmentId);
 	// The only machine there is, on a board with nothing else on it: when it is
@@ -250,7 +252,8 @@ export default function FleetScreen() {
 		onSelectProject: setWorkerProjectId,
 		onSearch: startSearch,
 		badgeColor: t.accent,
-	}), [namedProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
+		words,
+	}), [namedProjects, t.accent, words, workerEnvironmentId, workerProjectId, startSearch]);
 
 	useEffect(() => {
 		if (
@@ -510,7 +513,7 @@ export default function FleetScreen() {
 						<EmptyState
 							icon="folder"
 							title={`No workers in ${selectedProjectLabel}`}
-							action={<Button title="Show all projects" variant="secondary" onPress={() => setWorkerProjectId(ALL_WORKER_PROJECTS)} />}
+							action={<Button title={`Show all ${words.many}`} variant="secondary" onPress={() => setWorkerProjectId(ALL_WORKER_PROJECTS)} />}
 						/>
 					) : emptyView === "environment" ? (
 						<EmptyState

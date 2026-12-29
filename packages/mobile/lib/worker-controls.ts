@@ -1,6 +1,7 @@
 import { hostedProjectKey } from "./hostedRows";
 import type { MachineAppearance } from "./machineAppearance";
 import type { MachineFreshness } from "./machineFreshness";
+import { PROJECT_WORDS, type ProjectWords } from "./orchestrator/words";
 
 export const ALL_WORKER_PROJECTS = "all";
 export const ALL_WORKER_ENVIRONMENTS = "all";
@@ -43,21 +44,23 @@ export function workerProjectLabel(
 	projects: readonly WorkerProject[],
 	projectId: string,
 	environmentId: string = ALL_WORKER_ENVIRONMENTS,
+	words: ProjectWords = PROJECT_WORDS,
 ): string {
-	if (projectId === ALL_WORKER_PROJECTS) return "All projects";
-	return workerProjectOptions(projects, environmentId).find((project) => project.id === projectId)?.label ?? "All projects";
+	if (projectId === ALL_WORKER_PROJECTS) return `All ${words.many}`;
+	return workerProjectOptions(projects, environmentId).find((project) => project.id === projectId)?.label ?? `All ${words.many}`;
 }
 
 export function workerProjectOptions(
 	projects: readonly WorkerProject[],
 	environmentId: string = ALL_WORKER_ENVIRONMENTS,
+	words: ProjectWords = PROJECT_WORDS,
 ): { id: string; label: string }[] {
 	const visibleProjects = environmentId === ALL_WORKER_ENVIRONMENTS
 		? projects
 		: projects.filter((project) => project.hostId === environmentId);
 	const multipleHosts = new Set(visibleProjects.map((project) => project.hostId).filter(Boolean)).size > 1;
 	return [
-		{ id: ALL_WORKER_PROJECTS, label: "All projects" },
+		{ id: ALL_WORKER_PROJECTS, label: `All ${words.many}` },
 		...visibleProjects.map((project) => ({
 			id: hostedProjectKey(project),
 			label: multipleHosts && project.hostName ? `${project.name} · ${project.hostName}` : project.name,

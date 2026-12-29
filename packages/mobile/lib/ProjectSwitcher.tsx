@@ -5,6 +5,7 @@ import { AppSymbol } from "./AppSymbol";
 import type { Theme } from "./theme";
 import { haptics } from "./haptics";
 import { useOrchestratorNames } from "./orchestrator/useOrchestratorPresentation";
+import { useProjectWords } from "./orchestrator/useProjectWords";
 import { usePressFeedback } from "./pressFeedback";
 import { activeProjectLabel, ALL_PROJECTS, resolveActiveProject } from "./projectFilter";
 import { useApp } from "./store";
@@ -27,16 +28,17 @@ export function ProjectSwitcher() {
 	const menu = useRef<MenuComponentRef>(null);
 	const { projects: listed, projectsKnown, activeProjectId, setActiveProject, currentHostId } = useApp();
 	const nameOf = useOrchestratorNames();
+	const words = useProjectWords(currentHostId);
 	const projects = listed.map((project) => ({ ...project, name: nameOf({ ...project, hostId: currentHostId ?? undefined }) }));
 
 	// Nothing to switch between — a single-project user never sees this.
 	if (projects.length <= 1) return null;
 
 	const applied = resolveActiveProject(activeProjectId, projects, projectsKnown);
-	const label = activeProjectLabel(activeProjectId, projects, projectsKnown);
+	const label = activeProjectLabel(activeProjectId, projects, projectsKnown, words);
 	const scoped = applied !== ALL_PROJECTS;
 	const actions: MenuAction[] = [
-		{ id: ALL_PROJECTS, title: "All projects" },
+		{ id: ALL_PROJECTS, title: `All ${words.many}` },
 		...projects.map((project) => ({ id: project.id, title: project.name })),
 	].map((action) => ({ ...action, state: action.id === applied ? "on" : "off" }));
 
@@ -52,7 +54,7 @@ export function ProjectSwitcher() {
 	const row = (
 		<>
 			<Text style={styles.label} numberOfLines={1}>
-				Project
+				{words.One}
 			</Text>
 			{/* A long project name ellipsizes rather than pushing the label out. */}
 			<View style={styles.value}>
@@ -66,8 +68,8 @@ export function ProjectSwitcher() {
 	);
 	const a11y = {
 		accessibilityRole: "button" as const,
-		accessibilityLabel: `Project, ${label}`,
-		accessibilityHint: "Chooses which project's pull requests are listed",
+		accessibilityLabel: `${words.One}, ${label}`,
+		accessibilityHint: `Chooses which ${words.one}'s pull requests are listed`,
 	};
 
 	// The whole row is the trigger, as a settings row with a pop-up value is.
