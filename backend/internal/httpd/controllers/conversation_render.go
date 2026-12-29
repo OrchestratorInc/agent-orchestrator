@@ -248,11 +248,17 @@ func setSandboxHeaders(h http.Header, csp, etag string) {
 // notModified answers 304 when the request already holds etag, so a frame
 // that revalidates on every load costs no file read.
 func notModified(w http.ResponseWriter, r *http.Request, csp, etag string) bool {
-	quoted := `"` + etag + `"`
+	if !matchesIfNoneMatch(r, `"`+etag+`"`) {
+		return false
+	}
+	setSandboxHeaders(w.Header(), csp, etag)
+	w.WriteHeader(http.StatusNotModified)
+	return true
+}
+
+func matchesIfNoneMatch(r *http.Request, quoted string) bool {
 	for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
 		if candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/"); candidate == quoted || candidate == "*" {
-			setSandboxHeaders(w.Header(), csp, etag)
-			w.WriteHeader(http.StatusNotModified)
 			return true
 		}
 	}

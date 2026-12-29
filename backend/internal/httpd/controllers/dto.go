@@ -492,6 +492,7 @@ type PreviewFileQuery struct {
 	Raw    bool   `query:"raw,omitempty" description:"When true, serve Markdown files as raw source instead of rendering them to HTML for Browser preview."`
 	// Version reads a kept version instead of the live artifact file.
 	ArtifactVersion int64 `query:"artifactVersion,omitempty" description:"With source=artifact, serve this saved version of the file instead of its current content." minimum:"1"`
+	Thumb           int64 `query:"thumb,omitempty" minimum:"1" description:"For a PNG, JPEG, GIF or WebP image larger than this many pixels on its longer side, a copy scaled to fit, between 64 and 1024. Other files, and images that already fit, are served as they are."`
 }
 
 // PRNumberParam is the associated pull-request number in Files routes.
