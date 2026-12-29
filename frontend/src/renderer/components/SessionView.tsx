@@ -1076,6 +1076,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		phase: "docked",
 	});
 	const [filesPoppedOut, setFilesPoppedOut] = useState(false);
+	const filesPopOutUnsavedPath = useRef<string | null>(null);
+	const [diffShortcutDiscard, setDiffShortcutDiscard] = useState<string | null>(null);
 	const [filesSplit, setFilesSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
@@ -3567,6 +3569,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		return () => clearVisibleTerminalKind(uiSessionId);
 	}, [clearVisibleTerminalKind, reviewerChatId, routedTerminalTarget.kind, terminalCovered, uiSessionId, setVisibleTerminalKind]);
 
+	const setFilesPopOutUnsavedPath = useCallback((path: string | null) => {
+		filesPopOutUnsavedPath.current = path;
+	}, []);
 	const prepareFilesInspector = useCallback(() => {
 		if (browserOnly) return;
 		setBrowserPopOutState({ sessionId, phase: "docked" });
@@ -4351,6 +4356,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 				inspectorView === "changes";
 			if (showingDiff) {
 				setInspectorOpenForSession(uiSessionId, false);
+				return;
+			}
+			if (filesPoppedOut && filesPopOutUnsavedPath.current) {
+				setDiffShortcutDiscard(filesPopOutUnsavedPath.current);
 				return;
 			}
 			prepareFilesInspector();
@@ -5184,6 +5193,21 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 					return true;
 				}}
 			/> : null}
+			<ConfirmDialog
+				confirmLabel={t("files.discardChanges")}
+				description={t("files.closeDirtyBody", { path: diffShortcutDiscard ?? "" })}
+				destructive
+				initialFocus="cancel"
+				onConfirm={() => {
+					setDiffShortcutDiscard(null);
+					prepareFilesInspector();
+				}}
+				onOpenChange={(open) => {
+					if (!open) setDiffShortcutDiscard(null);
+				}}
+				open={diffShortcutDiscard !== null}
+				title={t("files.unsavedNativeTitle")}
+			/>
 			{interfaceUi.dialogs}
 			{session && !browserOnly && canArchiveWorkerSession(session) ? (
 				<SessionArchiveDialog
@@ -5209,6 +5233,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 									onOpenFile={openCenterFile}
 									onSplitChange={setFilesSplit}
 									onToggleMaximized={handleToggleFilesPopOut}
+									onUnsavedPath={setFilesPopOutUnsavedPath}
 									projectKind={filesKind}
 									session={session}
 									split={filesSplit}

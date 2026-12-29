@@ -3634,7 +3634,6 @@
 	"files.explorer.filterPlaceholder": "Filter files",
 	"files.explorer.branchUnavailable": "{{branch}} n’est plus disponible ; affichage de la branche extraite.",
 	"files.explorer.empty": "This folder is empty",
-	"files.explorer.unlisted": "No files to list here",
 	"files.showingLastRead": "Showing what was last read.",
 	"files.explorer.noFilterMatches": "No files match this filter.",
 	"files.explorer.tree": "File tree",

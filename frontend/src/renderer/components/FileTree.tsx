@@ -423,7 +423,7 @@ function WorkspaceFileTree({
 		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 			{isPending ? <FileTreeSkeleton /> : null}
 			{failure ? (
-				<EmptyState actions={<RetryButton onClick={failure.retry} />} className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" description={failure.reason} scene="emptyFolder" size="panel" title={t("files.explorer.unlisted")} />
+				<EmptyState actions={<RetryButton onClick={failure.retry} />} className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" description={failure.reason} scene="emptyFolder" size="panel" title={t("files.error.loadWorkspace")} />
 			) : activeError ? (
 				isWorkspaceNotFoundError(activeError) ? (
 					<div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">

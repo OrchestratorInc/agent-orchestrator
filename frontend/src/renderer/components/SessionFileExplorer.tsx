@@ -82,6 +82,7 @@ type SessionFileExplorerProps = {
 	onOpenFile?: (path: string, options?: FileOpenOptions) => void;
 	onSplitChange?: (split: boolean) => void;
 	onToggleMaximized?: (next: boolean) => void;
+	onUnsavedPath?: (path: string | null) => void;
 	/** Which Git scopes and branches the review offers; undefined while unknown. */
 	projectKind?: ProjectKind;
 	/** The session's branch, shown on the branch picker before its list loads. */
@@ -121,6 +122,7 @@ function SessionFileExplorerContent({
 	onOpenFile,
 	onSplitChange,
 	onToggleMaximized,
+	onUnsavedPath,
 	projectKind,
 	checkedOutBranch,
 	session,
@@ -681,7 +683,7 @@ function SessionFileExplorerContent({
 				<ResizablePanelGroup className="min-h-0 flex-1" inert={emptyOverlay}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} onUnsavedPath={onUnsavedPath} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (
@@ -714,7 +716,7 @@ function SessionFileExplorerContent({
 				    preview beside an empty tree. It covers the split rather than replacing
 				    it, so the tree that reports being empty stays mounted. */}
 				{emptyOverlay ? (
-					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" actions={treeFailure ? <RetryButton onClick={treeFailure.retry} /> : undefined} description={treeFailure?.reason} scene="emptyFolder" size="panel" title={treeFailure ? t("files.explorer.unlisted") : t("files.explorer.empty")} />
+					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" actions={treeFailure ? <RetryButton onClick={treeFailure.retry} /> : undefined} description={treeFailure?.reason} scene="emptyFolder" size="panel" title={treeFailure ? t("files.error.loadWorkspace") : t("files.explorer.empty")} />
 				) : null}
 				</div>
 			) : (
