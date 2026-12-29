@@ -181,6 +181,8 @@ type recordingSpawner struct {
 	clientIDs      []string
 	sentOwner      string
 	sentName       string
+	models         []string
+	modelErr       error
 	sendErr        error
 	killErr        error
 	killFreed      bool
@@ -219,6 +221,14 @@ func (s *recordingSpawner) RequestAutomationKill(_ context.Context, id domain.Se
 func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.SessionID, _ string) error {
 	s.resumed = append(s.resumed, id)
 	return nil
+}
+
+func (s *recordingSpawner) SetAutomationModel(_ context.Context, _ domain.SessionID, model, effort, _ string) error {
+	if len(s.clientIDs) > 0 {
+		return errors.New("model set after the prompt")
+	}
+	s.models = append(s.models, model+"/"+effort)
+	return s.modelErr
 }
 
 func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
@@ -765,6 +775,42 @@ func TestContinueSessionSendsPromptToPreviousRunSession(t *testing.T) {
 			}
 			if resumed := len(spawner.resumed) == 1; resumed != tc.resume {
 				t.Fatalf("resumed = %v, want %v", spawner.resumed, tc.resume)
+			}
+		})
+	}
+}
+
+// An edited model reaches the next continued run before its prompt, and a chat
+// that cannot take it leaves the run to a fresh session on that model.
+func TestContinueSessionAppliesTheSavedModel(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name         string
+		modelErr     error
+		sent, spawns int
+	}{
+		{name: "chat takes the model", sent: 1},
+		{name: "chat refuses the model", modelErr: errors.New("model unavailable"), spawns: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := continuedRunStore(now, domain.SessionRecord{ID: "session-1", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityIdle}})
+			a := store.automations["automation-1"]
+			a.Model, a.Effort = "opus", "high"
+			store.automations["automation-1"] = a
+			spawner := &recordingSpawner{store: store, modelErr: tc.modelErr}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			if err := svc.Tick(context.Background(), now); err != nil {
+				t.Fatal(err)
+			}
+			if len(spawner.models) != 1 || spawner.models[0] != "opus/high" {
+				t.Fatalf("models = %v, want opus/high once", spawner.models)
+			}
+			if len(spawner.sent["session-1"]) != tc.sent || len(spawner.calls) != tc.spawns {
+				t.Fatalf("sent=%v spawns=%d", spawner.sent, len(spawner.calls))
+			}
+			if tc.spawns == 1 && spawner.calls[0].AgentConfig.Model != "opus" {
+				t.Fatalf("fresh session model = %q, want opus", spawner.calls[0].AgentConfig.Model)
 			}
 		})
 	}

@@ -469,6 +469,35 @@ func (s *Service) switchModelAndContinueSameAgent(
 	}, nil
 }
 
+// SetModel moves an open chat to model for its next turn, as the model picker
+// does. A model the chat already uses changes nothing unless effort is set and
+// differs; an empty effort with a new model means that model's default.
+func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effort string) error {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
+	if err != nil {
+		return err
+	}
+	defer release()
+	defer controller.settingsGate.unlock()
+
+	current := controller.Settings()
+	if current.Model == model && (effort == "" || current.ReasoningEffort == effort) {
+		return nil
+	}
+	req := SwitchAndContinueRequest{Model: model, ReasoningEffort: effort}
+	next, err := s.validateSameAgentSwitch(ctx, record, controller, req)
+	if err != nil {
+		return err
+	}
+	next.ReasoningEffort = effort
+	_, _, err = s.applySameAgentSwitchSettings(ctx, record, controller, req, next)
+	return err
+}
+
 func (s *Service) validateSameAgentSwitch(
 	ctx context.Context,
 	record domain.SessionRecord,

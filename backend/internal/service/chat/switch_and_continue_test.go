@@ -608,3 +608,39 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 		}
 	}
 }
+
+func TestSetModelMovesAnIdleChatToTheNewModel(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		Model: "sonnet", ReasoningEffort: "high", ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.svc.SetModel(ctx, testSession, "opus", ""); err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	controller, err := h.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Settings(); got.Model != "opus" || got.ReasoningEffort != "" || got.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings = %+v, want opus at its default effort with approvals kept", got)
+	}
+	options, err := conv.ListConfigOptions(ctx)
+	if err != nil || options[0].Current.Select != "opus" {
+		t.Fatalf("provider model = %+v, err = %v, want opus", options, err)
+	}
+
+	conv.cfgMu.Lock()
+	conv.validateSwitchErr = errors.New("context too large")
+	conv.cfgMu.Unlock()
+	if err := h.svc.SetModel(ctx, testSession, "opus", ""); err != nil {
+		t.Fatalf("SetModel to the current model: %v", err)
+	}
+	if err := h.svc.SetModel(ctx, testSession, "sonnet", ""); err == nil || controller.Settings().Model != "opus" {
+		t.Fatalf("refused switch: err = %v, model = %q", err, controller.Settings().Model)
+	}
+}

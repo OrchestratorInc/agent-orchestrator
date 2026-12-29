@@ -31,6 +31,8 @@ type SessionSpawner interface {
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestAutomationKill(context.Context, domain.SessionID, string) (sessionmanager.KillResult, error)
 	ResumeAutomationAgent(context.Context, domain.SessionID, string) error
+	// SetAutomationModel moves an open chat to the definition's model for its next turn.
+	SetAutomationModel(ctx context.Context, id domain.SessionID, model, effort, ownerID string) error
 	SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error
 }
 
@@ -238,6 +240,12 @@ func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, defi
 	if session.Activity.State == domain.ActivityExited {
 		if err := s.spawner.ResumeAutomationAgent(ctx, id, definition.OwnerID); err != nil {
 			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
+			return "", false
+		}
+	}
+	if definition.Model != "" {
+		if err := s.spawner.SetAutomationModel(ctx, id, definition.Model, definition.Effort, definition.OwnerID); err != nil {
+			s.logger.Warn("automation run starts a new session: model change failed", "automation", definition.ID, "session", id, "err", err)
 			return "", false
 		}
 	}
