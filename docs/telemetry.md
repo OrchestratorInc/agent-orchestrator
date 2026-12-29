@@ -534,10 +534,10 @@ Orchestrator.inc sends structured events in a few broad categories:
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
   yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
-  `v2`, and `source`) when you change it in Settings. `source` is `settings`
-  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
-  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
-  on and answering Not now. Never a project, session, or path
+  `v2`, and `source`) when you change it. `source` is `settings` for the switch
+  in Settings, `intro_offer` for turning V2 on from the one-time offer, and
+  `intro_not_now` (`from` and `to` both `v1`) for closing that pop-up without
+  turning V2 on. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store

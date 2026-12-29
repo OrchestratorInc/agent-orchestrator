@@ -56,7 +56,7 @@ const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as con
 const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
 export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 const ORCHESTRATOR_MODES = ["v1", "v2"] as const;
-const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_got_it", "intro_dismissed", "intro_not_now"] as const;
+const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_offer", "intro_not_now"] as const;
 export type OrchestratorModeChangeSource = (typeof ORCHESTRATOR_MODE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
