@@ -1,7 +1,7 @@
 /**
  * A web link as a chip: its site's icon, then its site's name (`anthropic.com`,
- * `localhost:3000`), or GitHub's mark and `repo#N` for an issue. A link with its
- * own words keeps them beside the icon (ChatMarkdown).
+ * `localhost:3000`), or GitHub's mark and `repo#N` for an issue, `3f2a91c` for a
+ * commit. A link with its own words keeps them beside the icon (ChatMarkdown).
  */
 
 import { useEffect, useMemo, type ReactNode } from "react";
@@ -40,20 +40,31 @@ export function githubIssueLabel(url: string): string | undefined {
 	}
 }
 
+/** A GitHub commit's short id, as GitHub writes it: `3f2a91c`. */
+export function githubCommitLabel(url: string): string | undefined {
+	try {
+		const parsed = new URL(url);
+		if (parsed.protocol !== "https:" || parsed.host !== "github.com" || parsed.username) return undefined;
+		return /^\/[\w.-]+\/[\w.-]+\/commit\/([\da-f]{7})[\da-f]{0,33}\/?$/i.exec(parsed.pathname)?.[1];
+	} catch {
+		return undefined;
+	}
+}
+
 /** The pill a link is drawn as; `relative` holds the address under a shortened label. */
 export const LINK_CHIP_CLASS = cn(PULL_REQUEST_CHIP_CLASS, "relative max-w-full");
 
 /**
- * What a bare link's chip shows: GitHub's mark and `repo#N` for an issue, else the
- * site's icon and name. `children` is the address as the message wrote it. An
+ * What a bare link's chip shows: GitHub's mark and `repo#N` for an issue or the
+ * short id of a commit, else the site's icon and name. `children` is the address as the message wrote it. An
  * `untrusted` address gets a globe: even a cached icon can be requested from its site.
  */
 export function LinkSiteChipContent({ url, untrusted, children }: { url: string; untrusted?: boolean; children?: ReactNode }) {
-	const issue = githubIssueLabel(url);
-	const label = issue ?? linkSiteLabel(url);
+	const github = githubIssueLabel(url) ?? githubCommitLabel(url);
+	const label = github ?? linkSiteLabel(url);
 	return (
 		<>
-			{issue ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : untrusted ? <LinkFavicon className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={url} />}
+			{github ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : untrusted ? <LinkFavicon className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={url} />}
 			{children ? <ChipLabel label={label} data-link-site="">{children}</ChipLabel> : <span data-link-site="" className="min-w-0 truncate">{label}</span>}
 		</>
 	);

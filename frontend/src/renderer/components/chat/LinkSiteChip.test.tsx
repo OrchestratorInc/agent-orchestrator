@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { BubbleReplies } from "./BubbleReplies";
 import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
-import { linkSiteLabel, SiteLinkChip } from "./LinkSiteChip";
+import { githubCommitLabel, linkSiteLabel, SiteLinkChip } from "./LinkSiteChip";
 import { aoBridge } from "../../lib/bridge";
 import { preloadLinkFavicon } from "../../lib/link-preload";
 import { queryClient } from "../../lib/query-client";
@@ -36,6 +36,18 @@ describe("linkSiteLabel", () => {
 		expect(linkSiteLabel("https://www.anthropic.com/legal")).toBe("anthropic.com");
 		expect(linkSiteLabel("http://localhost:3000/settings")).toBe("localhost:3000");
 	});
+});
+
+describe("githubCommitLabel", () => {
+	const sha = "3f2a91c04bd7e6518a90c2f4e1d7b8a6c5e40f12";
+	it.each([
+		[`https://github.com/o/r/commit/${sha}`, "3f2a91c"],
+		["https://github.com/o/r/commit/3f2a91c", "3f2a91c"],
+		[`https://github.com/o/r/commit/${sha}?w=1#diff-1`, "3f2a91c"],
+		["https://github.com/o/r/commit/main", undefined],
+		[`https://github.com/o/r/commit/${sha}.patch`, undefined],
+		[`https://github.com.evil.example/o/r/commit/${sha}`, undefined],
+	])("reads %s as %s", (url, label) => expect(githubCommitLabel(url)).toBe(label));
 });
 
 describe("SiteLinkChip", () => {
@@ -94,6 +106,29 @@ describe("inline links", () => {
 		for (const link of links) expect(link).toHaveClass("text-markdown-link");
 		expect(container.querySelector("[data-link-chip]")).toBeNull();
 		expect(links[0]).toHaveTextContent("https://www.anthropic.com/legal/commercial-terms");
+	});
+
+	it.each([true, false])("draws a commit as its short id's chip in every chat (bot: %s)", (bubbles) => {
+		const url = "https://github.com/o/r/commit/3f2a91c04bd7e6518a90c2f4e1d7b8a6c5e40f12";
+		render(<ChatMarkdown text={`Landed in ${url}, see [the fix](${url}).`} />, bubbles);
+		const [bare, worded] = screen.getAllByRole("link");
+		expect(bare!.querySelector("[data-chip-label]")).toHaveTextContent(/^3f2a91c$/);
+		expect(worded).toHaveTextContent(/^the fix$/);
+		for (const link of [bare, worded]) {
+			expect(link).toHaveAttribute("data-link-chip", "");
+			expect(link).toHaveAttribute("title", url);
+		}
+	});
+
+	it("draws a worded pull request as a chip and contacts nothing when link previews are off", () => {
+		vi.mocked(preloadLinkFavicon).mockClear();
+		render(<ChatMarkdown linkPreviews={false} text="[the crash fix](https://github.com/o/r/pull/12), [the guide](https://example.com/x)" />);
+		const [pullRequest, web] = screen.getAllByRole("link");
+		expect(pullRequest).toHaveAttribute("data-link-chip", "");
+		expect(pullRequest).toHaveAttribute("title", "https://github.com/o/r/pull/12");
+		expect(pullRequest).not.toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(web).toHaveClass("text-markdown-link");
+		expect(preloadLinkFavicon).not.toHaveBeenCalled();
 	});
 
 	it("keeps a pull request's own chip", () => {

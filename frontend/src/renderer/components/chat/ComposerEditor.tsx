@@ -73,7 +73,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { BubbleReplies } from "./BubbleReplies";
 import { ComposerLinkProvider, InlineLinkFavicon, MARKDOWN_LINK_CLASS, SessionLabelLink, useChatBrowserOpen } from "./ChatMarkdown";
-import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
+import { githubCommitLabel, LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { markComposerTyping } from "./chat-entrance";
 import { LinkedSessionMark } from "./LinkedSession";
 import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
@@ -219,12 +219,12 @@ function ComposerImageChip({ path }: { path: string }) {
 
 /**
  * A pasted or typed link drawn the same way a sent user message draws it: a chip
- * for a pull request or a place in the app, and for a web link the site's chip in
+ * for a pull request, a commit or a place in the app, and for a web link the site's chip in
  * a bot's chat, else its favicon and address.
  */
 function ComposerLinkChip({ href }: { href: string }) {
 	const chatBrowserOpen = useChatBrowserOpen();
-	const bubbles = useContext(BubbleReplies);
+	const siteChip = useContext(BubbleReplies) || githubCommitLabel(href) !== undefined;
 	if (!isWebLink(href)) {
 		return (
 			<span data-composer-token="link" data-value={href} contentEditable={false} className="select-none">
@@ -262,11 +262,11 @@ function ComposerLinkChip({ href }: { href: string }) {
 			onBrowserOpen={chatBrowserOpen}
 			target="_blank"
 			rel="noreferrer noopener"
-			{...(bubbles
+			{...(siteChip
 				? { "data-link-chip": "", title: href, className: cn(LINK_CHIP_CLASS, "select-none") }
 				: { className: cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]") })}
 		>
-			{bubbles ? <LinkSiteChipContent url={href} /> : (
+			{siteChip ? <LinkSiteChipContent url={href} /> : (
 				<>
 					<InlineLinkFavicon href={href} />
 					{href}

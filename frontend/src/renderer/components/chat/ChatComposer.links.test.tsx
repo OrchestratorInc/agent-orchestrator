@@ -89,6 +89,12 @@ describe("composer inline links", () => {
 		expect(onSend.mock.calls[0]![0]).toBe(url);
 	});
 
+	it("draws a pasted commit as its short id's chip in a normal chat", async () => {
+		const { field } = renderComposer();
+		pasteText(field, "https://github.com/o/r/commit/3f2a91c04bd7e6518a90c2f4e1d7b8a6c5e40f12");
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"][data-link-chip]')).toHaveTextContent(/^3f2a91c$/));
+	});
+
 	it("draws a pasted in-app link as its chip and sends the raw link", async () => {
 		const { field, onSend } = renderComposer();
 		pasteText(field, "open ao://settings/connectors, please");

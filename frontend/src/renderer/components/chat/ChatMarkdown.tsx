@@ -88,7 +88,7 @@ import { isMarkdownFilePath } from "../../lib/markdown-frontmatter";
 import type { MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
-import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
+import { GitHubMark, PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
 import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon } from "../../lib/link-preload";
 import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
@@ -112,7 +112,7 @@ import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { CommandRunOutput, RunCommandButton, useCommandSourceId } from "./CommandRuns";
 import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
-import { LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
+import { githubCommitLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
 import { BubbleReplies } from "./BubbleReplies";
 import { LinkedSession } from "./LinkedSession";
 import { PlaceChipContent } from "./PlaceChip";
@@ -761,7 +761,7 @@ type MarkdownLinkProps = {
 
 function MarkdownLink(props: MarkdownLinkProps) {
 	const { href } = props;
-	// Safe-origin text links only what it wrote as an ao:// link. Mapping its
+	// Safe-origin text links only its ao:// links and pull requests. Mapping its
 	// file links to artifacts first would hand the safe-origin check a link the
 	// text never wrote, so they stay text there. A chat that cannot open an
 	// artifact link keeps the file link it can open.
@@ -974,7 +974,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	useEffect(() => {
 		if (artifactHref) reportArtifact?.(artifactHref);
 	}, [artifactHref, reportArtifact]);
-	if (safeOriginContent && !sessionLink) return <>{children}</>;
+	// A github.com pull request is the one web page safe-origin text can link to.
+	if (safeOriginContent && !sessionLink && !(href && !hasImage(node) && parsePullRequestLink(href))) return <>{children}</>;
 	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
@@ -1001,16 +1002,20 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// A page under it (its files, a commit) keeps the exact address: one hover away, and where a click goes.
 	const pullRequestPage = Boolean(pullRequest && !isPullRequestLink(href!));
 	const text = labelText ?? hastLinkText(node);
-	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// Words that are themselves an address may name another site, so the chip shows where the link really goes.
+	const addressText = text !== undefined && isWebLink(text.trim());
+	const chip = pullRequest && href && text !== undefined
+		? pullRequestChipLabel(href, text) ?? (addressText ? { number: pullRequest.number } : undefined)
+		: undefined;
 	// A session a person named in their own message keeps the chip it had in the composer.
 	const sentSessionChip = userMessage && route && isSessionLink(route) && !className && !linksImage(node) && text?.trim() ? text.trim() : undefined;
 	const words = writtenWords ?? text ?? (node ? hastText(node) : undefined);
 	const fitsChip = words === undefined || words.trim().length <= LINK_CHIP_MAX_WORDS_LENGTH;
 	const chippable = Boolean(href && !className && !chip && !sentSessionChip && !hasImage(node));
-	// Outside a bot's chat, a web link that is not a pull request stays an underlined link.
-	const webChip = chippable && linkPreviews && !sessionLink && isWebLink(href!) && (bubbles || Boolean(pullRequest));
-	// Words that are themselves an address may name another site, so the chip shows where the link really goes.
-	const site = webChip && text !== undefined && (isBareLinkText(href!, text) || isWebLink(text.trim()));
+	const commit = Boolean(href && githubCommitLabel(href));
+	// Outside a bot's chat, a web link other than a pull request or a commit stays an underlined link.
+	const webChip = chippable && !sessionLink && isWebLink(href!) && (Boolean(pullRequest) || (linkPreviews && (bubbles || commit)));
+	const site = webChip && text !== undefined && (isBareLinkText(href!, text) || addressText);
 	const worded = webChip && !site && fitsChip;
 	const bareSession = text !== undefined && text.trim() === href;
 	const sessionChip = chippable && route && isSessionLink(route) && (bareSession || fitsChip) ? route : undefined;
@@ -1082,7 +1087,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			target="_blank"
 			rel="noreferrer noopener"
 			// A web chip hides the address, so it is one hover away.
-			title={pullRequestPage || ((site || worded) && !pullRequest) ? href : undefined}
+			title={pullRequestPage || ((site || worded) && !(pullRequest && linkPreviews)) ? href : undefined}
 			data-chat-chip={fileChip || linkChip ? "" : undefined}
 			data-link-chip={linkChip ? "" : undefined}
 			data-message-token={sentSessionChip ? "session" : undefined}
@@ -1107,7 +1112,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				<ArtifactChipContent {...artifact} label={bareArtifact && words?.trim() !== artifact.name ? artifact.name : undefined}>{children}</ArtifactChipContent>
 			) : worded ? (
 				<>
-					<LinkSiteIcon url={href!} />
+					{pullRequest || commit ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={href!} />}
 					<span data-link-words="" className="min-w-0 truncate">
 						<InsideMarkdownLink.Provider value>
 							<InsideChip.Provider value>{children}</InsideChip.Provider>
