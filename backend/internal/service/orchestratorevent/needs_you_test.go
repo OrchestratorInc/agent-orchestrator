@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
 const workerPRLink = "https://github.com/acme/web/pull/7"
@@ -187,7 +188,7 @@ func (r *needsRig) needsYou() *NeedsYou {
 }
 
 // waited lets the orchestrator's time to answer its workers' questions pass.
-func (r *needsRig) waited() { r.now = r.now.Add(WorkerQuestionWait) }
+func (r *needsRig) waited() { r.now = r.now.Add(needsyou.QuestionWait) }
 
 func (r *needsRig) items() []domain.NeedsYouItem {
 	r.t.Helper()
@@ -551,7 +552,7 @@ func TestWorkerQuestionGoesToItsOrchestratorFirst(t *testing.T) {
 			t.Fatalf("next pass in %v", wait)
 		}
 		r.restart()
-		r.now = r.now.Add(WorkerQuestionWait - 20*time.Second)
+		r.now = r.now.Add(needsyou.QuestionWait - 20*time.Second)
 		r.pass()
 		r.userSees("just before", 0, 0)
 		if wait := r.h.NextWait(r.ctx); wait <= 0 || wait > 20*time.Second {
@@ -858,10 +859,10 @@ func TestEveryWayAWorkerAsksShowsARow(t *testing.T) {
 	for name, form := range forms {
 		t.Run(name, func(t *testing.T) {
 			ask := domain.OpenInteraction{Summary: "Which region should it use?", Detail: []byte(form.detail)}
-			if title, more := questionTitle(ask.Detail, ask.Summary); title != form.title || more != form.more {
+			if title, more := needsyou.QuestionTitle(askSchema(ask.Detail), ask.Summary); title != form.title || more != form.more {
 				t.Errorf("title = %q +%d, want %q +%d", title, more, form.title, form.more)
 			}
-			if body := questionBody(ask); !strings.Contains(body, "Which region should it use?") {
+			if body := needsyou.QuestionBody(askSchema(ask.Detail), ask.Summary); !strings.Contains(body, "Which region should it use?") {
 				t.Errorf("the orchestrator is told %q", body)
 			}
 		})
