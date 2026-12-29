@@ -106,6 +106,7 @@ func TestCollectorCountsABackgroundTaskWithoutFinalizingTheWorker(t *testing.T) 
 	writeLine(t, filepath.Join(claudeRoot, projectDir, "title-call.jsonl"),
 		`{"type":"assistant","sessionId":"title-call","cwd":`+strconv.Quote(resolved)+`,"uuid":"u1","message":{"id":"msg-t","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":6}}}`+"\n")
 	titlePath := filepath.Join(claudeRoot, projectDir, "title-call.jsonl")
+	mustNoError(t, os.Mkdir(filepath.Join(filepath.Dir(titlePath), "memory"), 0o700))
 	workerPath := filepath.Join(claudeRoot, "encoded-worker", "worker-root.jsonl")
 	writeLine(t, workerPath,
 		`{"type":"assistant","uuid":"w1","message":{"id":"msg-w","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`+"\n")
@@ -1207,7 +1208,9 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		raceFirst, err := raceIngestor.Ingest(ctx, raceSource.ID)
 		mustNoError(t, err)
 		raceIngestor.beforeCleanupDelete = func() {
-			mustNoError(t, store.RetainDisposableUsageSourcesByPath(ctx, racePath, raceNow))
+			resolvedRacePath, resolveErr := filepath.EvalSymlinks(racePath)
+			mustNoError(t, resolveErr)
+			mustNoError(t, store.RetainDisposableUsageSourcesByPath(ctx, resolvedRacePath, raceNow))
 		}
 		raceNow = *raceFirst.RetryAt
 		_, err = raceIngestor.Ingest(ctx, raceSource.ID)
@@ -1265,7 +1268,9 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		}, reservedResolved)
 		reservedPath := filepath.Join(claudeRoot, reservedDir, "title-pre-reserved.jsonl")
 		writeLine(t, reservedPath, `{"type":"assistant","sessionId":"title-pre-reserved","cwd":`+strconv.Quote(reservedResolved)+`,"uuid":"u1","message":{"id":"msg-pr","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":8,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
-		mustNoError(t, store.RetainDisposableUsageSourcesByPath(ctx, reservedPath, time.Unix(1700000000, 0).UTC()))
+		resolvedReservedPath, err := filepath.EvalSymlinks(reservedPath)
+		mustNoError(t, err)
+		mustNoError(t, store.RetainDisposableUsageSourcesByPath(ctx, resolvedReservedPath, time.Unix(1700000000, 0).UTC()))
 		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, reservedWorkspace))
 		reservedBinding, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-pre-reserved")
 		mustNoError(t, err)
@@ -1367,6 +1372,26 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		mustNoError(t, err)
 		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
 			t.Fatalf("disposable state after permission recovery = found:%v %+v, want deleted", found, disp)
+		}
+	})
+
+	t.Run("non-empty memory directory keeps title project folder", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, _, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-nonempty-memory", 11)
+		memoryNote := filepath.Join(filepath.Dir(path), "memory", "keep.md")
+		writeLine(t, memoryNote, "keep\n")
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		now = *first.RetryAt
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("title transcript remained: %v", err)
+		}
+		if _, err := os.Stat(memoryNote); err != nil {
+			t.Fatalf("non-empty memory file removed: %v", err)
 		}
 	})
 }

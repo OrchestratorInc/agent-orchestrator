@@ -32870,6 +32870,10 @@ components:
         oldestSequence:
           format: int64
           type: integer
+        openQuestions:
+          items:
+            $ref: '#/components/schemas/ConversationActivityResponse'
+          type: array
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         sessionId:
@@ -38689,6 +38693,9 @@ components:
           type: string
         id:
           type: string
+        instructions:
+          description: Focus instructions requested for this pass only.
+          type: string
         launchingAt:
           format: date-time
           type:
@@ -38697,6 +38704,14 @@ components:
         prUrl:
           type: string
         reviewId:
+          type: string
+        reviewerEffort:
+          description: Reasoning effort the reviewer was launched with; omitted when
+            it is the model's default.
+          type: string
+        reviewerModel:
+          description: Model the reviewer runs on; empty when that is the agent's
+            default model.
           type: string
         sessionId:
           type: string
@@ -38757,6 +38772,7 @@ components:
       - githubReviewId
       - createdAt
       - autoInjectReview
+      - reviewerModel
       type: object
     ReviewRunResponse:
       properties:
@@ -43007,6 +43023,13 @@ components:
           - auggie
           - cline
           - autohand
+          type: string
+        instructions:
+          description: Focus for this pass only, given to the reviewer as guidance
+            on where to look. It does not change the reviewer's rules, its verdict
+            or later passes. A trigger that carries it is refused rather than reusing
+            a pass that was not given it.
+          maxLength: 4000
           type: string
         interfaceMode:
           enum:

@@ -63,7 +63,7 @@ export function cloudWakeOnOpen(session: CloudSession): "wake" | "nudge" | undef
 	return session.runtimeConnected ? undefined : "nudge";
 }
 
-export type CloudStatusTone = "working" | "attention" | "done" | "idle" | "failed";
+export type CloudStatusTone = "working" | "attention" | "done" | "merged" | "idle" | "failed";
 
 /**
  * The phrase and tone a row shows. Status comes from the control plane's
@@ -71,7 +71,7 @@ export type CloudStatusTone = "working" | "attention" | "done" | "idle" | "faile
  * the session is not yet usable, because that is what the person is waiting on.
  */
 export function cloudSessionStatus(session: CloudSession): { label: string; tone: CloudStatusTone } {
-	if (session.isTerminated) return { label: session.status === "merged" ? "Merged" : "Archived", tone: "done" };
+	if (session.isTerminated) return session.status === "merged" ? { label: "Merged", tone: "merged" } : { label: "Archived", tone: "done" };
 	if (cloudStartFailed(cloudStartupProblem(session))) return { label: "Failed to start", tone: "failed" };
 	const stage = cloudLifecycleStage(session);
 	if (stage && stage !== "connected") {
@@ -86,7 +86,7 @@ export function cloudSessionStatus(session: CloudSession): { label: string; tone
 		case "review_pending": return { label: "Review pending", tone: "idle" };
 		case "approved": return { label: "Approved", tone: "done" };
 		case "mergeable": return { label: "Ready to merge", tone: "done" };
-		case "merged": return { label: "Merged", tone: "done" };
+		case "merged": return { label: "Merged", tone: "merged" };
 		case "pr_open": return { label: "PR open", tone: "idle" };
 		case "draft": return { label: "Draft PR", tone: "idle" };
 		case "exited": return { label: "Agent exited", tone: "idle" };

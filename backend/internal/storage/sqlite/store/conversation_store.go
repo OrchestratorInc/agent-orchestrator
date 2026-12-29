@@ -4929,6 +4929,8 @@ type ConversationSnapshot struct {
 	// AfterSequence is the floor a range read applied, or zero.
 	AfterSequence     int64
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	// OpenQuestions are pending questions older than the page, oldest first.
+	OpenQuestions []domain.ConversationActivity
 }
 
 // DefaultConversationPageSize is the standard number of messages in a conversation page.
@@ -5340,6 +5342,17 @@ func (s *Store) loadConversationSnapshotRange(
 	for i := len(activityRows) - 1; i >= 0; i-- {
 		if activityRows[i].Sequence >= oldest && activityRows[i].Sequence > floor {
 			snapshot.Activities = append(snapshot.Activities, activityToDomain(activityRows[i]))
+		}
+	}
+	if hasMore {
+		questions, err := s.qr.SelectOpenConversationQuestions(ctx, gen.SelectOpenConversationQuestionsParams{
+			ConversationID: conversationID, AfterSequence: floor, BeforeSequence: oldest,
+		})
+		if err != nil {
+			return ConversationSnapshot{}, errors.Errorf("select open questions: %w", err)
+		}
+		for _, row := range questions {
+			snapshot.OpenQuestions = append(snapshot.OpenQuestions, activityToDomain(row))
 		}
 	}
 	return snapshot, nil

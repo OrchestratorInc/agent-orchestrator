@@ -512,6 +512,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithReviewerChat(reviewerChat)),
 
 		InstalledReviewer: installedReviewer(agentReadiness),
+		ResolveConfig:     reviewerConfigResolver(mgr),
 		ChatRecoveryDone:  reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
@@ -754,6 +755,16 @@ func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Cont
 			return harness
 		}
 		return domain.ReviewerHarness(snapshot.ID)
+	}
+}
+
+func reviewerConfigResolver(mgr *sessionmanager.Manager) func(context.Context, reviewcore.ConfigRequest) (domain.AgentConfig, error) {
+	return func(ctx context.Context, req reviewcore.ConfigRequest) (domain.AgentConfig, error) {
+		mode := domain.SessionModeTUI
+		if req.InterfaceMode == domain.ReviewerInterfaceChat {
+			mode = domain.SessionModeChat
+		}
+		return mgr.ResolveNamedConfig(ctx, req.ProjectID, domain.AgentHarness(req.Harness), mode, req.Config, req.Named)
 	}
 }
 

@@ -18,7 +18,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -167,7 +167,7 @@ import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
-import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCommandSourceId } from "./CommandRuns";
+import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCanRunCommand, useCommandSourceId } from "./CommandRuns";
 import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
@@ -393,7 +393,7 @@ function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) 
  */
 export const AdaptiveStreamPacingContext = createContext(false);
 
-function useSmoothStreamingText(message: ConversationMessage): string {
+function useSmoothStreamingText(message: ConversationMessage, settled = false): string {
 	const adaptive = useContext(AdaptiveStreamPacingContext);
 	const [reducedMotion, setReducedMotion] = useState(
 		() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -532,7 +532,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		targetRef.current = message.text;
 		// A hidden window draws no frames, so a reveal would stall and replay once the
 		// reader is back. Show what arrived now; the fade treats it as settled too.
-		if (reducedMotion || pageHidden()) {
+		if (settled || reducedMotion || pageHidden()) {
 			showWhole();
 			return;
 		}
@@ -617,7 +617,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		}
 		if (visibleGraphemeCountRef.current < targetGraphemes.length) scheduleDrain();
 		else endFinishing();
-	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain]);
+	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain, settled]);
 
 	useEffect(
 		() => cancelDrain,
@@ -1732,15 +1732,21 @@ function ReplyCodeCard({ line: command, plain = false, action }: { line: string;
 }
 
 /** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
-function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string[]; block: string; plain: boolean; start: number }) {
+function ReplyCodeCards({ lines, block, plain, start, reserveRun = false }: { lines: readonly string[]; block: string; plain: boolean; start: number; reserveRun?: boolean }) {
 	const [fence = "", ...body] = block.split("\n");
-	const sourceId = useCommandSourceId(start, /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1]);
+	const language = /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1];
+	const sourceId = useCommandSourceId(start, language);
 	const command = commandToRun(body.slice(0, -1).join("\n"));
+	const canRun = useCanRunCommand(language, command);
 	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
 	return (
 		<>
 			{lines.map((line, at) => <ReplyCodeCard key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
-			{run && lines.length > 1 ? <div className="flex justify-end empty:hidden">{run}</div> : null}
+			{lines.length > 1 && (run || (reserveRun && canRun)) ? (
+				<div className="flex justify-end empty:hidden">
+					{run ?? <div aria-hidden="true" className="h-control-sm" />}
+				</div>
+			) : null}
 			{sourceId ? <CommandRunOutput command={command} sourceId={sourceId} /> : null}
 		</>
 	);
@@ -2446,6 +2452,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	message,
 	showCopy = false,
 	live = false,
+	settled = false,
 	onRollback,
 	rollbackDisabled = false,
 	beforeActions,
@@ -2456,6 +2463,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	showCopy?: boolean;
 	/** The enclosing turn is still active, even if its last text chunk has landed. */
 	live?: boolean;
+	settled?: boolean;
 	/**
 	 * Discard this turn and everything after it. Lives next to copy so the finished
 	 * answer owns both "keep this" and "undo from here".
@@ -2468,7 +2476,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	/** Retry the failed turn this answer closes, when nothing below it offers that. */
 	retry?: TurnOutcomeRetryControl;
 }) {
-	const visibleText = useSmoothStreamingText(message);
+	const visibleText = useSmoothStreamingText(message, settled);
 	const bubble = useContext(BubbleReplies);
 	const firstNew = useContext(FirstNewMessage) === message.id;
 	const timeStamped = useTimeStamped(message.id) && bubble;
@@ -2476,7 +2484,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// adds as it streams (each mounts with the class); one read from history is just there.
 	const bubblesEnter = useChatEntrance(`reply:${message.id}`, message.sequence);
 	const { t } = useTranslation();
-	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
+	const renderingStreaming = !settled && (message.streaming || visibleText.length < message.text.length);
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
 	// Always the same tree, so a reply that splits while it streams keeps the bubbles it already drew.
 	// The artifacts the reply links to, shown as cards under its bubbles.
@@ -2491,7 +2499,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// live the row below the answer is the live status; both actions take its place
 	// when the turn settles, so nothing moves.
 	// In a bubbles chat every reply is a message of its own, so each one copies, not only the turn's last.
-	const copyReady = (showCopy || bubble) && !message.streaming && !live;
+	const copyReady = (showCopy || bubble) && (!message.streaming || settled) && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
@@ -2503,6 +2511,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// bubble joins the reply beside it (styles.css closes the gap and the corners).
 	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew && !timeStamped;
 	const endsOnBubble = bubbleParts?.at(-1)?.kind === "text" && artifactLinks.length === 0 && !beforeActions && !showActions;
+	const selectable = !renderingStreaming && !message.streaming;
 	return (
 		<div
 			className="group/message relative"
@@ -2512,9 +2521,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
 			data-find-message-id={message.origin !== "automation" && message.origin !== "daemon" ? message.id : undefined}
-			data-chat-message-id={!renderingStreaming ? message.id : undefined}
-			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
-			data-chat-message-role={!renderingStreaming ? message.role : undefined}
+			data-chat-message-id={selectable ? message.id : undefined}
+			data-chat-message-revision={selectable ? message.revision : undefined}
+			data-chat-message-role={selectable ? message.role : undefined}
 		>
 			{firstNew ? (
 				// 12px on each side in a bubbles chat: the space above is set in styles.css.
@@ -2526,7 +2535,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
-			<CommandSourceContext.Provider value={renderingStreaming ? undefined : message.id}>
+			<CommandSourceContext.Provider value={selectable ? message.id : undefined}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
 				// A long reply reads as several small bubbles, and a table as a bubble of its own.
@@ -2545,7 +2554,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} />
+									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} reserveRun={settled} />
 								</div>
 							) : (
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
@@ -3293,6 +3302,24 @@ function ActivityStepBody({ children, list = false, className }: {
 	);
 }
 
+/** Where an opened step's line turns into a box (`.activity-step-branch` in styles.css). `plain`: the box has no header. */
+function StepBranch({ children, plain = false, className }: { children: ReactNode; plain?: boolean; className?: string }) {
+	return (
+		<div data-step-branch={plain ? "plain" : ""} className={cn("activity-step-branch min-w-0", className)}>
+			{children}
+		</div>
+	);
+}
+
+/** A box in an opened step's details, with the step's line turning into it. */
+function StepBox({ plain, className, ...rest }: HTMLAttributes<HTMLDivElement> & { plain?: boolean }) {
+	return (
+		<StepBranch plain={plain}>
+			<div {...rest} className={cn(CHAT_BOX_CLASS, "my-0", className)} />
+		</StepBranch>
+	);
+}
+
 function GenericActivityRow({
 	activity,
 	repeats = [],
@@ -3490,7 +3517,7 @@ function GenericActivityRow({
 					>
 						<ActivityStepBody list={threadedFiles}>
 							{repeats.length > 0 ? (
-								<div className="flex flex-col gap-1">
+								<div data-step-repeats="" className="flex flex-col gap-1">
 									{/* The row itself is the last call's target; each earlier call's
 									    output is its own, so a reveal finds and marks that call. */}
 									{repeats.map((each) => (
@@ -3571,19 +3598,25 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 		(detail?.command || ranCommand(detail) || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		const read = commandFileRead(activity);
-		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
+		if (read) {
+			return (
+				<StepBranch className="my-1">
+					<FileReadCard path={read.path} label={read.label} file={read.file} />
+				</StepBranch>
+			);
+		}
 		return <CommandExploreBody activity={activity} showCommand={true} />;
 	}
 	const searchQuery = expandedSearchQuery(activity);
 	if (searchQuery) {
 		return (
 			<div className="mt-1 flex min-w-0 flex-col gap-1.5">
-				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox>
 					<ChatBoxHeader label="Query" copyText={searchQuery} copyLabel="Copy query" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
 						{searchQuery}
 					</pre>
-				</div>
+				</StepBox>
 			</div>
 		);
 	}
@@ -3592,26 +3625,32 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 	// One edited file: open straight onto its card, which names the file. Listing the
 	// same name again under "Edited name" is noise.
 	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
-		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+		return (
+			<StepBranch className="my-1">
+				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+			</StepBranch>
+		);
 	}
 	return (
-		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
+		<div className="flex flex-col gap-1.5 pb-1 pt-0.5">
 			{/* Files this step names that are not threaded from its row: a folded run of
 			    edits, or a step that carries files beside its own details. */}
 			{!isFileChange && files.length === 1 && fileChangePatch(files[0]) ? (
-				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+				<StepBranch className="my-1">
+					<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+				</StepBranch>
 			) : null}
 			{files.length > 1 ? <FileChangeList files={files} cwd={detail?.cwd} /> : null}
 			{!isFileChange && detail?.command ? (
 				// Said explicitly rather than implied by the label: "Ran command"
 				// alone never tells the reader what ran, and the collapsed row
 				// deliberately keeps only the category.
-				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox>
 					<ChatBoxHeader label="Command" copyText={ranCommand(detail) ?? detail.command} copyLabel="Copy command" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
 						{ranCommand(detail) ?? detail.command}
 					</pre>
-				</div>
+				</StepBox>
 			) : null}
 			{!isFileChange && (detail?.reason || detail?.text) ? (
 				<div className="px-1" style={{ "--chat-readable-font-size": "var(--text-caption)" } as CSSProperties}>
@@ -3619,12 +3658,12 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 				</div>
 			) : null}
 			{!isFileChange && detail?.terminalInput ? (
-				<div className={cn(CHAT_BOX_CLASS, "my-0 px-3 py-2")}>
+				<StepBox plain className="px-3 py-2">
 					<TerminalInput
 						text={detail.terminalInput}
 						truncated={detail.terminalInputTruncated}
 					/>
-				</div>
+				</StepBox>
 			) : null}
 			{!isFileChange && detail?.output ? <CommandOutput activity={activity} /> : null}
 		</div>
@@ -3814,7 +3853,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 			) : null}
 
 			{hasShell ? (
-				<div data-command-shell="" className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox data-command-shell="">
 					<ChatBoxHeader
 						label="Shell"
 						copyText={detail?.output ? () => outputState.text : undefined}
@@ -3829,7 +3868,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 						</div>
 					) : null}
 					{detail?.output ? <CommandOutputView activity={activity} embedded state={outputState} /> : null}
-				</div>
+				</StepBox>
 			) : null}
 		</div>
 	);
@@ -3957,20 +3996,24 @@ function CommandOutputView({
 		if (atBottom) node.scrollTop = node.scrollHeight;
 	}, [output, streaming]);
 
+	const box = (
+		<pre data-no-swipe-nav=""
+			ref={pre}
+			aria-live={streaming ? "polite" : undefined}
+			className={cn(
+				"scrollbar-none max-h-64 overflow-auto font-mono text-xs leading-normal text-muted-foreground",
+				embedded
+					? "cursor-chat-explore-output px-3 pt-1 pb-3"
+					: "rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5",
+			)}
+		>
+			{preview}
+		</pre>
+	);
+
 	return (
 		<>
-			<pre data-no-swipe-nav=""
-				ref={pre}
-				aria-live={streaming ? "polite" : undefined}
-				className={cn(
-					"scrollbar-none max-h-64 overflow-auto font-mono text-xs leading-normal text-muted-foreground",
-					embedded
-						? "cursor-chat-explore-output px-3 pt-1 pb-3"
-						: "rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5",
-				)}
-			>
-				{preview}
-			</pre>
+			{embedded ? box : <StepBranch plain>{box}</StepBranch>}
 			{preview.length < output.length ? (
 				<p className="px-2.5 py-1 text-xs text-muted-foreground">
 					Showing the end of this large output.
@@ -4596,17 +4639,19 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const read = toolFileRead(activity);
 	if (read) {
 		return (
-			<div className="pb-1.5">
+			<StepBranch className="mt-1 mb-2.5">
 				<FileReadCard path={read.path} label={read.label} file={read.file} />
-			</div>
+			</StepBranch>
 		);
 	}
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
-				<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-					{detail.error}
-				</p>
+				<StepBranch plain>
+					<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+						{detail.error}
+					</p>
+				</StepBranch>
 			) : null}
 			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
 			{present(detail?.result) ? (
@@ -4614,7 +4659,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			) : null}
 			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
 			{detail?.progress ? (
-				<div data-tool-box="progress" className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
 						icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 						label="Progress"
@@ -4622,7 +4667,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 					<pre className="scrollbar-none max-h-40 overflow-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
 						{detail.progress}
 					</pre>
-				</div>
+				</StepBox>
 			) : null}
 		</div>
 	);
@@ -4700,9 +4745,11 @@ function AOToolRow({ view }: { view: AOToolView }) {
 								</p>
 							))}
 							{view.text ? (
-								<pre className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">
-									{view.text}
-								</pre>
+								<StepBranch plain>
+									<pre className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">
+										{view.text}
+									</pre>
+								</StepBranch>
 							) : null}
 						</div>
 						</ActivityStepBody>
@@ -4890,7 +4937,7 @@ function ToolOutput({ value }: { value: unknown }) {
 	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
 	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
-		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="output">
 			<ChatBoxHeader
 				icon={text
 					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
@@ -4911,7 +4958,7 @@ function ToolOutput({ value }: { value: unknown }) {
 					</code>
 				</pre>
 			)}
-		</div>
+		</StepBox>
 	);
 }
 
@@ -4931,7 +4978,7 @@ function looksLikeUnifiedDiff(text: string): boolean {
 
 function ToolDiffCode({ text }: { text: string }) {
 	return (
-		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="output">
 			<ChatBoxHeader
 				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
@@ -4968,7 +5015,7 @@ function ToolDiffCode({ text }: { text: string }) {
 					);
 				})}
 			</div>
-		</div>
+		</StepBox>
 	);
 }
 
@@ -4998,7 +5045,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
-		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="json">
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
@@ -5022,7 +5069,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 					</code>
 				</pre>
 			)}
-		</div>
+		</StepBox>
 	);
 }
 

@@ -896,6 +896,47 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(row).not.toHaveTextContent("Open");
 	});
 
+	it.each([
+		["shows a closed row as merged when its own summary saw the merge", "org/lib", "Merged"],
+		["keeps a closed row closed when the merged summary is another repository's PR with the same number", "org/app", "Closed"],
+	])("%s", (_name, repo, expected) => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: `https://github.com/${repo}/pull/12`,
+				number: 12,
+				repo,
+				title: "Shared number",
+				state: "merged",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
+				mergeability: { state: "unknown" },
+				review: { decision: "none", hasUnresolvedHumanComments: false, reviews: [] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/lib/pull/12",
+						number: 12,
+						state: "closed",
+						ci: "unknown",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		expect(screen.getByTestId("quick-details-pr-row")).toHaveTextContent(expected);
+	});
+
 	it("draws a PR's title, checks and diff from the session list before anything else has loaded", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel

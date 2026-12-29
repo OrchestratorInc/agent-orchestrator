@@ -1012,6 +1012,16 @@ func (i *Ingestor) removeEmptyClaudeProjectDir(transcriptPath string) (retry boo
 	if !isDirectChildDir(i.claudeProjects, parent) {
 		return false
 	}
+	if info, err := os.Lstat(parent); err == nil && info.Mode().IsDir() {
+		if entries, readErr := os.ReadDir(parent); readErr == nil && len(entries) == 1 && entries[0].Name() == "memory" {
+			if rmErr := removeEmptyDirOnly(parent, "memory"); rmErr != nil &&
+				!errors.Is(rmErr, os.ErrNotExist) &&
+				!errors.Is(rmErr, syscall.ENOTDIR) &&
+				!errors.Is(rmErr, syscall.ENOTEMPTY) {
+				return true
+			}
+		}
+	}
 	err := removeEmptyDirOnly(filepath.Dir(parent), filepath.Base(parent))
 	if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENOTEMPTY) {
 		return false

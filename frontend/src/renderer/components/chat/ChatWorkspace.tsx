@@ -6973,7 +6973,8 @@ export function Timeline({
 	const captureSettle = useCallback((key: string): SettleAnchor | undefined => {
 		const node = scroller.current;
 		if (!node || !initialLayoutDone.current || notRendered(node)) return undefined;
-		const folded = !groups.some((group) => group.key === key && !group.live);
+		const settled = groups.find((group) => group.key === key && !group.live);
+		const folded = !settled;
 		if (folded && !(pinnedRef.current && groups.some((group) => group.folded?.members.some((member) => member.key === key)))) return undefined;
 		const wrapper = Array.from(virtualContent.current?.children ?? [])
 			.find((child) => (child as HTMLElement).dataset.chatTurn === key);
@@ -6996,6 +6997,7 @@ export function Timeline({
 			following,
 			index,
 			offset: index >= 0 ? rects[index]!.top - top : 0,
+			splitBySteer: Boolean(settled?.splitBySteer),
 		};
 	}, [groups]);
 	// ...and put the view back right after, before paint. A reader following the end
@@ -7083,7 +7085,7 @@ export function Timeline({
 		// A turn that settled while the reader was away (a cached copy caught up as the
 		// chat opens, or rows landing just after it was shown again) was never on screen
 		// as live: it lands in place, as history does, with nothing sliding into it.
-		if (reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
+		if (settle.splitBySteer || reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
 		rows.forEach((row, at) => {
 			// The row the hold keeps in place is measured on every re-place, so it must not move.
 			if (row === held || !row.isConnected || row.parentElement !== turn) return;
@@ -8618,6 +8620,7 @@ const TurnGroup = memo(function TurnGroup({
 			queued={queued}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
+			settled={Boolean(group.splitBySteer)}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
 					? handleTurnRollback
@@ -8874,9 +8877,9 @@ const TurnGroup = memo(function TurnGroup({
 					key="turn-worked-summary"
 					// A turn that settled while the window was hidden is already settled
 					// when the reader returns; its fade would only start then.
-					initial={pageHidden() ? false : { opacity: 0 }}
+					initial={pageHidden() || group.splitBySteer ? false : { opacity: 0 }}
 					animate={{ opacity: 1 }}
-					transition={{ duration: reducedMotion ? 0 : MOTION_S.slow, ease: EASE_OUT }}
+					transition={{ duration: reducedMotion || group.splitBySteer ? 0 : MOTION_S.slow, ease: EASE_OUT }}
 					data-turn-worked=""
 				>
 					<TurnWorkSummary
@@ -8940,7 +8943,7 @@ const TurnGroup = memo(function TurnGroup({
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			{!workingAboveReply && !replyReplacesStatus && (liveRowOnly || !group.liveRowBelow) ? (
+			{!workingAboveReply && !replyReplacesStatus && (liveRowOnly || !group.liveRowBelow) && !group.splitBySteer ? (
 				<AnimatePresence initial={false} mode="popLayout">
 					{workingRow ? (
 						<LiveRowPresence
@@ -9035,6 +9038,7 @@ const TimelineItem = memo(function TimelineItem({
 	queued,
 	showCopy,
 	live,
+	settled,
 	onRollback,
 	rollbackDisabled,
 	retry,
@@ -9082,6 +9086,7 @@ const TimelineItem = memo(function TimelineItem({
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
+	settled?: boolean;
 	/** Undo this finished turn from the answer that owns its copy action. */
 	onRollback?: () => void;
 	/** Keep the action row mounted while another turn is running. */
@@ -9115,6 +9120,7 @@ const TimelineItem = memo(function TimelineItem({
 						message={item}
 						showCopy={showCopy}
 						live={live}
+						settled={settled}
 						onRollback={onRollback}
 						rollbackDisabled={rollbackDisabled}
 						beforeActions={beforeActions}
@@ -9809,6 +9815,7 @@ type SettleAnchor = {
 	/** For a reader who scrolled up: the first row they could see, and how far down. */
 	index: number;
 	offset: number;
+	splitBySteer?: boolean;
 };
 
 /** How long after a login a waiting turn still runs again by itself. */
