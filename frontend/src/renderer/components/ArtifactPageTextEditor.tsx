@@ -208,6 +208,24 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 		};
 	}, [applyChanges, frame, stepHistory]);
 
+	// The same keys with focus outside the page: on the button that turned editing on, or nowhere after a reload.
+	useEffect(() => {
+		if (!on) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			const from = event.target;
+			if (event.defaultPrevented || from === frameRef.current) return;
+			if (from instanceof Element && from.closest("input,textarea,[contenteditable],[role='menu'],[role='dialog']")?.contains(wrapperRef.current) === false) return;
+			const history = (event.metaKey || event.ctrlKey) && !event.altKey && /^[zy]$/i.test(event.key);
+			if (!history && event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			if (history) stepHistory(event.shiftKey || /y/i.test(event.key));
+			else setWanted(false);
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [on, stepHistory]);
+
 	const label = t(on ? "artifacts.editText.off" : "artifacts.editText.on");
 	return (
 		<div className="contents" ref={wrapperRef}>

@@ -145,7 +145,11 @@ function createTextEditMode(notify, pathOf) {
       var inside = within(e);
       if (!inside || type === "drop" || type === "dragstart" || type === "auxclick" || type === "click") e.preventDefault();
       if (inside) return;
-      if (type === "mousedown") finish(true);
+      if (type === "mousedown") {
+        finish(true);
+        // The press keeps no default, which would have moved the keyboard here.
+        window.focus();
+      }
       if (type !== "click") return;
       var el = editableAt(e.target);
       if (el) begin(el, e.clientX, e.clientY);
