@@ -1401,7 +1401,9 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
 	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
-	firstRun := s.noOrchestratorRan(ctx, projectID)
+	// A set-up project's clean start is greeted on its first open, which the V2 mark would silence.
+	owedGreeting := clean && project.Config.Identity != nil && project.Config.Identity.SetUp
+	firstRun := !owedGreeting && s.noOrchestratorRan(ctx, projectID)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,

@@ -1216,6 +1216,7 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		name        string
 		mode        domain.OrchestratorMode
 		terminal    bool
+		setUp       bool
 		ranBefore   bool
 		wantWritten int
 	}{
@@ -1223,17 +1224,19 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 		{name: "first started in V1", mode: domain.OrchestratorModeV1, wantWritten: 1},
 		{name: "first started in a terminal", mode: domain.OrchestratorModeV2, terminal: true, wantWritten: 1},
 		{name: "an earlier orchestrator ran", mode: domain.OrchestratorModeV2, ranBefore: true, wantWritten: 1},
+		{name: "a clean start still owed its greeting", mode: domain.OrchestratorModeV2, setUp: true, wantWritten: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
-			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: tc.setUp}}}
 			if tc.ranBefore {
 				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true}
 			}
 			store := &orchestratorV2MarkerStore{fakeStore: st}
-			svc := &Service{manager: &ensureChatCommander{fakeCommander: &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+			c := &greetingCommander{notes: make(chan [2]string, 4), fakeCommander: &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
 				return domain.SessionRecord{ID: "mer-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Mode: cfg.RequestedMode}
-			}}, store: st}, store: store}
+			}}}
+			svc := &Service{manager: c, store: store}
 			mode := tc.mode
 			svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
 			start := domain.SessionModeChat
@@ -1252,6 +1255,14 @@ func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
 			}
 			if len(store.written) != tc.wantWritten {
 				t.Fatalf("written = %+v, want %d", store.written, tc.wantWritten)
+			}
+			if !tc.setUp {
+				return
+			}
+			select {
+			case <-c.notes:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no greeting")
 			}
 		})
 	}
