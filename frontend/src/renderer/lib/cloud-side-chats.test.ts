@@ -41,7 +41,7 @@ describe("foldSideChatEvents", () => {
 			event("side_chat.activity", { sideTurnId: "t1", activity: { id: "cmd", kind: "command", status: "running", summary: "ls", detail: { outputDelta: "a\n" } } }),
 			event("side_chat.activity", { sideTurnId: "t1", activity: { id: "cmd", kind: "command", status: "completed", summary: "ls", detail: { outputDelta: "b\n" } } }),
 			event("side_chat.activity", { sideTurnId: "t1", activity: { id: "u", kind: "usage", detail: {} } }),
-			event("side_chat.approval_requested", { sideTurnId: "t1", requestId: "r1", summary: "Run tests?", decisions: [{ id: "allow", label: "Allow", kind: "allow_once" }] }),
+			event("side_chat.approval_requested", { sideTurnId: "t1", requestId: "r1", summary: "Run tests?", toolKind: "switch_mode", input: { plan: "1. Run tests" }, decisions: [{ id: "allow", label: "Allow", kind: "allow_once" }] }),
 			event("side_chat.assistant_delta", { sideTurnId: "t1", itemId: "i1", text: "lists files." }),
 			event("side_chat.user_message", { sideTurnId: "t2", text: "And then?", clientMessageId: "c2" }),
 		]);
@@ -57,7 +57,7 @@ describe("foldSideChatEvents", () => {
 		const command = snapshot.activities.find((activity) => activity.kind === "command");
 		expect(command).toMatchObject({ status: "completed", detail: expect.objectContaining({ output: "a\nb\n" }) });
 		expect(snapshot.activities.some((activity) => activity.summary === "usage")).toBe(false);
-		expect(snapshot.activities.find((activity) => activity.kind === "approval")).toMatchObject({ status: "pending", requestId: "r1", decisions: [{ id: "allow", label: "Allow", kind: "allow_once" }] });
+		expect(snapshot.activities.find((activity) => activity.kind === "approval")).toMatchObject({ status: "pending", requestId: "r1", detail: { toolKind: "switch_mode", input: { plan: "1. Run tests" } }, decisions: [{ id: "allow", label: "Allow", kind: "allow_once" }] });
 	});
 
 	it.each(["draft", "opening"])("stops calling a side chat %s once its first turn starts", (state) => {

@@ -333,7 +333,7 @@ func TestACPAskPermissionReachesThePersonInBypass(t *testing.T) {
 					Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Which database?"))}},
 				Options: []acpsdk.PermissionOption{
 					{OptionId: "postgres", Name: "Postgres", Kind: acpsdk.PermissionOptionKindAllowOnce},
-					{OptionId: "sqlite", Name: "SQLite", Kind: acpsdk.PermissionOptionKindAllowOnce},
+					{OptionId: "skip", Name: "Skip", Kind: acpsdk.PermissionOptionKindRejectOnce},
 				},
 			})
 			done <- response
@@ -342,6 +342,11 @@ func TestACPAskPermissionReachesThePersonInBypass(t *testing.T) {
 		case event := <-conv.events:
 			if event.Kind != ports.ChatEventApprovalRequested || event.Summary != "Which database?" || len(event.Decisions) != 2 {
 				t.Errorf("noFileEdits=%v: asked %+v", noFileEdits, event)
+			}
+			for _, decision := range event.Decisions {
+				if decision.Kind != "" {
+					t.Errorf("answer %q is called %q, which the app shows in its place", decision.Label, decision.Kind)
+				}
 			}
 		case response := <-done:
 			t.Errorf("noFileEdits=%v: answered without asking: %+v", noFileEdits, response.Outcome)

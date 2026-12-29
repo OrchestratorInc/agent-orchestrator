@@ -162,9 +162,11 @@ func (c *conversation) RequestPermission(
 	for _, option := range params.Options {
 		id := string(option.OptionId)
 		raw, _ := json.Marshal(option)
-		decisions = append(decisions, ports.ChatDecisionOption{
-			ID: id, Label: option.Name, Kind: ports.ChatDecisionKind(option.Kind), Raw: raw,
-		})
+		decision := ports.ChatDecisionOption{ID: id, Label: option.Name, Raw: raw}
+		if !asksPerson {
+			decision.Kind = ports.ChatDecisionKind(option.Kind)
+		}
+		decisions = append(decisions, decision)
 	}
 	summary := "Permission required"
 	if params.ToolCall.Title != nil && strings.TrimSpace(*params.ToolCall.Title) != "" {
