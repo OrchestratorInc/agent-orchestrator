@@ -22,7 +22,7 @@ afterEach(() => {
 async function show(signIn: Partial<CloudSessionSignIn>, url: string, inBrowser = true) {
 	const client = {
 		baseUrl: "https://cloud.test",
-		listSessionSignIns: async () => ({ signIns: [{ id: "in-1", kind: "website", name: "acme.test", state: "asked", ...signIn }] }),
+		listSessionSignIns: async () => ({ signIns: [{ id: "in-1", kind: "website", name: "acme.test", state: "asked", updatedAt: "2026-01-01T00:00:00Z", ...signIn }] }),
 		createSignInLink: async () => ({ url, expiresAt: "" }),
 	} as unknown as CloudClient;
 	await act(async () => {
@@ -44,7 +44,15 @@ describe("SignInNeededBanner", () => {
 		await show({}, "https://cloud.test.evil.example/sign-in/link-1");
 		await act(async () => banner().onPress?.());
 		expect(fixtures.openURL).not.toHaveBeenCalled();
-		expect(banner().body).toContain("Try again");
+		expect(banner().body).toContain("not on this Orchestrator Cloud");
+	});
+
+	it("says that the sign-in in the browser failed", async () => {
+		await show({}, "https://cloud.test/sign-in/link-1");
+		await act(async () => banner().onPress?.());
+		const client = { baseUrl: "https://cloud.test", listSessionSignIns: async () => ({ signIns: [{ id: "in-1", kind: "website", name: "acme.test", state: "asked", problem: "timed_out", updatedAt: "2026-01-01T00:10:00Z" }] }) } as unknown as CloudClient;
+		await act(async () => renderer!.update(<SignInNeededBanner client={client} inBrowser orgId="org-1" sessionId="s-1" version="2" />));
+		expect(banner().body).toBe("The window closed because nobody used it.");
 	});
 
 	it("offers nothing where the control plane makes no links", async () => {

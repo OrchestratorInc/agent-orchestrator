@@ -95,6 +95,7 @@ export function SignInScreen({ baseUrl, orgId, sessionId, signInId, hintId, onLe
 			send({ type: "ping", ts: performance.now() });
 		}, PING_MS);
 		const connect = async () => {
+			onPageRef.current("");
 			const endpoint = await aoBridge.cloudCp.desktopEndpoint(baseUrl, orgId, sessionId).catch(() => null);
 			if (ended) return;
 			if (!endpoint) return again();

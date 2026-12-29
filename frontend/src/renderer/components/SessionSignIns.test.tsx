@@ -27,14 +27,14 @@ function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Reco
 		server = { ...server, ...after[step.action] };
 		return server;
 	});
-	const client = new QueryClient();
-	const ui = () => (
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const ui = (version: string) => (
 		<QueryClientProvider client={client}>
-			<SessionSignIns inBrowser={inBrowser} orgId="org-1" sessionId="s-1" version="1" />
+			<SessionSignIns inBrowser={inBrowser} orgId="org-1" sessionId="s-1" version={version} />
 		</QueryClientProvider>
 	);
-	const { rerender } = render(ui());
-	return () => rerender(ui());
+	const { rerender } = render(ui("1"));
+	return (version = "1") => rerender(ui(version));
 }
 
 const steps = () => cloud.stepSessionSignIn.mock.calls.map((call) => call[3]);
@@ -63,6 +63,61 @@ describe("SessionSignIns", () => {
 		expect(within(dialog).queryByRole("button", { name: "Cancel" })).toBeNull();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
 		expect(steps()).toEqual([{ action: "close" }]);
+	});
+
+	it("says so when Cancel came too late", async () => {
+		renderSignIns({ state: "saving" }, { close: { state: "signed_in", saved: true } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+		const dialog = await screen.findByRole("dialog", { name: "The agent already has this sign-in" });
+		expect(dialog).toHaveTextContent("It is also saved for your next sessions.");
+		await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("shows on the card that Cancel failed, and still says so once the agent has the sign-in", async () => {
+		renderSignIns({ state: "saving" });
+		cloud.stepSessionSignIn.mockRejectedValue(new Error("offline"));
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+		expect(await within(await screen.findByTestId("sign-in-card")).findByRole("alert")).toBeVisible();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		server = { ...server, state: "signed_in" };
+		expect(await screen.findByRole("dialog", { name: "The agent already has this sign-in" }, { timeout: 4_500 })).toBeVisible();
+	});
+
+	it("keeps the window and the Save tick when Done fails", async () => {
+		renderSignIns({ state: "open" });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("checkbox", { name: "Save for next time" }));
+		cloud.stepSessionSignIn.mockRejectedValueOnce(new Error("offline"));
+		await userEvent.click(screen.getByRole("button", { name: "Done" }));
+		expect(await screen.findByRole("alert")).toBeVisible();
+		expect(screen.getByTestId("sign-in-screen")).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "Done" }));
+		await waitFor(() => expect(steps()).toEqual([1, 2].map(() => ({ action: "finish", windowId: "window-1", save: true }))));
+	});
+
+	it("keeps the open window when reading the list again fails", async () => {
+		const again = renderSignIns({ state: "open" });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		cloud.listSessionSignIns.mockClear();
+		cloud.listSessionSignIns.mockRejectedValue(new Error("offline"));
+		again("2");
+		await waitFor(() => expect(cloud.listSessionSignIns).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.getByTestId("sign-in-screen")).toBeVisible();
+	});
+
+	it("stops sending the person to their browser once the sign-in there failed", async () => {
+		const again = renderSignIns({}, {}, true);
+		cloud.createSignInLink.mockResolvedValue({ url: "https://cloud.test/sign-in/link-1", expiresAt: "" });
+		await userEvent.click(await screen.findByRole("button", { name: "Authorize acme.test" }));
+		expect(await screen.findByText(/Go on in your browser/)).toBeVisible();
+		server = { ...server, problem: "timed_out", updatedAt: "2026-01-01T00:10:00Z" };
+		again("2");
+		expect(await screen.findByText("The window closed because nobody used it.")).toBeVisible();
+		expect(screen.queryByText(/Go on in your browser/)).toBeNull();
 	});
 
 	it("asks for nothing without a version, as for anyone but the session's starter", async () => {

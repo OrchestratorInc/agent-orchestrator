@@ -795,7 +795,7 @@ export type CloudSessionLive = {
 	signInsVersion?: string;
 };
 
-export type CloudSessionSignIn = { id: string; kind?: string; name: string; state: string; problem?: string };
+export type CloudSessionSignIn = { id: string; kind?: string; name: string; state: string; problem?: string; updatedAt?: string };
 
 /** A person the control plane names. */
 export type CloudPersonRef = { userId: string; name: string };

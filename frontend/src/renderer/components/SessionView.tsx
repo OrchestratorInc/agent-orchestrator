@@ -96,6 +96,8 @@ import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
+import { TerminalSignIns } from "./SessionSignIns";
+import { SIGN_IN_LINKS_FEATURE } from "../../../../packages/shared/cloud/sign-in-link";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
@@ -199,7 +201,7 @@ import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
-import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
+import { CLOUD_DESKTOP_FEATURE, SAVED_SIGN_INS_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { takeCloudPaneSplit } from "../lib/cloud-pane";
 import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
@@ -4516,6 +4518,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
+						{session?.cloud && !showChatSurface && !session.isTerminated && sessionOffering.features.includes(SAVED_SIGN_INS_FEATURE) ? (
+							<TerminalSignIns key={session.id} inBrowser={sessionOffering.features.includes(SIGN_IN_LINKS_FEATURE)} orgId={session.cloud.orgId} sessionId={session.id} />
+						) : null}
 						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
