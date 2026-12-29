@@ -112,6 +112,89 @@ func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since 
 	return out, nil
 }
 
+// ChatWork reads who a session's work is for from its chat.
+func (s *Store) ChatWork(ctx context.Context, id domain.SessionID) (domain.ChatWork, error) {
+	conversation, err := s.ConversationForSession(ctx, id)
+	if errors.Is(err, ErrConversationNotFound) {
+		return domain.ChatWork{}, nil
+	}
+	if err != nil {
+		return domain.ChatWork{}, err
+	}
+	turns, err := s.qr.ListChatWorkTurns(ctx, conversation.ID)
+	if err != nil {
+		return domain.ChatWork{}, errors.Errorf("list turns of %s: %w", id, err)
+	}
+	messages, err := s.qr.ListChatWorkMessages(ctx, conversation.ID)
+	if err != nil {
+		return domain.ChatWork{}, errors.Errorf("list who wrote to %s: %w", id, err)
+	}
+	steers, err := s.qr.ListChatWorkSteers(ctx, conversation.ID)
+	if err != nil {
+		return domain.ChatWork{}, errors.Errorf("list who joined turns of %s: %w", id, err)
+	}
+	var work domain.ChatWork
+	from := map[string]domain.ChatWorkTurn{}
+	add := func(turnID string, origin domain.MessageOrigin, senderKind string, sender string, authored bool, at time.Time) {
+		turn := from[turnID]
+		switch {
+		case senderKind == string(domain.KindOrchestrator):
+			turn.Orchestrator = true
+		case sender == "" && domain.UserSentMessage(origin, sender, authored):
+			turn.User = true
+			work.UserWrote = laterOf(work.UserWrote, at)
+		default:
+			turn.Automatic = true
+			at = time.Time{}
+		}
+		from[turnID] = turn
+		work.LastWrote = laterOf(work.LastWrote, at)
+	}
+	for _, m := range messages {
+		if strings.HasPrefix(m.ClientMessageID, ports.ChatInputAnswerPrefix) {
+			continue
+		}
+		at := laterOf(m.CreatedAt, m.StartedAt.Time)
+		if m.Joined != 0 {
+			at = laterOf(m.CreatedAt, m.CompletedAt.Time)
+		}
+		add(m.TurnID, m.Origin, m.SenderKind, m.SenderSessionID, m.AuthoredByUser != 0, at)
+		work.UserWaits = work.UserWaits || (from[m.TurnID].User && m.TurnState == string(domain.TurnStateQueued))
+	}
+	for _, a := range steers {
+		var detail struct {
+			Origin          domain.MessageOrigin `json:"origin"`
+			AuthoredByUser  bool                 `json:"authoredByUser"`
+			SenderSessionID string               `json:"senderSessionId"`
+			ClientMessageID string               `json:"clientMessageId"`
+		}
+		if json.Unmarshal([]byte(a.DetailJson), &detail) == nil && !strings.HasPrefix(detail.ClientMessageID, ports.ChatInputAnswerPrefix) {
+			add(a.TurnID, detail.Origin, a.SenderKind, detail.SenderSessionID, detail.AuthoredByUser, a.CreatedAt)
+		}
+	}
+	for _, t := range turns {
+		if t.RetryOf != "" {
+			again, joined := from[t.RetryOf], from[t.ID]
+			again.User = again.User || joined.User
+			from[t.ID] = again
+		}
+		turn := from[t.ID]
+		turn.StartedAt = t.RequestedAt
+		if t.StartedAt.Valid {
+			turn.StartedAt = t.StartedAt.Time
+		}
+		work.Turns = append(work.Turns, turn)
+	}
+	return work, nil
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 func turnUnfinished(state string) bool {
 	return state == string(domain.TurnStateQueued) || state == string(domain.TurnStateRunning)
 }

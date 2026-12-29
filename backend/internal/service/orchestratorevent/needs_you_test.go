@@ -50,6 +50,9 @@ func (r *needsRig) next(prefix string) string {
 
 func (r *needsRig) chat(id domain.SessionID, scope domain.ConversationScope) string {
 	r.t.Helper()
+	if chat, err := r.store.ConversationForSession(r.ctx, id); err == nil {
+		return chat.ID
+	}
 	c, err := r.store.CreateConversation(r.ctx, "conv-"+string(id), scope, "proj", id, r.now)
 	r.must(err)
 	return c.ID
@@ -639,6 +642,154 @@ func TestAWorkerThatAskedAndThenStoppedSilentlyIsNoticed(t *testing.T) {
 				t.Fatalf("silent reports = %+v, want %d", got, tc.silent)
 			}
 		})
+	}
+}
+
+// works runs a turn of the worker with a message from someone, or a turn of its own without one, and leaves it running.
+func (r *questionRig) works(turn string, msg *domain.ConversationMessage) {
+	r.t.Helper()
+	r.now = r.now.Add(time.Second)
+	if msg == nil {
+		r.must(r.store.AdoptProviderTurn(r.ctx, r.chatID, r.worker, "gen", turn, "p-"+turn, r.now))
+		return
+	}
+	r.chatTurn(r.chatID, r.worker, turn, *msg)
+}
+
+// joinsWork sends a message straight into the worker's running turn.
+func (r *questionRig) joinsWork(turn, sender string) {
+	r.t.Helper()
+	id := r.next("join")
+	detail, err := json.Marshal(map[string]any{"event": "steer", "origin": "human", "senderSessionId": sender, "authoredByUser": sender != "", "clientMessageId": id})
+	r.must(err)
+	r.must(r.store.UpsertActivity(r.ctx, r.chatID, "p-"+turn, domain.ConversationActivity{
+		ID: id, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Detail: detail, ProviderItemID: id,
+	}, r.now))
+}
+
+func TestWorkerQuestionGoesToWhoeverTheWorkIsFor(t *testing.T) {
+	user := &domain.ConversationMessage{Origin: domain.MessageOriginHuman}
+	automatic := &domain.ConversationMessage{Origin: domain.MessageOriginAutomation}
+	for name, tc := range map[string]struct {
+		work   func(r *questionRig, orchestrator *domain.ConversationMessage)
+		toUser bool
+	}{
+		"the user's message": {toUser: true, work: func(r *questionRig, _ *domain.ConversationMessage) { r.works("user", user) }},
+		"the orchestrator's message after it": {work: func(r *questionRig, orchestrator *domain.ConversationMessage) {
+			r.works("user", user)
+			r.settleTurn(r.chatID, "user", domain.TurnStateCompleted)
+			r.works("orchestrator", orchestrator)
+		}},
+		"an automatic message after the user's turn": {work: func(r *questionRig, _ *domain.ConversationMessage) {
+			r.works("user", user)
+			r.settleTurn(r.chatID, "user", domain.TurnStateCompleted)
+			r.works("ci", automatic)
+		}},
+		"an automatic message during the user's turn": {toUser: true, work: func(r *questionRig, _ *domain.ConversationMessage) {
+			r.works("user", user)
+			r.must(r.store.UpsertActivity(r.ctx, r.chatID, "p-user", domain.ConversationActivity{
+				ID: "ci", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, ProviderItemID: "ci", Detail: []byte(`{"event":"steer","origin":"automation"}`),
+			}, r.now))
+		}},
+		"a background command of the user's work": {toUser: true, work: func(r *questionRig, _ *domain.ConversationMessage) {
+			r.works("user", user)
+			r.settleTurn(r.chatID, "user", domain.TurnStateCompleted)
+			r.works("ci", automatic)
+			r.settleTurn(r.chatID, "ci", domain.TurnStateCompleted)
+			r.works("background", nil)
+		}},
+		"a background command of the orchestrator's work": {work: func(r *questionRig, _ *domain.ConversationMessage) { r.works("background", nil) }},
+		"the answer to a card in the user's turn": {toUser: true, work: func(r *questionRig, _ *domain.ConversationMessage) {
+			r.works("user", user)
+			r.settleTurn(r.chatID, "user", domain.TurnStateCompleted)
+			r.works("answer", &domain.ConversationMessage{Origin: domain.MessageOriginHuman, ClientMessageID: ports.ChatInputAnswerPrefix + "1"})
+		}},
+		"the user joined the orchestrator's turn": {toUser: true, work: func(r *questionRig, orchestrator *domain.ConversationMessage) {
+			r.works("orchestrator", orchestrator)
+			r.joinsWork("orchestrator", "")
+		}},
+		"the turn after one the user joined": {work: func(r *questionRig, orchestrator *domain.ConversationMessage) {
+			r.works("orchestrator", orchestrator)
+			r.joinsWork("orchestrator", "")
+			r.settleTurn(r.chatID, "orchestrator", domain.TurnStateCompleted)
+			r.works("ci", automatic)
+		}},
+		"the orchestrator joined its own turn": {work: func(r *questionRig, orchestrator *domain.ConversationMessage) {
+			r.works("orchestrator", orchestrator)
+			r.joinsWork("orchestrator", string(r.orchestratorID()))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newQuestionRig(t)
+			tc.work(r, &domain.ConversationMessage{Origin: domain.MessageOriginHuman, AuthoredByUser: true, SenderSessionID: string(r.orchestratorID())})
+			r.now = r.now.Add(time.Second)
+			r.question("Which region?")
+			for _, when := range []string{"asked", "after a restart"} {
+				if tc.toUser {
+					r.userSees(when, 1, 1)
+					r.wakes(when, 0)
+				} else {
+					r.userSees(when, 0, 0)
+					r.wakes(when, 1)
+				}
+				r.restart()
+				r.pass()
+			}
+		})
+	}
+	t.Run("the user writes while the orchestrator has it", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.works("ci", automatic)
+		r.question("Which region?")
+		r.userSees("held", 0, 0)
+		r.now = r.now.Add(time.Second)
+		r.joinsWork("ci", "")
+		r.pass()
+		r.userSees("handed over", 1, 1)
+		r.restart()
+		r.settleTurn(r.chatID, "ci", domain.TurnStateCompleted)
+		r.works("next", automatic)
+		r.pass()
+		r.userSees("stays the user's", 1, 1)
+		r.wakes("woken once, before the user wrote", 1)
+	})
+}
+
+func TestBlockedReportOnTheUsersWorkIsOnlyTheirs(t *testing.T) {
+	r := newQuestionRig(t)
+	r.works("user", &domain.ConversationMessage{Origin: domain.MessageOriginHuman})
+	r.v2report(reportsvc.CreateInput{SessionID: r.worker, State: domain.ReportBlocked, Note: "Need the staging API key."})
+	r.wants("at once", domain.NeedsYouStuck)
+	r.settleTurn(r.chatID, "user", domain.TurnStateCompleted)
+	r.pass()
+	r.restart()
+	r.afterGather()
+	r.pass()
+	r.userSees("asked once", 1, 1)
+	r.wants("asked once", domain.NeedsYouQuestion)
+	if len(r.cards) != 1 {
+		t.Fatalf("cards = %q", r.cards)
+	}
+	r.wakes("the user's own business", 0)
+	r.v2report(reportsvc.CreateInput{SessionID: r.session(domain.KindWorker), State: domain.ReportBlocked, Note: "No disk space."})
+	r.afterGather()
+	r.wakes("another worker is blocked", 1)
+	wantContextOnly(t, r.delivery.sent[0].message, []string{"No disk space."}, []string{"Need the staging API key."})
+}
+
+func TestBlockedReportTheUserAlreadyAnsweredDoesNotWakeTheOrchestrator(t *testing.T) {
+	r := newQuestionRig(t)
+	r.works("ci", &domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
+	r.v2report(reportsvc.CreateInput{SessionID: r.worker, State: domain.ReportBlocked, Note: "Need the staging API key."})
+	r.now = r.now.Add(time.Second)
+	r.joinsWork("ci", "")
+	r.pass()
+	r.afterGather()
+	r.pass()
+	r.wakes("the user wrote before the wake", 0)
+	r.userSees("answered", 0, 0)
+	if len(r.cards) != 0 {
+		t.Fatalf("cards = %q", r.cards)
 	}
 }
 

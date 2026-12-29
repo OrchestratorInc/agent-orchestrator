@@ -33,6 +33,7 @@ type NeedsYouStore interface {
 	WakeTurnEnded(ctx context.Context, turnID string) (bool, error)
 	RequestShown(ctx context.Context, id domain.SessionID, requestID string) (bool, error)
 	ListChatEntries(ctx context.Context, id domain.SessionID, since time.Time) ([]domain.ChatEntry, error)
+	ChatWork(ctx context.Context, id domain.SessionID) (domain.ChatWork, error)
 }
 
 // NeedsYou lists what waits for the user in an orchestrator's project.
@@ -65,6 +66,8 @@ type need struct {
 	undismissed bool
 	// handled is set while the orchestrator still works on the news.
 	handled bool
+	// direct is set for the user's own business with a worker, which the orchestrator does not handle.
+	direct bool
 }
 
 // List returns a project's open items: permission requests first, then the longest wait first.
@@ -174,7 +177,7 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 				item.others = append(item.others, domain.SettledInteraction{CreatedAt: other.Since})
 			}
 		}
-		if !item.handled && (item.Kind != domain.NeedsYouStuck || !hasOrchestrator || n.overdue(item.Since) || !chat.working(item.source)) {
+		if !item.handled && (item.Kind != domain.NeedsYouStuck || item.direct || !hasOrchestrator || n.overdue(item.Since) || !chat.working(item.source)) {
 			out = append(out, item)
 		}
 	}
@@ -351,10 +354,17 @@ func (n *NeedsYou) failures(ctx context.Context, workers map[domain.SessionID]do
 			} else if asked {
 				continue
 			}
+			work, err := n.store.ChatWork(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if work.UserWaits || work.LastWrote.After(report.CreatedAt) {
+				continue
+			}
 			item = workerNeed(rec, domain.NeedsYouStuck, string(id), cmp.Or(report.Note, report.Message), report.CreatedAt)
-			item.source = "report:" + report.ID
+			item.source, item.direct = "report:"+report.ID, report.UserKnows()
 			waiting := report.DeliveryState == domain.ReportPending || report.DeliveryState == domain.ReportClaimed
-			item.handled = delivers && waiting && !n.overdue(report.CreatedAt) && !rec.StartedByUser && report.FilterDecision != domain.ReportFilterHold
+			item.handled = delivers && waiting && !n.overdue(report.CreatedAt) && !rec.StartedByUser && !item.direct && report.FilterDecision != domain.ReportFilterHold
 		default:
 			continue
 		}

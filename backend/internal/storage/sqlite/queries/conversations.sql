@@ -3107,3 +3107,31 @@ WHERE a.conversation_id = sqlc.arg(conversation_id) AND a.kind = 'system'
       WHERE noted.conversation_id = sqlc.arg(conversation_id) AND noted.created_at >= sqlc.arg(since) AND noted.turn_id IS NOT NULL
   ))
 ORDER BY a.sequence;
+
+-- The turns of a chat that began, in the order they ran. One a queued message left to join another is not a turn of its own.
+-- name: ListChatWorkTurns :many
+SELECT id, requested_at, started_at, CAST(COALESCE(retry_of_turn_id, '') AS TEXT) AS retry_of
+FROM conversation_turns
+WHERE conversation_id = sqlc.arg(conversation_id) AND promoted_to_turn_id IS NULL AND (started_at IS NOT NULL OR state = 'running')
+ORDER BY COALESCE(started_at, requested_at), rowid;
+
+-- Who sent each message of a chat, the turn it was for, and when it reached the agent. A continuation is no message of its own.
+-- name: ListChatWorkMessages :many
+SELECT CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS turn_id, m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(COALESCE(sender.kind, '') AS TEXT) AS sender_kind, m.client_message_id, m.created_at,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, t.started_at, t.completed_at,
+       CAST(t.promoted_to_turn_id IS NOT NULL AS INTEGER) AS joined
+FROM conversation_messages m
+LEFT JOIN conversation_turns t ON t.id = m.turn_id
+LEFT JOIN sessions sender ON sender.id = m.sender_session_id
+WHERE m.conversation_id = sqlc.arg(conversation_id) AND m.role = 'user' AND m.continuation = 0
+  AND t.retry_of_turn_id IS NULL AND COALESCE(t.state, '') <> 'cancelled';
+
+-- The same for messages sent straight into a running turn.
+-- name: ListChatWorkSteers :many
+SELECT CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS turn_id, a.detail_json,
+       CAST(COALESCE(sender.kind, '') AS TEXT) AS sender_kind, a.created_at
+FROM conversation_activities a
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+LEFT JOIN sessions sender ON sender.id = json_extract(a.detail_json, '$.senderSessionId')
+WHERE a.conversation_id = sqlc.arg(conversation_id) AND a.kind = 'system' AND json_extract(a.detail_json, '$.event') = 'steer';

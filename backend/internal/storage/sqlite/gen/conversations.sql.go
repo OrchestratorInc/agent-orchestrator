@@ -1991,6 +1991,156 @@ func (q *Queries) ListChatEntryMessages(ctx context.Context, arg ListChatEntryMe
 	return items, nil
 }
 
+const listChatWorkMessages = `-- name: ListChatWorkMessages :many
+SELECT CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS turn_id, m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(COALESCE(sender.kind, '') AS TEXT) AS sender_kind, m.client_message_id, m.created_at,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, t.started_at, t.completed_at,
+       CAST(t.promoted_to_turn_id IS NOT NULL AS INTEGER) AS joined
+FROM conversation_messages m
+LEFT JOIN conversation_turns t ON t.id = m.turn_id
+LEFT JOIN sessions sender ON sender.id = m.sender_session_id
+WHERE m.conversation_id = ?1 AND m.role = 'user' AND m.continuation = 0
+  AND t.retry_of_turn_id IS NULL AND COALESCE(t.state, '') <> 'cancelled'
+`
+
+type ListChatWorkMessagesRow struct {
+	TurnID          string
+	Origin          domain.MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  int64
+	SenderKind      string
+	ClientMessageID string
+	CreatedAt       time.Time
+	TurnState       string
+	StartedAt       sql.NullTime
+	CompletedAt     sql.NullTime
+	Joined          int64
+}
+
+// Who sent each message of a chat, the turn it was for, and when it reached the agent. A continuation is no message of its own.
+func (q *Queries) ListChatWorkMessages(ctx context.Context, conversationID string) ([]ListChatWorkMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkMessages, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatWorkMessagesRow{}
+	for rows.Next() {
+		var i ListChatWorkMessagesRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.Origin,
+			&i.SenderSessionID,
+			&i.AuthoredByUser,
+			&i.SenderKind,
+			&i.ClientMessageID,
+			&i.CreatedAt,
+			&i.TurnState,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Joined,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatWorkSteers = `-- name: ListChatWorkSteers :many
+SELECT CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS turn_id, a.detail_json,
+       CAST(COALESCE(sender.kind, '') AS TEXT) AS sender_kind, a.created_at
+FROM conversation_activities a
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+LEFT JOIN sessions sender ON sender.id = json_extract(a.detail_json, '$.senderSessionId')
+WHERE a.conversation_id = ?1 AND a.kind = 'system' AND json_extract(a.detail_json, '$.event') = 'steer'
+`
+
+type ListChatWorkSteersRow struct {
+	TurnID     string
+	DetailJson string
+	SenderKind string
+	CreatedAt  time.Time
+}
+
+// The same for messages sent straight into a running turn.
+func (q *Queries) ListChatWorkSteers(ctx context.Context, conversationID string) ([]ListChatWorkSteersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkSteers, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatWorkSteersRow{}
+	for rows.Next() {
+		var i ListChatWorkSteersRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.DetailJson,
+			&i.SenderKind,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatWorkTurns = `-- name: ListChatWorkTurns :many
+SELECT id, requested_at, started_at, CAST(COALESCE(retry_of_turn_id, '') AS TEXT) AS retry_of
+FROM conversation_turns
+WHERE conversation_id = ?1 AND promoted_to_turn_id IS NULL AND (started_at IS NOT NULL OR state = 'running')
+ORDER BY COALESCE(started_at, requested_at), rowid
+`
+
+type ListChatWorkTurnsRow struct {
+	ID          string
+	RequestedAt time.Time
+	StartedAt   sql.NullTime
+	RetryOf     string
+}
+
+// The turns of a chat that began, in the order they ran. One a queued message left to join another is not a turn of its own.
+func (q *Queries) ListChatWorkTurns(ctx context.Context, conversationID string) ([]ListChatWorkTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkTurns, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatWorkTurnsRow{}
+	for rows.Next() {
+		var i ListChatWorkTurnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.RetryOf,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConversationBatchedTurns = `-- name: ListConversationBatchedTurns :many
 SELECT id, promoted_to_turn_id, batch_delivery_kind, batch_delivery_steer_id
 FROM conversation_turns

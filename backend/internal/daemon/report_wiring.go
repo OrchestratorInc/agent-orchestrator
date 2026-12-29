@@ -44,8 +44,9 @@ func forwardSessionActivity(changed func(id domain.SessionID, state domain.Activ
 		var payload struct {
 			Activity     domain.ActivityState `json:"activity"`
 			IsTerminated bool                 `json:"isTerminated"`
+			ChatDelta    bool                 `json:"chatDelta"`
 		}
-		if err := json.Unmarshal(e.Payload, &payload); err != nil {
+		if err := json.Unmarshal(e.Payload, &payload); err != nil || payload.ChatDelta {
 			return
 		}
 		changed(domain.SessionID(e.SessionID), payload.Activity, payload.IsTerminated)

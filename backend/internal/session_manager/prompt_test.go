@@ -578,7 +578,7 @@ func TestBuildSystemPrompt_OnlyChatWorkersAskTheirV2OrchestratorFirst(t *testing
 		got := buildSystemPromptText(systemPromptConfig{
 			Role: sessionPromptRoleWorker, Project: promptProject{ID: "mer", Name: "Mercury"}, OrchestratorSessionID: "mer-orchestrator", V2: true, Chat: chat,
 		})
-		if strings.Contains(got, "Your orchestrator sees it first") != chat || strings.Contains(got, "ask questions as Worker Reports says") != chat {
+		if strings.Contains(got, "your orchestrator sees it first") != chat || strings.Contains(got, "ask questions as Worker Reports says") != chat {
 			t.Fatalf("chat = %v:\n%s", chat, got)
 		}
 		if strings.Contains(got, "When you have a question, need a decision, or cannot proceed, run `ao report --blocked") == chat {

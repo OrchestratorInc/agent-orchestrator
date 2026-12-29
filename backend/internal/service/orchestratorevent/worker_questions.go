@@ -26,20 +26,28 @@ const (
 
 func isQuestionReport(id string) bool { return strings.HasPrefix(id, questionReportPrefix) }
 
-// asksOrchestrator reports a worker whose questions its V2 orchestrator sees before the user: not one the user started, a
-// hidden routine's, or another session's.
-func asksOrchestrator(worker, orchestrator domain.SessionRecord) bool {
+// asksInChat reports a worker with a chat that can answer an orchestrator there: not one the user started, or a hidden routine's.
+func asksInChat(worker domain.SessionRecord) bool {
 	return worker.Kind == domain.KindWorker && !worker.IsTerminated && !worker.IsTaskPreparation && !worker.StartedByUser &&
-		worker.RequestedOutput != domain.RequestedOutputRoutine && domain.NormalizeSessionMode(worker.Mode) == domain.SessionModeChat &&
-		orchestrator.ID != "" && (worker.ParentSessionID == "" || worker.ParentSessionID == orchestrator.ID)
+		worker.RequestedOutput != domain.RequestedOutputRoutine && domain.NormalizeSessionMode(worker.Mode) == domain.SessionModeChat
 }
 
-// withOrchestrator reports a worker's question that is still its orchestrator's to answer. It is the user's once the wait is
-// over, the wake failed, or the woken turn ended with the question open.
+// asksOrchestrator reports a worker whose questions its V2 orchestrator sees before the user, while it works for it.
+func asksOrchestrator(worker, orchestrator domain.SessionRecord) bool {
+	return asksInChat(worker) && orchestrator.ID != "" && (worker.ParentSessionID == "" || worker.ParentSessionID == orchestrator.ID)
+}
+
+// withOrchestrator reports a worker's question that is still its orchestrator's to answer. It is the user's when the worker
+// asks for work of theirs or they wrote to it since, and once the wait is over, the wake failed, or the woken turn ended with
+// the question open.
 func (n *NeedsYou) withOrchestrator(ctx context.Context, project domain.ProjectRecord, orchestrator, worker domain.SessionRecord, ask domain.OpenInteraction) (bool, error) {
 	if !n.v2(ctx) || project.Config.Paused || !asksOrchestrator(worker, orchestrator) || ask.Kind != domain.ActivityKindUserInput ||
 		strings.HasPrefix(ask.RequestID, domain.ReportQuestionPrefix) || !n.now().Before(ask.CreatedAt.Add(WorkerQuestionWait)) {
 		return false, nil
+	}
+	work, err := n.store.ChatWork(ctx, worker.ID)
+	if err != nil || !work.ForOrchestrator(ask.CreatedAt) {
+		return false, err
 	}
 	report, found, err := n.store.GetReport(ctx, questionReportPrefix+ask.ID)
 	if err != nil {
@@ -67,6 +75,7 @@ type WorkerQuestionStore interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 	ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
+	SetReportFilterDecision(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, availableAt time.Time) (bool, error)
 	AbandonReportsFrom(ctx context.Context, id domain.SessionID, state domain.ReportState) error
 	NeedsInputNotified(ctx context.Context, id domain.SessionID, since time.Time) (bool, error)
 }
@@ -146,11 +155,16 @@ func (q *WorkerQuestions) isHeld(id domain.SessionID) bool {
 	return q.held[id]
 }
 
-// Changed looks at the questions again when a session starts to wait, or one with a held question changes.
+// Changed looks again when a session starts to wait, or one with a held question or an undelivered blocked report changes.
 func (q *WorkerQuestions) Changed(id domain.SessionID, state domain.ActivityState) {
-	if q.isHeld(id) || state.NeedsInput() {
+	if q.isHeld(id) || state.NeedsInput() || q.blocked(id) {
 		q.d.Poke()
 	}
+}
+
+func (q *WorkerQuestions) blocked(id domain.SessionID) bool {
+	latest, found, err := q.d.Store.GetLatestReportBySession(context.Background(), id)
+	return err == nil && found && latest.State == domain.ReportBlocked && latest.DeliveryState == domain.ReportPending
 }
 
 // NextDue is when the next held question becomes the user's.
@@ -197,16 +211,31 @@ func (q *WorkerQuestions) checkProject(ctx context.Context, project domain.Proje
 	for _, worker := range workers {
 		open := slices.DeleteFunc(slices.Clone(asks), func(ask domain.OpenInteraction) bool { return ask.SessionID != worker.ID })
 		errs = append(errs, q.checkWorker(ctx, project, orchestrator, worker, open))
-		if !project.Config.Paused && len(open) == 0 && worker.Activity.State == domain.ActivityIdle {
-			latest, found, err := q.d.Store.GetLatestReportBySession(ctx, worker.ID)
+		latest, found, err := q.d.Store.GetLatestReportBySession(ctx, worker.ID)
+		if err != nil || !found || latest.State != domain.ReportBlocked {
 			errs = append(errs, err)
-			blocked = blocked || (found && latest.State == domain.ReportBlocked)
+			continue
 		}
+		errs = append(errs, q.leaveToUser(ctx, worker, latest))
+		blocked = blocked || (!project.Config.Paused && len(open) == 0 && worker.Activity.State == domain.ActivityIdle)
 	}
 	if blocked {
 		errs = append(errs, q.askBlocked(ctx, project, workers))
 	}
 	return errors.Join(errs...)
+}
+
+// leaveToUser keeps a blocked report from waking the orchestrator once the user wrote to the worker themselves.
+func (q *WorkerQuestions) leaveToUser(ctx context.Context, worker domain.SessionRecord, report domain.ReportRecord) error {
+	if report.DeliveryState != domain.ReportPending || report.FilterReason != domain.ReportReasonGather {
+		return nil
+	}
+	work, err := q.d.Store.ChatWork(ctx, worker.ID)
+	if err != nil || work.ForOrchestrator(report.CreatedAt) {
+		return err
+	}
+	_, err = q.d.Store.SetReportFilterDecision(ctx, report.ID, domain.ReportFilterRideAlong, domain.ReportReasonUserAsked, domain.ReportHeldUntil)
+	return err
 }
 
 // handOver tells the user about the questions of a worker whose orchestrator had them and can no longer answer.
