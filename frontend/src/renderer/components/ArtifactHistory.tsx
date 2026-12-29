@@ -5,6 +5,7 @@ import { useArtifactVersion, useArtifactVersions, useSyncArtifactVersions, type 
 import { GithubAvatar } from "@aoagents/product-ui";
 import { useQuery } from "@tanstack/react-query";
 import { AgentAvatar } from "./AgentAvatar";
+import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { fileMediaKind } from "../lib/file-media";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { cn } from "../lib/utils";
@@ -189,6 +190,7 @@ export function ArtifactVersionPreview({
 	hostId,
 	onBack,
 	onRestore,
+	pageUrl,
 	path,
 	rawUrl,
 	restoreError,
@@ -204,6 +206,7 @@ export function ArtifactVersionPreview({
 	onBack: () => void;
 	/** Absent when this person only views the file. */
 	onRestore?: () => void;
+	pageUrl?: string;
 	path: string;
 	/** The live file's link, which a local media version loads through. */
 	rawUrl?: string;
@@ -238,6 +241,10 @@ export function ArtifactVersionPreview({
 			{media ? (
 				<div className="flex min-h-0 flex-1 flex-col">
 					<FileMediaPreview active={active} hostId={hostId} kind={media} path={path} sessionId={sessionId} source={{ kind: "artifact", rawUrl, savedVersion: version }} version={version} />
+				</div>
+			) : pageUrl ? (
+				<div className="relative min-h-0 flex-1">
+					<ArtifactPageFrame src={`${pageUrl}${pageUrl.includes("?") ? "&" : "?"}artifactVersion=${version}`} title={path} />
 				</div>
 			) : <div data-artifact-find-content="" data-artifact-find-unavailable={query.data?.truncated ? "partial" : undefined} className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain">
 				{query.isPending ? (
