@@ -302,21 +302,21 @@ func TestCheck_GHMissing(t *testing.T) {
 	if gh.Detail == "" {
 		t.Fatalf("gh.Detail is empty, want a not-found message")
 	}
+	if auth, err := svc.CheckGitHubAuth(context.Background()); err != nil || auth != gh {
+		t.Fatalf("auth = %+v, err = %v, want the missing CLI requirement", auth, err)
+	}
 }
 
-func TestCheckGitHubAuth_IsAdvisory(t *testing.T) {
+func TestCheckGitHubAuth_TimeoutIsNotSignOut(t *testing.T) {
 	catalog := &fakeHarnessCatalog{binary: agentsvc.Info{ID: "claude-code", Label: "Claude Code"}, search: agentsvc.PresenceFound}
-	runner := &fakeCommandRunner{err: errors.New("not logged in")}
+	runner := &fakeCommandRunner{err: context.DeadlineExceeded}
 	svc := NewWithCommandRunner(catalog, executableFinderFunc(lookPathFound(map[string]string{
 		"git": "/usr/bin/git", "gh": "/usr/bin/gh",
 	})), runner)
 
 	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil {
-		t.Fatalf("CheckGitHubAuth() error = %v", err)
-	}
-	if auth.Satisfied || auth.Required {
-		t.Fatalf("github-auth = %+v, want unsatisfied advisory", auth)
+	if err == nil || auth != (Requirement{}) {
+		t.Fatalf("auth = %+v, err = %v, want a failed check without a sign-in requirement", auth, err)
 	}
 	wantCalls := [][]string{
 		{"/usr/bin/gh", "auth", "status", "--active", "--json", "hosts"},
@@ -364,17 +364,18 @@ func TestCheckGitHubAuth_LocalTokenIsFloor(t *testing.T) {
 		`{"hosts":{"github.com":[{"active":true,"state":"error","error":"proxyconnect tcp: connection refused"}]}}`,
 		`{"hosts":{"github.com":[{"active":true,"state":"failure"}]}}`,
 		`invalid json`,
+		`{"hosts":null}`,
 	} {
 		for _, hasToken := range []bool{true, false} {
 			t.Run(output+fmt.Sprint(hasToken), func(t *testing.T) {
 				var tokenErr error
 				if !hasToken {
-					tokenErr = errors.New("no local token")
+					tokenErr = errors.New("credential store locked")
 				}
 				runner := &fakeCommandRunner{stdout: output, errors: []error{nil, tokenErr}}
 				svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{"gh": "/usr/bin/gh"})), runner)
 				auth, err := svc.CheckGitHubAuth(context.Background())
-				if err != nil || auth.Satisfied != hasToken {
+				if (err == nil) != hasToken || auth.Satisfied != hasToken {
 					t.Fatalf("auth = %+v, err = %v, want satisfied=%v", auth, err, hasToken)
 				}
 				if len(runner.argvLog) != 2 || !slices.Equal(runner.argvLog[1], []string{"/usr/bin/gh", "auth", "token"}) {
@@ -404,11 +405,8 @@ func TestCheckGitHubAuth_MissingCommandRunnerDoesNotReportAuthenticated(t *testi
 	svc := NewWithLookPath(&fakeHarnessCatalog{}, lookPathFound(map[string]string{"gh": "/usr/bin/gh"}))
 
 	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil {
-		t.Fatalf("CheckGitHubAuth() error = %v", err)
-	}
-	if auth.Satisfied || auth.Required {
-		t.Fatalf("github-auth = %+v, want unsatisfied advisory", auth)
+	if err == nil || auth != (Requirement{}) {
+		t.Fatalf("auth = %+v, err = %v, want a failed check", auth, err)
 	}
 }
 
@@ -484,7 +482,7 @@ func TestCheckGitHubAuth_EmptyHostsIsSignedOut(t *testing.T) {
 	runner := &fakeCommandRunner{stdout: `{"hosts":{}}`}
 	svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{"gh": "/usr/bin/gh"})), runner)
 	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil || auth.Satisfied {
+	if err != nil || auth.Satisfied || auth.Required || auth.ID != "github-auth" {
 		t.Fatalf("auth = %+v, err = %v", auth, err)
 	}
 	if len(runner.argvLog) != 1 {

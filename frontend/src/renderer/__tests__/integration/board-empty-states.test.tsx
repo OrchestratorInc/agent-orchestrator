@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, type ReactNode } from "react";
@@ -92,6 +92,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
+import { useGitHubLogin } from "../../components/GitHubOnboardingNotice";
+import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { GitHubSetupPanel } from "../../components/FirstRunSteps";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "../../hooks/useShellTerminals";
@@ -288,6 +290,29 @@ describe("global board first launch", () => {
 		expect(await screen.findByText("New project")).toBeInTheDocument();
 		expect(screen.queryByTestId("github-auth-terminal")).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalledWith("/api/v1/system/github-auth/terminal");
+	});
+
+	it("waits for confirmed sign-out before auto-login after a failed GitHub recheck", async () => {
+		const client = new QueryClient();
+		const { queryKey } = githubAuthRequirementQueryOptions;
+		client.setQueryData(queryKey, { id: "github-auth", satisfied: false });
+		respondWith([], [], false);
+		const originalGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (url: string) => {
+			if (url === "/api/v1/shell-terminals") return { data: { shellTerminals: [] } };
+			if (url === "/api/v1/system/github-auth") return { error: { code: "GITHUB_AUTH_CHECK_FAILED" } };
+			return originalGet(url);
+		});
+		const { result } = renderHook(useGitHubLogin, {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+		expect(result.current.terminal).toBeNull();
+		expect(postMock).not.toHaveBeenCalled();
+
+		respondWith([], [], false);
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		await waitFor(() => expect(result.current.terminal?.title).toBe("Connect GitHub"));
 	});
 
 	it("does not open GitHub sign-in when the initial auth check succeeds", async () => {

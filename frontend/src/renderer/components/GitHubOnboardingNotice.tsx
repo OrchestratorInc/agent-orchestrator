@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
-import { useGitHubAuthAutoLoginOffered, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
+import { isConfirmedGitHubSignOut, useGitHubAuthAutoLoginOffered, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { finishOnboardingAction, onboardingActionAttempt, startOnboardingAction, useOnboardingStep } from "../lib/onboarding-telemetry";
 import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../stores/ui-store";
@@ -57,7 +57,7 @@ export function useGitHubLogin() {
 		const attempt = onboardingActionAttempt("gh_sign_in", "gh");
 		void refetchAuthRef.current().then((result) => {
 			// The login ended and GitHub still says signed out.
-			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
+			if (attempt !== undefined && isConfirmedGitHubSignOut(result)) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
 		});
 	}, []);
 	// Signed in, from the terminal or outside the app: the attempt in progress succeeded.
@@ -74,10 +74,10 @@ export function useGitHubLogin() {
 		showGlobalToast(t("startup.githubConnected"));
 		closeTerminal(terminal.handleId, { onSuccess: terminalQuery.clear });
 	}, [auth?.satisfied, closeTerminal, showGlobalToast, t, terminal, terminalQuery.clear]);
+	const confirmedSignedOut = isConfirmedGitHubSignOut(authQuery);
 	useEffect(() => {
 		if (
-			!auth ||
-			auth.satisfied ||
+			!confirmedSignedOut ||
 			gh?.satisfied !== true ||
 			terminal ||
 			startLogin.isPending ||
@@ -88,9 +88,9 @@ export function useGitHubLogin() {
 		autoLogin.markOffered();
 		startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth", auto: true });
 		startLogin.mutate();
-	}, [auth, autoLogin.markOffered, autoLogin.offered, gh?.satisfied, startLogin.isPending, startLogin.mutate, terminal]);
+	}, [autoLogin.markOffered, autoLogin.offered, confirmedSignedOut, gh?.satisfied, startLogin.isPending, startLogin.mutate, terminal]);
 
-	const signedOut = gh?.satisfied === true && Boolean(auth && !auth.satisfied);
+	const signedOut = gh?.satisfied === true && auth?.id === "github-auth" && auth.satisfied === false;
 	useOnboardingStep("github_auth", signedOut);
 
 	const open = () => {
