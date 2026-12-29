@@ -351,3 +351,61 @@ func TestCaptureRecordsNothingWhenTheScanFails(t *testing.T) {
 		t.Fatalf("history once a scan works = %q, notes = %q", got, h.bodies("notes.md"))
 	}
 }
+
+type failedRegisterStore struct{ versionStore }
+
+var errRegisterWrite = errors.New("register write failed")
+
+func (failedRegisterStore) RegisterSavedSessionArtifacts(context.Context, domain.SessionID, time.Time) error {
+	return errRegisterWrite
+}
+
+func TestTrackListsTheFilesWhenRegisteringASavedOneFails(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "report")
+	h.tick()
+	h.register("report.html")
+	h.write("shot.png", "shot")
+	if err := h.store.MarkSessionArtifactSaved(h.ctx, h.sess.ID, domain.SessionArtifactRegistration{Path: "shot.png"}, h.sess.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	h.cap.store = failedRegisterStore{h.store}
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := h.cap.Track(h.ctx, h.sess, rows)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("Track = %+v, %v, want both files", files, err)
+	}
+	if err := h.cap.Scan(h.ctx, h.sess); !errors.Is(err, ErrScanFailed) || !errors.Is(err, errRegisterWrite) {
+		t.Fatalf("Scan = %v, want the registration failure", err)
+	}
+}
+
+func TestTrackListsASavedFileBeyondTheWalkLimitOnceRegistered(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "report")
+	h.tick()
+	h.register("report.html")
+	h.write("shot.png", "shot")
+	if err := h.store.MarkSessionArtifactSaved(h.ctx, h.sess.ID, domain.SessionArtifactRegistration{Path: "shot.png", File: sessionartifacts.Identity(filepath.Join(h.dir, "shot.png"))}, h.sess.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	for i := range sessionartifacts.MaxFiles {
+		h.write(fmt.Sprintf("a%04d.txt", i), "x")
+	}
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := h.cap.Track(h.ctx, h.sess, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(files, func(file domain.SessionArtifactFile) bool { return file.Path == "shot.png" && file.Registered }) {
+		t.Fatalf("the first of %d files listed lacks the saved one", len(files))
+	}
+}

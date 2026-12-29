@@ -46,6 +46,8 @@ var ErrUnsettled = errors.New("artifact file changed during capture")
 // nothing was saved.
 var ErrScanFailed = errors.New("scan artifacts")
 
+var errRegisterSaved = errors.New("register saved artifacts")
+
 type versionStore interface {
 	ListLatestSessionArtifactVersions(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactVersion, error)
 	AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error)
@@ -197,10 +199,15 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 // artifact rows. A file renamed since the last call keeps its row, so its ID,
 // registration and version history move to its new path; a file seen for the
 // first time gets a row. Changes that race another writer are left for the
-// next call, and the files are listed from rows as they were.
+// next call, and the files are listed from rows as they were. So is a failure to
+// register saved files.
 func (c *Capturer) Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
 	files, err := c.track(ctx, sess, rows)
 	if errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		err = nil
+	}
+	if errors.Is(err, errRegisterSaved) {
+		c.logger.Warn("artifact versions: register saved files failed", "session", sess.ID, "err", err)
 		err = nil
 	}
 	return files, err
@@ -268,12 +275,16 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 		return files, nil
 	}
 	if err := c.store.RegisterSavedSessionArtifacts(ctx, sess.ID, c.now().UTC()); err != nil {
-		return files, err
+		return files, errors.Errorf("%w: %w", errRegisterSaved, err)
 	}
-	if updated, err := c.store.ListSessionArtifacts(ctx, sess.ID); err == nil {
-		files = observation.Apply(updated)
+	updated, err := c.store.ListSessionArtifacts(ctx, sess.ID)
+	if err != nil {
+		return files, nil //nolint:nilerr // registered; the next read lists them so
 	}
-	return files, nil
+	if again, err := sessionartifacts.Observe(ctx, dir, sessionartifacts.RegisteredPaths(updated)); err == nil {
+		observation = again
+	}
+	return observation.Apply(updated), nil
 }
 
 // Registering a saved file while nothing else is registered would hide every other file.
