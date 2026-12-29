@@ -5984,7 +5984,7 @@
 	"newTask.cloudModelsFailed": "Не удалось загрузить модели Orchestrator Cloud для {{agent}}. Используйте модель по умолчанию или введите ID модели.",
 	"newTask.cloudModelsRelease": "Модели для {{agent}} {{version}}",
 	"newTask.cloudModelsUnavailable": "В Orchestrator Cloud нет списка моделей для {{agent}}. Используйте модель по умолчанию или введите ID модели.",
-	"newTask.cloudModelsVerified": "Проверены на ваших воркерах Cloud",
+	"newTask.cloudModelsVerified": "Модели для вашего аккаунта",
 	"newTask.cloudModelUnavailable": "{{model}} недоступна для вашей учётной записи {{agent}} в облаке, поэтому не запустится. Выберите другую модель.",
 	"newTask.cloudProjectModelUnavailable": "Модель этого проекта, {{model}}, недоступна для вашей учётной записи {{agent}} в облаке, поэтому задачи используют модель по умолчанию. Измените её в настройках проекта.",
 	"chat.cloudModelUnavailableNotice": "{{model}} недоступна для вашей учётной записи {{agent}} в облаке, поэтому эта сессия использует модель по умолчанию.",

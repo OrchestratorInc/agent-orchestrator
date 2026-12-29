@@ -6005,7 +6005,7 @@
 	"newTask.cloudModelsFailed": "无法加载 Orchestrator Cloud 中 {{agent}} 的模型。请使用默认值或输入模型 ID。",
 	"newTask.cloudModelsRelease": "{{agent}} {{version}} 的模型",
 	"newTask.cloudModelsUnavailable": "Orchestrator Cloud 没有 {{agent}} 的模型列表。请使用默认值或输入模型 ID。",
-	"newTask.cloudModelsVerified": "已在你的云端工作节点上验证",
+	"newTask.cloudModelsVerified": "你的账户可用的模型",
 	"newTask.cloudModelUnavailable": "{{model}} 对你在云端的 {{agent}} 账号不可用，因此无法运行。请选择其他模型。",
 	"newTask.cloudProjectModelUnavailable": "此项目的模型 {{model}} 对你在云端的 {{agent}} 账号不可用，因此其任务使用默认模型。请在项目设置中更改。",
 	"chat.cloudModelUnavailableNotice": "{{model}} 对你在云端的 {{agent}} 账号不可用，因此此会话使用默认模型。",

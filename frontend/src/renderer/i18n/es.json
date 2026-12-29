@@ -6220,7 +6220,7 @@
 	"newTask.cloudModelsFailed": "No se pudieron cargar los modelos de Orchestrator Cloud para {{agent}}. Use el predeterminado o introduzca un ID de modelo.",
 	"newTask.cloudModelsRelease": "Modelos de {{agent}} {{version}}",
 	"newTask.cloudModelsUnavailable": "Orchestrator Cloud no tiene una lista de modelos para {{agent}}. Use el predeterminado o introduzca un ID de modelo.",
-	"newTask.cloudModelsVerified": "Verificado en sus workers en la nube",
+	"newTask.cloudModelsVerified": "Modelos para su cuenta",
 	"newTask.cloudModelUnavailable": "{{model}} no está disponible para tu cuenta de {{agent}} en la nube, así que no funcionará. Elige otro modelo.",
 	"newTask.cloudProjectModelUnavailable": "El modelo de este proyecto, {{model}}, no está disponible para tu cuenta de {{agent}} en la nube, así que sus tareas usan el predeterminado. Cámbialo en la configuración del proyecto.",
 	"chat.cloudModelUnavailableNotice": "{{model}} no está disponible para tu cuenta de {{agent}} en la nube, así que esta sesión usa el modelo predeterminado.",

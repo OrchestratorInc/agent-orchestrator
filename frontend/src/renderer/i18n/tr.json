@@ -6042,7 +6042,7 @@
 	"newTask.cloudModelsFailed": "Orchestrator Cloud'da {{agent}} modelleri yüklenemedi. Varsayılanı kullanın veya bir model kimliği girin.",
 	"newTask.cloudModelsRelease": "{{agent}} {{version}} modelleri",
 	"newTask.cloudModelsUnavailable": "Orchestrator Cloud'da {{agent}} için model listesi yok. Varsayılanı kullanın veya bir model kimliği girin.",
-	"newTask.cloudModelsVerified": "Cloud çalışanlarınızda doğrulandı",
+	"newTask.cloudModelsVerified": "Hesabınız için modeller",
 	"newTask.cloudModelUnavailable": "{{model}}, buluttaki {{agent}} hesabınızda bulunmadığından çalışmaz. Başka bir model seçin.",
 	"newTask.cloudProjectModelUnavailable": "Bu projenin modeli {{model}}, buluttaki {{agent}} hesabınızda bulunmadığından görevleri varsayılanı kullanır. Proje ayarlarından değiştirin.",
 	"chat.cloudModelUnavailableNotice": "Buluttaki {{agent}} hesabınızda {{model}} kullanılamadığı için bu oturum varsayılan modeli kullanıyor.",

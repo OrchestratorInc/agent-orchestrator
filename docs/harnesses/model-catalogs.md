@@ -55,11 +55,11 @@ ordering is preserved.
 New Task in a Cloud project lists the control plane's catalog for the agent
 (`GET /api/cloud/v1/orgs/{orgId}/providers/{agent}/models`), never this
 computer's, so a missing or expired local login does not empty the picker. The
-list is what the next task's worker runs: either a Cloud worker on the same
-CLI version and the user's current credential reported it (`source: worker`,
-"Verified on your Cloud workers"), or it is the list the control plane's pinned
-CLI version supports (`source: release`, "Models for Claude Code 2.1.287"). It
-needs no live worker.
+list is what the next task's worker runs: either the account's own list for the
+same CLI version and the user's current credential, saved at sign-in or reported
+by a Cloud worker (`source: worker`, "Models for your account"), or the list the
+control plane's pinned CLI version supports (`source: release`, "Models for
+Claude Code 2.1.287"). It needs no live worker.
 
 The picker opens on the project's or the agent's default, which sends no
 model; no listed model is picked for the user. A configured, remembered or

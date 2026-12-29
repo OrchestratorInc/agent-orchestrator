@@ -3556,7 +3556,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("GPT-5.6 Sol");
 		await userEvent.click(screen.getByRole("button", { name: "Model" }));
-		expect(screen.getByText("Verified on your Cloud workers")).toBeInTheDocument();
+		expect(screen.getByText("Models for your account")).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
 		await userEvent.click(screen.getByRole("menuitemradio", { name: "High" }));

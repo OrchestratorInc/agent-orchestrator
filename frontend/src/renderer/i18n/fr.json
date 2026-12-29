@@ -6220,7 +6220,7 @@
 	"newTask.cloudModelsFailed": "Impossible de charger les modèles d’Orchestrator Cloud pour {{agent}}. Utilisez la valeur par défaut ou saisissez un identifiant de modèle.",
 	"newTask.cloudModelsRelease": "Modèles de {{agent}} {{version}}",
 	"newTask.cloudModelsUnavailable": "Orchestrator Cloud n’a pas de liste de modèles pour {{agent}}. Utilisez la valeur par défaut ou saisissez un identifiant de modèle.",
-	"newTask.cloudModelsVerified": "Vérifié sur vos workers cloud",
+	"newTask.cloudModelsVerified": "Modèles pour votre compte",
 	"newTask.cloudModelUnavailable": "{{model}} n'est pas disponible pour votre compte {{agent}} dans le cloud et ne fonctionnera pas. Choisissez un autre modèle.",
 	"newTask.cloudProjectModelUnavailable": "Le modèle de ce projet, {{model}}, n'est pas disponible pour votre compte {{agent}} dans le cloud, donc ses tâches utilisent le modèle par défaut. Modifiez-le dans les paramètres du projet.",
 	"chat.cloudModelUnavailableNotice": "{{model}} n'est pas disponible pour votre compte {{agent}} dans le cloud, donc cette session utilise le modèle par défaut.",
