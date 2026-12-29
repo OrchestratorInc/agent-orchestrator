@@ -78,6 +78,7 @@ type APIDeps struct {
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	Notify             func(context.Context, ports.NotificationIntent) error
+	CloudAccess        controllers.CloudAccessStore
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -102,6 +103,7 @@ type APIDeps struct {
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
+	SideArtifacts controllers.SideArtifactOwner
 	BotMentions   controllers.BotMentioner
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
@@ -234,6 +236,7 @@ type API struct {
 	agentAccounts *controllers.AgentAccountsController
 	projects      *controllers.ProjectsController
 	sessions      *controllers.SessionsController
+	cloudAccess   *controllers.CloudAccessController
 	sessionForks  *controllers.SessionForksController
 	automations   *controllers.AutomationsController
 	desktop       *controllers.DesktopWorkspaceController
@@ -312,6 +315,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			SideChats:                deps.SideArtifacts,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShareLinks:               deps.ShareLinks,
@@ -322,7 +326,9 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			LatestMessages:           deps.LatestMessages,
 			ReadStates:               deps.SessionReads,
 			Notify:                   deps.Notify,
+			CloudAccess:              deps.CloudAccess,
 		},
+		cloudAccess:   &controllers.CloudAccessController{Store: deps.CloudAccess},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
@@ -376,13 +382,13 @@ const attachmentUploadHeader = "X-AO-Attachment-Upload"
 // Covers Chrome mode's 120s first-use session consent prompt plus command execution.
 const browserCommandBudget = 3 * time.Minute
 
-// moveCaptureRoute reports a move route that reads a session's whole worktree
-// or fetches origin, either of which can outlast the default request budget.
+// moveCaptureRoute reports a move route that reads a session's whole worktree,
+// fetches origin or waits for a clone, any of which can outlast the request budget.
 // move/targets fetches origin once for each project with the repository.
 func moveCaptureRoute(req *http.Request) bool {
 	switch chi.RouteContext(req.Context()).RoutePattern() {
 	case "/api/v1/sessions/{sessionId}/move/export", "/api/v1/sessions/{sessionId}/move/preview", "/api/v1/sessions/{sessionId}/move/transcript",
-		"/api/v1/sessions/move/targets":
+		"/api/v1/sessions/move/targets", "/api/v1/sessions/move/clone":
 		return true
 	}
 	return false
@@ -537,9 +543,11 @@ func (a *API) Register(root chi.Router) {
 						// over a minute for a large imported Codex thread. A move from
 						// AO Cloud fetches its branch from origin before the spawn.
 						if attachmentUploadRoute(req) ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(timeout, 10*time.Minute)
+						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							budget = max(timeout, 30*time.Minute)
 						}
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
@@ -547,9 +555,14 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
+					// Git ends itself when origin goes quiet; this only bounds a slow connection.
+					if moveCaptureRoute(req) {
+						clone.ServeHTTP(w, req)
+						return
+					}
 					// An import scan reads every local history. Preparing an artifact
 					// snapshot copies and hashes a file of up to 2 GiB within the request.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) || artifactSnapshotWorkRoute(req) {
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}
@@ -597,6 +610,7 @@ func (a *API) Register(root chi.Router) {
 			a.agentAccounts.Register(r)
 			a.projects.Register(r)
 			a.sessions.Register(r)
+			a.cloudAccess.Register(r)
 			a.sessionForks.Register(r)
 			a.automations.Register(r)
 			a.desktop.Register(r)
@@ -686,6 +700,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 	}
 	switch route {
 	case "/api/v1/sessions",
+		"/api/v1/cloud-spawns",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",

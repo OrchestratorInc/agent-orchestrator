@@ -38,7 +38,7 @@ import {
 } from "./reviewCommentView";
 import { markReviewCommentsSent, useSentReviewComments } from "./reviewSent";
 import { rerequestKey } from "./reviewView";
-import { Spinner } from "./Spinner";
+import { LoadingState } from "./LoadingState";
 import { symbols } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
@@ -277,7 +277,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 			<ListSectionHeader label="Comments" count={comments.length ? openComments.length : undefined} />
 			{comments.length === 0 ? (
 				<>
-					{details === "loading" ? <View style={styles.loading}><Spinner accessibilityLabel="Loading comments" /></View> : null}
+					{details === "loading" ? <View style={styles.loading}><LoadingState label="Loading comments" /></View> : null}
 					{details !== "loading" ? <Text style={styles.note}>No comments yet.</Text> : null}
 					{detailsRow}
 				</>

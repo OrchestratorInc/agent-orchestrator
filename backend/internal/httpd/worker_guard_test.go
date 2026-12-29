@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
@@ -47,6 +49,7 @@ func guardedRouter(mode domain.OrchestratorMode, worker bool) http.Handler {
 	}
 	r.Post("/api/v1/sessions/{sessionId}/provider-switch", echo)
 	r.Post("/api/v1/sessions/{sessionId}/conversation/switch-and-continue", echo)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", echo)
 	r.Patch("/api/v1/sessions/{sessionId}/conversation/config-options/{configId}", echo)
 	r.Post("/api/v1/reports", echo)
 	r.Get("/api/v1/sessions", echo)
@@ -161,6 +164,8 @@ func TestWorkerGuardKeepsALargeSubagentBodyIntact(t *testing.T) {
 type guardSessionsFake struct {
 	sessions      map[domain.SessionID]domain.Session
 	orchestrators map[domain.ProjectID]bool
+	unreadable    map[domain.SessionID]bool
+	unlisted      map[domain.ProjectID]bool
 }
 
 func (f guardSessionsFake) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
@@ -172,6 +177,9 @@ func (f guardSessionsFake) Get(_ context.Context, id domain.SessionID) (domain.S
 }
 
 func (f guardSessionsFake) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
+	if f.unlisted[filter.ProjectID] {
+		return nil, errors.New("database is locked")
+	}
 	if f.orchestrators[filter.ProjectID] && filter.OrchestratorOnly && filter.Active != nil && *filter.Active {
 		return []domain.Session{{}}, nil
 	}
@@ -312,5 +320,115 @@ func TestWorkerGuardRefusesUserOnlyRequestsWhenTheModeCannotBeRead(t *testing.T)
 	r.Delete("/api/v1/projects/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	if rec := guardedCall(t, r, http.MethodDelete, "/api/v1/projects/p1", "ao-1", ""); rec.Code < http.StatusInternalServerError {
 		t.Fatalf("project rm with an unreadable mode = %d, want a server error", rec.Code)
+	}
+}
+
+func (f guardSessionsFake) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	if id == "broken" || f.unreadable[id] {
+		return domain.SessionRecord{}, errors.New("database is locked")
+	}
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.SessionRecord, nil
+}
+
+func TestWorkerGuardLetsV2AgentsSwitchOnlyTheirOwnSessions(t *testing.T) {
+	session := func(id domain.SessionID, kind domain.SessionKind, project domain.ProjectID, parent domain.SessionID, ended bool) domain.Session {
+		var s domain.Session
+		s.ID, s.Kind, s.ProjectID, s.ParentSessionID, s.IsTerminated = id, kind, project, parent, ended
+		return s
+	}
+	fake := guardSessionsFake{sessions: map[domain.SessionID]domain.Session{}, orchestrators: map[domain.ProjectID]bool{"p1": true},
+		unreadable: map[domain.SessionID]bool{"unread": true}, unlisted: map[domain.ProjectID]bool{"p3": true}}
+	for _, s := range []domain.Session{
+		session("orch", domain.KindOrchestrator, "p1", "", false),
+		session("old-orch", domain.KindOrchestrator, "p1", "", true),
+		session("other-orch", domain.KindOrchestrator, "p1", "", false),
+		session("worker", domain.KindWorker, "p1", "orch", false),
+		session("sub", domain.KindSubagent, "p1", "worker", false),
+		session("inherited", domain.KindWorker, "p1", "old-orch", false),
+		session("other-worker", domain.KindWorker, "p1", "other-orch", false),
+		session("user-session", domain.KindWorker, "p1", "", false),
+		session("solo", domain.KindWorker, "p2", "", false),
+		session("orch-sub", domain.KindSubagent, "p1", "orch", false),
+		session("orch-sub-sub", domain.KindSubagent, "p1", "orch-sub", false),
+		session("lost-sub", domain.KindSubagent, "p1", "deleted", false),
+		session("unread-sub", domain.KindSubagent, "p1", "unread", false),
+		session("unlisted", domain.KindWorker, "p3", "", false),
+	} {
+		fake.sessions[s.ID] = s
+	}
+	router := func(mode domain.OrchestratorMode) http.Handler {
+		r := chi.NewRouter()
+		r.Use(caller.Middleware)
+		guard := &workerGuard{routes: r, mode: func(context.Context) domain.OrchestratorMode { return mode }, maySwitch: maySwitchCheck(fake)}
+		r.Use(guard.middleware)
+		for key := range switchRoutes {
+			method, pattern, _ := strings.Cut(key, " ")
+			r.Method(method, pattern, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		from, to string
+		want     int
+	}{
+		{"orch", "worker", http.StatusOK},
+		{"orch", "orch", http.StatusOK},
+		{"orch", "inherited", http.StatusOK},
+		{"orch", "missing", http.StatusOK},
+		{"orch", "other-worker", http.StatusForbidden},
+		{"orch", "other-orch", http.StatusForbidden},
+		{"orch", "user-session", http.StatusForbidden},
+		{"orch", "solo", http.StatusForbidden},
+		{"orch", "broken", http.StatusInternalServerError},
+		{"worker", "sub", http.StatusOK},
+		{"worker", "inherited", http.StatusForbidden},
+		{"worker", "orch", http.StatusForbidden},
+		{"solo", "worker", http.StatusOK},
+		{"", "other-worker", http.StatusOK},
+		{"orch", "other-worker%20", http.StatusForbidden},
+		{"orch-sub", "orch-sub", http.StatusOK},
+		{"orch-sub", "orch-sub-sub", http.StatusOK},
+		{"orch-sub", "worker", http.StatusForbidden},
+		{"orch-sub", "solo", http.StatusForbidden},
+		{"orch-sub-sub", "user-session", http.StatusForbidden},
+		{"lost-sub", "user-session", http.StatusForbidden},
+		{"no-record", "user-session", http.StatusForbidden},
+		{"unread-sub", "solo", http.StatusInternalServerError},
+		{"unlisted", "solo", http.StatusInternalServerError},
+	} {
+		for key := range switchRoutes {
+			method, pattern, _ := strings.Cut(key, " ")
+			path := strings.Replace(pattern, "{sessionId}", tc.to, 1)
+			body := `{"targetHarness":"codex"}`
+			if rec := guardedCall(t, router(domain.OrchestratorModeV2), method, path, tc.from, body); rec.Code != tc.want {
+				t.Errorf("%s by %q = %d %s, want %d", path, tc.from, rec.Code, rec.Body, tc.want)
+			}
+			if rec := guardedCall(t, router(domain.OrchestratorModeV1), method, path, tc.from, body); rec.Code != http.StatusOK {
+				t.Errorf("V1 %s by %q = %d, want 200", path, tc.from, rec.Code)
+			}
+		}
+	}
+}
+
+// Every route that reaches a switch or a resume is held to ownership.
+func TestWorkerGuardCoversEverySwitchRoute(t *testing.T) {
+	want := map[string]bool{
+		"POST /api/v1/sessions/{sessionId}/provider-switch":                  true,
+		"POST /api/v1/sessions/{sessionId}/conversation/fresh-session":       true,
+		"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
+		"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
+		"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+	}
+	if !maps.Equal(switchRoutes, want) {
+		t.Fatalf("switch routes = %v, want %v", switchRoutes, want)
+	}
+	loosens := `{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`
+	path := "/api/v1/sessions/ao-2/conversation/fresh-session"
+	if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "ao-1", loosens); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "SWITCH_PERMISSION_USER_ONLY") {
+		t.Fatalf("fresh session with bypassed permissions = %d %s", rec.Code, rec.Body)
 	}
 }

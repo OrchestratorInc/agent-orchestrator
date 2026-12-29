@@ -203,6 +203,7 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	BackgroundCI                      bool
 }
 
 type Automation struct {
@@ -274,6 +275,11 @@ type BotMention struct {
 	CreatedAt       time.Time
 }
 
+type CancelledMove struct {
+	MoveID      string
+	CancelledAt time.Time
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
@@ -292,6 +298,17 @@ type ChatAttachmentLease struct {
 	ReclaimingAtMs sql.NullInt64
 	ReclaimedAtMs  sql.NullInt64
 	Accepting      int64
+}
+
+type CloudSessionAccess struct {
+	CloudSessionID  string
+	OrgID           string
+	Name            string
+	ProjectName     string
+	Request         string
+	OutsideFeedback string
+	State           string
+	AskedAt         time.Time
 }
 
 type CodexAccountSwitch struct {
@@ -474,38 +491,40 @@ type ConversationSteerDelivery struct {
 }
 
 type ConversationTurn struct {
-	ID                    string
-	ConversationID        string
-	HandledBySessionID    domain.SessionID
-	ProviderTurnID        string
-	ControllerGeneration  string
-	State                 domain.TurnState
-	ErrorMessage          string
-	RequestedAt           time.Time
-	StartedAt             sql.NullTime
-	CompletedAt           sql.NullTime
-	DiffJson              string
-	RolledBackAt          sql.NullTime
-	PlanJson              string
-	BranchID              string
-	PromotionStartedAt    sql.NullTime
-	PromotedToTurnID      sql.NullString
-	RetryOfTurnID         sql.NullString
-	HandledByReviewID     sql.NullString
-	UsageLimitResetsAt    sql.NullTime
-	UsageLimitAutoResume  int64
-	UsageLimitResumeError string
-	BatchedInput          int64
-	ProviderInputText     string
-	FailureCode           string
-	BatchDeliveryKind     string
-	BatchDeliverySteerID  string
-	ArtifactsJson         string
-	ReleasedAfterSequence sql.NullInt64
-	ReleasedRank          sql.NullInt64
-	ProviderSwitchJson    string
-	Model                 string
-	ReasoningEffort       string
+	ID                             string
+	ConversationID                 string
+	HandledBySessionID             domain.SessionID
+	ProviderTurnID                 string
+	ControllerGeneration           string
+	State                          domain.TurnState
+	ErrorMessage                   string
+	RequestedAt                    time.Time
+	StartedAt                      sql.NullTime
+	CompletedAt                    sql.NullTime
+	DiffJson                       string
+	RolledBackAt                   sql.NullTime
+	PlanJson                       string
+	BranchID                       string
+	PromotionStartedAt             sql.NullTime
+	PromotedToTurnID               sql.NullString
+	RetryOfTurnID                  sql.NullString
+	HandledByReviewID              sql.NullString
+	UsageLimitResetsAt             sql.NullTime
+	UsageLimitAutoResume           int64
+	UsageLimitResumeError          string
+	BatchedInput                   int64
+	ProviderInputText              string
+	FailureCode                    string
+	BatchDeliveryKind              string
+	BatchDeliverySteerID           string
+	ArtifactsJson                  string
+	ReleasedAfterSequence          sql.NullInt64
+	ReleasedRank                   sql.NullInt64
+	ProviderSwitchJson             string
+	Model                          string
+	ReasoningEffort                string
+	UsageLimitArmVersion           int64
+	UsageLimitRequiresVerification int64
 }
 
 type DeletedSessionAccountUsage struct {
@@ -569,6 +588,11 @@ type ModelUsageEvent struct {
 	BillingProviderSource sql.NullString
 	ServiceTier           sql.NullString
 	ProviderMessageID     sql.NullString
+}
+
+type MoveCloneFolder struct {
+	Path      string
+	CreatedAt time.Time
 }
 
 type Notification struct {
@@ -767,6 +791,25 @@ type PRReviewThread struct {
 	Side         string
 }
 
+type PRSubscription struct {
+	ID           string
+	SessionID    string
+	PRURL        string
+	PRNumber     int64
+	EventsJson   string
+	Note         string
+	HeadSha      string
+	BaselineJson string
+	Status       string
+	DeliveryID   string
+	DeliveryHead string
+	DeliveryCI   string
+	FiredEvent   string
+	FiredSummary string
+	CreatedAt    time.Time
+	ClosedAt     sql.NullTime
+}
+
 type PRURLAlias struct {
 	AliasURL     string
 	CanonicalURL string
@@ -883,6 +926,13 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	ReviewerEffort          string
+	Instructions            string
+}
+
+type ScmViewerLogin struct {
+	Scope string
+	Login string
 }
 
 type Session struct {
@@ -1094,6 +1144,8 @@ type SessionInterfaceTransition struct {
 	SourceAccountID      string
 	TargetAccountID      string
 	DegradedKind         string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 type SessionInterfaceTransitionMessage struct {

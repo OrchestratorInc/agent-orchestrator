@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
-import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-drafts-store";
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
+import { SharedDocumentSelections } from "./SharedArtifactSelection";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
+import { LocalArtifactFileContext } from "./MediaContextMenu";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
@@ -16,6 +18,7 @@ import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
 import { useArtifactZoomRegistration } from "../lib/artifact-zoom";
 import { fileMediaKind } from "../lib/file-media";
+import { LOCAL_HOST } from "../lib/hosts";
 import { cn } from "../lib/utils";
 
 // Mirrors FileContentPane's own canRender* extension checks: a markdown, SVG,
@@ -55,6 +58,7 @@ export function ArtifactFileView({
 	canSend = true,
 	onSent,
 	publishedSlug = null,
+	publishedWithoutComments = false,
 	commentsElsewhere = false,
 	cloud = false,
 	artifactRoot,
@@ -87,6 +91,8 @@ export function ArtifactFileView({
 	onSent?: () => void;
 	/** The file's published link, whose threads its comments are. */
 	publishedSlug?: string | null;
+	/** The file is published on a link that takes no comments. */
+	publishedWithoutComments?: boolean;
 	/** Another view of the file takes its comments (its HTML page, over this hidden view): none here, or both lists would open and close each other. */
 	commentsElsewhere?: boolean;
 	/** Told whenever the file enters or leaves edit mode. */
@@ -107,10 +113,10 @@ export function ArtifactFileView({
 	/** The host's file menu, which takes the mode and action buttons instead of the header. */
 	menuActions?: ArtifactMenuActions;
 }) {
-	const boxes = useFileAnnotation(sessionId, { hostId, source: artifactName, sendMessage });
+	const boxes = useFileAnnotation(sessionId, { draftsKey: commentsElsewhere ? undefined : artifactCommentsKey(sessionId, path, hostId), hostId, source: artifactName, sendMessage });
 	// The file's comments are threads on it (on its link once published), sent to the agent from here.
 	const local = !commentsElsewhere;
-	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name: artifactName, noFeedback, onSent, path, publishedSlug: local ? publishedSlug : null, sendMessage, sessionId });
+	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name: artifactName, noFeedback, onSent, path, publishedSlug: local ? publishedSlug : null, publishedWithoutComments, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
 	const hasThreads = local && queue.threads.length > 0;
 	// Comment mode, from the header's Comments button: a click picks a block of the page.
@@ -134,6 +140,8 @@ export function ArtifactFileView({
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
 	);
+	const onThisComputer = !cloud && (!hostId || hostId === LOCAL_HOST);
+	const localFile = useMemo(() => (onThisComputer ? { sessionId, path } : null), [onThisComputer, sessionId, path]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [mediaDrawn, setMediaDrawn] = useState(false);
 	const [mediaBoxLayer, setMediaBoxLayer] = useState<HTMLElement | null>(null);
@@ -201,7 +209,9 @@ export function ArtifactFileView({
 						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
+						<LocalArtifactFileContext.Provider value={localFile}>
 						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} draftKeys={draftKeys} />
+						</LocalArtifactFileContext.Provider>
 						</LocalMediaDrawnContext.Provider>
 						</LocalMediaCommentsContext.Provider>
 						</LocalMediaBoxLayerContext.Provider>
@@ -211,6 +221,7 @@ export function ArtifactFileView({
 			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}
 			<div className="shrink-0" ref={setFooterHost} />
 			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
+			{cloud ? <SharedDocumentSelections containerRef={scrollRef} path={path} /> : null}
 			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} queue={queue} /> : null}
 			{local ? <LocalUnplacedNote mediaDrawn={mediaDrawn} queue={queue} /> : null}
 		</div>
