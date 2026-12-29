@@ -77,35 +77,37 @@ export const BOT_SEND_HOLD_MS = 1500;
  */
 function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords; replaces: boolean; settled: boolean; sweepAt: number } {
 	const gate = useContext(ChatEntrance);
-	const [state, setState] = useState<{ replaces: boolean; settled: boolean; held?: BotRowWords; until?: number }>(() => {
-		const above = gate?.botRow;
-		if (!above || above.immediate || immediate) return { replaces: Boolean(above), settled: false };
-		return { replaces: true, settled: false, held: above.words, until: above.until ?? Date.now() + BOT_SEND_HOLD_MS };
+	const [above] = useState(() => [...(gate?.botRows ?? [])].at(-1));
+	const [state, setState] = useState<{ settled: boolean; held?: BotRowWords; until?: number }>(() => {
+		if (!above || above.immediate || immediate) return { settled: false };
+		const hold = gate?.botHold;
+		return hold && hold.until > Date.now()
+			? { settled: false, held: hold.words, until: hold.until }
+			: { settled: false, held: above.words, until: Date.now() + BOT_SEND_HOLD_MS };
 	});
-	const [sweepAt] = useState(() => gate?.botRow?.sweepAt ?? Date.now());
-	if (state.held && immediate) setState({ replaces: state.replaces, settled: false });
+	const [row] = useState<BotRow>(() => ({ words: state.held ?? now, immediate, sweepAt: above?.sweepAt ?? Date.now() }));
+	if (state.held && immediate) setState({ settled: false });
 	const held = immediate ? undefined : state.held;
 	const until = held && state.until;
 	const { text, working, resting } = held ?? now;
 	useLayoutEffect(() => {
+		row.words = { text, working, resting };
+		row.immediate = immediate;
 		if (!gate) return;
-		const row: BotRow = { words: { text, working, resting }, immediate, until, sweepAt };
-		gate.botRow = row;
-		return () => {
-			// A row still fading out must not clear the one that replaced it.
-			if (gate.botRow === row) gate.botRow = undefined;
-		};
-	}, [gate, text, working, resting, immediate, until, sweepAt]);
+		if (immediate) gate.botHold = undefined;
+		else if (until !== undefined) gate.botHold = { words: row.words, until };
+	}, [gate, row, text, working, resting, immediate, until]);
+	useLayoutEffect(() => {
+		gate?.botRows.add(row);
+		return () => void gate?.botRows.delete(row);
+	}, [gate, row]);
 	const changes = Boolean(held) && held?.text !== now.text;
 	useEffect(() => {
 		if (until === undefined) return;
-		const timer = window.setTimeout(
-			() => setState((current) => ({ replaces: current.replaces, settled: changes })),
-			Math.max(0, until - Date.now()),
-		);
+		const timer = window.setTimeout(() => setState({ settled: changes }), Math.max(0, until - Date.now()));
 		return () => window.clearTimeout(timer);
 	}, [until, changes]);
-	return { words: held ?? now, replaces: state.replaces, settled: state.settled, sweepAt };
+	return { words: held ?? now, replaces: Boolean(above), settled: state.settled, sweepAt: row.sweepAt };
 }
 
 /** How long a bot's row keeps following a tool call once it finished, unless a new call replaces it. */
