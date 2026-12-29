@@ -339,6 +339,9 @@ func TestV2AuthStatusUsesPrivateServerAndConnections(t *testing.T) {
 }
 
 func TestV2AuthStatusAllowsMigrationBeyondCommandTimeout(t *testing.T) {
+	commandTimeout := authListTimeout
+	authListTimeout = 3 * time.Second
+	t.Cleanup(func() { authListTimeout = commandTimeout })
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)
 	t.Setenv("HOME", t.TempDir())
