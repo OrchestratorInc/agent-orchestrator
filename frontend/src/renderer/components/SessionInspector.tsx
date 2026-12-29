@@ -657,19 +657,33 @@ export const SessionInspector = memo(function SessionInspector({
 	// The cached PR list can predate the PR asked for, so it is read once more before falling back.
 	const unlistedPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined
 		? `${uiKey}\n${resolvedRequestedView}\n${prTabState.sidebar?.key ?? ""}` : undefined;
-	const [prLookup, setPRLookup] = useState(() => ({ key: unlistedPR, askedAt: Date.now(), done: false }));
-	if (prLookup.key !== unlistedPR) setPRLookup({ key: unlistedPR, askedAt: Date.now(), done: false });
+	const newPRLookup = () => ({
+		key: unlistedPR,
+		askedAt: Date.now(),
+		// The cache, unlike the hook's result, does not count the read this render is about to start.
+		midRead: unlistedPR !== undefined && session !== undefined
+			&& inspectorQueryClient.getQueryState(sessionScmSummaryQueryOptions(session.id, hostId, session.cloud?.orgId, cloudBaseUrl).queryKey)?.fetchStatus === "fetching",
+		done: false,
+	});
+	const [prLookup, setPRLookup] = useState(newPRLookup);
+	if (prLookup.key !== unlistedPR) setPRLookup(newPRLookup());
 	const { dataUpdatedAt, errorUpdatedAt, isEnabled: prListEnabled, isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
 	const prListReadable = prListEnabled || (session?.cloud !== undefined && cloudLoading);
 	const awaitingPR = unlistedPR !== undefined && prListReadable && !(prLookup.key === unlistedPR && prLookup.done);
-	const prListReadSinceAsked = Math.max(dataUpdatedAt, errorUpdatedAt) > prLookup.askedAt;
+	const prListBusy = awaitingPR && (prListPending || sidebarScmSummary.isFetching);
+	// A list whose read began before the PR was asked for may predate it; a failed read still ends the wait.
+	const prListAnswered = errorUpdatedAt > prLookup.askedAt || (!prLookup.midRead && dataUpdatedAt > prLookup.askedAt);
 	useEffect(() => {
-		if (!awaitingPR || prListPending || !isInspectorVisible) return;
-		const finish = () => setPRLookup((lookup) => lookup.key === unlistedPR ? { ...lookup, done: true } : lookup);
-		if (prListReadSinceAsked) finish();
+		if (!awaitingPR || prListBusy || !isInspectorVisible) return;
+		const update = (next: Partial<typeof prLookup>) => setPRLookup((lookup) => lookup.key === unlistedPR ? { ...lookup, ...next } : lookup);
+		if (prListAnswered) {
+			update({ done: true });
+			return;
+		}
+		update({ askedAt: Date.now(), midRead: false });
 		// No cleanup: a read with nothing cached makes the list pending again, which would drop its own answer.
-		else void refetchPRList({ cancelRefetch: false }).then(finish);
-	}, [awaitingPR, isInspectorVisible, prListPending, prListReadSinceAsked, refetchPRList, unlistedPR]);
+		void refetchPRList({ cancelRefetch: false }).then(() => update({ done: true }));
+	}, [awaitingPR, isInspectorVisible, prListAnswered, prListBusy, refetchPRList, unlistedPR]);
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;

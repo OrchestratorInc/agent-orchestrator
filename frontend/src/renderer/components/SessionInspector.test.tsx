@@ -9647,9 +9647,11 @@ describe("SessionInspector modular sidebar", () => {
     let listed: SessionPRSummary[] = [];
     let held = Promise.resolve();
     const respond = commonGetsResponder();
-    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/pr"
-      ? held.then(() => ({ data: { prs: listed, linkedPrs: [] } }))
-      : path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path));
+    getMock.mockImplementation((path: string) => {
+      const prs = listed;
+      if (path === "/api/v1/sessions/{sessionId}/pr") return held.then(() => ({ data: { prs, linkedPrs: [] } }));
+      return path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path);
+    });
 
     const first = show();
     act(() => openPR(key, row.url));
@@ -9662,17 +9664,20 @@ describe("SessionInspector modular sidebar", () => {
     expect(openTabs()).toEqual([`pr:${row.url}`]);
     first.unmount();
 
-    // A PR newer than the list this page last read is looked up, not swapped for Files.
+    // A PR newer than the list this page last read, or is reading, is looked up, not swapped for Files.
     useUiStore.setState({ inspectorSessions: {} });
     const late = { ...prSummary(15, "open"), url: "https://github.com/acme/repo/pull/15" };
+    let queries: QueryClient | undefined;
     const second = renderWithQuery(<Host />, undefined, (client) => {
+      queries = client;
       client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
       seedPRSummaries(client, []);
     });
     await act(async () => {});
-    listed = [late];
     let answer = () => {};
     held = new Promise<void>((resolve) => { answer = resolve; });
+    await act(async () => { void queries?.invalidateQueries({ queryKey: sessionScmSummaryQueryKey("sess-1") }); });
+    listed = [late];
     act(() => openPR(key, late.url));
     expect(screen.getByRole("tab", { name: "Loading pull request…" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("pr-tab-pane")).toHaveTextContent("Loading pull request…");
