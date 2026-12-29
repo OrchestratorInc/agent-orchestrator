@@ -76,18 +76,23 @@ func blocksModel(held domain.ConversationTurn, model string, provider any) bool 
 	}
 	// Resolve both names. The limited turn can itself have used a full ID
 	// that the provider lists only by alias. Preserve the saved picker value.
+	ids, canResolve := provider.(ports.ChatModelIDResolver)
 	effective := func(id string) string {
 		if resolver, ok := provider.(ports.ChatModelVariantResolver); ok {
 			if base, split := resolver.ModelVariantBase(id); split {
 				id = base
 			}
 		}
-		if resolver, ok := provider.(ports.ChatModelIDResolver); ok && id != "" {
-			return resolver.EffectiveModelID(id)
+		if canResolve && id != "" {
+			return ids.EffectiveModelID(id)
 		}
 		return id
 	}
 	next, original := effective(model), effective(held.Model)
+	// Without a catalog either literal may itself be the other model's base.
+	if !canResolve && (next == held.Model || original == model) {
+		return true
+	}
 	return next == "" || next == original || (original == "" && held.Model != "")
 }
 
