@@ -112,7 +112,7 @@ func (n *NeedsYou) UserMessage(ctx context.Context, orchestrator domain.SessionR
 		if item.Kind == domain.NeedsYouQuestion && !item.aside && item.ask.RequestID != "" {
 			open = append(open, needsyou.OpenQuestion{
 				Worker: item.SessionName, Link: item.tie.WorkerLink, Since: item.Since, Schema: askSchema(item.ask.Detail), Summary: item.ask.Summary,
-				AnswerWith: fmt.Sprintf("pending_respond (sessionId %s, requestId %s)", item.SessionID, item.ask.RequestID),
+				AnswerWith: fmt.Sprintf("pending_respond (sessionId %s, requestId %s; pending_list has its schema)", item.SessionID, item.ask.RequestID),
 			})
 		}
 	}
