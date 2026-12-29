@@ -197,7 +197,7 @@ func TestDetectAndUpdateServiceInstallHost(t *testing.T) {
 	if running.Status(t.Context()).Supported {
 		t.Fatal("a host without a service is updatable")
 	}
-	unit := "[Service]\nEnvironment=\"AO_TELEMETRY_APP_VERSION=0.16.3\"\nEnvironment=\"AO_TELEMETRY_REMOTE=off\"\nEnvironment=\"DO_NOT_TRACK=1\"\n"
+	unit := "[Service]\nEnvironment=\"AO_TELEMETRY_APP_VERSION=0.16.3\"\nEnvironment=\"AO_TELEMETRY_REMOTE=off\"\nEnvironment=\"DO_NOT_TRACK=1\"\nEnvironment=\"AO_PORT=3012\"\nEnvironment=\"PATH=/svc/a%%b \\\"c\\\"\"\n"
 	if err := os.WriteFile(cli, []byte(unit), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -211,26 +211,51 @@ func TestDetectAndUpdateServiceInstallHost(t *testing.T) {
 	if slices.Contains(args, "--setenv=AO_TELEMETRY_APP_VERSION=0.16.3") {
 		t.Error("the updated host would keep reporting its old version")
 	}
-	want := []string{"/bin/bash", "-c", detect(env).script(), "ao-host-update", cliInstallerURL, "--nightly"}
+	want := []string{"ao-host-update", cliInstallerURL, "--nightly"}
 	if !slices.Equal(args[len(args)-len(want):], want) {
 		t.Errorf("command = %q, want %q", args[len(args)-len(want):], want)
 	}
-	for _, pair := range []string{"PATH=/usr/bin", "AO_PORT=3011", "DO_NOT_TRACK=1", "AO_TELEMETRY_REMOTE=off"} {
+	for _, pair := range []string{`PATH=/svc/a%b "c"`, "AO_PORT=3012", "DO_NOT_TRACK=1", "AO_TELEMETRY_REMOTE=off"} {
 		if !slices.Contains(args, "--setenv="+pair) {
 			t.Errorf("the reinstalled service loses %s: %q", pair, args)
 		}
 	}
-	plist := "<key>AO_TELEMETRY_REMOTE</key>\n\t\t<string>off</string>\n"
+	plist := "<key>AO_TELEMETRY_REMOTE</key>\n\t\t<string>off</string>\n<key>PATH</key>\n<string>/a&amp;b&#34;</string>"
 	if err := os.WriteFile(cli, []byte(plist), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := detect(env).installerEnv(); !slices.Contains(got, "AO_TELEMETRY_REMOTE=off") {
-		t.Errorf("launchd opt-out lost: %q", got)
+	if got := detect(env).installerEnv(); !slices.Contains(got, "AO_TELEMETRY_REMOTE=off") || !slices.Contains(got, `PATH=/a&b"`) || !slices.Contains(got, "AO_PORT=3011") {
+		t.Errorf("launchd service settings lost: %q", got)
 	}
 	if err := os.WriteFile(selfHosted, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if u := detect(env); u.kind != kindSystemd || u.cliFile != "" {
 		t.Errorf("self-hosted service not preferred: %+v", u)
+	}
+}
+
+func TestServiceInstallUpdateReplacesTheRunningDaemon(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("self-hosted services run on macOS and Linux")
+	}
+	home, bin := t.TempDir(), t.TempDir()
+	daemon := filepath.Join(home, ".ao", "host", "current", "resources", "daemon")
+	if err := os.MkdirAll(daemon, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, script := range map[string]string{
+		filepath.Join(daemon, "ao"): "echo \"ao $*\"",
+		filepath.Join(bin, "curl"):  "while [ \"$1\" != -o ]; do shift; done; echo 'echo \"installer $*\"' > \"$2\"",
+	} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // A test stub has to be executable.
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := exec.CommandContext(t.Context(), "bash", "-c", (&Updater{cliFile: "service"}).script(), "ao-host-update", cliInstallerURL, "--nightly").CombinedOutput()
+	if want := "installer --nightly\nao service install\nao stop\nao service install\n"; err != nil || string(out) != want {
+		t.Fatalf("output = %q, %v, want %q", out, err, want)
 	}
 }

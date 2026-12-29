@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"html"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,7 +52,10 @@ fi`
 	cliInstallerURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.sh"
 )
 
-var analyticsEnv = regexp.MustCompile(`Environment="(DO_NOT_TRACK|AO_TELEMETRY_\w+)=([^"\\%]*)"|<key>(DO_NOT_TRACK|AO_TELEMETRY_\w+)</key>\s*<string>([^<&]*)</string>`)
+var (
+	savedEnv        = regexp.MustCompile(`Environment="(PATH|AO_PORT|DO_NOT_TRACK|AO_TELEMETRY_\w+)=((?:[^"\\]|\\.)*)"|<key>(PATH|AO_PORT|DO_NOT_TRACK|AO_TELEMETRY_\w+)</key>\s*<string>([^<]*)</string>`)
+	systemdUnescape = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `%%`, "%", `\n`, "\n", `\r`, "\r")
+)
 
 // Start refuses with these.
 var (
@@ -371,20 +376,33 @@ func (u *Updater) defaultRoot() bool {
 	return want == u.root
 }
 
-func (u *Updater) installerEnv() []string {
-	var env []string
-	for _, name := range []string{"PATH", "HOME", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT"} {
-		if value := u.getenv(name); value != "" {
-			env = append(env, name+"="+value)
+func (u *Updater) serviceEnv() map[string]string {
+	env := map[string]string{}
+	if u.cliFile == "" {
+		return env
+	}
+	data, _ := os.ReadFile(u.cliFile)
+	for _, match := range savedEnv.FindAllStringSubmatch(string(data), -1) {
+		if match[1] != "" {
+			env[match[1]] = systemdUnescape.Replace(match[2])
+		} else {
+			env[match[3]] = html.UnescapeString(match[4])
 		}
 	}
-	if u.cliFile != "" {
-		data, _ := os.ReadFile(u.cliFile)
-		for _, match := range analyticsEnv.FindAllStringSubmatch(string(data), -1) {
-			if name := match[1] + match[3]; name != "AO_TELEMETRY_APP_VERSION" {
-				env = append(env, name+"="+match[2]+match[4])
-			}
+	delete(env, "AO_TELEMETRY_APP_VERSION")
+	return env
+}
+
+func (u *Updater) installerEnv() []string {
+	saved := u.serviceEnv()
+	for _, name := range []string{"PATH", "HOME", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT"} {
+		if value := u.getenv(name); value != "" && saved[name] == "" {
+			saved[name] = value
 		}
+	}
+	env := make([]string, 0, len(saved)+1)
+	for _, name := range slices.Sorted(maps.Keys(saved)) {
+		env = append(env, name+"="+saved[name])
 	}
 	if !u.defaultRoot() {
 		env = append(env, "AO_HOST_INSTALL_DIR="+u.root)
