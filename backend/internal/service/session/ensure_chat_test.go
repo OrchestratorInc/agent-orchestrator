@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1080,5 +1081,127 @@ func TestTodaysFocusFollowsTheWorkATerminalLeft(t *testing.T) {
 				open("opened again", domain.ActivityIdle, domain.OpeningQuestion{Sent: true}, false)
 			})
 		}
+	}
+}
+
+// stoppedWorkFake also remembers whose request a replacement still has to get.
+type stoppedWorkFake struct {
+	*settingsSavingStore
+	mu      sync.Mutex
+	cleared chan struct{}
+}
+
+func (s *stoppedWorkFake) GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settingsSavingStore.GetProject(ctx, id)
+}
+
+func (s *stoppedWorkFake) set(id string, work *domain.StoppedOrchestratorWork) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	project := s.projects[id]
+	project.Config.Identity = &domain.OrchestratorIdentity{StoppedWork: work}
+	s.projects[id] = project
+}
+
+func (s *stoppedWorkFake) SetProjectStoppedWork(_ context.Context, id string, work domain.StoppedOrchestratorWork) error {
+	s.set(id, &work)
+	return nil
+}
+
+func (s *stoppedWorkFake) ClearProjectStoppedWork(_ context.Context, id string, _ domain.SessionID) error {
+	s.set(id, nil)
+	s.cleared <- struct{}{}
+	return nil
+}
+
+type stoppedWorkCommander struct {
+	*notingCommander
+	st *fakeStore
+}
+
+func (c *stoppedWorkCommander) RetireForReplacement(ctx context.Context, id domain.SessionID) error {
+	rec := c.st.sessions[id]
+	rec.IsTerminated = true
+	c.st.sessions[id] = rec
+	return c.notingCommander.RetireForReplacement(ctx, id)
+}
+
+// The request of an orchestrator that was stopped to be replaced reaches the new one, whatever happens in between.
+func TestAReplacedOrchestratorsRequestIsNotLost(t *testing.T) {
+	for _, name := range []string{"the client leaves", "the start fails", "a restart before the note", "the user went on in the old terminal"} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "pi"}}}
+			asked := time.Now().Add(-time.Hour)
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "pi",
+				CreatedAt: asked, Metadata: domain.SessionMetadata{LatestUserPrompt: "ship the login page", LatestUserPromptAt: asked}}
+			store := &stoppedWorkFake{settingsSavingStore: &settingsSavingStore{fakeStore: st}, cleared: make(chan struct{}, 4)}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
+				chatAgents: map[domain.AgentHarness]bool{"pi": true}, work: sessionmanager.TerminalWorking, store: st}
+			fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
+				rec := domain.SessionRecord{ID: "mer-2", ProjectID: c.ProjectID, Kind: c.Kind, Harness: "pi", Mode: c.RequestedMode, CreatedAt: time.Now()}
+				st.sessions[rec.ID] = rec
+				return rec
+			}
+			notes := make(chan string, 4)
+			open := func(ctx context.Context) error {
+				svc := &Service{manager: &stoppedWorkCommander{&notingCommander{fc, notes}, st}, store: store}
+				_, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{})
+				return err
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			want := 1
+			switch name {
+			case "the client leaves":
+				cancel()
+				fc.spawnHook = func(ctx context.Context) {
+					if ctx.Err() != nil {
+						t.Error("the start stopped with the request")
+					}
+					if _, limited := ctx.Deadline(); !limited {
+						t.Error("the start has no time limit")
+					}
+				}
+			case "the start fails", "the user went on in the old terminal":
+				fc.spawnErr = errors.New("no such agent")
+				if err := open(ctx); err == nil {
+					t.Fatal("the failed start was not reported")
+				}
+				fc.spawnErr, fc.work = nil, sessionmanager.TerminalIdle
+				if name == "the user went on in the old terminal" {
+					rec := st.sessions["mer-1"]
+					rec.Metadata.LatestUserPromptAt = time.Now().Add(time.Second)
+					st.sessions["mer-1"], want = rec, 0
+				}
+			case "a restart before the note":
+				store.set("mer", &domain.StoppedOrchestratorWork{SessionID: "mer-1", StoppedAt: time.Now()})
+				old := st.sessions["mer-1"]
+				old.IsTerminated = true
+				st.sessions["mer-1"] = old
+				fc.spawnFunc(ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, RequestedMode: domain.SessionModeChat})
+			}
+			if err := open(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-store.cleared:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the request is still recorded")
+			}
+			if err := open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if len(notes) != want {
+				t.Fatalf("%d notes, want %d", len(notes), want)
+			}
+			if want == 1 {
+				if note := <-notes; !strings.Contains(note, "ship the login page") {
+					t.Fatalf("note = %q", note)
+				}
+			}
+		})
 	}
 }

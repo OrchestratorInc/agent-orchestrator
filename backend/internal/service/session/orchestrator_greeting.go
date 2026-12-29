@@ -300,7 +300,11 @@ type firstFocusTracker interface {
 }
 
 func (s *Service) firstFocusQuestion(ctx context.Context, projectID string, session domain.SessionID) (domain.OpeningQuestion, error) {
-	question := domain.OpeningQuestion{MessageID: OrchestratorGreetingMessagePrefix + projectID + ":focus"}
+	return s.openingNote(ctx, session, OrchestratorGreetingMessagePrefix+projectID+":focus")
+}
+
+func (s *Service) openingNote(ctx context.Context, session domain.SessionID, messageID string) (domain.OpeningQuestion, error) {
+	question := domain.OpeningQuestion{MessageID: messageID}
 	tracker, ok := s.store.(firstFocusTracker)
 	if !ok {
 		return question, nil

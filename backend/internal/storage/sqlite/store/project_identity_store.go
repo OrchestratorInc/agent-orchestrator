@@ -206,8 +206,8 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 		if config.Identity != nil {
 			before = *config.Identity
 		}
-		// Written only here and by the first question's own steps, never from the caller's older read.
-		identity.FirstFocus = before.FirstFocus
+		// Written only here and by their own steps, never from the caller's older read.
+		identity.FirstFocus, identity.StoppedWork = before.FirstFocus, before.StoppedWork
 		if !before.SetUp && identity.SetUp {
 			// A new orchestrator is created already set up, so this one came from a project.
 			identity.FirstFocus = domain.FirstFocusAsk
@@ -284,6 +284,26 @@ func (s *Store) updateProjectIdentity(ctx context.Context, id, what string, edit
 		return err
 	})
 	return updated, err
+}
+
+// SetProjectStoppedWork records the orchestrator that is stopped in the middle of a request to be replaced.
+func (s *Store) SetProjectStoppedWork(ctx context.Context, id string, work domain.StoppedOrchestratorWork) error {
+	_, err := s.updateProjectIdentity(ctx, id, "set stopped orchestrator work", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.StoppedWork = &work
+		return false, nil
+	})
+	return err
+}
+
+// ClearProjectStoppedWork records that the request the stopped session left is taken care of.
+func (s *Store) ClearProjectStoppedWork(ctx context.Context, id string, stopped domain.SessionID) error {
+	_, err := s.updateProjectIdentity(ctx, id, "clear stopped orchestrator work", func(config *domain.ProjectConfig) (bool, error) {
+		if work := config.Identity.StoppedWork; work != nil && work.SessionID == stopped {
+			config.Identity.StoppedWork = nil
+		}
+		return false, nil
+	})
+	return err
 }
 
 // MarkFirstFocusAsked records that a converted orchestrator asked what to focus on, so it never asks again.

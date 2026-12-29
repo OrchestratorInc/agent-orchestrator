@@ -438,6 +438,7 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		if transition := s.movingToChat(ctx, home.ID); transition != nil {
 			return EnsureChatResult{State: EnsureChatSwitching, Session: &home, Transition: transition}, nil
 		}
+		s.resumeStoppedWork(ctx, project, home)
 		return EnsureChatResult{State: EnsureChatReady, Session: &home}, nil
 	}
 	status, err := s.InterfaceTransitionStatus(ctx, home.ID)
@@ -623,6 +624,11 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 			return EnsureChatResult{}, apierr.Conflict("INTERFACE_HANDOFF_UNSUPPORTED", "This build cannot replace an orchestrator safely", nil)
 		}
 		retireCtx := context.WithoutCancel(ctx)
+		if store, ok := s.store.(stoppedWorkStore); ok && unfinishedRequest(old, work) != "" {
+			if err := store.SetProjectStoppedWork(retireCtx, project.ID, domain.StoppedOrchestratorWork{SessionID: old.ID, StoppedAt: s.now()}); err != nil {
+				return EnsureChatResult{}, err
+			}
+		}
 		before, live := s.liveSessionBeforeEnd(retireCtx, old.ID)
 		retire := retirer.RetireIdleForReplacement
 		if work != sessionmanager.TerminalIdle {
@@ -637,6 +643,10 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 		if err != nil {
 			return EnsureChatResult{}, toAPIError(err)
 		}
+		// The old one is gone, so the new one starts even if whoever asked has left.
+		startCtx, cancel := context.WithTimeout(retireCtx, s.setupBudget(retireCtx, project)+orchestratorReplaceLimit)
+		defer cancel()
+		ctx = startCtx
 	}
 	var unsavedHarness domain.AgentHarness
 	if switchAgent && harness != project.Config.Orchestrator.Harness {
@@ -654,14 +664,9 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 	if latest, err := s.requireProject(ctx, domain.ProjectID(project.ID)); err == nil {
 		project = latest
 	}
-	if domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat && s.startsInV2(ctx, project.ID) && unfinishedRequest(old, work) == "" {
+	resumes := s.resumeStoppedWork(ctx, project, sess)
+	if domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat && s.startsInV2(ctx, project.ID) && !resumes {
 		s.greetMovedOrchestrator(ctx, project, sess, true)
-	}
-	if request := unfinishedRequest(old, work); request != "" && domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat {
-		s.greetedInV2.Store(project.ID, true)
-		s.movedWork.Store(project.ID, string(old.ID))
-		s.sendOrchestratorNote(ctx, project.ID, sess.ID, orchestratorv2.ContinueRequest(request),
-			domain.OrchestratorMoveNoteMessageID(domain.OrchestratorMoveContinues, string(old.ID)))
 	}
 	// Another live orchestrator may still be the newest; the next call
 	// handles it the same way.
@@ -683,6 +688,61 @@ func (s *Service) startsInV2(ctx context.Context, projectID string) bool {
 		}
 		return false
 	}
+	return true
+}
+
+// orchestratorReplaceLimit bounds starting the orchestrator that replaces a stopped one, besides the project's Setup.
+const orchestratorReplaceLimit = 3 * time.Minute
+
+// stoppedWorkStore remembers whose unfinished request a new orchestrator still has to get.
+type stoppedWorkStore interface {
+	SetProjectStoppedWork(ctx context.Context, id string, work domain.StoppedOrchestratorWork) error
+	ClearProjectStoppedWork(ctx context.Context, id string, stopped domain.SessionID) error
+}
+
+// resumeStoppedWork gives an orchestrator the request the one it replaced had not finished, and reports whether there is
+// one. It stays recorded until it is delivered, so the next open sends what a failed start or a restart left unsent.
+func (s *Service) resumeStoppedWork(ctx context.Context, project domain.ProjectRecord, sess domain.Session) bool {
+	store, ok := s.store.(stoppedWorkStore)
+	if !ok || project.Config.Identity == nil || project.Config.Identity.StoppedWork == nil || domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat {
+		return false
+	}
+	stopped := *project.Config.Identity.StoppedWork
+	old, found, err := s.store.GetSession(ctx, stopped.SessionID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("ensure-chat: read the stopped orchestrator", "project", project.ID, "session", stopped.SessionID, "err", err)
+		}
+		return false
+	}
+	request := strings.TrimSpace(old.Metadata.LatestUserPrompt)
+	// A newer prompt means the user went on in the old terminal after it came back.
+	if !found || request == "" || old.Metadata.LatestUserPromptAt.After(stopped.StoppedAt) {
+		if err := store.ClearProjectStoppedWork(ctx, project.ID, stopped.SessionID); err != nil && s.logger != nil {
+			s.logger.Warn("ensure-chat: drop a stopped request", "project", project.ID, "err", err)
+		}
+		return false
+	}
+	s.greetedInV2.Store(project.ID, true)
+	s.movedWork.Store(project.ID, string(stopped.SessionID))
+	if _, running := s.resumingWork.LoadOrStore(project.ID, true); running {
+		return true
+	}
+	go func() {
+		defer s.resumingWork.Delete(project.ID)
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
+		defer cancel()
+		note, err := s.openingNote(bg, sess.ID, domain.OrchestratorMoveNoteMessageID(domain.OrchestratorMoveContinues, string(stopped.SessionID)))
+		if err == nil && !note.Sent {
+			err = s.deliverOrchestratorNote(bg, sess.ID, orchestratorv2.ContinueRequest(request), note.MessageID)
+		}
+		if err == nil {
+			err = store.ClearProjectStoppedWork(bg, project.ID, stopped.SessionID)
+		}
+		if err != nil && s.logger != nil {
+			s.logger.Warn("ensure-chat: hand over a stopped request", "project", project.ID, "session", sess.ID, "err", err)
+		}
+	}()
 	return true
 }
 

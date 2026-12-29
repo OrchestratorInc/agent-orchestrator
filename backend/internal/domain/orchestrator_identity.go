@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -69,6 +70,14 @@ type OrchestratorIdentity struct {
 	// FirstFocus is where a project that became an orchestrator on the move to V2 stands with the one question it asks
 	// when it has no objective: what to focus on today, then whether to keep that as its objective. Only the store writes it.
 	FirstFocus FirstFocus `json:"firstFocus,omitempty"`
+	// StoppedWork is the orchestrator whose unfinished request the one replacing it has not got yet. Only the store writes it.
+	StoppedWork *StoppedOrchestratorWork `json:"stoppedWork,omitempty"`
+}
+
+// StoppedOrchestratorWork names an orchestrator stopped mid-request to be replaced. Its session keeps the request.
+type StoppedOrchestratorWork struct {
+	SessionID SessionID `json:"sessionId"`
+	StoppedAt time.Time `json:"stoppedAt"`
 }
 
 // FirstFocus is a step of a converted orchestrator's first question. Empty means there is nothing (more) to ask.
