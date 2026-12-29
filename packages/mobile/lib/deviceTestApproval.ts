@@ -24,13 +24,20 @@ export function autoSelectDevices(
 	for (const req of requests) {
 		if (req.status !== "pending") continue;
 		const state = next[req.id] ?? defaultPerRequest();
-		if (!state.selectedDevice) {
-			const match = devices.find((d) => d.platform === req.platform);
+		const platformDevices = devices.filter((d) => d.platform === req.platform);
+		if (state.selectedDevice) {
+			if (!platformDevices.some((d) => d.id === state.selectedDevice)) {
+				next[req.id] = { ...state, selectedDevice: "" };
+			}
+		} else if (!state.manualDeviceId) {
+			const match = platformDevices[0];
 			if (match) {
 				next[req.id] = { ...state, selectedDevice: match.id };
 			} else {
 				next[req.id] = state;
 			}
+		} else {
+			next[req.id] = state;
 		}
 	}
 	return next;

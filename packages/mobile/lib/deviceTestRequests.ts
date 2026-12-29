@@ -24,7 +24,7 @@ export type DeviceTestRequest = {
 
 export async function listHostDeviceTestRequests(hostId: string, signal?: AbortSignal): Promise<DeviceTestRequest[]> {
   const access = await getAccountAccessToken();
-  if (!access) return [];
+  if (!access) throw new Error("Not signed in to AO Cloud");
   const url = `${CONTROL_PLANE}/api/cloud/v1/me/hosts/${encodeURIComponent(hostId)}/device-test-requests`;
   return request(url, {
     headers: { Authorization: `Bearer ${access}`, Accept: "application/json" },
@@ -44,7 +44,7 @@ export async function decideDeviceTestRequest(
   options?: { deviceId?: string; durationSeconds?: number },
 ): Promise<DeviceTestRequest | null> {
   const access = await getAccountAccessToken();
-  if (!access) return null;
+  if (!access) throw new Error("Not signed in to AO Cloud");
   const url = `${CONTROL_PLANE}/api/cloud/v1/me/hosts/${encodeURIComponent(hostId)}/device-test-requests/${encodeURIComponent(requestId)}`;
   const body: Record<string, unknown> = { action };
   if (options?.deviceId) body.deviceId = options.deviceId;

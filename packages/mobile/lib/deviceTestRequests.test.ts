@@ -67,11 +67,10 @@ describe("listHostDeviceTestRequests", () => {
 		await expect(listHostDeviceTestRequests("host-1")).rejects.toThrow("Failed to load");
 	});
 
-	it("returns empty array when token is missing", async () => {
+	it("throws when token is missing", async () => {
 		const { getAccountAccessToken } = await import("./account");
 		(getAccountAccessToken as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
-		const result = await listHostDeviceTestRequests("host-1");
-		expect(result).toEqual([]);
+		await expect(listHostDeviceTestRequests("host-1")).rejects.toThrow("Not signed in");
 	});
 });
 
@@ -126,13 +125,12 @@ describe("decideDeviceTestRequest", () => {
 		})).rejects.toThrow("Could not approve");
 	});
 
-	it("returns null when token is missing", async () => {
+	it("throws when token is missing", async () => {
 		const { getAccountAccessToken } = await import("./account");
 		(getAccountAccessToken as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
-		const result = await decideDeviceTestRequest("host-1", "req-1", "approve", {
+		await expect(decideDeviceTestRequest("host-1", "req-1", "approve", {
 			deviceId: "d1",
-		});
-		expect(result).toBeNull();
+		})).rejects.toThrow("Not signed in");
 	});
 });
 

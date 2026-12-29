@@ -264,22 +264,6 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudProjects(ctx)
 	case method == http.MethodGet && len(parts) == 2 && parts[0] == "projects":
 		out, err = c.cloudProjectGet(ctx, parts[1])
-	case session && len(parts) >= 3 && parts[2] == "device-test-requests":
-		suffix := "/worker/device-test-requests"
-		for _, seg := range parts[3:] {
-			suffix += "/" + url.PathEscape(seg)
-		}
-		var reqBody any
-		if len(payload) > 0 {
-			reqBody = json.RawMessage(payload)
-		}
-		var raw json.RawMessage
-		err = c.cloudCall(ctx, method, "/sessions/"+url.PathEscape(parts[1])+suffix, reqBody, uuid.NewString(), &raw)
-		if raw != nil {
-			out = raw
-		} else {
-			out = struct{}{}
-		}
 	default:
 		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (%s %s)", method, route))
 	}

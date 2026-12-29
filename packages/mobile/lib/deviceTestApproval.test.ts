@@ -75,15 +75,30 @@ describe("autoSelectDevices", () => {
 		expect(result["req-a"]?.selectedDevice).toBe("emu-5554");
 	});
 
-	it("does not overwrite user's existing device selection", () => {
+	it("preserves user selection when device is still in list", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
-		const dev = fakeDevice({ id: "emulator-5554", platform: "android" });
+		const devs = [
+			fakeDevice({ id: "emulator-5554", platform: "android" }),
+			fakeDevice({ id: "emulator-5556", platform: "android", name: "Pixel 9" }),
+		];
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "user-picked-device", manualDeviceId: "", selectedDuration: "300" },
+			"req-a": { selectedDevice: "emulator-5556", manualDeviceId: "", selectedDuration: "300" },
 		};
 
-		const result = autoSelectDevices([req], [dev], existing);
-		expect(result["req-a"]?.selectedDevice).toBe("user-picked-device");
+		const result = autoSelectDevices([req], devs, existing);
+		expect(result["req-a"]?.selectedDevice).toBe("emulator-5556");
+	});
+
+	it("clears stale device without auto-substituting when it disappears", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const existing: Record<string, PerRequestState> = {
+			"req-a": { selectedDevice: "removed-device", manualDeviceId: "", selectedDuration: "900" },
+		};
+		const newDevs = [fakeDevice({ id: "emulator-5556", platform: "android", name: "Pixel 9" })];
+
+		const result = autoSelectDevices([req], newDevs, existing);
+		expect(result["req-a"]?.selectedDevice).toBe("");
+		expect(result["req-a"]?.selectedDuration).toBe("900");
 	});
 
 	it("skips non-pending requests", () => {
@@ -223,5 +238,36 @@ describe("unavailable host and manual override", () => {
 
 		const result = autoSelectDevices([req], [dev], existing);
 		expect(result["req-a"]?.manualDeviceId).toBe("manual-dev");
+		expect(result["req-a"]?.selectedDevice).toBe("");
+		expect(resolveDeviceId(result["req-a"]!)).toBe("manual-dev");
+	});
+
+	it("final submitted ID after refresh uses manual ID when device cleared", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		let state = autoSelectDevices([req], [devA], {});
+		expect(resolveDeviceId(state["req-a"]!)).toBe("dev-A");
+
+		state = updateRequestState(state, "req-a", { manualDeviceId: "manual-X", selectedDevice: "" });
+		expect(resolveDeviceId(state["req-a"]!)).toBe("manual-X");
+
+		state = autoSelectDevices([req], [], state);
+		expect(resolveDeviceId(state["req-a"]!)).toBe("manual-X");
+
+		state = autoSelectDevices([req], [fakeDevice({ id: "dev-B", platform: "android" })], state);
+		expect(resolveDeviceId(state["req-a"]!)).toBe("manual-X");
+		expect(state["req-a"]?.selectedDevice).toBe("");
+	});
+
+	it("cleared device on empty discovery does not silently submit stale ID", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const existing: Record<string, PerRequestState> = {
+			"req-a": { selectedDevice: "stale-device", manualDeviceId: "", selectedDuration: "300" },
+		};
+
+		const result = autoSelectDevices([req], [], existing);
+		expect(result["req-a"]?.selectedDevice).toBe("");
+		expect(resolveDeviceId(result["req-a"]!)).toBe("");
 	});
 });
