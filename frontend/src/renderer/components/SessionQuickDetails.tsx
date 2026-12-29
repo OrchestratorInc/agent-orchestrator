@@ -45,7 +45,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { formatTimeTerse } from "../lib/format-time";
+import { formatTimeCompact } from "../lib/format-time";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
@@ -1652,7 +1652,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR }: {
 	const title = item.title || t(`needsYou.untitled.${item.kind}`);
 	const action = t(`needsYou.action.${look.action}`);
 	const { prUrl } = item;
-	const wait = item.since ? formatTimeTerse(item.since) : "";
+	const wait = item.since ? formatTimeCompact(item.since) : "";
 	const detail = [item.fromOrchestrator ? "" : item.sessionName, wait].filter(Boolean).join(" · ");
 	return (
 		<div className="flex min-w-0 items-start" data-kind={item.kind} data-testid="quick-details-needs-you-row">

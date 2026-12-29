@@ -104,6 +104,27 @@ func (r *needsRig) tells(text string) string {
 	return id
 }
 
+// steersIntoWake queues the user's message while a wake runs, and sends it into that turn after the wake said text.
+func (r *needsRig) steersIntoWake(text string) {
+	r.t.Helper()
+	wake, queued := "turn-"+strconv.Itoa(len(r.delivery.sent)), r.next("queued-turn")
+	r.turn(r.home, r.orchestratorID(), wake, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
+	_, err := r.store.AppendUserMessage(r.ctx, r.home, r.orchestratorID(), "gen", domain.ConversationMessage{
+		ID: r.next("m"), ClientMessageID: "queued-client", Role: domain.MessageRoleUser, Text: "text", Origin: domain.MessageOriginHuman,
+	}, queued, r.now)
+	r.must(err)
+	r.says(wake, text)
+	_, err = r.store.ReserveQueuedTurnForPromotion(r.ctx, r.home, queued, r.now)
+	r.must(err)
+	id := r.next("steer")
+	r.must(r.store.CompleteQueuedTurnPromotion(r.ctx, r.home, queued, "p-"+wake, domain.ConversationActivity{
+		ID: id, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, ProviderItemID: id,
+		Detail: []byte(`{"event":"steer","origin":"human","clientMessageId":"queued-client"}`),
+	}, r.now))
+	r.says(wake, "Sure.")
+	r.settleTurn(r.home, wake, domain.TurnStateCompleted)
+}
+
 func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions ...askuser.Question) string {
 	r.t.Helper()
 	id, summary, detail := r.next("ask"), "Run gh issue create", []byte(`{}`)
@@ -182,14 +203,21 @@ func TestNeedsYouClearsWhenTheUserAnswersInTheChat(t *testing.T) {
 		chat    func(r *needsRig)
 		cleared bool
 	}{
-		"nothing said":                             {chat: func(r *needsRig) { r.tells(link) }},
-		"the next message":                         {chat: func(r *needsRig) { r.tells(link); r.user() }, cleared: true},
-		"the next message, without a link":         {chat: func(r *needsRig) { r.tells("The fix is ready to merge."); r.user() }, cleared: true},
-		"a reaction":                               {chat: func(r *needsRig) { r.user(r.tells(link)) }, cleared: true},
-		"a reaction long after":                    {chat: func(r *needsRig) { id := r.tells(link); r.says(r.user("other"), "Sure."); r.user(id) }, cleared: true},
-		"a reaction to another message":            {chat: func(r *needsRig) { r.tells(link); r.user("other") }},
-		"a message sent before it was raised":      {chat: func(r *needsRig) { r.user(); r.tells(link) }},
-		"a message after another one":              {chat: func(r *needsRig) { r.tells(link); r.says(r.user("other"), "Something else."); r.user() }},
+		"nothing said":                        {chat: func(r *needsRig) { r.tells(link) }},
+		"the next message":                    {chat: func(r *needsRig) { r.tells(link); r.user() }, cleared: true},
+		"the next message, without a link":    {chat: func(r *needsRig) { r.tells("The fix is ready to merge."); r.user() }, cleared: true},
+		"a reaction":                          {chat: func(r *needsRig) { r.user(r.tells(link)) }, cleared: true},
+		"a reaction long after":               {chat: func(r *needsRig) { id := r.tells(link); r.says(r.user("other"), "Sure."); r.user(id) }, cleared: true},
+		"a reaction to another message":       {chat: func(r *needsRig) { r.tells(link); r.user("other") }},
+		"a message sent before it was raised": {chat: func(r *needsRig) { r.user(); r.tells(link) }},
+		"a message after another one":         {chat: func(r *needsRig) { r.tells(link); r.says(r.user("other"), "Something else."); r.user() }},
+		"a message after it was raised again": {chat: func(r *needsRig) {
+			r.tells(link)
+			r.says(r.user("other"), "Something else.")
+			r.says(r.user("other"), link)
+			r.user()
+		}, cleared: true},
+		"a message queued before the hidden news":  {chat: func(r *needsRig) { r.steersIntoWake(link); r.user() }},
 		"another PR whose number starts the same":  {chat: func(r *needsRig) { r.says(r.user(), "See "+workerPRLink+"1."); r.user() }},
 		"the next message after a reply to theirs": {chat: func(r *needsRig) { r.says(r.user(), link); r.user() }, cleared: true},
 		"an unlinked reply in the user's own turn": {chat: func(r *needsRig) { r.says(r.user(), "It is ready."); r.user() }},
@@ -214,6 +242,13 @@ func TestNeedsYouBringsAClearedPRBackOnlyOnNews(t *testing.T) {
 	r.readyToMerge()
 	r.user(r.tells("Ready: " + workerPRLink))
 	r.wants("reacted to")
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	r.must(err)
+	orchestrator.IsTerminated = true
+	r.must(r.store.UpdateSession(r.ctx, orchestrator))
+	r.wants("the orchestrator stopped")
+	orchestrator.IsTerminated = false
+	r.must(r.store.UpdateSession(r.ctx, orchestrator))
 	wakes := len(r.delivery.sent)
 	r.look(48*time.Hour, wakes, "two days pass")
 	r.wants("time passed")

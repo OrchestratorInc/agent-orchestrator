@@ -116,11 +116,9 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	}
 
 	var entries []domain.ChatEntry
-	if hasOrchestrator {
-		if since, ok := oldestNews(needs); ok {
-			if entries, err = n.store.ListChatEntries(ctx, orchestrator.ID, since); err != nil {
-				return nil, err
-			}
+	if since, ok := oldestNews(needs); ok {
+		if entries, err = n.store.ListChatEntries(ctx, cmp.Or(orchestrator.ID, lastOrchestrator(sessions)), since); err != nil {
+			return nil, err
 		}
 	}
 	chat := newChatReading(entries, reports, followUps)
@@ -128,7 +126,7 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	for _, item := range needs {
 		item.workerPRs = prLinks[item.SessionID]
 		stuck := item.Kind == domain.NeedsYouStuck
-		if item.handled || (stuck && chat.working(item.source)) || chat.dealtWith(item) {
+		if item.handled || (stuck && hasOrchestrator && chat.working(item.source)) || chat.dealtWith(item) {
 			continue
 		}
 		out = append(out, item.NeedsYouItem)
@@ -142,6 +140,17 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 		)
 	})
 	return out, nil
+}
+
+// lastOrchestrator is the last orchestrator a project had, running or not: its chat still says what the user dealt with.
+func lastOrchestrator(sessions []domain.SessionRecord) domain.SessionID {
+	var newest domain.SessionRecord
+	for _, rec := range sessions {
+		if rec.Kind == domain.KindOrchestrator && (newest.ID == "" || rec.CreatedAt.After(newest.CreatedAt)) {
+			newest = rec
+		}
+	}
+	return newest.ID
 }
 
 func rank(last bool) int {
@@ -434,7 +443,16 @@ type chatReading struct {
 func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, followUps []domain.OrchestratorFollowUp) chatReading {
 	c := chatReading{sources: map[string]map[string]bool{}, userFrom: map[string]int64{}, running: map[string]bool{}}
 	joined := map[string]string{}
-	sent := map[string]bool{}
+	// A queued message sent into a running turn is stored twice: it shows where it joined, but was written when queued.
+	shownAt, writtenAt := map[string]int64{}, map[string]time.Time{}
+	for _, e := range entries {
+		if e.Author == domain.ChatEntryUser && e.ClientID != "" {
+			shownAt[e.ClientID] = e.Sequence
+			if writtenAt[e.ClientID].IsZero() {
+				writtenAt[e.ClientID] = e.CreatedAt
+			}
+		}
+	}
 	for _, e := range entries {
 		if e.QueuedTurnID != "" {
 			joined[e.QueuedTurnID] = e.TurnID
@@ -443,10 +461,12 @@ func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, f
 			c.running[e.TurnID] = true
 		}
 		if e.Author == domain.ChatEntryUser {
-			if e.ClientID != "" && sent[e.ClientID] {
-				continue
+			if e.ClientID != "" {
+				if e.Sequence != shownAt[e.ClientID] {
+					continue
+				}
+				e.CreatedAt = writtenAt[e.ClientID]
 			}
-			sent[e.ClientID] = true
 			if _, ok := c.userFrom[e.TurnID]; !ok && e.TurnID != "" {
 				c.userFrom[e.TurnID] = e.Sequence
 			}
@@ -518,7 +538,7 @@ func (c chatReading) about(item need, e domain.ChatEntry) bool {
 }
 
 // dealtWith reports whether the user replied or reacted to a message about the item, or wrote their next message directly
-// after the first one.
+// after one.
 func (c chatReading) dealtWith(item need) bool {
 	if item.undismissed || item.Since.IsZero() {
 		return false
@@ -544,18 +564,24 @@ func (c chatReading) dealtWith(item need) bool {
 	} else if after == 0 {
 		return false
 	}
+	adjacent := true
 	for _, e := range c.entries {
 		if e.Sequence <= after {
 			continue
 		}
 		if e.Author == domain.ChatEntryUser {
-			if e.CreatedAt.Before(since) || len(e.Quotes) > 0 || strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix) {
+			if !adjacent || e.CreatedAt.Before(since) || len(e.Quotes) > 0 || strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix) {
 				continue
 			}
 			return true
 		}
-		if c.shown(e) && (turn == "" || e.TurnID != turn) {
-			return false
+		if !c.shown(e) {
+			continue
+		}
+		if about[e.ID] {
+			adjacent, turn, since = true, e.TurnID, e.CreatedAt
+		} else if turn == "" || e.TurnID != turn {
+			adjacent = false
 		}
 	}
 	return false

@@ -32,7 +32,7 @@ export function needsYouFromSessions(sessions: readonly WorkspaceSession[], home
 		return [...failed, ...session.prs.flatMap((pr): NeedsYouItem[] => {
 			if (pr.state !== "open" || pr.ci !== "passing" || pr.reviewComments) return [];
 			const kind = pr.review === "review_required" ? "review" : pr.mergeability === "mergeable" && pr.review !== "changes_requested" ? "merge" : undefined;
-			return kind ? [{ ...base, id: `${kind}:${pr.url}`, kind, prUrl: pr.url, ...(pr.title ? { title: pr.title, text: pr.title } : {}) }] : [];
+			return kind ? [{ ...base, id: `${kind}:${session.id}:${pr.url}`, kind, prUrl: pr.url, ...(pr.title ? { title: pr.title, text: pr.title } : {}) }] : [];
 		})];
 	});
 }

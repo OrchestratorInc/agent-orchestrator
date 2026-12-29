@@ -610,7 +610,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(section).toHaveTextContent("Needs you8");
 		const rows = () => within(section).getAllByTestId("quick-details-needs-you-row");
 		expect(rows()).toHaveLength(7);
-		expect(rows()[4]).toHaveTextContent("own2hAnswer");
+		expect(rows()[4]).toHaveTextContent("own2h agoAnswer");
 		expect(rows()[6]).toHaveTextContent("Worker failedWorker brokenLook");
 		expect(section).not.toHaveTextContent("in full");
 		fireEvent.click(within(section).getByTestId("quick-details-needs-you-overflow-toggle"));
