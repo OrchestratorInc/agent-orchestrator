@@ -276,10 +276,10 @@ func (c *Codex) Prepare(home string) error {
 	if home == "" {
 		return nil
 	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := codexagent.CheckAccountSQLiteDir(home); err != nil {
 		return err
 	}
-	if err := codexagent.CheckAccountSQLiteDir(home); err != nil {
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
 	names := map[string]bool{}
