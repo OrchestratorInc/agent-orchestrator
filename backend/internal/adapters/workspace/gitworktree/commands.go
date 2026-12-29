@@ -18,6 +18,9 @@ func fetchBranchArgs(repo, remote, branch string) []string {
 	return []string{"-C", repo, "fetch", remote, "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch}
 }
 
+// gitFatalExitCode is git's own "cannot do this at all", such as outside a repository.
+const gitFatalExitCode = 128
+
 // remoteBranchMissingExitCode is what `git ls-remote --exit-code` returns when
 // the remote answered and has no matching ref.
 const remoteBranchMissingExitCode = 2

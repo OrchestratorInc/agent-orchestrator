@@ -281,7 +281,7 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 	}
 	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...); err != nil {
 		if w.branchLookupFailed(ctx, repo, target) {
-			return errors.Errorf("%w: %q is not known locally and could not be looked up on %q; check the connection and retry (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
+			return errors.Errorf("%w: %q was not found locally and could not be looked up on %q; check the connection and retry (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
 		}
 		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
 	}
@@ -294,19 +294,28 @@ func (w *Workspace) branchLookupFailed(fetchCtx context.Context, repo string, ta
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(fetchCtx), defaultBranchResolutionBudget)
 	defer cancel()
 	for _, ref := range []string{"refs/heads/" + target.Branch, target.BaseRef} {
-		if exists, err := w.refExists(ctx, repo, ref); err != nil || exists {
+		exists, err := w.refExists(ctx, repo, ref)
+		if err != nil {
+			// A broken repository gets its own recovery message from Create.
+			return exitCode(err) != gitFatalExitCode
+		}
+		if exists {
 			return false
 		}
 	}
 	if exists, err := w.remoteExists(ctx, repo, target.Remote); err == nil && !exists {
 		return false
 	}
-	if fetchCtx.Err() != nil {
-		return true
-	}
-	_, err := w.run(ctx, w.binary, remoteBranchExistsArgs(repo, target.Remote, target.Branch)...)
+	_, err := w.run(fetchCtx, w.binary, remoteBranchExistsArgs(repo, target.Remote, target.Branch)...)
+	return exitCode(err) != remoteBranchMissingExitCode
+}
+
+func exitCode(err error) int {
 	var exitErr *exec.ExitError
-	return !errors.As(err, &exitErr) || exitErr.ExitCode() != remoteBranchMissingExitCode
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
 }
 
 func (w *Workspace) remoteExists(ctx context.Context, repo, remote string) (bool, error) {
@@ -2854,13 +2863,15 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	subcommand := gitSubcommand(args)
-	if subcommand == "fetch" || subcommand == "ls-remote" {
+	usesNetwork := subcommand == "fetch" || subcommand == "ls-remote"
+	if usesNetwork {
 		// Network helpers (git-remote-https, ssh) inherit git's output pipe and would keep Wait blocked past ctx.
 		aoprocess.ConfigureTreeCancellation(cmd)
 		cmd.WaitDelay = gitPipeDrainDelay
 	}
 	out, err := cmd.CombinedOutput()
-	if subcommand == "fetch" && errors.Is(err, exec.ErrWaitDelay) {
+	if usesNetwork && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		// git finished; a process it left behind (an ssh master, a hook's child) still held the pipe.
 		err = nil
 	}
 	if err != nil {

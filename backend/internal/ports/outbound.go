@@ -552,8 +552,8 @@ var (
 	ErrWorkspaceBranchCheckedOutElsewhere = errors.New("workspace: branch is already checked out in another worktree")
 	ErrWorkspaceBranchAlreadyExists       = errors.New("workspace: branch name already exists")
 	// ErrWorkspaceBranchNotFetched reports the requested branch exists nowhere
-	// reachable (no local head, no remote-tracking branch, no tag), or is
-	// unknown locally and its remote could not be asked.
+	// reachable (no local head, no remote-tracking branch, no tag), or has no
+	// local or remote-tracking branch and its remote could not be asked.
 	ErrWorkspaceBranchNotFetched = errors.New("workspace: branch is not fetched")
 	// ErrWorkspaceDefaultBranchUnresolved reports that automatic branch
 	// selection found no authoritative repository default. Callers should ask

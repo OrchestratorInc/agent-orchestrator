@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -190,6 +191,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 			cancel()
 		}
 		m.failAsyncChatSpawn(ctx, id, cause)
+		m.saveRequestedBranch(ctx, id, in.cfg)
 	}
 	if reusePublishedWorkspace {
 		ws = workspaceInfo(in.record)
@@ -228,6 +230,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
+		m.saveRequestedBranch(ctx, id, in.cfg)
 		err = m.fetchRequestedBranch(ctx, in.project, in.cfg)
 		fetched(err)
 		if err == nil {
@@ -497,6 +500,26 @@ func (m *Manager) logAsyncChatSpawnStage(id domain.SessionID, stage string, star
 	)
 }
 
+// saveRequestedBranch keeps the branch the caller named on a session without a
+// worktree, so a retry looks up and checks out the same one.
+func (m *Manager) saveRequestedBranch(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig) {
+	if cfg.Branch == "" || cfg.RequireNewBranch {
+		return
+	}
+	saveCtx, cancel := spawnRollbackContext(ctx)
+	defer cancel()
+	rec, ok, err := m.store.GetSession(saveCtx, id)
+	if err == nil && (!ok || rec.Metadata.WorkspacePath != "" || rec.Metadata.Branch == cfg.Branch) {
+		return
+	}
+	if err == nil {
+		_, err = m.store.SetSessionProvisionedWorkspace(saveCtx, id, cfg.Branch, "", "", m.clock())
+	}
+	if err != nil {
+		m.logger.Warn("spawn: save requested branch", "sessionID", id, "branch", cfg.Branch, "error", err)
+	}
+}
+
 // failAsyncChatSpawn preserves the visible row and queue for retry.
 func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, cause error) {
 	// ctx is the start's own budget: a stage it killed is a timeout.
@@ -648,9 +671,11 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		cfg.AgentConfig = resolved
 	}
 	projectKind := projectKindForSession(project, rec.ProjectID)
-	branch := rec.Metadata.Branch
-	if branch == "" {
-		branch = DefaultSpawnBranch(rec.ID, rec.Kind, sessionPrefix(project), projectKind, m.dataDir)
+	generated := DefaultSpawnBranch(rec.ID, rec.Kind, sessionPrefix(project), projectKind, m.dataDir)
+	branch := cmp.Or(rec.Metadata.Branch, generated)
+	// A generated branch can carry a suffix or have been renamed after its task.
+	if rec.TemporaryBranch == "" && !strings.HasPrefix(branch, generated) {
+		cfg.Branch = branch
 	}
 	retried, _, _, err := m.beginAsyncChatSpawn(ctx, asyncChatSpawn{
 		cfg: cfg, project: project, projectKind: projectKind,

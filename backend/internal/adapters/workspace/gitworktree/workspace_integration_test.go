@@ -2419,9 +2419,9 @@ func testAddKilledDuringCheckout(t *testing.T, git string, fresh bool) {
 	}
 }
 
-func TestFetchSucceedsWhileAHookProcessHoldsItsOutput(t *testing.T) {
+func TestNetworkCommandSucceedsWhileALeftoverProcessHoldsItsOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("needs a POSIX shell hook")
+		t.Skip("needs a POSIX shell script")
 	}
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -2431,24 +2431,106 @@ func TestFetchSucceedsWhileAHookProcessHoldsItsOutput(t *testing.T) {
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	hook := "#!/bin/sh\n(while [ -e '" + hold + "' ]; do sleep 0.1; done) &\n"
-	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "reference-transaction"), []byte(hook), 0o755); err != nil {
+	uploadPack := filepath.Join(tmp, "upload-pack")
+	script := "#!/bin/sh\n(while [ -e '" + hold + "' ]; do sleep 0.1; done) </dev/null >/dev/null &\nexec git upload-pack \"$@\"\n"
+	if err := os.WriteFile(uploadPack, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := runCommand(t.Context(), git, fetchBranchArgs(repo, "origin", "main")...)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("fetch = %v, want success", err)
+	runGit(t, git, repo, "config", "remote.origin.uploadpack", uploadPack)
+	for _, args := range [][]string{remoteBranchExistsArgs(repo, "origin", "main"), fetchBranchArgs(repo, "origin", "main")} {
+		type result struct {
+			out []byte
+			err error
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("fetch waited for the hook's background process")
+		done := make(chan result, 1)
+		go func() {
+			out, err := runCommand(t.Context(), git, args...)
+			done <- result{out, err}
+		}()
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatalf("git %v = %v, want success", args, got.err)
+			}
+			if gitSubcommand(args) == "ls-remote" && !strings.Contains(string(got.out), "refs/heads/main") {
+				t.Fatalf("ls-remote output = %q, want refs/heads/main", got.out)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("git %v waited for the leftover process", args)
+		}
 	}
 	gitOutput(t, git, repo, "rev-parse", "--verify", "refs/remotes/origin/main")
+}
+
+func TestFetchRequestedBranchLookupStaysWithinTheFetchDeadline(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetchCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	want, _ := fetchCtx.Deadline()
+	lookups := 0
+	run := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		switch gitSubcommand(args) {
+		case "fetch":
+			return nil, errors.New("connection reset")
+		case "ls-remote":
+			lookups++
+			if got, ok := ctx.Deadline(); !ok || !got.Equal(want) {
+				t.Errorf("lookup deadline = %v, want the fetch's %v", got, want)
+			}
+			return nil, errors.New("connection reset")
+		}
+		return run(ctx, binary, args...)
+	}
+	err = ws.FetchDefaultBranch(fetchCtx, repo, ports.WorkspaceDefaultBranch{
+		Remote: "origin", Branch: "feature/remote-only", BaseRef: "refs/remotes/origin/feature/remote-only",
+	})
+	if !errors.Is(err, ports.ErrWorkspaceBranchNotFetched) || lookups != 1 {
+		t.Fatalf("fetch = %v after %d lookups, want an unfetched branch after 1", err, lookups)
+	}
+}
+
+func TestFetchRequestedBranchWhenTheLocalCheckFails(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	_, fatalErr := runCommand(t.Context(), git, revParseVerifyArgs(filepath.Join(tmp, "missing"), "refs/heads/main")...)
+	for name, tc := range map[string]struct {
+		probeErr      error
+		wantUnfetched bool
+	}{
+		"check did not finish": {probeErr: context.DeadlineExceeded, wantUnfetched: true},
+		"broken repository":    {probeErr: fatalErr},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := ws.run
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				switch gitSubcommand(args) {
+				case "fetch":
+					return nil, errors.New("connection reset")
+				case "rev-parse":
+					return nil, tc.probeErr
+				}
+				return run(ctx, binary, args...)
+			}
+			err = ws.FetchDefaultBranch(t.Context(), repo, ports.WorkspaceDefaultBranch{
+				Remote: "origin", Branch: "feature/x", BaseRef: "refs/remotes/origin/feature/x",
+			})
+			if err == nil || errors.Is(err, ports.ErrWorkspaceBranchNotFetched) != tc.wantUnfetched {
+				t.Fatalf("fetch = %v, want unfetched = %v", err, tc.wantUnfetched)
+			}
+		})
+	}
 }
 
 func TestFetchRequestedBranchReportsOnlyAnUnansweredLookup(t *testing.T) {
