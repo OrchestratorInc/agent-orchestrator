@@ -140,14 +140,11 @@ export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 				look={look}
 				position={items.length > 1 ? { current: done.length + 1, total: items.length } : undefined}
 				onDone={(result) => {
-					// No github_created step (the folder already had a remote): its visibility isn't known.
 					const created = result.steps.find((step) => step.id === "github_created");
 					setDone((list) => [...list, {
 						path: current.path,
 						name: current.check.name,
-						repository: result.repository,
-						url: result.url,
-						...(created ? { private: created.detail !== "public" } : {}),
+						...(created ? { repository: result.repository, url: result.url, private: created.detail !== "public" } : {}),
 					}]);
 				}}
 				onPickOther={() => onPickOther(current.path, done)}

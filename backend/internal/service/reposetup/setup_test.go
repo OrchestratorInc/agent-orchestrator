@@ -697,8 +697,11 @@ func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
 	if _, err := svc.PlanRepoSetup(ctx, create); err != nil {
 		t.Fatal(err)
 	}
-	origin := "git@example.com:team/different-name.git"
+	origin := "https://demo:secret@example.com/team/different-name.git?key=secret"
 	runGit(t, path, "remote", "add", "origin", origin)
+	if facts, err := svc.InspectFolder(ctx, path); err != nil || facts.OriginURL != "https://example.com/team/different-name.git" {
+		t.Fatalf("inspect returned an unsafe origin or failed: %v", err)
+	}
 	check, err := svc.CheckRepo(ctx, path)
 	if err != nil || !check.Ready || len(check.Gaps) != 0 || check.Owners != nil {
 		t.Fatalf("check = %+v, %v", check, err)
@@ -707,7 +710,7 @@ func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
 		t.Fatalf("plan = %v", err)
 	}
 	result, err := svc.ApplyRepoSetup(ctx, create)
-	if err != nil || !result.Check.Ready || len(result.Steps) != 0 || result.Repository != "" {
+	if err != nil || !result.Check.Ready || len(result.Steps) != 0 || result.Repository != "" || result.URL != "" {
 		t.Fatalf("stale create = %+v, %v", result, err)
 	}
 	assertStagingUntouched(t, path)

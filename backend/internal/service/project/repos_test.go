@@ -207,12 +207,18 @@ func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
 	}
 	site := f.repo(t, "site")
 	// Another name (orchestrator names are unique) whose id clashes with the first's.
-	full, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs-bot"), Repos: []project.AddRepoInput{{Path: f.repo(t, "docs")}, {Path: site}}})
+	docs := f.repo(t, "docs")
+	origin := "https://demo:secret@example.com/docs.git?key=secret"
+	gitIn(t, docs, "remote", "set-url", "origin", origin)
+	full, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs-bot"), Repos: []project.AddRepoInput{{Path: docs}, {Path: site}}})
 	if err != nil {
 		t.Fatalf("create project with repos: %v", err)
 	}
-	if full.ID != "docs-bot-2" || len(full.WorkspaceRepos) != 2 || full.Repo != "https://example.com/docs.git" {
+	if full.ID != "docs-bot-2" || len(full.WorkspaceRepos) != 2 || full.Repo != "https://example.com/docs.git" || full.WorkspaceRepos[0].Repo != full.Repo {
 		t.Fatalf("project = %+v, want a second id, two repos and the first repo's origin", full)
+	}
+	if strings.TrimSpace(gitIn(t, docs, "remote", "get-url", "origin")) != origin {
+		t.Fatal("reading the origin changed the checkout")
 	}
 	if status := gitIn(t, full.Path, "status", "--porcelain"); status != "" {
 		t.Fatalf("owned root git status = %q, want clean", status)

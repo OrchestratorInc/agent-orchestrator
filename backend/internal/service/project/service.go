@@ -1195,7 +1195,7 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		Name:          projectDisplayName(row),
 		Kind:          kind,
 		Path:          row.Path,
-		Repo:          row.RepoOriginURL,
+		Repo:          domain.CloneURL(row.RepoOriginURL),
 		DefaultBranch: defaultBranch,
 		Agent:         string(m.defaultHarness),
 		FolderMissing: folderMissing,
