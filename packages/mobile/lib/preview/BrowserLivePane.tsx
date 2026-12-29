@@ -162,7 +162,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	// another control, so it takes no gestures until this stream draws its own.
 	// Input goes to the page only while the frame in front is from the stream
 	// running now (see frameLayers.ts).
-	const frameIsLive = isLive(frameLayers);
+	const hasPicture = frameLayers.decoded[frameLayers.front];
+	const frameIsLive = hasPicture && isLive(frameLayers);
 	// The page part of a padded fullscreen frame; the frame's size is that part's.
 	const frameCrop = frameSize.crop;
 	const [viewportSize, setViewportSize] = useState({ width: 1, height: 1 });
@@ -461,17 +462,17 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	const markY = useSharedValue(0);
 	const markScale = useSharedValue(1);
 	const markOpacity = useSharedValue(0);
-	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
+	const interactive = status === "open" && !stale && frameIsLive && !blank;
 	// Read by the keyboard listener, which outlives renders.
 	const keyboardGuard = useRef({ prompting: false, interactive: false, fieldFocused: false });
 	keyboardGuard.current = { prompting, interactive, fieldFocused: Boolean(page?.focusedEditable) };
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
-	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
+	const reconnecting = hasPicture && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
 	// frame, so the bar stays through "open" too.
-	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blank;
+	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && hasPicture && !frameIsLive && !blank;
 	useEffect(() => {
 		readingScale.value = readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height });
 		frameBox.value = { left: frameRect.left, top: frameRect.top, width: frameRect.width, height: frameRect.height };
@@ -691,7 +692,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 			{status === "open" && blank ? <View style={styles.overlay}>
 				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
-			{status === "open" && !blank && !frameURI ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
+			{status === "open" && !blank && !hasPicture ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
 			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
 				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
 					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>

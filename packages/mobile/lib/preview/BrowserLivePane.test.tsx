@@ -207,6 +207,7 @@ async function showFrame() {
 		nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
 		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
 	});
+	await act(async () => frontImage().props.onLoad({}));
 }
 
 beforeEach(() => {
@@ -718,6 +719,7 @@ describe("reading a desktop page on the phone", () => {
 			layout(0);
 			client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
 		});
+		await act(async () => frontImage().props.onLoad({}));
 		await act(async () => layout(600));
 		// At the reading zoom a sideways drag pans the view; at fit it would scroll the page.
 		client().sent.length = 0;
@@ -922,11 +924,23 @@ describe("frames on Android", () => {
 	const shown = () => frontImage().props.source.uri as string;
 	const back = () => nodes("Image").find((image) => image !== frontImage())!;
 
+	it("ignores taps after a broken first image until a replacement has decoded", async () => {
+		await render();
+		await open();
+		await frameAt([1]);
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => frontImage().props.onError());
+		expect(gesture("tap").enabled).toBe(false);
+		await frameAt([2]);
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => back().props.onLoad({}));
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("keeps a tap aligned with the visible page when a resized frame fails to load", async () => {
 		await render();
 		await open();
 		await showFrame();
-		await act(async () => frontImage().props.onLoad({}));
 		await toFit();
 		await frameAt([2], { width: 640, height: 1280 });
 		await act(async () => back().props.onError());
@@ -941,7 +955,6 @@ describe("frames on Android", () => {
 		await render();
 		await open();
 		await showFrame();
-		await act(async () => frontImage().props.onLoad({}));
 		const crop = { width: 1280, height: 800, imageWidth: 1920, imageHeight: 1200 };
 		await frameAt([2], { crop });
 		await frameAt([3]);
@@ -1067,6 +1080,7 @@ describe("transport contract", () => {
 			fake.record.handlers!.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 720, jpeg: new ArrayBuffer(3), crop: { width: 1280, height: 720, imageWidth: 1920, imageHeight: 1080 } } as never);
 		});
 		const [image] = nodes("Image");
+		await act(async () => image.props.onLoad({}));
 		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
 		expect(flatStyle(image)).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5, zIndex: 1 });
 		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });
