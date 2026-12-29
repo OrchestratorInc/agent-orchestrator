@@ -33,7 +33,6 @@ func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	cmd := aoprocess.CommandContext(ctx, name, args...)
-	// Without it the macOS app's binary opens its GUI when no terminal started it.
 	cmd.Env = append(os.Environ(), "TAILSCALE_BE_CLI=1")
 	out, err := cmd.Output()
 	var exitErr *exec.ExitError
