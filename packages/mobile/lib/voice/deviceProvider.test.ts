@@ -373,6 +373,8 @@ describe("transcript delivery", () => {
 		["shortens what it heard", [["I I think so to", false], ["I think so too", false]], "I think so too"],
 		["tidies a finished phrase", [["hey can you run the tests", true], ["Hey, can you run the tests", true]], "Hey, can you run the tests"],
 		["revises a language written without spaces", [["テストを実行して", true], ["テストを実行してください", false]], "テストを実行してください"],
+		["replaces its first guess outright", [["Cell", false], ["So I", false], ["So I think we should merge", true]], "So I think we should merge"],
+		["joins two words into one", [["all right", false], ["alright", false], ["alright ship it", true]], "alright ship it"],
 		["sends an empty last result", [["run the tests", true], ["", true]], "run the tests"],
 		["restates the whole recording at the end", [["run the tests", true], [" then", false], [" then open a PR", true], ["Run the tests, then open a PR.", true]], "Run the tests, then open a PR."],
 	] as [string, [string, boolean][], string][])("does not repeat speech when iOS %s", async (_, results, expected) => {
@@ -388,6 +390,10 @@ describe("transcript delivery", () => {
 		["opens on the same word", [["add a test for pairing", true], [" add", false], [" add documentation", true]], "add a test for pairing add documentation"],
 		["shares a word with a short one", [["run it", true], [" it", false], [" it should pass", false]], "run it it should pass"],
 		["grows past the phrase before it", [["yes", true], [" run the tests", false], [" run the tests and then merge", false]], "yes run the tests and then merge"],
+		["differs from it by one word", [["open the file", true], ["save the file", true]], "open the file save the file"],
+		["differs from it by one word, heard word by word", [["open the file", true], ["save", false], ["save the file", true]], "open the file save the file"],
+		["reorders its words", [["the bug is fixed", true], ["is", false], ["is the bug fixed in production", true]], "the bug is fixed is the bug fixed in production"],
+		["starts over unannounced after two words", [["fix login", false], ["then", false], ["then test", true]], "fix login then test"],
 		["starts over unannounced", [["first half of the sentence", false], ["second", false], ["second half", false]], "first half of the sentence second half"],
 	] as [string, [string, boolean][], string][])("keeps the earlier phrase when a new iOS one %s", async (_, results, expected) => {
 		platformOS = "ios";

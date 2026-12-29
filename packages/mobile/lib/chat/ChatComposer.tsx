@@ -555,12 +555,14 @@ function Composer({
 	latestShown.current = shownText;
 	useEffect(() => {
 		if (!inlineStarted || typedOver.current) return;
-		requestAnimationFrame(() => {
+		const frame = requestAnimationFrame(() => {
+			if (typedOver.current) return;
 			setFieldRemeasure((n) => n + 1);
 			// A full field scrolls to its caret, not to text set from code.
 			const end = latestShown.current.length;
 			inputRef.current?.setSelection?.(end, end);
 		});
+		return () => cancelAnimationFrame(frame);
 	}, [inlineStarted, shownText]);
 	// Collapsed, the composer is a slim pill under the session's chips. Writing
 	// grows it into a card that adds the turn settings between attach and the
@@ -921,7 +923,7 @@ function Composer({
 		setText(next);
 	};
 	const takeField = (value: string) => {
-		if (!spoken) return takeTyped(value);
+		if (!inlineDictation) return takeTyped(value);
 		if (value === shownText) return;
 		typedOver.current = true;
 		latestText.current = shownText;

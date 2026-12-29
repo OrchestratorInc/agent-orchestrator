@@ -1,7 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; }, cancelAnimationFrame: () => {} });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
 vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
@@ -204,11 +204,11 @@ it("shows the plain mic beside send once there is a draft, and dictates inline f
 	expect(renderer.root.findByProps({ accessibilityLabel: "Dictate" })).toBeTruthy();
 });
 
-async function dictateInline(partial: string) {
+async function dictateInline(partial: string, options?: Parameters<typeof create>[1]) {
 	const toggleLatched: ReturnType<typeof vi.fn> = vi.fn(() => { voice.current = stubVoice("starting", { toggleLatched }); });
 	voice.current = stubVoice("idle", { toggleLatched });
 	const composerProps = props("completed");
-	await act(async () => { renderer = create(<ChatComposer {...composerProps} />); });
+	await act(async () => { renderer = create(<ChatComposer {...composerProps} />, options); });
 	await typeDraft("fix the bug");
 	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Dictate" }).props.onPress(); });
 	const show = async (state: string, heard: string) => {
@@ -227,6 +227,35 @@ it("ends inline dictation when the words are typed over, keeping what is on scre
 	expect(value()).toBe("fix the bug and add a test!");
 	await show("idle", "");
 	expect(value()).toBe("fix the bug and add a test!");
+});
+
+it("ends inline dictation when the draft is edited before any words arrive", async () => {
+	const { toggleLatched, show, value } = await dictateInline("");
+	await typeDraft("fix the bug now");
+	expect(toggleLatched).toHaveBeenCalledTimes(2);
+	await show("recording", "and add a test");
+	expect(value()).toBe("fix the bug now");
+	await show("idle", "");
+	expect(value()).toBe("fix the bug now");
+});
+
+it("leaves the caret alone when the words are typed over before the frame that moves it", async () => {
+	const frames = new Map<number, () => void>();
+	let id = 0;
+	const setSelection = vi.fn();
+	const { show } = await dictateInline("and add", { createNodeMock: () => ({ setSelection, focus: vi.fn(), blur: vi.fn() }) });
+	vi.stubGlobal("requestAnimationFrame", (cb: () => void) => { frames.set(++id, cb); return id; });
+	vi.stubGlobal("cancelAnimationFrame", (frame: number) => { frames.delete(frame); });
+	try {
+		setSelection.mockClear();
+		await show("recording", "and add a test");
+		expect(frames.size).toBe(1);
+		await typeDraft("fix that bug and add a test");
+		await act(async () => { frames.forEach((run) => run()); });
+		expect(setSelection).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });
 
 it("keeps the words on screen when inline dictation is cut short", async () => {

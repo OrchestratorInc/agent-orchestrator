@@ -204,31 +204,26 @@ const wordsOf = (text: string) => text
 	.split(/\s+/)
 	.filter(Boolean);
 
-function sharedWords(a: string[], b: string[]): number {
-	const left = new Map<string, number>();
-	for (const word of a) left.set(word, (left.get(word) ?? 0) + 1);
-	return b.filter((word) => {
-		const count = left.get(word) ?? 0;
-		if (count) left.set(word, count - 1);
-		return count > 0;
-	}).length;
+/** Whether `next` opens by saying `previous` again, in order, give or take one word in five. */
+function restates(previous: string[], next: string[]): boolean {
+	const allowed = previous.length * 0.2;
+	if (next.length < previous.length - allowed) return false;
+	let row = [0, ...next.map((_, i) => i + 1)];
+	previous.forEach((word, i) => {
+		const above = row;
+		row = [i + 1];
+		next.forEach((other, j) => row.push(Math.min(above[j + 1] + 1, row[j] + 1, above[j] + (word === other ? 0 : 1))));
+	});
+	return row.some((edits) => edits <= allowed);
 }
 
-/** Whether an iOS result opens a new phrase instead of restating the one before it. iOS rewrites
- * and punctuates words it already sent, so this compares words, never the opening letters. */
-function startsNewPhrase(previous: string, next: string, previousEnded: boolean): boolean {
-	const before = wordsOf(previous);
-	const after = wordsOf(next);
-	if (previousEnded) return sharedWords(before, after) * 2 <= before.length;
-	return before.length >= 4 && after.length * 2 < before.length;
-}
-
-/** Whether an iOS result restates the whole recording, earlier phrases included. */
-function restatesAll(earlier: string, current: string, next: string): boolean {
-	const opening = wordsOf(earlier);
-	const all = [...opening, ...wordsOf(current)];
-	const after = wordsOf(next);
-	return sharedWords(all, after) >= all.length * 0.8 && sharedWords(opening, after.slice(0, opening.length)) >= opening.length * 0.8;
+/** Whether an iOS result opens a new phrase instead of revising the one before it. A finished
+ * phrase is only ever tidied; an unfinished one can still change completely ("Cell" -> "So I"),
+ * so there a new phrase shows only as a result that starts over shorter. */
+function startsNewPhrase(previous: string[], next: string[], previousEnded: boolean): boolean {
+	if (previousEnded) return !restates(previous, next);
+	if (previous.length >= 4 && next.length * 2 < previous.length) return true;
+	return next.length < previous.length && next[0]?.[0] !== previous[0]?.[0] && !next.some((word) => previous.includes(word));
 }
 
 // A "no speech" error is what you get from a mis-tap or a silent room. It is the
@@ -404,9 +399,10 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 					if (Platform.OS === "ios") {
 						const next = transcript.trim();
 						if (!next) return;
-						if (current.finalized.length && restatesAll(current.finalized.join(" "), current.partial, next)) {
+						const nextWords = wordsOf(next);
+						if (current.finalized.length && restates(wordsOf(transcriptOf(current)), nextWords)) {
 							current.finalized = [];
-						} else if (current.partial && startsNewPhrase(current.partial, next, current.phraseEnded)) {
+						} else if (current.partial && startsNewPhrase(wordsOf(current.partial), nextWords, current.phraseEnded)) {
 							current.finalized.push(current.partial);
 						}
 						current.partial = next;
