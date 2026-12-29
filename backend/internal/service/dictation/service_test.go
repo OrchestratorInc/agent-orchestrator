@@ -83,6 +83,25 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 		t.Fatal("opened second recording")
 	}
 }
+func TestModelDownloadsIgnoreTheUsersHuggingFaceToken(t *testing.T) {
+	t.Setenv("HF_TOKEN", "expired")
+	t.Setenv("HF_HUB_DISABLE_IMPLICIT_TOKEN", "0")
+	s := New(t.TempDir())
+	defer s.Close()
+	disabled := false
+	for _, entry := range s.env(false) {
+		switch entry {
+		case "HF_HUB_DISABLE_IMPLICIT_TOKEN=0":
+			disabled = false
+		case "HF_HUB_DISABLE_IMPLICIT_TOKEN=1":
+			disabled = true
+		}
+	}
+	if !disabled {
+		t.Fatal("public model downloads send the user's Hugging Face token")
+	}
+}
+
 func TestPartialInstallationIsNotReady(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()

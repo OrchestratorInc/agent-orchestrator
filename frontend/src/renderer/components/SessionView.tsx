@@ -93,6 +93,7 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { ComposerBrowserControl } from "./chat/ComposerBrowserControl";
 import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
@@ -156,7 +157,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
-import { useBrowserView } from "../hooks/useBrowserView";
+import { useBrowserView, type ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
@@ -308,7 +309,10 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new"]);
+const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run"]);
+// The user message Browser last opened for, by session. Kept outside the view so
+// coming back to the session does not open a panel the user closed.
+const browserRevealedTurns = new Map<string, string>();
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -1038,6 +1042,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		openedSession.current = { key: "", checked: true };
 	}, []);
 	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
+	const enteredBrowserActivityRef = useRef<ObservedBrowserAgentActivity | null>(null);
 	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string> }>({ sessionId: uiSessionId, commands: new Set() });
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
@@ -4022,13 +4027,25 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// Later completion and UI changes must not override a user's close. Only a
 	// command whose start arrived while this session was on screen counts: one
 	// begun while the user was elsewhere would otherwise pop Browser open a
-	// moment after they switch in.
+	// moment after they switch in. browser_run reveals once per user message;
+	// its later commands in that turn only badge Browser, as passive ones do.
+	// Entering a session whose agent is mid-task in the browser opens Browser at
+	// once, unless it already opened for this message.
 	useEffect(() => {
 		if (revealedBrowserCommandsRef.current.sessionId !== uiSessionId) {
 			revealedBrowserCommandsRef.current = { sessionId: uiSessionId, commands: new Set() };
 		}
 		if (!hasInspector || terminated) return;
 		const activity = browserView.agentBrowserActivity;
+		const turn = session?.lastUserMessageAt ?? "";
+		if (activity?.action === "entered" && enteredBrowserActivityRef.current !== activity) {
+			enteredBrowserActivityRef.current = activity;
+			if (browserRevealedTurns.get(uiSessionId) !== turn) {
+				browserRevealedTurns.set(uiSessionId, turn);
+				revealBrowserPanel();
+				return;
+			}
+		}
 		if (activity && (BROWSER_REVEAL_ACTIONS.has(activity.action) || activity.reveal)) {
 			if (!activity.commandId || activity.viewId !== browserView.viewId || !activity.startObserved) {
 				if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
@@ -4039,8 +4056,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			commands.add(activity.commandId);
 			// Bound deduplication memory while retaining recent overlapping commands.
 			if (commands.size > 64) commands.delete(commands.values().next().value!);
-			revealBrowserPanel();
-			return;
+			if (activity.action !== "run" || browserRevealedTurns.get(uiSessionId) !== turn) {
+				browserRevealedTurns.set(uiSessionId, turn);
+				revealBrowserPanel();
+				return;
+			}
 		}
 		if (!browserView.agentBrowserActive) return;
 		// Passive activity only badges Browser, including an orchestrator's.
@@ -4056,6 +4076,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		hasInspector,
 		inspectorView,
 		browserInspectorOpen,
+		session?.lastUserMessageAt,
 		uiSessionId,
 		setBrowserUnseen,
 		terminated,
@@ -4071,6 +4092,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			setBrowserUnseen(uiSessionId, false);
 		}
 	}, [browserPoppedOut, hasInspector, inspectorView, browserInspectorOpen, uiSessionId, setBrowserUnseen]);
+
+	// A cloud or remote-host session's browser is not this app's panel to hand over.
+	const browserHandoff = useMemo(
+		() =>
+			hasInspector && !terminated && !hostId && !session?.cloud ? (
+				<ComposerBrowserControl
+					viewId={browserView.viewId}
+					personControl={browserView.agentBrowserActivity?.personControl}
+					onReveal={revealBrowserPanel}
+				/>
+			) : null,
+		[hasInspector, terminated, hostId, session?.cloud, browserView.viewId, browserView.agentBrowserActivity?.personControl, revealBrowserPanel],
+	);
 
 	const navigate = useNavigate();
 	const terminateSession = useTerminateSession();
@@ -4675,6 +4709,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
+									browserHandoff={browserHandoff}
 								/>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>

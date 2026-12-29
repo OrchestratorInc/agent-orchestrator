@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import aoMascot from "../../../assets/ao-mascot.svg";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
-import { useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
+import { isConfirmedGitHubSignOut, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import {
 	completeOnboardingStepIfViewed,
@@ -170,7 +170,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 		// The attempt this login belonged to, so a retry started before the check answers is left alone.
 		const attempt = ownAttempt.current;
 		void authRefetch.current().then((result) => {
-			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
+			if (attempt !== undefined && isConfirmedGitHubSignOut(result)) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
 		});
 	}, [terminalState]);
 	const signIn = () => {

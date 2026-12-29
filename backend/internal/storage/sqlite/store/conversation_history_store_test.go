@@ -938,7 +938,7 @@ func TestConversationSnapshotKeepsHumanPromptFactOutsidePage(t *testing.T) {
 	}{{"turn-human", domain.MessageOriginHuman}, {"turn-automation", domain.MessageOriginAutomation}, {"turn-automation-2", domain.MessageOriginAutomation}}
 	for _, turn := range turns {
 		created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
-			ID: "message-" + turn.id, Text: "finish the task", Origin: turn.origin,
+			ID: "message-" + turn.id, Text: "finish the task", Origin: turn.origin, AuthoredByUser: turn.id == "turn-automation-2",
 		}, turn.id, histClock)
 		if err != nil || !created {
 			t.Fatalf("append %s: created=%v err=%v", turn.id, created, err)
@@ -994,6 +994,9 @@ func TestConversationSnapshotKeepsHumanPromptFactOutsidePage(t *testing.T) {
 			}
 			if turn.HasEventPrompt == wantHuman {
 				t.Errorf("%s turn=%s hasEventPrompt=%v, want %v", name, turn.ID, turn.HasEventPrompt, !wantHuman)
+			}
+			if wrote := turn.ID != "turn-automation"; turn.UserPrompted != wrote {
+				t.Errorf("%s turn=%s userPrompted=%v, want %v", name, turn.ID, turn.UserPrompted, wrote)
 			}
 		}
 	}
