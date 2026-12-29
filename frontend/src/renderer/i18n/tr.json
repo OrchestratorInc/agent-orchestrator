@@ -7187,6 +7187,7 @@
 	"settings.commitAttributionSaveFailed": "Kaydedilemedi. Tekrar deneyin.",
 	"bots.name": "Ad",
 	"bots.color": "Renk",
+	"bots.color.lime": "Limon yeşili",
 	"bots.saveFailed": "Kaydedilemedi. Tekrar deneyin.",
 	"bots.setup.ready": "Başlayalım. Ne üzerinde çalışmalıyım?",
 	"bots.repos.title": "Depolar",

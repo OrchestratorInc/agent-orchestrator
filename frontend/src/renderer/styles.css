@@ -5424,9 +5424,9 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 /* In a bot's chat the person's own bubble takes the bot's colour, with white
-   text. The palette's colours share one lightness, so the same 18% darkening
-   gives every one of them the same contrast against white (about 5:1). A queued
-   message keeps its dashed outline. */
+   text. The palette caps each colour's lightness, so the same 18% darkening
+   keeps every one of them at 4.5:1 or more against white. A queued message
+   keeps its dashed outline. */
 :root:root [data-bot-bubbles] [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]),
 /* A message sent while the bot worked is drawn by its own bubble. */
 :root:root [data-bot-bubbles] [data-bubble-turn] [data-chat-focus-bubble].bg-raised {

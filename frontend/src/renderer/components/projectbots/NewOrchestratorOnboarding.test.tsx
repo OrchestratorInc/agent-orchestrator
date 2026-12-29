@@ -130,6 +130,11 @@ import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName,
 const QA_TEXT = "Test every PR I open end to end, record the run, and report what passed or failed.";
 const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
+const addLater = async () => {
+	await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+	expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+	await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+};
 /** Opens it and picks PR Reviewer, which brings the violet Listener. */
 const start = async () => {
 	const view = renderOnboarding();
@@ -218,12 +223,12 @@ describe("NewOrchestratorOnboarding", () => {
 	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {
 		renderOnboarding();
 		expect(screen.getByText("Start from scratch", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
-		await next();
+		await userEvent.dblClick(screen.getByRole("radio", { name: /Start from scratch/ }));
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
 		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
 		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship the docs site");
 		await next();
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await addLater();
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "Ship the docs site" });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, []);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true, starting: true });
@@ -246,7 +251,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Test the checkout flow");
 		await next();
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await addLater();
 		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: "Test the checkout flow", objectiveTemplate: "qa-engineer" });
 	});
 
@@ -254,7 +259,7 @@ describe("NewOrchestratorOnboarding", () => {
 		renderOnboarding();
 		await next();
 		await next();
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await addLater();
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "" });
 	});
 
@@ -573,18 +578,18 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
 	});
 
-	it("holds Continue and Add later until it knows the agent, then makes it on the Settings default that arrived", async () => {
+	it("holds Continue until it knows the agent, then makes it on the Settings default that arrived", async () => {
 		state.readiness.local = "pending";
 		state.settings.local = { chatHarnesses: ["claude-code", "codex"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "high" } };
 		const view = renderOnboarding();
 		await next();
 		await next();
-		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		expect(screen.queryByRole("group", { name: "Agent picker" })).toBeNull();
 		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
 		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 		expect(picker()).toHaveAttribute("data-agent", "codex");
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "codex", model: "gpt-5.5", mode: "", effort: "high" } }));
 	});
 
@@ -594,10 +599,10 @@ describe("NewOrchestratorOnboarding", () => {
 		const view = renderOnboarding();
 		await next();
 		await next();
-		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		state.readiness.local = undefined;
 		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(create).toHaveBeenCalledWith(expect.not.objectContaining({ agent: expect.anything() }));
 	});
 
@@ -609,7 +614,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(within(picker()).getByRole("button", { name: "Model B" }));
 		expect(picker()).toHaveAttribute("data-model", "model-b");
 		expect(picker()).toHaveAttribute("data-effort", "max");
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "claude-code", model: "model-b", mode: "", effort: "max" } }));
 	});
 
@@ -661,7 +666,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
 		await userEvent.click(screen.getByRole("option", { name: "Box B" }));
 		expect(picker()).toHaveAttribute("data-agent", "opencode");
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(machine).toHaveBeenCalledWith("create", "box-b");
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "opencode", model: "opencode-model", mode: "", effort: "high" } }));
 	});

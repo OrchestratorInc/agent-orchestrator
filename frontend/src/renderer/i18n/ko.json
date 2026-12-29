@@ -6402,6 +6402,7 @@
 	"settings.commitAttributionSaveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 	"bots.name": "이름",
 	"bots.color": "색상",
+	"bots.color.lime": "라임",
 	"bots.saveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 	"bots.setup.ready": "시작해 볼까요. 무엇을 작업할까요?",
 	"bots.repos.title": "저장소",

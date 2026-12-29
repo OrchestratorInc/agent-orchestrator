@@ -6736,6 +6736,7 @@
 	"settings.commitAttributionSaveFailed": "Не удалось сохранить. Попробуйте ещё раз.",
 	"bots.name": "Имя",
 	"bots.color": "Цвет",
+	"bots.color.lime": "Лаймовый",
 	"bots.saveFailed": "Не удалось сохранить. Попробуйте ещё раз.",
 	"bots.setup.ready": "Начнём. Над чем мне поработать?",
 	"bots.repos.title": "Репозитории",
