@@ -41,6 +41,7 @@ type OutcomeStore interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
+	ChatWork(ctx context.Context, id domain.SessionID) (domain.ChatWork, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
 	ListOpenUserFollowUps(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
@@ -309,6 +310,11 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 		if latest, ok, err := o.d.Store.GetLatestReportBySession(ctx, rec.ID); err == nil && ok {
 			line += fmt.Sprintf("; last report %s %s ago", cmp.Or(string(latest.State), "information"), shortDuration(now.Sub(latest.CreatedAt)))
 		}
+		if rec.ParentSessionID != "" && !rec.StartedByUser {
+			if work, err := o.d.Store.ChatWork(ctx, rec.ID); err == nil && !work.UserWrote.IsZero() {
+				line += fmt.Sprintf("; the user wrote to it %s ago", shortDuration(now.Sub(work.UserWrote)))
+			}
+		}
 		lines = append(lines, line)
 	}
 	if workers > maxStatusWorkers {
@@ -393,7 +399,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		if r.FilterReason != "" && !slices.Contains(wake.Reasons, r.FilterReason) {
 			wake.Reasons = append(wake.Reasons, r.FilterReason)
 		}
-		if r.FilterDecision == domain.ReportFilterRideAlong || r.FromSubagent {
+		if r.FilterDecision == domain.ReportFilterRideAlong || r.FromSubagent || isQuestionReport(r.ID) {
 			continue
 		}
 		note := cmp.Or(strings.TrimSpace(r.Note), strings.TrimSpace(r.Message))
