@@ -1022,11 +1022,10 @@ export function selectFeedRelease(
  * through GitHub's API. electron-updater's GitHub provider discovers
  * prereleases through releases.atom, which can lag
  * behind a just-published release even when the release and manifest are ready.
- * Failures fall back to the channel's configured provider (for RC, one that
- * offers nothing) so API rate limits or an outage never break update checks.
+ * Nightly and feature discovery failures fall back to the configured provider.
+ * RC has no alternate discovery source, so its failures must reach the caller.
  */
-/** The public releases list, revalidated with its ETag; undefined on any failure. */
-async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal): Promise<GitHubReleaseSummary[] | undefined> {
+async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal, strict = false): Promise<GitHubReleaseSummary[] | undefined> {
   try {
     const url = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const cached = releaseDiscoveryCache?.url === url ? releaseDiscoveryCache : undefined;
@@ -1043,15 +1042,16 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
         signal: signal ?? AbortSignal.timeout(10000),
       },
     );
-    if (response.status !== 304 && !response.ok) return undefined;
+    if (response.status !== 304 && !response.ok) throw new Error(`Release discovery failed: HTTP ${response.status}`);
     const releases = response.status === 304 ? cached?.releases : (await response.json()) as GitHubReleaseSummary[];
-    if (!Array.isArray(releases)) return undefined;
+    if (!Array.isArray(releases)) throw new Error("Release discovery returned an invalid releases list");
     if (response.status !== 304) {
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
     return releases;
-  } catch {
+  } catch (err) {
+    if (strict) throw err;
     return undefined;
   }
 }
@@ -1063,7 +1063,7 @@ async function fetchLatestCompletedPrereleaseTag(
   signal?: AbortSignal,
 ): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
   try {
-    const releases = await fetchPublishedReleases(owner, repo, signal);
+    const releases = await fetchPublishedReleases(owner, repo, signal, channel === "rc");
     if (releases === undefined) return undefined;
     const newest = selectFeedRelease(releases, channel);
     if (newest === undefined) return undefined;
@@ -1078,7 +1078,8 @@ async function fetchLatestCompletedPrereleaseTag(
       feedChannel: newest.feedChannel,
       ...(typeof newest.release.body === "string" ? { body: newest.release.body } : {}),
     };
-  } catch {
+  } catch (err) {
+    if (channel === "rc") throw err;
     return undefined;
   }
 }
@@ -1594,15 +1595,23 @@ async function checkForUpdatesWithDeadline(
   const executor = (autoUpdater as typeof autoUpdater & { httpExecutor: UpdateMetadataExecutor }).httpExecutor;
   const request = executor.request;
   const tokens = new Set<CancellationToken>();
+  let manifestError: unknown;
   let timedOut = false;
   // A check that never settled must not keep suppressing later checks' failures.
   checkDeadlineHit = false;
   executor.request = async (options, parent, data) => {
+    const manifestRequest = /\.yml(?:\?|$)/.test(options.path ?? "");
+    if (manifestRequest && manifestError !== undefined) throw manifestError;
     const token = new CancellationToken(parent);
     tokens.add(token);
     if (timedOut) token.cancel();
     try {
       return await request.call(executor, options, token, data);
+    } catch (err) {
+      if (manifestRequest && !(err !== null && typeof err === "object" && "statusCode" in err && err.statusCode === 404)) {
+        manifestError = err;
+      }
+      throw err;
     } finally {
       tokens.delete(token);
       token.dispose();

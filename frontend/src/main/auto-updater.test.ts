@@ -532,6 +532,43 @@ describe("startAutoUpdates", () => {
     vi.resetModules();
   });
 
+  it("retains the first non-404 nightly manifest failure and permits genuinely missing manifests to fall back", async () => {
+    const { GitHubProvider } = await import("electron-updater/out/providers/GitHubProvider");
+    const h = await importAutoUpdater({ enabled: false, channel: "nightly", nightlyAck: true, feature: null });
+    const provider = new GitHubProvider(
+      { provider: "github", owner: "OrchestratorInc", repo: "agent-orchestrator" },
+      h.autoUpdater as any,
+      { platform: "linux", executor: h.autoUpdater.httpExecutor as any, isUseMultipleRangeRequest: false },
+    );
+    const missing = Object.assign(new Error("404 Not Found"), { statusCode: 404 });
+    let primaryError: Error = new Error("net::ERR_CONNECTION_RESET");
+    let fallbackMissing = true;
+    h.autoUpdater.httpExecutor.request.mockImplementation(async (options: any) => {
+      if (options.path.endsWith(".atom")) return '<feed><entry><title>Nightly</title><link href="https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v2.0.0-nightly.1"/><content>Nightly</content></entry></feed>';
+      if (/\/nightly-linux(?:-arm64)?\.yml$/.test(options.path)) throw primaryError;
+      if (fallbackMissing) throw missing;
+      return "version: 2.0.0-nightly.1\nfiles:\n  - url: nightly.AppImage\n    sha512: checksum\n";
+    });
+    h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+      try {
+        const info = await provider.getLatestVersion();
+        return { isUpdateAvailable: true, updateInfo: info };
+      } catch (err) {
+        h.updaterEvents.get("error")?.(err);
+        throw err;
+      }
+    });
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", errorInfo: { kind: "unreachable" } });
+    primaryError = Object.assign(new Error("503 Service Unavailable"), { statusCode: 503 });
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", errorInfo: { kind: "unavailable" } });
+    primaryError = missing;
+    fallbackMissing = false;
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.module.getUpdateStatus()).toMatchObject({ state: "available", version: "2.0.0-nightly.1" });
+  });
+
   it("recovers a macOS ShipIt missing-file failure instead of retaining a ready update", async () => {
     const restore = stubProcess("darwin", "/usr/local/bin/node");
     try {
@@ -6088,6 +6125,26 @@ describe("release candidate channel", () => {
     await h.module.setMacDifferentialUpdates(stateDir, true);
     return h;
   }
+
+  it("reports failed RC discovery separately from a successful empty release list", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const h = await rcHarness("0.15.10");
+    for (const response of [
+      () => Promise.reject(new Error("net::ERR_CONNECTION_RESET")),
+      () => Promise.resolve(new Response("unavailable", { status: 503 })),
+      () => Promise.resolve(Response.json({ message: "invalid list" })),
+    ]) {
+      fetchMock.mockImplementation(response);
+      await h.module.checkForUpdatesNow(stateDir, { requestId: "rc-check" });
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "rc-check" });
+      expect(h.autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+    }
+    fetchMock.mockImplementation(async () => Response.json([]));
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.module.getUpdateStatus()).toMatchObject({ state: "not-available" });
+    expect(feedCalls(h).map(providerName)).not.toContain("github");
+  });
 
   it.each(["darwin", "win32", "linux"] as const)("selects only strict vX.Y.Z-rc.N releases carrying the %s RC manifest", async (platform) => {
     const { releaseFeedChannel } = (await importAutoUpdater()).module;
