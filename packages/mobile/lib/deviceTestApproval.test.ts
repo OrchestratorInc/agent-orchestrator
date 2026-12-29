@@ -40,11 +40,11 @@ function fakeDevice(overrides?: Partial<DeviceSummary>): DeviceSummary {
 
 describe("resolveDeviceId", () => {
 	it("prefers selectedDevice over manualDeviceId", () => {
-		expect(resolveDeviceId({ selectedDevice: "d1", manualDeviceId: "d2", selectedDuration: "300" })).toBe("d1");
+		expect(resolveDeviceId({ selectedDevice: "d1", manualDeviceId: "d2", selectedDuration: "300", autoSelectDisabled: false })).toBe("d1");
 	});
 
 	it("falls back to trimmed manualDeviceId", () => {
-		expect(resolveDeviceId({ selectedDevice: "", manualDeviceId: "  d2  ", selectedDuration: "300" })).toBe("d2");
+		expect(resolveDeviceId({ selectedDevice: "", manualDeviceId: "  d2  ", selectedDuration: "300", autoSelectDisabled: false })).toBe("d2");
 	});
 
 	it("returns empty when both are empty", () => {
@@ -82,7 +82,7 @@ describe("autoSelectDevices", () => {
 			fakeDevice({ id: "emulator-5556", platform: "android", name: "Pixel 9" }),
 		];
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "emulator-5556", manualDeviceId: "", selectedDuration: "300" },
+			"req-a": { selectedDevice: "emulator-5556", manualDeviceId: "", selectedDuration: "300", autoSelectDisabled: false },
 		};
 
 		const result = autoSelectDevices([req], devs, existing);
@@ -92,13 +92,42 @@ describe("autoSelectDevices", () => {
 	it("clears stale device without auto-substituting when it disappears", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "removed-device", manualDeviceId: "", selectedDuration: "900" },
+			"req-a": { selectedDevice: "removed-device", manualDeviceId: "", selectedDuration: "900", autoSelectDisabled: false },
 		};
 		const newDevs = [fakeDevice({ id: "emulator-5556", platform: "android", name: "Pixel 9" })];
 
 		const result = autoSelectDevices([req], newDevs, existing);
 		expect(result["req-a"]?.selectedDevice).toBe("");
 		expect(result["req-a"]?.selectedDuration).toBe("900");
+		expect(result["req-a"]?.autoSelectDisabled).toBe(true);
+	});
+
+	it("does not auto-select after a device was cleared, even on next refresh", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+		const devB = fakeDevice({ id: "dev-B", platform: "android" });
+
+		let state = autoSelectDevices([req], [devA], {});
+		expect(state["req-a"]?.selectedDevice).toBe("dev-A");
+
+		state = autoSelectDevices([req], [devB], state);
+		expect(state["req-a"]?.selectedDevice).toBe("");
+		expect(state["req-a"]?.autoSelectDisabled).toBe(true);
+
+		state = autoSelectDevices([req], [devB], state);
+		expect(state["req-a"]?.selectedDevice).toBe("");
+	});
+
+	it("explicit picker reselection clears autoSelectDisabled", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		let state = autoSelectDevices([req], [devA], {});
+		state = autoSelectDevices([req], [], state);
+		expect(state["req-a"]?.autoSelectDisabled).toBe(true);
+
+		state = updateRequestState(state, "req-a", { selectedDevice: "dev-B", autoSelectDisabled: false });
+		expect(state["req-a"]?.autoSelectDisabled).toBe(false);
 	});
 
 	it("skips non-pending requests", () => {
@@ -120,7 +149,7 @@ describe("autoSelectDevices", () => {
 	it("refresh removing a device does not reset manual override", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "", manualDeviceId: "custom-id", selectedDuration: "300" },
+			"req-a": { selectedDevice: "", manualDeviceId: "custom-id", selectedDuration: "300", autoSelectDisabled: false },
 		};
 
 		const result = autoSelectDevices([req], [], existing);
@@ -151,21 +180,21 @@ describe("deviceOptionsFor", () => {
 describe("updateRequestState", () => {
 	it("creates new entry if absent", () => {
 		const result = updateRequestState({}, "req-1", { selectedDevice: "d1" });
-		expect(result["req-1"]).toEqual({ selectedDevice: "d1", manualDeviceId: "", selectedDuration: "300" });
+		expect(result["req-1"]).toEqual({ selectedDevice: "d1", manualDeviceId: "", selectedDuration: "300", autoSelectDisabled: false });
 	});
 
 	it("merges into existing entry", () => {
 		const existing: Record<string, PerRequestState> = {
-			"req-1": { selectedDevice: "d1", manualDeviceId: "", selectedDuration: "900" },
+			"req-1": { selectedDevice: "d1", manualDeviceId: "", selectedDuration: "900", autoSelectDisabled: false },
 		};
 		const result = updateRequestState(existing, "req-1", { manualDeviceId: "custom" });
-		expect(result["req-1"]).toEqual({ selectedDevice: "d1", manualDeviceId: "custom", selectedDuration: "900" });
+		expect(result["req-1"]).toEqual({ selectedDevice: "d1", manualDeviceId: "custom", selectedDuration: "900", autoSelectDisabled: false });
 	});
 
 	it("does not modify other entries", () => {
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "da", manualDeviceId: "", selectedDuration: "300" },
-			"req-b": { selectedDevice: "db", manualDeviceId: "", selectedDuration: "300" },
+			"req-a": { selectedDevice: "da", manualDeviceId: "", selectedDuration: "300", autoSelectDisabled: false },
+			"req-b": { selectedDevice: "db", manualDeviceId: "", selectedDuration: "300", autoSelectDisabled: false },
 		};
 		const result = updateRequestState(existing, "req-a", { selectedDevice: "da-new" });
 		expect(result["req-b"]?.selectedDevice).toBe("db");
@@ -233,7 +262,7 @@ describe("unavailable host and manual override", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const dev = fakeDevice({ id: "emu-5554", platform: "android" });
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "", manualDeviceId: "manual-dev", selectedDuration: "300" },
+			"req-a": { selectedDevice: "", manualDeviceId: "manual-dev", selectedDuration: "300", autoSelectDisabled: false },
 		};
 
 		const result = autoSelectDevices([req], [dev], existing);
@@ -263,11 +292,12 @@ describe("unavailable host and manual override", () => {
 	it("cleared device on empty discovery does not silently submit stale ID", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const existing: Record<string, PerRequestState> = {
-			"req-a": { selectedDevice: "stale-device", manualDeviceId: "", selectedDuration: "300" },
+			"req-a": { selectedDevice: "stale-device", manualDeviceId: "", selectedDuration: "300", autoSelectDisabled: false },
 		};
 
 		const result = autoSelectDevices([req], [], existing);
 		expect(result["req-a"]?.selectedDevice).toBe("");
 		expect(resolveDeviceId(result["req-a"]!)).toBe("");
+		expect(result["req-a"]?.autoSelectDisabled).toBe(true);
 	});
 });

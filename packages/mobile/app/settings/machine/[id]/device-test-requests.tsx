@@ -78,7 +78,7 @@ export default function DeviceTestRequestsScreen() {
 	useEffect(() => { void refresh(); }, [refresh]);
 
 	useEffect(() => {
-		if (!requests || devices.length === 0) return;
+		if (!requests) return;
 		setPerRequest((prev) => autoSelectDevices(requests, devices, prev));
 	}, [requests, devices]);
 
@@ -109,6 +109,10 @@ export default function DeviceTestRequestsScreen() {
 		const duration = Number(state.selectedDuration);
 		if (!deviceId) {
 			Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
+			return;
+		}
+		if (state.selectedDevice && !devices.some((d) => d.id === state.selectedDevice)) {
+			Alert.alert("Device unavailable", "The selected device is no longer connected. Pick another or enter an ID manually.");
 			return;
 		}
 		void doAction(req, "approve", { deviceId, durationSeconds: duration });
@@ -153,7 +157,7 @@ export default function DeviceTestRequestsScreen() {
 												label="Device"
 												options={opts}
 												selectedValue={state.selectedDevice}
-												onValueChange={(v) => updateState(req.id, { selectedDevice: v, manualDeviceId: "" })}
+												onValueChange={(v) => updateState(req.id, { selectedDevice: v, manualDeviceId: "", autoSelectDisabled: false })}
 											/>
 										)}
 										<View style={styles.inputRow}>
