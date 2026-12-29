@@ -10,8 +10,8 @@ const provider = readFileSync(fileURLToPath(new URL("./ThemeProvider.tsx", impor
 // is being evaluated and takes the app down before it renders.
 describe("system chrome follows the palette", () => {
 	it("tints the window from the palette", () => {
-		expect(provider).toContain('requireOptionalNativeModule<{ setBackgroundColorAsync(color: string): Promise<void> }>("ExpoSystemUI")');
-		expect(provider).toContain("systemUI.setBackgroundColorAsync(backgroundColor)");
+		expect(provider).toContain('requireOptionalNativeModule<{ setBackgroundColorAsync(color: ReturnType<typeof processColor>): Promise<void> }>("ExpoSystemUI")');
+		expect(provider).toContain("systemUI.setBackgroundColorAsync(processColor(backgroundColor))");
 	});
 
 	it("sets Android's navigation bar from the palette, not from the device theme", () => {
