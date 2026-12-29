@@ -213,12 +213,13 @@ func TestSideRestoredRunningTurnReconcilesTerminalHistory(t *testing.T) {
 type stoppedSideConversation struct {
 	recoveredSideTestConversation
 	unfinished  string
+	workEnded   bool
 	activateErr error
 	activated   []string
 }
 
-func (*stoppedSideConversation) ReconnectedLive() bool    { return true }
-func (c *stoppedSideConversation) UnfinishedStop() string { return c.unfinished }
+func (*stoppedSideConversation) ReconnectedLive() bool            { return true }
+func (c *stoppedSideConversation) UnfinishedStop() (string, bool) { return c.unfinished, c.workEnded }
 func (c *stoppedSideConversation) ActivateLiveReconnect(_ context.Context, turn string) error {
 	c.activated = append(c.activated, turn)
 	if c.activateErr == nil {
@@ -242,6 +243,7 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		unfinished  string
+		workEnded   bool
 		activateErr error
 		wantTurn    string
 		wantStopped bool
@@ -249,12 +251,13 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 		{name: "a kept Stop is finished", unfinished: "native", wantTurn: "failed"},
 		{name: "a kept Stop that cannot be finished ends the host", unfinished: "native", activateErr: errors.New("host is idle"), wantTurn: "failed", wantStopped: true},
 		{name: "a kept Stop of a turn missing from the snapshot ends the host", unfinished: "newer", wantTurn: "running", wantStopped: true},
+		{name: "a kept Stop that ended its work leaves the host running", unfinished: "newer", workEnded: true, wantTurn: "running"},
 		{name: "a turn nobody stopped is left alone", wantTurn: "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			now := time.Now().UTC()
-			conv := &stoppedSideConversation{unfinished: tc.unfinished, activateErr: tc.activateErr}
+			conv := &stoppedSideConversation{unfinished: tc.unfinished, workEnded: tc.workEnded, activateErr: tc.activateErr}
 			conv.events = make(chan ports.ChatEvent, 1)
 			conv.acknowledged = make(chan string, 1)
 			svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, Drivers: stoppedSideDriver{conv: conv}})

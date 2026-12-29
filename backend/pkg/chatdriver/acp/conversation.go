@@ -173,11 +173,15 @@ type conversation struct {
 	// optionsStale is set when a live reconnect rebuilt configOptions from the
 	// host's session/new snapshot, until the agent states them again. Guarded by mu.
 	optionsStale bool
-	// stopping is a Stop that has yet to end the turn's work, kept by the host
-	// so a restart still finishes it. Guarded by mu; keepStopMu orders its sends.
-	stopping   bool
-	keepsStop  bool
-	keepStopMu sync.Mutex
+	// stopping is a Stop that has yet to end the turn's work. stoppedTurn is its
+	// turn until the result is acknowledged. The host keeps both, so a restart
+	// still finishes the Stop. Guarded by mu; keepStopMu orders the sends.
+	stopping    bool
+	stoppedTurn string
+	// closeRequestsMu lets a turn settle only after the requests a Stop closes.
+	closeRequestsMu sync.Mutex
+	keepsStop       bool
+	keepStopMu      sync.Mutex
 	// optionGate holds option changes while a Stop reopens the session. Nil when
 	// Stop never does.
 	optionGate chan struct{}
@@ -1804,6 +1808,8 @@ func (c *conversation) finishPrompt(
 		c.mu.Lock()
 		c.terminalEventID = eventID
 		c.mu.Unlock()
+	} else if stopErr == nil {
+		c.forgetStop(context.Background())
 	}
 	c.clearNativeTools()
 	c.emit(ports.ChatEvent{
@@ -2430,7 +2436,7 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	if prior := c.interrupt; prior != nil {
 		upgraded := stopWork && !prior.stopWork
 		if upgraded {
-			prior.stopWork, c.stopping = true, true
+			prior.stopWork, c.stopping, c.stoppedTurn = true, true, active
 		}
 		c.mu.Unlock()
 		if upgraded {
@@ -2447,15 +2453,22 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 		}
 		c.mu.Lock()
 		err := prior.err
+		endsWork := prior.stopWork
 		c.mu.Unlock()
 		if err != nil {
 			return errors.Errorf("ACP session/cancel: %w", err)
+		}
+		if endsWork {
+			c.closeOpenRequests()
 		}
 		return nil
 	}
 	attempt := &interruptAttempt{turnID: active, done: make(chan struct{}), stopWork: stopWork}
 	c.interrupt = attempt
 	c.stopping = stopWork
+	if stopWork {
+		c.stoppedTurn = active
+	}
 	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
@@ -2471,7 +2484,7 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 		// The notification never crossed the connection, so keep the local
 		// Prompt alive and allow a later retry to make a fresh attempt.
 		c.interrupt = nil
-		c.stopping = false
+		c.stopping, c.stoppedTurn = false, ""
 	}
 	stopWork = attempt.stopWork
 	c.mu.Unlock()
@@ -2484,7 +2497,11 @@ func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string,
 	// Not every provider withdraws its open questions on session/cancel (ACP
 	// leaves answering them to the client), so close them here: otherwise
 	// Stop leaves the turn waiting on a question nobody can answer.
-	c.cancelTurnInputs(active)
+	if stopWork {
+		c.closeOpenRequests()
+	} else {
+		c.cancelTurnInputs(active)
+	}
 	// The provider owns the root Prompt until it returns a terminal result. Keep
 	// AO busy after accepting session/cancel so a restart cannot start a second
 	// root prompt while the first one is still executing downstream.
@@ -2535,7 +2552,7 @@ func (c *conversation) ResolveRequest(
 	}
 	c.mu.Lock()
 	request, ok := c.pending[requestID]
-	if !ok {
+	if !ok || c.stopping {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
@@ -2559,16 +2576,29 @@ func (c *conversation) ResolveRequest(
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
 		c.mu.Lock()
-		if !c.closed {
+		// Stop has closed the open approvals already and could not see this one.
+		stopped := !c.closed && c.interrupt != nil && c.interrupt.stopWork && c.turnInterruptedLocked(c.activeTurn)
+		if !c.closed && !stopped {
 			c.pending[requestID] = request
 		}
 		c.mu.Unlock()
+		if stopped {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+			c.answerPermission(request, "")
+		}
 		return err
 	}
 	command.EventID = eventID
 
-	c.emit(persistentInteractionEvent(command))
-	request.result <- decision.ID
+	event := persistentInteractionEvent(command)
+	if c.stopBegan() {
+		event.Detail = nil
+		c.emit(event)
+		c.answerPermission(request, "")
+		return ports.ErrChatRequestNotPending
+	}
+	c.emit(event)
+	c.answerPermission(request, decision.ID)
 	return nil
 }
 
@@ -2759,9 +2789,13 @@ func (c *conversation) AcknowledgeProviderEvent(ctx context.Context, providerEve
 	if lost || providerEventID == "" || providerEventID != terminal || c.proc.terminate == nil {
 		return nil
 	}
-	return c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
+	if err := c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
 		"eventId": providerEventID,
-	})
+	}); err != nil {
+		return err
+	}
+	c.forgetStop(ctx)
+	return nil
 }
 
 func (c *conversation) watchConnection() {

@@ -761,9 +761,10 @@ type ChatTurnWorkStopper interface {
 
 // ChatUnfinishedStop is implemented by a reattached conversation whose host may
 // remember a Stop of a turn that never settled. UnfinishedStop returns that
-// turn's provider id, or "". ActivateLiveReconnect with the same id finishes it.
+// turn's provider id, or "", and whether its work has ended and only its result
+// is left. ActivateLiveReconnect with the same id finishes it.
 type ChatUnfinishedStop interface {
-	UnfinishedStop() string
+	UnfinishedStop() (providerTurnID string, workEnded bool)
 }
 
 // ChatTurnIdleWaiter is implemented by drivers whose active turn may still be

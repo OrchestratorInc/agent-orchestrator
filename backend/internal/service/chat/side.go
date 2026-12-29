@@ -1170,7 +1170,8 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 
 func unfinishedStop(conv ports.ChatConversation) string {
 	if stopped, ok := conv.(ports.ChatUnfinishedStop); ok {
-		return stopped.UnfinishedStop()
+		turnID, _ := stopped.UnfinishedStop()
+		return turnID
 	}
 	return ""
 }
@@ -1178,8 +1179,12 @@ func unfinishedStop(conv ports.ChatConversation) string {
 // endUnmatchedStop ends a host still working on a Stop of a turn the recovered
 // side does not show as running: the desktop's snapshot can predate that turn.
 func (m *sideManager) endUnmatchedStop(ctx context.Context, side domain.SideConversation, conv ports.ChatConversation) error {
-	stopped := unfinishedStop(conv)
-	if stopped == "" {
+	stopper, ok := conv.(ports.ChatUnfinishedStop)
+	if !ok {
+		return nil
+	}
+	stopped, workEnded := stopper.UnfinishedStop()
+	if stopped == "" || workEnded {
 		return nil
 	}
 	turns, _, err := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)

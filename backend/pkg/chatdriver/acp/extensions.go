@@ -209,7 +209,7 @@ func (c *conversation) applyPersistentInteraction(command persistentInteractionC
 			c.mu.Unlock()
 			<-request.ready
 			c.emit(persistentInteractionEvent(command))
-			request.result <- command.Decision.ID
+			c.answerPermission(request, command.Decision.ID)
 			return
 		case persistentInteractionInput:
 			request := c.pendingInputs[command.RequestID]
@@ -225,7 +225,7 @@ func (c *conversation) applyPersistentInteraction(command persistentInteractionC
 			c.mu.Unlock()
 			<-request.ready
 			c.emit(persistentInteractionEvent(command))
-			request.result <- *command.Input
+			c.answerInput(request, *command.Input)
 			return
 		}
 	}

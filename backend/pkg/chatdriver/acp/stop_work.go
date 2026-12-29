@@ -106,6 +106,8 @@ func endedByStop(live *persistenthost.ACPState) bool {
 
 // closeOpenRequests closes what the ended work still asked; an open request blocks a provider restart.
 func (c *conversation) closeOpenRequests() {
+	c.closeRequestsMu.Lock()
+	defer c.closeRequestsMu.Unlock()
 	c.mu.Lock()
 	approvals, inputs := c.pending, c.pendingInputs
 	c.pending, c.pendingInputs = make(map[string]*parkedPermission), make(map[string]*parkedInput)
@@ -126,6 +128,31 @@ func (c *conversation) closeOpenRequests() {
 		default:
 		}
 	}
+}
+
+func (c *conversation) stopBegan() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopping
+}
+
+// answerPermission refuses instead once a Stop has begun, even for a decision made just before it.
+func (c *conversation) answerPermission(request *parkedPermission, selected string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopping {
+		selected = ""
+	}
+	request.result <- selected
+}
+
+func (c *conversation) answerInput(request *parkedInput, response ports.ChatInputResponse) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopping {
+		response = ports.ChatInputResponse{Action: ports.ChatInputActionCancel}
+	}
+	request.result <- response
 }
 
 func (c *conversation) closeEndedProvider(turnID string) {
@@ -187,6 +214,19 @@ func (c *conversation) holdOptions(ctx context.Context) (func(), error) {
 	}
 }
 
+// forgetStop drops a finished Stop once nothing of its turn can be replayed.
+func (c *conversation) forgetStop(ctx context.Context) {
+	c.mu.Lock()
+	finished := c.stoppedTurn != "" && !c.stopping
+	if finished {
+		c.stoppedTurn = ""
+	}
+	c.mu.Unlock()
+	if finished {
+		c.keepStop(ctx)
+	}
+}
+
 // keepStop has the persistent host keep whether a Stop is unfinished.
 func (c *conversation) keepStop(ctx context.Context) {
 	if !c.keepsStop {
@@ -202,26 +242,28 @@ func (c *conversation) keepStop(ctx context.Context) {
 	}
 }
 
-// UnfinishedStop returns the turn whose Stop the live host remembers, or "".
-func (c *conversation) UnfinishedStop() string {
+// UnfinishedStop returns the turn whose Stop the live host remembers, or "",
+// and whether that Stop has already ended the turn's work.
+func (c *conversation) UnfinishedStop() (turnID string, workEnded bool) {
 	var kept rememberedClientState
 	if !c.reopenOnStop || c.liveState == nil || json.Unmarshal(c.liveState.ClientState, &kept) != nil {
-		return ""
+		return "", false
 	}
-	return kept.StoppingTurn
+	return kept.StoppingTurn, kept.StopEndedWork
 }
 
 // resumeStop takes over a Stop an earlier daemon did not finish. It runs before
 // the reader gate opens, so the turn's result cannot settle ahead of it.
 func (c *conversation) resumeStop(ctx context.Context, turnID string) {
-	if turnID == "" || c.UnfinishedStop() != turnID {
+	stopped, workEnded := c.UnfinishedStop()
+	if turnID == "" || stopped != turnID {
 		return
 	}
 	done := make(chan struct{})
 	close(done)
 	c.mu.Lock()
-	c.stopping = true
-	c.interrupt = &interruptAttempt{turnID: turnID, done: done, stopWork: true}
+	c.stopping, c.stoppedTurn = !workEnded, turnID
+	c.interrupt = &interruptAttempt{turnID: turnID, done: done, stopWork: !workEnded}
 	sessionID := c.sessionID
 	c.mu.Unlock()
 	if !c.liveState.ActivePrompt {

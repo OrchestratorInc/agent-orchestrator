@@ -364,7 +364,9 @@ func startStoppableTurn(t *testing.T, agent *fakeAgent, terminate ...func() erro
 	agent.customPrompt = func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
 		close(started)
 		<-cancelled
-		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+		return acpsdk.PromptResponse{
+			StopReason: acpsdk.StopReasonCancelled, Meta: map[string]any{persistenthost.ACPEventIDMetaKey: "acp-host:1"},
+		}, nil
 	}
 	driver := New(Config{
 		Harness:      domain.HarnessFX,
@@ -472,9 +474,9 @@ func TestKeptStopResumesOnlyItsOwnTurn(t *testing.T) {
 	conv, turnID := startStoppableTurn(t, &fakeAgent{})
 	for turn, resumes := range map[string]bool{"later-turn": false, turnID: true} {
 		conv.mu.Lock()
-		conv.stopping, conv.interrupt = true, &interruptAttempt{turnID: turnID}
+		conv.stopping, conv.stoppedTurn = true, turnID
 		kept, err := json.Marshal(conv.rememberedAnnouncedLocked())
-		conv.stopping, conv.interrupt = false, nil
+		conv.stopping, conv.stoppedTurn, conv.interrupt = false, "", nil
 		conv.liveState = &persistenthost.ACPState{ClientState: kept}
 		conv.mu.Unlock()
 		if err != nil {
@@ -582,6 +584,121 @@ func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
 	if reply, err := conv.RequestInput(asking, ports.ChatInputRequest{Message: "still there?"}); err != nil || reply.Action != ports.ChatInputActionCancel || asking.Err() != nil {
 		t.Fatalf("question after an unconfirmed stop = %+v, %v; want it refused at once", reply, err)
 	}
+}
+
+func TestStopWithdrawsOpenApprovalsBeforeItsPromptReturns(t *testing.T) {
+	t.Run("the decision is recorded", func(t *testing.T) { testStopWithdrawsOpenApprovals(t, nil) })
+	t.Run("recording the decision fails", func(t *testing.T) {
+		testStopWithdrawsOpenApprovals(t, errors.New("host is gone"))
+	})
+}
+
+func testStopWithdrawsOpenApprovals(t *testing.T, recordErr error) {
+	t.Helper()
+	recording, record := make(chan struct{}), make(chan struct{})
+	agent := &fakeAgent{extension: func(method string, _ json.RawMessage) (any, error) {
+		if method == persistenthost.ACPInteractionCommandMethod {
+			close(recording)
+			<-record
+			if recordErr != nil {
+				return nil, recordErr
+			}
+		}
+		return map[string]string{"eventId": "acp-host:7"}, nil
+	}}
+	conv, turnID := startStoppableTurn(t, agent, func() error { return nil })
+	endPrompt := agent.onCancel
+	agent.onCancel = func() {}
+	ask := func(id string) (string, <-chan bool) {
+		allowed := make(chan bool, 1)
+		go func() {
+			answer, err := agent.conn.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+				SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+				ToolCall:  acpsdk.ToolCallUpdate{ToolCallId: acpsdk.ToolCallId(id)},
+				Options:   []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
+			})
+			allowed <- err != nil || answer.Outcome.Selected != nil
+		}()
+		events := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventApprovalRequested })
+		return events[len(events)-1].RequestID, allowed
+	}
+	allow := func(id string) error {
+		return conv.ResolveRequest(context.Background(), id, ports.ChatDecision{ID: "allow"})
+	}
+	open, openAllowed := ask("open")
+	deciding, decidingAllowed := ask("deciding")
+	decided := make(chan error, 1)
+	go func() { decided <- allow(deciding) }()
+	<-recording
+
+	conv.mu.Lock()
+	conv.stopping = true
+	conv.mu.Unlock()
+	if err := allow(open); !errors.Is(err, ports.ErrChatRequestNotPending) {
+		t.Fatalf("approving once Stop began = %v, want it refused", err)
+	}
+	if err := conv.StopTurn(context.Background(), turnID); err != nil {
+		t.Fatalf("StopTurn: %v", err)
+	}
+	if <-openAllowed {
+		t.Fatal("an approval opened before Stop still allowed its tool")
+	}
+	close(record)
+	if err := <-decided; err == nil || (recordErr == nil && !errors.Is(err, ports.ErrChatRequestNotPending)) {
+		t.Fatalf("decision overtaken by Stop = %v, want it reported as not used", err)
+	}
+	if <-decidingAllowed {
+		t.Fatal("a decision still being recorded when Stop began allowed its tool")
+	}
+	endPrompt()
+	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	for _, id := range []string{open, deciding} {
+		if !slices.ContainsFunc(settled, func(event ports.ChatEvent) bool {
+			return event.Kind == ports.ChatEventApprovalResolved && event.RequestID == id && len(event.Detail) == 0
+		}) {
+			t.Fatalf("approval %s was not withdrawn by Stop", id)
+		}
+	}
+}
+
+func TestAStopIsKeptUntilItsResultIsAcknowledged(t *testing.T) {
+	kept := make(chan rememberedClientState, 8)
+	agent := &fakeAgent{extension: func(method string, raw json.RawMessage) (any, error) {
+		var params struct{ State rememberedClientState }
+		if method == persistenthost.ACPClientStateMethod {
+			if err := json.Unmarshal(raw, &params); err != nil {
+				return nil, err
+			}
+			kept <- params.State
+		}
+		return nil, nil
+	}}
+	conv, turnID := startStoppableTurn(t, agent, func() error { return nil })
+	conv.keepsStop = true
+	expect := func(when, turn string, workEnded bool) {
+		t.Helper()
+		select {
+		case state := <-kept:
+			if state.StoppingTurn != turn || state.StopEndedWork != workEnded {
+				t.Fatalf("host kept %+v %s, want turn %q with its work ended = %v", state, when, turn, workEnded)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("host was told nothing %s", when)
+		}
+	}
+	if err := conv.StopTurn(context.Background(), turnID); err != nil {
+		t.Fatalf("StopTurn: %v", err)
+	}
+	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
+	expect("when Stop began", turnID, false)
+	expect("once the session reopened", turnID, true)
+	if len(kept) != 0 {
+		t.Fatalf("host was told %+v before the result was acknowledged", <-kept)
+	}
+	if err := conv.AcknowledgeProviderEvent(context.Background(), settled[len(settled)-1].ProviderEventID); err != nil {
+		t.Fatalf("AcknowledgeProviderEvent: %v", err)
+	}
+	expect("after the result was acknowledged", "", false)
 }
 
 func TestStopHoldsTheTurnWhileItsSessionReopens(t *testing.T) {
@@ -710,7 +827,17 @@ func TestAProviderAStopEndedIsNeverUsedAgain(t *testing.T) {
 	}
 }
 
-func TestReattachingToAPendingStoppedResultEndsTheProviderFirst(t *testing.T) {
+func TestReattachingToAPendingStoppedResult(t *testing.T) {
+	t.Run("unfinished work ends with the provider first", func(t *testing.T) {
+		testReattachToStoppedResult(t, `{"stoppingTurn":"side-turn"}`, true)
+	})
+	t.Run("ended work only settles", func(t *testing.T) {
+		testReattachToStoppedResult(t, `{"stoppingTurn":"side-turn","stopEndedWork":true}`, false)
+	})
+}
+
+func testReattachToStoppedResult(t *testing.T, state string, wantEnded bool) {
+	t.Helper()
 	initialize, err := json.Marshal(closeAndResume())
 	if err != nil {
 		t.Fatal(err)
@@ -734,7 +861,7 @@ func TestReattachingToAPendingStoppedResultEndsTheProviderFirst(t *testing.T) {
 			terminate: func() error { ended.Store(true); return daemon.Close() },
 			acpState: &persistenthost.ACPState{
 				InitializeResult: initialize, SessionResult: session, SessionID: "claude-session-1", PendingResultEventID: "acp-host:9",
-				KeepsClientState: true, ClientState: json.RawMessage(`{"stoppingTurn":"side-turn"}`),
+				KeepsClientState: true, ClientState: json.RawMessage(state),
 			},
 		}, nil
 	})
@@ -746,7 +873,7 @@ func TestReattachingToAPendingStoppedResultEndsTheProviderFirst(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = resumed.Close(); _ = host.Close() })
 	conv := resumed.(*conversation)
-	if got := conv.UnfinishedStop(); got != "side-turn" {
+	if got, _ := conv.UnfinishedStop(); got != "side-turn" {
 		t.Fatalf("unfinished Stop = %q, want side-turn", got)
 	}
 	go func() { _, _ = io.Copy(io.Discard, host) }()
@@ -757,7 +884,7 @@ func TestReattachingToAPendingStoppedResultEndsTheProviderFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventTurnCompleted })
-	if last := settled[len(settled)-1]; !ended.Load() || last.TurnState != domain.TurnStateInterrupted || last.ProviderTurnID != "side-turn" {
-		t.Fatalf("provider ended=%v, turn settled as %+v; want it ended before the turn reads as stopped", ended.Load(), last)
+	if last := settled[len(settled)-1]; ended.Load() != wantEnded || last.TurnState != domain.TurnStateInterrupted || last.ProviderTurnID != "side-turn" {
+		t.Fatalf("provider ended=%v before the turn settled as %+v; want ended=%v and an interrupted turn", ended.Load(), last, wantEnded)
 	}
 }

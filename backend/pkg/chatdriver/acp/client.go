@@ -536,7 +536,7 @@ func (c *conversation) requestApproval(
 	close(request.ready)
 	if hasAccepted && accepted.Kind == persistentInteractionApproval {
 		c.emit(persistentInteractionEvent(accepted))
-		request.result <- accepted.Decision.ID
+		c.answerPermission(request, accepted.Decision.ID)
 	}
 
 	timer := timeAfter(approvalWait)
@@ -683,7 +683,7 @@ func (c *conversation) requestInputWithMode(
 	close(parked.ready)
 	if hasAccepted && accepted.Kind == persistentInteractionInput {
 		c.emit(persistentInteractionEvent(accepted))
-		parked.result <- *accepted.Input
+		c.answerInput(parked, *accepted.Input)
 	}
 
 	// Unlike an approval, a question has no deadline: it waits for an answer, the
@@ -741,7 +741,7 @@ func (c *conversation) ResolveInput(
 	}
 	c.mu.Lock()
 	request, ok := c.pendingInputs[requestID]
-	if !ok {
+	if !ok || c.stopping {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
@@ -756,7 +756,7 @@ func (c *conversation) ResolveInput(
 	}
 	if request.localOnly {
 		c.emit(persistentInteractionEvent(command))
-		request.result <- response
+		c.answerInput(request, response)
 		return nil
 	}
 	eventID, err := c.recordPersistentInteraction(ctx, command)
@@ -783,8 +783,15 @@ func (c *conversation) ResolveInput(
 	}
 	command.EventID = eventID
 
+	if c.stopBegan() {
+		cancelled := ports.ChatInputResponse{Action: ports.ChatInputActionCancel}
+		command.Input = &cancelled
+		c.emit(persistentInteractionEvent(command))
+		c.answerInput(request, cancelled)
+		return ports.ErrChatRequestNotPending
+	}
 	c.emit(persistentInteractionEvent(command))
-	request.result <- response
+	c.answerInput(request, response)
 	return nil
 }
 
