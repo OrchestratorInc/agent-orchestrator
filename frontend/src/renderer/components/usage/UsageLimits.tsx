@@ -48,7 +48,7 @@ export function UsageLimits({ accounts, now, refreshFailed, illustration = !refr
 	);
 }
 
-export const LIMIT_GRID = "grid grid-cols-2 items-center gap-x-4 @lg:grid-cols-[minmax(7rem,auto)_minmax(5.5rem,max-content)_minmax(0,1fr)_auto]";
+const LIMIT_GRID = "grid grid-cols-2 items-center gap-x-4 @lg:grid-cols-[minmax(7rem,auto)_minmax(5.5rem,max-content)_minmax(0,1fr)_auto]";
 
 export function LimitProvider({ harness, name, count, cloud, children, now, checkedAt }: {
 	harness: string;
@@ -128,7 +128,7 @@ export function ReadingAge({ observedAt, now, cached, className }: { observedAt?
 	);
 }
 
-function readingStale(observedAt: string, now: Date): boolean {
+export function readingStale(observedAt: string, now: Date): boolean {
 	const age = now.getTime() - Date.parse(observedAt);
 	return !Number.isFinite(age) || age > 60 * 60_000;
 }
@@ -210,7 +210,7 @@ function LimitWindowPace({ pace, now }: { pace: LimitPace; now: Date }) {
 	);
 }
 
-export function LimitWindowRow({ window, observedAt, harness, now, accountHeading, cloud }: { window: AgentAccountLimitWindow; cloud?: boolean; accountHeading?: string; observedAt?: string; harness: string; now: Date }) {
+function LimitWindowRow({ window, observedAt, harness, now, accountHeading, cloud }: { window: AgentAccountLimitWindow; cloud?: boolean; accountHeading?: string; observedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const remainingId = useId();
 	const resetId = useId();

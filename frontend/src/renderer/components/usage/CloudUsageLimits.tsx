@@ -9,7 +9,7 @@ import { formatResetTime } from "../../lib/usage-limits";
 import { cn } from "../../lib/utils";
 import { EmptyState } from "../EmptyState";
 import { formatPlanName } from "../settings/AgentAccountsSection";
-import { LIMIT_GRID, LimitAccount, LimitProvider, LimitWindowRow, ReadingAge } from "./UsageLimits";
+import { LimitAccount, LimitProvider, ReadingAge, readingStale } from "./UsageLimits";
 
 /**
  * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
@@ -29,8 +29,6 @@ export function groupCloudLimitAccounts(accounts: readonly CloudCpAgentAccount[]
 		.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && hasCloudPlanLimits(account)) }))
 		.filter((group) => group.accounts.length > 0);
 }
-
-export const CLOUD_LIMIT_GRID = "@container flex flex-col";
 
 /**
  * The signed-in user's AO Cloud subscription accounts and their plan usage, as
@@ -130,19 +128,12 @@ function CloudReadingIssue({ issue }: { issue: string }) {
 export function CloudReadingStatusLine({ reading, now, className }: { reading: CloudCpAgentAccountLimits; now: Date; className?: string }) {
 	const { t, i18n } = useTranslation();
 	const issue = limitIssue(reading, now, t, i18n.language);
+	const stale = readingStale(reading.observedAt, now);
+	if (!stale && !issue) return null;
 	return (
 		<div className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", className)}>
-			<ReadingAge observedAt={reading.observedAt} now={now} />
+			{stale ? <ReadingAge observedAt={reading.observedAt} now={now} /> : null}
 			{issue ? <CloudReadingIssue issue={issue} /> : null}
-		</div>
-	);
-}
-
-export function CloudLimitWindowRow({ window, observedAt, harness, now }: { window: CloudCpAgentAccountLimitWindow; observedAt?: string; harness: string; now: Date }) {
-	const { t } = useTranslation();
-	return (
-		<div className={cn(LIMIT_GRID, "gap-y-2")}>
-			<LimitWindowRow cloud window={{ ...window, label: cloudWindowLabel(window, harness, t) }} observedAt={observedAt} harness={harness} now={now} />
 		</div>
 	);
 }

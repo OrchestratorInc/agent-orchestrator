@@ -76,6 +76,24 @@ describe("CloudAgentAccountsPanel", () => {
 		await waitFor(() => expect(cloud.listAgentAccounts.mock.calls.length).toBeGreaterThanOrEqual(2));
 	});
 
+	it("distinguishes an expired Cloud reading from a measured zero in Settings", async () => {
+		const now = Date.now();
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: new Date(now - 60_000).toISOString(),
+			windows: [
+				{ id: "session", label: "Session", usedPercent: 99.9, resetsAt: new Date(now - 30_000).toISOString() },
+				{ id: "week", label: "Weekly", usedPercent: 0, resetsAt: new Date(now + 86_400_000).toISOString() },
+			],
+		}] });
+		renderPanel();
+		await screen.findByText("work@example.com");
+		const limits = within(row("a-1"));
+		expect(await limits.findByRole("progressbar", { name: "Weekly, 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(limits.getAllByRole("progressbar")).toHaveLength(1);
+		expect(limits.getByText("Reset since this reading")).toBeInTheDocument();
+		expect(limits.queryByText(/^Checked /)).not.toBeInTheDocument();
+	});
+
 	it("shows no plan usage on a signed-out login, whatever its last reading", async () => {
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
 			{ accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
