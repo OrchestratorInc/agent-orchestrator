@@ -1,6 +1,7 @@
+import { totalMemory } from "expo-device";
 import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
-import { Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
+import { Alert, AppState, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
 import { useWorkerScrollbar } from "./worker-scrollbar";
 import { createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
 import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
@@ -83,6 +84,7 @@ const sessionRow = (session: DashboardSession): BoardRow =>
 
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
 const ANDROID_BOARD_LIST_WINDOW = { ...BOARD_LIST_WINDOW, maxToRenderPerBatch: 4, updateCellsBatchingPeriod: 10 } as const;
+const FLING_SPEED_DP_PER_MS = 4;
 
 /** A row any part of which shows counts as on screen, so its lattice is never seen still. */
 // How far a worker row runs on below its rename field (its subtitle line and
@@ -287,11 +289,13 @@ function WorkerBoard({
 	// A search's matches once its Archive is open; folded, it has none to count
 	// (the archive's total is not a match count).
 	const archiveHeaderCount = !searching ? archiveCount : searchArchiveOpen ? searchedArchive.length : undefined;
+	const [flingWindow, setFlingWindow] = useState<number | null>(null);
 	const [shownIdentity, setShownIdentity] = useState(identityKey);
 	const boardMoved = shownIdentity !== identityKey;
 	const [readingOrder, setReadingOrder] = useState<Set<string> | null>(null);
 	if (readingOrder && (boardMoved || searching)) setReadingOrder(null);
 	if (boardMoved) {
+		setFlingWindow(null);
 		setShownIdentity(identityKey);
 		setArchiveOpen(initialArchiveOpen);
 		setRenamingWorkerId(undefined);
@@ -309,9 +313,21 @@ function WorkerBoard({
 	}).current;
 	// Tabs keep the board mounted while another screen shows, so its lattices
 	// also rest while the board is out of focus, and resume on its return.
+	const canExpand = useRef(false);
 	useFocusEffect(useCallback(() => {
 		visibleRows.focus(true);
-		return () => visibleRows.focus(false);
+		if (Platform.OS !== "android") return () => visibleRows.focus(false);
+		canExpand.current = AppState.currentState !== "background";
+		const subscription = AppState.addEventListener("change", (state) => {
+			canExpand.current = state !== "background";
+			if (!canExpand.current) setFlingWindow(null);
+		});
+		return () => {
+			canExpand.current = false;
+			subscription.remove();
+			setFlingWindow(null);
+			visibleRows.focus(false);
+		};
 	}, [visibleRows]));
 	// Where the list's top rests: iOS insets a list under a clear header by the
 	// bars' share of its safe area (`contentInsetAdjustmentBehavior`), so the top
@@ -331,9 +347,13 @@ function WorkerBoard({
 		}
 	}, [readingOrder, recent, searching]);
 	const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (canExpand.current && !flingWindow && Math.abs(event.nativeEvent.velocity?.y ?? 0) > FLING_SPEED_DP_PER_MS) {
+			const ram = (totalMemory ?? 0) / 1024 ** 3;
+			setFlingWindow(ram > 12 ? 45 : ram > 6 ? 25 : 13);
+		}
 		trackPosition(event);
 		onScroll?.(event);
-	}, [onScroll, trackPosition]);
+	}, [flingWindow, onScroll, trackPosition]);
 	// A row renamed low on the board would sit under the keyboard: neither the
 	// list nor the page moves for it. While a rename has the keyboard up, the
 	// list ends in the keyboard's height of space, so even the last row can rise,
@@ -638,6 +658,9 @@ function WorkerBoard({
 		// insets the list by: the top is where "Show latest" scrolls back to.
 		restingTop.current = insets.top;
 	}, []);
+	const androidWindow = flingWindow
+		? { ...ANDROID_BOARD_LIST_WINDOW, windowSize: flingWindow, maxToRenderPerBatch: 6 }
+		: ANDROID_BOARD_LIST_WINDOW;
 	const insetsForBars = Platform.OS === "ios" && contentInsetAdjustmentBehavior === "automatic";
 	const { indicator, props: scrollbarProps, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
 	const handleScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -685,7 +708,7 @@ function WorkerBoard({
 					// the one iOS adds for the bars, so "Show latest" could not reach the top.
 					scrollToOverflowEnabled={insetsForBars}
 					keyExtractor={boardRowKey}
-					{...(Platform.OS === "android" ? ANDROID_BOARD_LIST_WINDOW : BOARD_LIST_WINDOW)}
+					{...(Platform.OS === "android" ? androidWindow : BOARD_LIST_WINDOW)}
 					removeClippedSubviews={Platform.OS === "android"}
 					contentContainerStyle={contentContainerStyle}
 					contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
