@@ -62,7 +62,9 @@ Matching main builds check the requested agent, model and effort before launch a
 
 If you see `started, but not as asked`, an older daemon may have started a different review. Check `ao review ls mer-1` before retrying. `ao review cancel mer-1` stops **all** running reviewers for that worker.
 
-For someone else's PR, use a review-only worker (`ao spawn --claim-pr <url> --no-takeover --review`) to submit feedback directly to the provider. An Orchestrator verdict on a worker's PR doesn't count as provider approval or authorize a merge.
+**Review someone else's PR.** Set `pr` to its full URL and run `ao spawn --name review-pr-7 --claim-pr "$pr" --no-takeover --review` in the registered project. The `--review` flag disables automatic fixes and native auto-review. Prompt the new worker to review the PR and submit its feedback directly to the provider.
+
+An Orchestrator verdict on a worker's PR doesn't count as provider approval or authorize a merge.
 
 ### Reviews requested by agents
 
