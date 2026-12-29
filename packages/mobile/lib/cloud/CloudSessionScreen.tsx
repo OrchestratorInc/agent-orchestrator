@@ -28,7 +28,7 @@ import { MessageFileSourceContext } from "../chat/messageFiles";
 import { questionInChat } from "../chat/orchestratorQuestion";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
-import { sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
+import { sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatResource, type InputResponse, type TurnSettings } from "../chat/types";
 import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor } from "../chat/timelineScroll";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
@@ -68,7 +68,7 @@ import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentS
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
 import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
-import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
+import { cloudAttachmentSource, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
 import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
@@ -544,9 +544,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// A shared session takes no files, as the desktop offers none
 	// (sessionAttachmentLimit says why).
 	const attachmentLimit = sessionAttachmentLimit({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations });
-	const fileSource = useMemo(() => orgId
-		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
-		: null, [client, orgId, sessionId]);
+	const fileSource = useMemo(() => orgId && cloud.account && org?.id
+		? cloudAttachmentSource(client, cloud.account.id, orgId, sessionId)
+		: null, [client, cloud.account, org?.id, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
 	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);

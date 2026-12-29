@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 
-it("forwards scoped authentication through the real Android Image wrapper for both thumbnail and viewer", () => {
+it("forwards scoped authentication to Android images and hides the previous account’s thumbnail during replacement", () => {
 	const output = execFileSync(process.execPath, ["-e", String.raw`
 const fs = require("node:fs"), path = require("node:path"), Module = require("node:module");
 const React = require("react"), Renderer = require("react-test-renderer");
@@ -13,6 +13,7 @@ const attachmentsFile = path.resolve("lib/chat/messageAttachments.ts");
 const viewerFile = path.resolve("lib/ImageViewer.tsx");
 const originalLoad = Module._load;
 let AndroidImage, attachmentHelpers, imageViewer;
+const MessageFileSourceContext = React.createContext(null);
 const styles = { create: value => value };
 const nativeModule = value => ({ __esModule: true, default: value });
 Module._load = function(name, parent, main) {
@@ -46,6 +47,7 @@ Module._load = function(name, parent, main) {
   if (name === "../haptics" || name === "./haptics") return { haptics: { tap: () => {} } };
   if (name === "../pressFeedback") return { usePressFeedback: () => ({}) };
   if (name === "../icons" || name === "./icons") return { Feather: "Feather" };
+  if (name === "./messageFiles") return { MessageFileSourceContext, isDrawnImageFile: () => true };
   if (name === "./messageAttachments") return attachmentHelpers;
   if (name !== "react" && name !== "react/jsx-runtime") return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : () => null });
  }
@@ -65,19 +67,37 @@ imageViewer = compile(viewerFile, ts.transpileModule(fs.readFileSync(viewerFile,
 }).outputText);
 const timeline = compile(timelineFile, ts.transpileModule(fs.readFileSync(timelineFile, "utf8"), {
  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-}).outputText + "\nexports.TestAttachment = StagedAttachment;");
+}).outputText + "\nexports.TestAttachment = StagedAttachment; exports.TestFile = MessageFileView;");
 const source = { uri: "http://qa:58928/api/v1/sessions/standalone-2/preview/files/.ao/attachments/attachment-test.png", headers: { Authorization: "Bearer qa-test", "X-AO-Expected-Host-ID": "qa-host-a" } };
 let renderer;
 React.act(() => { renderer = Renderer.create(React.createElement(timeline.TestAttachment, { name: "attachment-test.png", source, tileSize: 160 })); });
 const thumbnail = renderer.root.findByType("NativeImage").props;
 React.act(() => renderer.root.findByProps({ accessibilityLabel: "Open attachment-test.png" }).props.onPress());
 const viewer = renderer.root.findAllByType("NativeImage")[1].props;
-console.log(JSON.stringify([thumbnail, viewer].map(props => ({ headers: props.headers, uri: props.source[0].uri }))));
+const authenticated = [thumbnail, viewer].map(props => ({ headers: props.headers, uri: props.source[0].uri }));
 React.act(() => renderer.unmount());
+(async () => {
+ const file = { id: "same", name: "test.png", mimeType: "image/png", size: 10 };
+ const row = value => React.createElement(MessageFileSourceContext.Provider, { value },
+  React.createElement(timeline.TestFile, { file, tileSize: 160 }));
+ const pending = Promise.withResolvers();
+ await React.act(async () => { renderer = Renderer.create(row(async () => "file:///first.png")); });
+ const shown = () => renderer.root.findAllByType("NativeImage").map(image => image.props.source[0].uri);
+ const before = shown();
+ await React.act(async () => { renderer.update(row(() => pending.promise)); });
+ const waiting = shown();
+ await React.act(async () => { pending.resolve("file:///second.png"); });
+ const after = shown();
+ React.act(() => renderer.unmount());
+ console.log(JSON.stringify({ authenticated, before, waiting, after }));
+})();
 `], { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 	const expected = {
 		headers: { Authorization: "Bearer qa-test", "X-AO-Expected-Host-ID": "qa-host-a" },
 		uri: "http://qa:58928/api/v1/sessions/standalone-2/preview/files/.ao/attachments/attachment-test.png",
 	};
-	expect(JSON.parse(output)).toEqual([expected, expected]);
+	expect(JSON.parse(output)).toEqual({
+		authenticated: [expected, expected],
+		before: ["file:///first.png"], waiting: [], after: ["file:///second.png"],
+	});
 });

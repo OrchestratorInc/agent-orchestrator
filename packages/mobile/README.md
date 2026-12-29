@@ -69,6 +69,10 @@ The phone talks to the control plane directly (`EXPO_PUBLIC_AO_CLOUD_API_BASE_UR
 sign-in (`lib/account.ts`). That token is never sent to a paired daemon, and a daemon's password is
 never sent to Orchestrator Cloud.
 
+Cloud message images use an on-device cache scoped by server, account, organization, session and
+attachment ID. A workspace change hides the previous source and discards late transfers. A cache hit
+does not recheck access on the server. If the OS removes a copy, loading or retrying it fetches it again.
+
 | Flow | What the phone does |
 | --- | --- |
 | Sign in | The account's own sign-in, which also syncs the account's machines: Settings → Account, Sign in on an empty board, or onboarding's Sign in (an account with Cloud goes straight to the board, with no machine needed). The workspace is chosen as the desktop chooses it; a first sign-in creates one. |
