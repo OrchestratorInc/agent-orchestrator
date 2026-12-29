@@ -33,7 +33,7 @@ export function BotWorkingBubble({ face, phrase, label, resting, immediate = fal
 	enters?: boolean;
 }) {
 	const { t } = useTranslation();
-	const { words: { text, working, resting: rests }, replaces, settled } = useBotWords({
+	const { words: { text, working, resting: rests }, replaces, settled, sweepAt } = useBotWords({
 		text: label ?? t(`bots.working.${phrase ?? "working"}`),
 		working: label ? "label" : (phrase ?? "working"),
 		resting: Boolean(resting),
@@ -46,7 +46,7 @@ export function BotWorkingBubble({ face, phrase, label, resting, immediate = fal
 			{/* The reply bubble's type and vertical padding (styles.css), so this line and a
 			    line of reply stand the same height. */}
 			<div className="bot-working-label chat-bubble flex min-w-0 select-none text-sm leading-body-md">
-				<BotWords key={settled ? "settled" : "first"} text={text} fades={settled} />
+				<BotWords key={settled ? "settled" : "first"} text={text} fades={settled} sweepAt={replaces ? sweepAt : undefined} />
 			</div>
 		</div>
 	);
@@ -55,11 +55,11 @@ export function BotWorkingBubble({ face, phrase, label, resting, immediate = fal
 /** One pass of the light sweep (chat-working-sweep in styles.css). */
 const SWEEP_MS = 2400;
 
-function BotWords({ text, fades }: { text: string; fades: boolean }) {
-	// On the wall clock, as the face is, so a row that replaces another carries the light on.
-	const [sweepDelay] = useState(() => `${-(Date.now() % SWEEP_MS)}ms`);
+/** `sweepAt`: when the replaced row's sweep began, to carry it on from there. */
+function BotWords({ text, fades, sweepAt }: { text: string; fades: boolean; sweepAt?: number }) {
+	const [sweepStyle] = useState(() => sweepAt === undefined ? undefined : { "--sweep-delay": `${-((Date.now() - sweepAt) % SWEEP_MS)}ms` } as CSSProperties);
 	return (
-		<span className={cn("chat-working-sweep-host min-w-0 truncate", fades && "chat-bot-words-enter")} title={text} style={{ "--sweep-delay": sweepDelay } as CSSProperties}>
+		<span className={cn("chat-working-sweep-host min-w-0 truncate", fades && "chat-bot-words-enter")} title={text} style={sweepStyle}>
 			<span className="text-muted-foreground">{text}</span>
 			<WorkingSweep text={text} />
 		</span>
@@ -75,26 +75,27 @@ export const BOT_SEND_HOLD_MS = 1500;
  * replaces one still on screen keeps that one's words for BOT_SEND_HOLD_MS, then fades
  * once to what is true by then. More sends in that time neither restart nor extend it.
  */
-function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords; replaces: boolean; settled: boolean } {
+function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords; replaces: boolean; settled: boolean; sweepAt: number } {
 	const gate = useContext(ChatEntrance);
 	const [state, setState] = useState<{ replaces: boolean; settled: boolean; held?: BotRowWords; until?: number }>(() => {
 		const above = gate?.botRow;
 		if (!above || above.immediate || immediate) return { replaces: Boolean(above), settled: false };
 		return { replaces: true, settled: false, held: above.words, until: above.until ?? Date.now() + BOT_SEND_HOLD_MS };
 	});
+	const [sweepAt] = useState(() => gate?.botRow?.sweepAt ?? Date.now());
 	if (state.held && immediate) setState({ replaces: state.replaces, settled: false });
 	const held = immediate ? undefined : state.held;
 	const until = held && state.until;
 	const { text, working, resting } = held ?? now;
 	useLayoutEffect(() => {
 		if (!gate) return;
-		const row: BotRow = { words: { text, working, resting }, immediate, until };
+		const row: BotRow = { words: { text, working, resting }, immediate, until, sweepAt };
 		gate.botRow = row;
 		return () => {
 			// A row still fading out must not clear the one that replaced it.
 			if (gate.botRow === row) gate.botRow = undefined;
 		};
-	}, [gate, text, working, resting, immediate, until]);
+	}, [gate, text, working, resting, immediate, until, sweepAt]);
 	const changes = Boolean(held) && held?.text !== now.text;
 	useEffect(() => {
 		if (until === undefined) return;
@@ -104,7 +105,7 @@ function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords
 		);
 		return () => window.clearTimeout(timer);
 	}, [until, changes]);
-	return { words: held ?? now, replaces: state.replaces, settled: state.settled };
+	return { words: held ?? now, replaces: state.replaces, settled: state.settled, sweepAt };
 }
 
 /** How long a bot's row keeps following a tool call once it finished, unless a new call replaces it. */

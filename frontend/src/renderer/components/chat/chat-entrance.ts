@@ -56,6 +56,8 @@ export interface BotRow {
 	immediate: boolean;
 	/** When words kept from an earlier row give way, in epoch ms. */
 	until?: number;
+	/** When its light sweep began, in epoch ms, so the next row carries it on. */
+	sweepAt: number;
 }
 
 /**
