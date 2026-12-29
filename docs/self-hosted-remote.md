@@ -79,7 +79,7 @@ installed with the setup script it runs as the
 `~/.ao/host/logs/update.log`. A macOS or Linux host set up with `install.sh` and
 `ao service install` updates the same way, in the same unit or job: it runs
 `install.sh`, then `ao service install` to restart on the new release. One with
-its own `AO_DATA_DIR` or `AO_RUN_FILE` is updated by hand. A remote Mac running the Orchestrator desktop
+its own `AO_DATA_DIR`, `AO_RUN_FILE` or `XDG_CONFIG_HOME` is updated by hand. A remote Mac running the Orchestrator desktop
 app updates after you confirm: your desktop first asks that Mac which version
 its own update channel installs and names it in the confirm, then the app there
 downloads the update, closes and relaunches. It refuses while a chat there has
