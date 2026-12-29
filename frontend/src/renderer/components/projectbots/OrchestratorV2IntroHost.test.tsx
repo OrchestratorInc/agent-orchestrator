@@ -18,6 +18,7 @@ vi.mock("../../hooks/useCloudOrchestratorMode", () => ({ useSwitchMyCloudProject
 vi.mock("../../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("./ProjectBotsSidebar", () => ({ useLeaveSettingsForOrchestrator: () => leave }));
 
+import { captureRendererEvent } from "../../lib/telemetry";
 import { orchestratorV2OfferSeenStorageKey, useUiStore } from "../../stores/ui-store";
 import { OrchestratorModeSection } from "../settings/OrchestratorModeSection";
 import { OrchestratorV2IntroHost } from "./OrchestratorV2IntroHost";
@@ -42,6 +43,9 @@ function launch() {
 const findToggle = () => screen.findByRole("switch", { name: "Orchestrator V2", hidden: true });
 const findOffer = () => screen.findByRole("dialog", { name: "Try Orchestrator V2" }, { timeout: 3_000 });
 const pastTheOffer = () => act(() => new Promise((resolve) => setTimeout(resolve, 1_300)));
+const introActions = () => vi.mocked(captureRendererEvent).mock.calls
+	.filter(([event]) => event === "ao.orchestrators.v2_intro_action")
+	.map(([, properties]) => `${String(properties?.opened_from)}:${String(properties?.action)}`);
 const button = (name: string) => screen.getByRole("button", { name });
 
 describe("OrchestratorV2IntroHost", () => {
@@ -89,6 +93,7 @@ describe("OrchestratorV2IntroHost", () => {
 		expect(daemon.patch).toHaveBeenCalledExactlyOnceWith("/api/v1/settings/orchestrator-mode", { body: { mode: "v2" } });
 		await waitFor(() => expect(switchMine).toHaveBeenCalledExactlyOnceWith("v2"));
 		expect(leave).toHaveBeenCalledTimes(1);
+		expect(introActions()).toEqual(["offer:shown", "offer:not_now", "settings:shown", "settings:not_now", "settings:shown", "settings:turn_on"]);
 	});
 
 	it("keys pressed as the offer opens answer nothing, and Escape leaves V2, hosts and Cloud alone for good", async () => {
@@ -98,6 +103,7 @@ describe("OrchestratorV2IntroHost", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(introActions()).toEqual(["offer:shown", "offer:dismissed"]);
 		first.unmount();
 		launch();
 		await pastTheOffer();

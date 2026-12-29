@@ -9,6 +9,7 @@ const fixtures = vi.hoisted(() => ({
 	push: vi.fn(),
 	close: vi.fn(),
 	mode: "v2",
+	track: vi.fn(),
 }));
 const router = { push: fixtures.push };
 
@@ -21,7 +22,8 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 		},
 	},
 }));
-vi.mock("expo-router", () => ({ usePathname: () => fixtures.pathname, useRouter: () => router }));
+vi.mock("expo-router", () => ({ usePathname: () => fixtures.pathname, useRouter: () => router, useLocalSearchParams: () => ({}) }));
+vi.mock("../telemetry/runtime", () => ({ trackOrchestratorV2Intro: fixtures.track }));
 vi.mock("react-native", () => {
 	const host = (name: string) => ({ children, ...props }: { children?: ReactNode }) => createElement(name, props, children);
 	return { View: host("View"), Text: host("Text"), StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 } };
@@ -80,6 +82,7 @@ describe("the Orchestrator V2 offer", () => {
 		fixtures.failSaves = false;
 		fixtures.mode = "v2";
 		fixtures.close.mockClear();
+		fixtures.track.mockClear();
 	});
 	afterEach(() => {
 		for (const tree of trees) act(() => tree.unmount());
@@ -104,6 +107,16 @@ describe("the Orchestrator V2 offer", () => {
 		expect(shown).toBe(true);
 		await launch();
 		expect(shown).toBe(true);
+	});
+
+	it("records each answer once, and a swipe away as dismissed", async () => {
+		await launch();
+		await (await sheet()).press("Not now");
+		await (await sheet()).press("Turn on V2");
+		await sheet();
+		for (const tree of trees) act(() => tree.unmount());
+		trees = [];
+		expect(fixtures.track.mock.calls.map(([action]) => action)).toEqual(["shown", "not_now", "shown", "turn_on", "shown", "dismissed"]);
 	});
 
 	it("stays open and off when the choice can't be saved, and can be tried again", async () => {

@@ -433,7 +433,7 @@ function OrchestratorV2Row({ toast }: { toast: ToastController["show"] }) {
 				haptics.select();
 				if (next) {
 					void claimOrchestratorIntro();
-					router.push("/sheets/orchestrator-intro");
+					router.push("/sheets/orchestrator-intro?from=settings");
 				} else {
 					setOrchestratorV2(false).catch(() => toast("Couldn’t turn off Orchestrator V2. Try again."));
 				}

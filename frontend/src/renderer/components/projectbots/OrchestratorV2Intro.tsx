@@ -17,21 +17,22 @@ import { BotCast } from "./BotCast";
 /**
  * Asks before Orchestrator V2 turns on: the bots, an example of what they do,
  * and what else switches with this app. Only Turn on V2 turns it on; any other
- * way of closing it is Not now.
+ * way of closing it does what Not now does.
  */
-export function OrchestratorV2Intro({ open, saving, failed, onTurnOn, onNotNow }: {
+export function OrchestratorV2Intro({ open, saving, failed, onTurnOn, onNotNow, onDismiss }: {
 	open: boolean;
 	saving: boolean;
 	failed: boolean;
 	onTurnOn: () => void;
 	onNotNow: () => void;
+	onDismiss: () => void;
 }) {
 	const { t } = useTranslation();
 	const content = useRef<HTMLDivElement>(null);
 	// It opens from code, with no trigger for Radix to return focus to.
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	return (
-		<Dialog open={open} onOpenChange={(next) => { if (!next && !saving) onNotNow(); }}>
+		<Dialog open={open} onOpenChange={(next) => { if (!next && !saving) onDismiss(); }}>
 			<DialogContent
 				ref={content}
 				className={settingsDialogContentClass}

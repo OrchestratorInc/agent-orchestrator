@@ -576,7 +576,7 @@ describe("Settings", () => {
 		expect(labels.slice(labels.indexOf("Appearance"), labels.indexOf("Appearance") + 3)).toEqual(["Appearance", "Theme", "Orchestrator V2"]);
 		const off = row(await renderSettings());
 		await act(async () => { off.props.onValueChange(true); });
-		expect(fixtures.push).toHaveBeenCalledWith("/sheets/orchestrator-intro");
+		expect(fixtures.push).toHaveBeenCalledWith("/sheets/orchestrator-intro?from=settings");
 		expect(fixtures.setV2).not.toHaveBeenCalled();
 		fixtures.v2 = true;
 		const on = row(await renderSettings());
