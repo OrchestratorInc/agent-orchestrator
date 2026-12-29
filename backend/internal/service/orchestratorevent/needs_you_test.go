@@ -26,6 +26,8 @@ type needsRig struct {
 	home string
 	mode domain.OrchestratorMode
 	n    int
+	// connectors are the connectors agents ask for.
+	connectors []domain.OpenInteraction
 }
 
 func newNeedsRig(t *testing.T) *needsRig {
@@ -179,7 +181,9 @@ func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions
 }
 
 func (r *needsRig) needsYou() *NeedsYou {
-	return NewNeedsYou(r.store, func(context.Context) domain.OrchestratorMode { return r.mode }, func() time.Time { return r.now })
+	n := NewNeedsYou(r.store, func(context.Context) domain.OrchestratorMode { return r.mode }, func() time.Time { return r.now })
+	n.SetConnectorRequests(func(context.Context) []domain.OpenInteraction { return r.connectors })
+	return n
 }
 
 // waited lets the orchestrator's time to answer its workers' questions pass.
@@ -897,27 +901,36 @@ func TestEveryWayAWorkerAsksShowsARow(t *testing.T) {
 	r.must(r.store.ResolveApproval(r.ctx, r.chatID, "ao-ask-1", `{}`, r.now))
 	seen("answered")
 
-	connector := domain.OpenInteraction{SessionID: r.worker, ID: "connector-1", Kind: domain.ActivityKindApproval, Summary: "Linear: read the ticket.", CreatedAt: r.now}
-	n := r.needsYou()
-	n.SetConnectorRequests(func(context.Context) []domain.OpenInteraction { return []domain.OpenInteraction{connector} })
-	items, err := n.List(r.ctx, "proj")
-	r.must(err)
+	connector := r.connector()
+	items := r.items()
 	if len(items) != 1 || items[0].Kind != domain.NeedsYouPermission || items[0].Title != connector.Summary || items[0].ActivityID != "" {
 		t.Fatalf("a connector it asks for = %+v", items)
 	}
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.wants("the worker ended")
+}
+
+// connector has the worker ask the user for a connector.
+func (r *needsRig) connector() domain.OpenInteraction {
+	ask := domain.OpenInteraction{SessionID: r.worker, ID: r.next("connector"), Kind: domain.ActivityKindApproval, Summary: "Linear: read the ticket.", CreatedAt: r.now}
+	r.connectors = append(r.connectors, ask)
+	return ask
+}
+
+// subagent starts one for a session, or the user's own chat tab beside it, and returns its chat.
+func (r *needsRig) subagent(parent domain.SessionID, tab bool) string {
+	r.t.Helper()
+	rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+		ProjectID: "proj", Kind: domain.KindSubagent, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		ParentSessionID: parent, StartedByUser: tab, CreatedAt: r.now, UpdatedAt: r.now,
+	})
+	r.must(err)
+	return r.chat(rec.ID, domain.ConversationScopeSession)
 }
 
 func TestASubagentsRequestShowsAsItsWorkers(t *testing.T) {
 	r := newQuestionRig(t)
-	subagent := func(parent domain.SessionID, byUser bool) string {
-		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
-			ProjectID: "proj", Kind: domain.KindSubagent, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
-			ParentSessionID: parent, StartedByUser: byUser, CreatedAt: r.now, UpdatedAt: r.now,
-		})
-		r.must(err)
-		return r.chat(rec.ID, domain.ConversationScopeSession)
-	}
-	working, tab, home := subagent(r.worker, false), subagent(r.worker, true), subagent(r.orchestratorID(), false)
+	working, tab, home := r.subagent(r.worker, false), r.subagent(r.worker, true), r.subagent(r.orchestratorID(), false)
 	r.asks(home, domain.ActivityKindApproval)
 	r.wants("the orchestrator's own subagent, which asks it")
 	r.asks(working, domain.ActivityKindUserInput, askuser.Question{Question: "Which region?"})
@@ -947,4 +960,32 @@ func TestATerminalWorkersPromptShowsARow(t *testing.T) {
 	r.wants("a question in the terminal", domain.NeedsYouQuestion)
 	add(domain.ActivityBlocked, domain.ConversationCheckpointPrompt)
 	r.wants("a permission prompt too", domain.NeedsYouPermission, domain.NeedsYouQuestion)
+}
+
+func TestARequestBesideTheWorkersWorkDoesNotHideItsBlock(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ask  func(*questionRig)
+		kind domain.NeedsYouKind
+	}{
+		"a connector": {func(r *questionRig) { r.connector() }, domain.NeedsYouPermission},
+		"the user's tab": {func(r *questionRig) {
+			r.asks(r.subagent(r.worker, true), domain.ActivityKindUserInput, askuser.Question{Question: "Which zone?"})
+		}, domain.NeedsYouQuestion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newQuestionRig(t)
+			tc.ask(r)
+			r.v2report(reportsvc.CreateInput{SessionID: r.worker, State: domain.ReportBlocked, Note: "Need the staging API key."})
+			r.afterGather()
+			turn := r.wakeTurn()
+			r.settleTurn(r.home, turn, domain.TurnStateCompleted)
+			r.pass()
+			r.pass()
+			if len(r.cards) != 1 {
+				t.Fatalf("cards = %q", r.cards)
+			}
+			r.userSees("left to the user", 2, 1)
+			r.wants("left to the user", tc.kind, domain.NeedsYouQuestion)
+		})
+	}
 }

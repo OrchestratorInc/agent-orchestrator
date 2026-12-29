@@ -73,6 +73,8 @@ type need struct {
 	undismissed bool
 	// handled is set while the orchestrator still works on the news.
 	handled bool
+	// aside is a request the worker itself does not wait on: a connector it asked for, or a subagent's.
+	aside bool
 	// direct is set for the user's own business with a worker, which the orchestrator does not handle.
 	direct bool
 }
@@ -135,7 +137,7 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 	}
 	asking := map[domain.SessionID]bool{}
 	for _, item := range needs {
-		asking[item.SessionID] = true
+		asking[item.SessionID] = asking[item.SessionID] || !item.aside
 	}
 	prs, prLinks, err := n.pullRequests(ctx, projectID, workers, followUps)
 	if err != nil {
@@ -272,11 +274,12 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 	if err != nil {
 		return nil, err
 	}
+	inChats := len(open)
 	if n.connectors != nil {
 		open = append(open, n.connectors(ctx)...)
 	}
 	var out []need
-	for _, ask := range open {
+	for i, ask := range open {
 		rec, ok := workers[ask.SessionID]
 		sub, isSub := subagents[ask.SessionID]
 		if isSub && (sub.tab || ask.Kind == domain.ActivityKindApproval) {
@@ -288,6 +291,10 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		} else if !ok {
 			continue
 		}
+		connector := i >= inChats
+		if connector && rec.IsTerminated {
+			continue
+		}
 		kind, title, text, more := domain.NeedsYouPermission, "", ask.Summary, 0
 		if ask.Kind == domain.ActivityKindUserInput {
 			kind, text = domain.NeedsYouQuestion, questionText(ask)
@@ -295,12 +302,12 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		}
 		item := workerNeed(rec, kind, ask.ID, text, ask.CreatedAt)
 		item.Title, item.More = cmp.Or(title, item.Title), more
-		item.undismissed = kind == domain.NeedsYouPermission
+		item.undismissed, item.aside = kind == domain.NeedsYouPermission, isSub || connector
 		if !isSub {
 			if item.handled, err = n.withOrchestrator(ctx, project, orchestrator, rec, ask); err != nil {
 				return nil, err
 			}
-			if ask.RequestID != "" {
+			if !connector {
 				item.ActivityID = ask.ID
 			}
 		}
