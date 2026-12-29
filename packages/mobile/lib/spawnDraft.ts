@@ -293,7 +293,12 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 		...(draft.selections ? { selections: draft.selections } : {}),
 	};
 	await AsyncStorage.setItem(SPAWN_DRAFT_KEY, JSON.stringify(stored));
+	pruneDraftFiles(attachments, dir);
+}
+
+function pruneDraftFiles(attachments: StoredAttachment[], directory?: Directory) {
 	try {
+		const dir = directory ?? folder();
 		const kept = new Set(attachments.map((attachment) => attachment.file));
 		if (dir.exists) for (const entry of dir.list()) if (entry instanceof File && !kept.has(entry.name)) entry.delete();
 	} catch {
@@ -368,8 +373,12 @@ export async function forgetSpawnDraftFor(owner: ForgetOwner): Promise<void> {
 	// fails rejects, so the caller can try again or report it: the draft may
 	// still be there.
 	await inDraftQueue(async () => {
-		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
+		const raw = await AsyncStorage.getItem(SPAWN_DRAFT_KEY);
+		const stored = readStoredOrNull(raw);
 		if (stored && ownedBy(stored.owner, owner)) await removeDraft();
+		// A rejected commit can leave this owner's files without a record.
+		else if (raw === null) pruneDraftFiles([]);
+		else if (Array.isArray(stored?.attachments)) pruneDraftFiles(stored.attachments);
 	});
 }
 
@@ -378,6 +387,8 @@ type SpawnDraftSaverHandle = { forget(owner: ForgetOwner): Promise<void> };
 export type SpawnDraftSaveOutcome = boolean | "dropped";
 /** The savers of the pages open now, so forgetting reaches the saves they hold. */
 const draftSavers = new Set<SpawnDraftSaverHandle>();
+// A retry must yield to a newer write from any page, even after it finished.
+let latestWrite = 0;
 
 /**
  * Saves after the draft stops changing for a moment, writes at once when asked
@@ -390,8 +401,7 @@ const draftSavers = new Set<SpawnDraftSaverHandle>();
  */
 export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void> = saveSpawnDraft, delayMs = 500) {
 	let pending: SpawnDraft | null = null;
-	// Counts drafts scheduled: a failed save is kept only while none came after it.
-	let scheduled = 0;
+	let retryOf: number | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let chain = Promise.resolve();
 	let last: Promise<SpawnDraftSaveOutcome> = Promise.resolve(true);
@@ -400,8 +410,9 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 	const flush = (reason?: "start"): Promise<SpawnDraftSaveOutcome> => {
 		clearTimeout(timer);
 		timer = undefined;
+		if (retryOf !== undefined && retryOf !== latestWrite) pending = null;
 		if (!pending) return last;
-		const item = { draft: pending, dropped: false, order: scheduled };
+		const item = { draft: pending, dropped: false, order: ++latestWrite };
 		pending = null;
 		queued.add(item);
 		const result = inDraftQueue(async (): Promise<SpawnDraftSaveOutcome> => {
@@ -413,12 +424,16 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 					await save(item.draft);
 					return true;
 				} catch {
-					if (reason === "start") continue;
-					if (!item.dropped && !pending && item.order === scheduled) pending = item.draft;
-					return false;
+					if (reason !== "start") break;
 				}
 			}
-			if (!item.dropped) await removeDraft().catch(() => {});
+			if (reason === "start" && !item.dropped) await removeDraft().catch(() => {});
+			// If submission also fails, leaving the page can still recover the
+			// unchanged draft and its request id once storage is available.
+			if (!item.dropped && !pending && item.order === latestWrite) {
+				pending = item.draft;
+				retryOf = item.order;
+			}
 			return false;
 		}).then((outcome): SpawnDraftSaveOutcome => {
 			queued.delete(item);
@@ -432,7 +447,7 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 		schedule(draft: SpawnDraft) {
 			// Registered again if it was let go: whatever it holds, forgetting reaches.
 			draftSavers.add(saver);
-			scheduled += 1;
+			retryOf = undefined;
 			pending = draft;
 			clearTimeout(timer);
 			timer = setTimeout(() => void flush(), delayMs);
