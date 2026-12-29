@@ -2822,6 +2822,8 @@
 	"shell.prLine.allMerged": "PR {{total}}개 병합됨",
 	"shell.prLine.withCount": "{{line}} · PR {{total}}개",
 	"shell.activityInput": "입력 필요",
+	"shell.folderWaiting_one": "{{count}}개 입력 필요",
+	"shell.folderWaiting_other": "{{count}}개 입력 필요",
 	"shell.activityReview": "리뷰",
 	"shell.activityReady": "병합 준비됨",
 	"shell.activityMerged": "병합됨",

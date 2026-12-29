@@ -2822,6 +2822,8 @@
 	"shell.prLine.allMerged": "{{total}} PRs gemergt",
 	"shell.prLine.withCount": "{{line}} · {{total}} PRs",
 	"shell.activityInput": "Braucht Eingabe",
+	"shell.folderWaiting_one": "{{count}} braucht Eingabe",
+	"shell.folderWaiting_other": "{{count}} brauchen Eingabe",
 	"shell.activityReview": "Review",
 	"shell.activityReady": "Bereit zum Mergen",
 	"shell.activityMerged": "Gemergt",
