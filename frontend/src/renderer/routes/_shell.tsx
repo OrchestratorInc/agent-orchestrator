@@ -1569,7 +1569,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (!isNewChatRoute && !targetProject) {
 					targetProject = routeParams.sessionId
 						? queryClient.getQueryData<WorkspaceSession>(["session", routeParams.sessionId])?.workspaceId
-						: lastProjectId(workspaces);
+						: lastProjectId(openOrchestratorId ? workspaces.filter((workspace) => !workspace.shared && !workspace.standaloneAgent) : workspaces);
 				}
 				openNewTask({
 					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
