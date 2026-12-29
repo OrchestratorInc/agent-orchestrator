@@ -1,13 +1,13 @@
 import { Plus, RefreshCw, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cloudAgentAccountName, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, hasCloudPlanLimits, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../../lib/cloud-cp";
-import { CLOUD_LIMIT_GRID, CloudLimitWindowRow, CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
+import { CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
-import { formatPlanName } from "../AgentAccountsSection";
+import { formatPlanName, LimitMeters } from "../AgentAccountsSection";
 import { AccountEditDialog } from "../AccountEditDialog";
 import { takenAccountColors } from "../AccountColorPicker";
 import { AccountBadge } from "../../AccountBadge";
@@ -15,7 +15,6 @@ import { accountLetters, type AccountColor } from "../../../lib/account-identity
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { useNow } from "../../../hooks/useNow";
-import { cn } from "../../../lib/utils";
 import { CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
 import { HarnessDetailGroup } from "./harness-ui";
 
@@ -131,6 +130,10 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 	</>;
 }
 
+/** A window that has reset since the reading starts again from nothing. */
+const meterWindows = (reading: CloudCpAgentAccountLimits, now: Date) => reading.windows.map((window) =>
+	window.resetsAt && Date.parse(window.resetsAt) <= now.getTime() ? { ...window, usedPercent: 0, resetsAt: undefined, hasReset: true } : window);
+
 const accountColor = (account: CloudCpAgentAccount): AccountColor | undefined => account.color || undefined;
 
 function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
@@ -152,7 +155,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		// A name the user gave hides the login's email; keep it findable.
 		account.name && account.email ? account.email : null,
-		invalid ? t("settings.agentAccounts.signedOut") : isCloudSubscriptionAccount(account) ? null : t("settings.agentAccounts.noSubscription"),
+		invalid ? t("settings.agentAccounts.signedOut") : hasCloudPlanLimits(account) ? null : t("settings.agentAccounts.noSubscription"),
 	].filter(Boolean).join(" · ");
 	return <div className="px-3 py-2.5" data-agent-account={account.id}>
 		<div className="flex items-start justify-between gap-3">
@@ -176,9 +179,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		{invalid && account.invalidReason ? <p className="mt-2 text-xs text-warning">{account.invalidReason}</p> : null}
 		{!invalid && reading ? <>
 			<CloudReadingStatusLine reading={reading} now={now} className="mt-2" />
-			{reading.windows.length > 0 ? <div className={cn(CLOUD_LIMIT_GRID, "mt-2 gap-y-2")}>
-				{reading.windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
-			</div> : null}
+			<LimitMeters windows={meterWindows(reading, now)} />
 		</> : null}
 	</div>;
 }

@@ -351,9 +351,10 @@ By default a session's browser uses the user's default browser profile, which
 is persistent: a site the user signed in to once stays signed in for every
 later session, and several sessions can use it at the same time. A session the
 user switched to Temporary (private) starts signed out and its data is cleared
-when the session ends. So does a session in a project whose settings (General → Browser) say
+when the session ends. So does a session started with `ao spawn
+--temporary-browser`, or one in a project whose settings (General → Browser) say
 "Sessions start in: Temporary browser", unless the user picked a profile for that
-session. That setting applies when a session's browser is created: a browser
+session. That choice applies when a session's browser is created: a browser
 already open keeps its profile, sign-ins, and data. Profiles stay on this computer and are never copied
 between machines.
 
@@ -365,11 +366,15 @@ ao browser status   # e.g. "Browser profile: Personal (persistent: ...)"
   Temporary or not the one with the user's sign-ins, ask the user to pick a
   profile for this session from the Browser panel's menu (Profile). Changing the
   default in Settings → Browser does not override a project whose "Sessions start
-  in" setting is "Temporary browser". You cannot change profiles yourself; there is no profile flag.
+  in" setting is "Temporary browser". You cannot change the profile of a running session yourself.
+- To give a new worker its own signed-out browser, for example to test as a
+  second customer, start it with `ao spawn --temporary-browser` (see
+  [spawn.md](spawn.md)). Do not when it needs the user's sign-ins.
 - If the user is not signed in to a site, ask them to sign in themselves in the
   Browser panel. Never type the user's passwords or one-time codes, and do not
   sign in on their behalf.
-- In Chrome mode the profile is the user's own Chrome.
+- In Chrome mode the profile is the user's own Chrome, also in a session started
+  with `--temporary-browser`. Do not switch such a session to Chrome mode.
 
 ## Signing in with saved credentials
 

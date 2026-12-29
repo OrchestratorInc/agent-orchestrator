@@ -35,7 +35,7 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   rollback, cleanup, send, activity, PR claim/list. Orchestrator routes
   (list/spawn/get) are wired too.
 - One daemon-committed interface per session. TUI sessions retain the established
-  native PTY/ConPTY agent runtime (tmux for legacy/fallback); Chat sessions use runtime-less native controllers,
+  native PTY/ConPTY agent runtime; Chat sessions use runtime-less native controllers,
   persist provider conversation identity, and dispatch lifecycle reactions
   through the same mode-aware session manager. A durable, capability-gated
   drain/interrupt handoff can move the same native conversation
@@ -133,11 +133,9 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   desktop restarts while their runtimes live. Explicit close, confirmed exit,
   and session/worktree teardown remain cleanup boundaries; new trusted command
   and authentication terminals remain scoped to their originating app launch.
-- Terminal mux over WebSocket (`/mux`): detached native PTY host for new macOS
-  and Linux sessions, per-client `tmux attach` for persisted legacy handles
-  and native-host startup fallback, and a ConPTY loopback host on Windows.
-  macOS spawn still checks configured/bundled/system tmux; Linux native spawn
-  skips that check, while `doctor` continues to probe tmux on both platforms.
+- Terminal mux over WebSocket (`/mux`): detached native PTY host on macOS
+  and Linux, and a ConPTY loopback host on Windows. On start the daemon stops
+  any session an older version left running in tmux.
 - Lifecycle reducer plus reaper (`internal/observe/reaper`).
 - Agent adapter platform under `internal/adapters/agent/` (see the public capability catalog for the current harness set) with a
   registry and `ao hooks` activity dispatch.
@@ -151,8 +149,8 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Harness → Account tab. An account is a CLI config folder (`CLAUDE_CONFIG_DIR`
   or `CODEX_HOME`) signed in by the CLI's own login; history stays shared, AO
   never reads a token, and new tasks start on the provider's default account.
-  A session's Summary shows its account and moves the session to another one
-  (restart plus native resume, rolled back on failure).
+  A session's Summary (in V2, its details card) shows its account and moves the
+  session to another one (restart plus native resume, rolled back on failure).
   The older device-global Codex switcher has no UI; its daemon API
   (`/api/v1/agents/codex/accounts*`) remains.
   Users can sign accounts out and delete inactive signed-out accounts.
@@ -208,15 +206,18 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Reopening creates a fresh window; **Quit AO Completely** in the tray performs
   a full exit and stops agents owned by that desktop's daemon, keeping session
   history and worktrees available for resume. Unexpected desktop exit also stops
-  those agents after the supervisor grace period. Planned updates and restarts
+  those agents after the supervisor grace period. A daemon that replaced one
+  from `ao serve` or `ao service` keeps running with its agents in both cases.
+  Planned updates and restarts
   preserve them. Desktop browser targets stop with the window. Updates and system
-  shutdown still exit the app; Windows/Linux quit behavior is unchanged.
+  shutdown still exit the app. On Windows and Linux, closing the window also
+  leaves the app running in the tray.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
   session view + inspector (including its pull requests tab), project settings,
   spawn-orchestrator flow.
 - SessionView renders from the session's persisted mode: the existing terminal
   surface for TUI, or the durable Chat timeline/composer for Chat. Chat retains
-  access to session-scoped worktree shells without creating an agent tmux pane.
+  access to session-scoped worktree shells without creating an agent terminal.
 - Compatible sessions expose "Switch to chat UI" / "Switch to terminal UI".
   The available direction, finish/stop policy, and recovery action depend on
   the harness and controller state. The dialog warns about drafts/queued turns;

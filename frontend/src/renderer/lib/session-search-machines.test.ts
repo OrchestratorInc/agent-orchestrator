@@ -15,8 +15,8 @@ import {
 	type MachineSearchResult,
 } from "./session-search-machines";
 
-function result(sessionId: string, createdAt: string, namedForQuery = false) {
-	return { sessionId, projectId: "proj", harness: "codex", kind: "user" as const, seq: 1, snippet: sessionId, rank: 0, createdAt, ...(namedForQuery ? { namedForQuery } : {}) };
+function result(sessionId: string, createdAt: string, namedForQuery = false, lastUsedAt?: string) {
+	return { sessionId, projectId: "proj", harness: "codex", kind: "user" as const, seq: 1, snippet: sessionId, rank: 0, createdAt, ...(namedForQuery ? { namedForQuery } : {}), ...(lastUsedAt ? { lastUsedAt } : {}) };
 }
 
 function answer(hostId: string, label: string, results: ReturnType<typeof result>[], total = results.length): MachineSearchAnswer {
@@ -75,6 +75,17 @@ describe("orderMachineSearchResults", () => {
 			answer("h_air", "MacBook Air", [result("b-mid", "2026-10-05T00:00:00Z", true)]),
 		], true);
 		expect(ids(ordered)).toEqual(["a-new", "b-mid", "a-old"]);
+	});
+
+	it("merges recent sessions by when they were last used, not created", () => {
+		const ordered = orderMachineSearchResults([
+			answer(LOCAL_HOST, "this mac", [
+				result("a-old-in-use", "2026-08-01T00:00:00Z", false, "2026-10-09T00:00:00Z"),
+				result("a-new-idle", "2026-10-05T00:00:00Z", false, "2026-10-05T00:00:00Z"),
+			]),
+			answer("h_old", "Older AO", [result("b", "2026-10-07T00:00:00Z")]),
+		], true);
+		expect(ids(ordered)).toEqual(["a-old-in-use", "b", "a-new-idle"]);
 	});
 
 	// QA: one result without a time made the merge return a1, a2, b1-nodate, b2, b3.

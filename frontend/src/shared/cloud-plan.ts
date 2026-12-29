@@ -2,11 +2,11 @@
 // (cloud_plan, cloud_paid), Sentry (the plan tag) and the daemon. Never a
 // price, an org name or a Stripe id. "none" is signed out or no billing;
 // "unknown" is signed in with a plan not known yet, or a value outside the list.
-export const CLOUD_PLANS = ["free", "starter", "pro", "enterprise", "none", "unknown"] as const;
+export const CLOUD_PLANS = ["free", "starter", "pro", "scale", "enterprise", "none", "unknown"] as const;
 export type CloudPlan = (typeof CLOUD_PLANS)[number];
 
 const PLANS = new Set<string>(CLOUD_PLANS);
-const PAID_PLANS = new Set<string>(["starter", "pro", "enterprise"]);
+const PAID_PLANS = new Set<string>(["starter", "pro", "scale", "enterprise"]);
 
 export function cloudPlan(value: unknown): CloudPlan {
 	return typeof value === "string" && PLANS.has(value) ? (value as CloudPlan) : "unknown";

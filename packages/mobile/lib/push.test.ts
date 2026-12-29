@@ -72,7 +72,7 @@ describe("push registration across machines", () => {
 			let token: unknown = "pending";
 			void expoPushToken({ ask: false }).then((value) => { token = value; });
 			await vi.advanceTimersByTimeAsync(60_000);
-			expect(token).toBeNull();
+			expect(token).toEqual({ reason: "token-failed" });
 		} finally {
 			vi.useRealTimers();
 		}

@@ -78,6 +78,7 @@ type APIDeps struct {
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	Notify             func(context.Context, ports.NotificationIntent) error
+	CloudAccess        controllers.CloudAccessStore
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -85,6 +86,7 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
 	Routines           controllers.RoutineStatusService
+	SessionFolders     controllers.SessionFolderService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
@@ -101,6 +103,7 @@ type APIDeps struct {
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
+	SideArtifacts controllers.SideArtifactOwner
 	BotMentions   controllers.BotMentioner
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
@@ -136,6 +139,7 @@ type APIDeps struct {
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
 	Devices                  controllers.DeviceService
+	Storage                  controllers.StorageService
 	PreviewServer            controllers.ManagedPreviewServer
 	SessionCapabilities      controllers.SessionCapabilityValidator
 	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
@@ -232,6 +236,7 @@ type API struct {
 	agentAccounts *controllers.AgentAccountsController
 	projects      *controllers.ProjectsController
 	sessions      *controllers.SessionsController
+	cloudAccess   *controllers.CloudAccessController
 	sessionForks  *controllers.SessionForksController
 	automations   *controllers.AutomationsController
 	desktop       *controllers.DesktopWorkspaceController
@@ -242,6 +247,7 @@ type API struct {
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
 	routines      *controllers.RoutinesController
+	folders       *controllers.SessionFoldersController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
@@ -256,6 +262,7 @@ type API struct {
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
 	devices       *controllers.DevicesController
+	storage       *controllers.StorageController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
@@ -308,6 +315,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			SideChats:                deps.SideArtifacts,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShareLinks:               deps.ShareLinks,
@@ -318,7 +326,9 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			LatestMessages:           deps.LatestMessages,
 			ReadStates:               deps.SessionReads,
 			Notify:                   deps.Notify,
+			CloudAccess:              deps.CloudAccess,
 		},
+		cloudAccess:   &controllers.CloudAccessController{Store: deps.CloudAccess},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
@@ -328,6 +338,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
+		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -344,6 +355,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
@@ -370,13 +382,13 @@ const attachmentUploadHeader = "X-AO-Attachment-Upload"
 // Covers Chrome mode's 120s first-use session consent prompt plus command execution.
 const browserCommandBudget = 3 * time.Minute
 
-// moveCaptureRoute reports a move route that reads a session's whole worktree
-// or fetches origin, either of which can outlast the default request budget.
+// moveCaptureRoute reports a move route that reads a session's whole worktree,
+// fetches origin or waits for a clone, any of which can outlast the request budget.
 // move/targets fetches origin once for each project with the repository.
 func moveCaptureRoute(req *http.Request) bool {
 	switch chi.RouteContext(req.Context()).RoutePattern() {
 	case "/api/v1/sessions/{sessionId}/move/export", "/api/v1/sessions/{sessionId}/move/preview", "/api/v1/sessions/{sessionId}/move/transcript",
-		"/api/v1/sessions/move/targets":
+		"/api/v1/sessions/move/targets", "/api/v1/sessions/move/clone":
 		return true
 	}
 	return false
@@ -466,10 +478,12 @@ func (a *API) Register(root chi.Router) {
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
+				storageDelete := middleware.Timeout(max(timeout, controllers.StorageDeleteBudget))(next)
 				codexPlugin := middleware.Timeout(max(timeout, codexplugins.RequestBudget))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
@@ -511,6 +525,10 @@ func (a *API) Register(root chi.Router) {
 						browserCommand.ServeHTTP(w, req)
 						return
 					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {
+						question.ServeHTTP(w, req)
+						return
+					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
 						stackMerge.ServeHTTP(w, req)
 						return
@@ -525,9 +543,11 @@ func (a *API) Register(root chi.Router) {
 						// over a minute for a large imported Codex thread. A move from
 						// AO Cloud fetches its branch from origin before the spawn.
 						if attachmentUploadRoute(req) ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(timeout, 10*time.Minute)
+						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							budget = max(timeout, 30*time.Minute)
 						}
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
@@ -535,10 +555,19 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
+					// Git ends itself when origin goes quiet; this only bounds a slow connection.
+					if moveCaptureRoute(req) {
+						clone.ServeHTTP(w, req)
+						return
+					}
 					// An import scan reads every local history. Preparing an artifact
 					// snapshot copies and hashes a file of up to 2 GiB within the request.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) || artifactSnapshotWorkRoute(req) {
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
+						return
+					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/storage/delete" {
+						storageDelete.ServeHTTP(w, req)
 						return
 					}
 					// Installing a large build, launching through a cold driver, or
@@ -581,6 +610,7 @@ func (a *API) Register(root chi.Router) {
 			a.agentAccounts.Register(r)
 			a.projects.Register(r)
 			a.sessions.Register(r)
+			a.cloudAccess.Register(r)
 			a.sessionForks.Register(r)
 			a.automations.Register(r)
 			a.desktop.Register(r)
@@ -591,6 +621,7 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.followUps.Register(r)
 			a.routines.Register(r)
+			a.folders.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
 			a.attention.Register(r)
@@ -606,6 +637,7 @@ func (a *API) Register(root chi.Router) {
 			a.dev.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
+			a.storage.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
 			a.system.Register(r)
@@ -668,6 +700,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 	}
 	switch route {
 	case "/api/v1/sessions",
+		"/api/v1/cloud-spawns",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",

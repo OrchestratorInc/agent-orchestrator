@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import type { Theme } from "./theme";
 import { haptics } from "./haptics";
+import { useOrchestratorNames } from "./orchestrator/useOrchestratorPresentation";
 import { usePressFeedback } from "./pressFeedback";
 import { activeProjectLabel, ALL_PROJECTS, resolveActiveProject } from "./projectFilter";
 import { useApp } from "./store";
@@ -24,7 +25,9 @@ export function ProjectSwitcher() {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
 	const menu = useRef<MenuComponentRef>(null);
-	const { projects, projectsKnown, activeProjectId, setActiveProject } = useApp();
+	const { projects: listed, projectsKnown, activeProjectId, setActiveProject, currentHostId } = useApp();
+	const nameOf = useOrchestratorNames();
+	const projects = listed.map((project) => ({ ...project, name: nameOf({ ...project, hostId: currentHostId ?? undefined }) }));
 
 	// Nothing to switch between — a single-project user never sees this.
 	if (projects.length <= 1) return null;

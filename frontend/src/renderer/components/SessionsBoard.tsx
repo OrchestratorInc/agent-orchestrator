@@ -55,6 +55,7 @@ import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAct
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { labelForHost } from "../lib/host-clients";
 import { HostOfflineStatus } from "./HostOfflineStatus";
+import { useRemoteHostAnsweredAt } from "../lib/remote-chat-cache";
 import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -74,6 +75,10 @@ import {
 
 /** Focus here keeps Cmd/Ctrl+F for itself (its own find, or plain text editing). */
 const BOARD_FIND_YIELDS_TO = "[role='dialog'], input, textarea, [contenteditable='true'], [role='textbox'], .xterm, .terminal-surface, .monaco-editor, .cm-editor, iframe, webview, [data-chat-find-scope], [data-chat-find-surface]";
+
+/** The session opened from a board, per history entry; null when the mouse opened it, so no card lights up on return. */
+const openedSessions = new Map<string, string | null>();
+const historyEntryKey = (): string => window.history.state?.__TSR_key ?? "";
 
 type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
@@ -98,6 +103,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
+	const hostAnsweredAt = useRemoteHostAnsweredAt(hostId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
 	const workspaces = hostId
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
@@ -120,7 +126,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const boardLabel = t("shell.board");
 	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
-	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
+	const isDaemonSnapshot = typeof window !== "undefined" && Boolean((window as { __aoDaemonSnapshot?: boolean }).__aoDaemonSnapshot);
+	const sessions = !hostId && usesPreviewWorkspaceData && !isDaemonSnapshot && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
 		: liveSessions;
 	const orchestrator = projectId ? newestActiveOrchestrator(workspaces[0]?.sessions ?? []) : undefined;
@@ -230,6 +237,17 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const deferredQuery = useDeferredValue(searchQuery);
 	const deferredSearchQuery = searchQuery === "" ? "" : deferredQuery;
 	const boardRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const sessionId = openedSessions.get(historyEntryKey());
+		if (sessionId === undefined) return;
+		const frame = requestAnimationFrame(() => {
+			if (document.activeElement !== document.body) return;
+			const board = boardRef.current;
+			const card = sessionId === null ? null : board?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionId)}"] > button`);
+			(card ?? board?.querySelector("h1"))?.focus();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [scopeKey]);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const searching = boardSearchTokens(deferredSearchQuery).length > 0;
 	const visibleBoardSessions = filterBoardSessions(boardSessions, deferredSearchQuery);
@@ -296,6 +314,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const activeScopeRef = useRef(scopeKey);
 	activeScopeRef.current = scopeKey;
 	const openSession = useCallback((session: WorkspaceSession) => {
+		const card = document.activeElement?.closest<HTMLElement>("[data-session-id]");
+		openedSessions.set(historyEntryKey(), card?.dataset.sessionId === session.id ? session.id : null);
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
 	}, [navigate, hostId]);
@@ -340,6 +360,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const search = <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />;
 	const actions = projectId && (!hostId || connected) ? (
 		<>
+			{savedHost?.missedCheck ? <HostOfflineStatus host={savedHost} hostId={hostId} label={savedHost.label} /> : null}
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
 			{memoryLight}
 			{search}
@@ -348,7 +369,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	) : hostOffline ? (
 		<>
 			{search}
-			<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
+			<HostOfflineStatus host={savedHost} hostId={hostId} label={savedHost?.label ?? ""} updatedAt={workspace ? hostAnsweredAt : undefined} />
 		</>
 	) : (
 		<>
@@ -374,6 +395,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				data-telemetry-zone="board.topbar"
 				lead={showWelcome ? undefined : (
 					<PageTopbarTitle
+						as="h1"
+						tabIndex={-1}
 						data-testid="board-topbar-label"
 					>
 						{boardLabel}

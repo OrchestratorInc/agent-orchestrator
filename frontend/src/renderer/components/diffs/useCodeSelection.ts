@@ -1,3 +1,4 @@
+import { scrollParent } from "../../lib/scroll-parent";
 import { normalizeCodeRowText } from "../../../shared/file-annotations";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { FileCodeReference } from "../../../shared/file-annotations";
@@ -262,13 +263,6 @@ export function readCodeSelection(host: HTMLElement, dragging = false): CodeSele
 	};
 }
 
-function scrollParent(element: Element): Element {
-	for (let node = element.parentElement; node; node = node.parentElement) {
-		if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node;
-	}
-	return document.documentElement;
-}
-
 // One selection can sit at two DOM ranges across a rebuild: the restored
 // native selection lands on the replacement rows while the captured object
 // still holds the Range from the removed rows. The store must swap to the
@@ -304,11 +298,13 @@ export type CodeSelectionSource = {
  * re-rendering the surface would redraw Pierre's rows and drop the very
  * selection it shows.
  */
-export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, onAsk: (selection: CodeSelection) => boolean | void, enabled = true) {
+export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, onAsk: (selection: CodeSelection) => boolean | void, enabled = true, canAsk?: (host: HTMLElement) => boolean) {
 	const [store] = useState(createSelectionStore);
 	const selectionRef = useRef<CodeSelection | null>(null);
 	const onAskRef = useRef(onAsk);
 	onAskRef.current = onAsk;
+	const canAskRef = useRef(canAsk);
+	canAskRef.current = canAsk;
 	// Asks about the captured selection; the selection then clears, and the
 	// button with it.
 	const ask = useCallback((): boolean => {
@@ -363,6 +359,7 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 				next = readCodeSelection(host, pressed);
 				if (next) break;
 			}
+			if (next && canAskRef.current?.(next.host) === false) next = null;
 			// A redraw that replaces the selected rows does not always announce a
 			// selection change, so watch the surfaces' rows while one is shown or
 			// held by a selection that a rebuild is about to drop.

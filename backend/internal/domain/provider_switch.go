@@ -56,6 +56,9 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool
 	AutoCompactWindow string
 	Force             bool
+	// KeepQueue preserves queued messages across a forced branch handoff when
+	// switching agents mid-turn during switch-and-continue.
+	KeepQueue bool
 	// QueueWhenBusy lets a switch sent with a message wait for the agent that is
 	// still working: the message queues, and the switch runs when its turn comes.
 	QueueWhenBusy bool
