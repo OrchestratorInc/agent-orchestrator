@@ -93,7 +93,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	if f.sqliteHome != "" {
 		env["CODEX_SQLITE_HOME"] = f.sqliteHome
 	}
-	proc, err := f.spawn(ctx, bin, account.Home, envSlice(env), args)
+	proc, err := f.spawn(ctx, bin, account.Home, codexProcessEnv(ctx, bin, env), args)
 	if err != nil {
 		return nil, errors.Errorf("launch Codex account client: %w", err)
 	}
@@ -169,6 +169,7 @@ func (f *AccountFactory) detectCapabilities(ctx context.Context, bin string) dom
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	cmd := aoprocess.CommandContext(probeCtx, bin, "app-server", "generate-json-schema", "--experimental", "--out", dir)
+	cmd.Env = codexProcessEnv(probeCtx, bin, nil)
 	if err := cmd.Run(); err != nil {
 		return unknownCodexCapabilities("Codex capability detection did not complete.")
 	}

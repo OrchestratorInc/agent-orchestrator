@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -24,7 +25,9 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	var gotEnv []string
 	t.Setenv("CODEX_SQLITE_HOME", "")
 	sqliteHome := t.TempDir()
-	factory := NewAccountFactoryWithResolver(fakePlugin{bin: "codex"}.ResolveBinary, sqliteHome, slog.New(slog.DiscardHandler))
+	binDir := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	factory := NewAccountFactoryWithResolver(fakePlugin{bin: filepath.Join(binDir, "codex")}.ResolveBinary, sqliteHome, slog.New(slog.DiscardHandler))
 	factory.spawn = func(_ context.Context, _, _ string, env, args []string) (*process, error) {
 		gotArgs, gotEnv = append([]string(nil), args...), append([]string(nil), env...)
 		return &process{stdin: clientWrites, stdout: clientReads, stop: func() error { return serverWrites.Close() }}, nil
@@ -59,6 +62,12 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	}
 	if !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+sqliteHome) {
 		t.Fatal("expected the shared directory in CODEX_SQLITE_HOME")
+	}
+	if !slices.ContainsFunc(gotEnv, func(entry string) bool {
+		key, value, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, "PATH") && slices.Contains(filepath.SplitList(value), binDir)
+	}) {
+		t.Fatal("expected the Codex launcher directory on PATH")
 	}
 	if account.Authentication != domain.AgentAuthenticationAuthorized || account.Method != domain.CodexAuthMethodChatGPT || account.Email == nil || *account.Email != "person@example.com" {
 		t.Fatalf("account = %#v", account)

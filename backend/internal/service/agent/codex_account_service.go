@@ -140,7 +140,7 @@ func (s *Service) structuredCodexAuthenticationRecord(ctx context.Context, agent
 	}
 	result, err := s.codexAccounts.ensureAuthentication(ctx, record, purpose)
 	if err != nil {
-		return failedAuthentication(s.codexAccounts.now(), domain.AgentReadinessReasonAuthCheckFailed, "Authentication check failed."), none, true
+		return authenticationCheckError(ctx, s.codexAccounts.now(), err, "Authentication check failed."), none, true
 	}
 	record, ok = s.codexAccounts.catalog.record(id)
 	if !ok {
