@@ -2084,16 +2084,17 @@ function MessageFileView({ file, tileSize }: { file: MessageFile; tileSize: numb
 	const chipFeedback = usePressFeedback("button");
 	const source = useContext(MessageFileSourceContext);
 	const image = Boolean(source) && isDrawnImageFile(file);
-	const [uri, setUri] = useState<string>();
-	// "gone": the file was deleted (an archived cloud session's are), so there
-	// is nothing to retry; "retry": anything else, which may load next time.
-	const [failed, setFailed] = useState<"retry" | "gone">();
+	const [result, setResult] = useState<{ source: typeof source; id: string; uri?: string; failed?: "retry" | "gone" }>();
 	const [attempt, setAttempt] = useState(0);
+	const { uri, failed } = result?.source === source && result.id === file.id ? result : {};
 	useEffect(() => {
 		if (!image || !source) return;
 		let live = true;
-		setFailed(undefined);
-		source(file).then((value) => { if (live) setUri(value); }, (error: unknown) => { if (live) setFailed(error instanceof MessageFileGoneError ? "gone" : "retry"); });
+		source(file).then((uri) => {
+			if (live) setResult({ source, id: file.id, uri });
+		}, (error: unknown) => {
+			if (live) setResult({ source, id: file.id, failed: error instanceof MessageFileGoneError ? "gone" : "retry" });
+		});
 		return () => { live = false; };
 		// The file's id names its bytes; a retry asks again.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2107,14 +2108,14 @@ function MessageFileView({ file, tileSize }: { file: MessageFile; tileSize: numb
 		</View>;
 	}
 	if (failed) {
-		return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${file.name}`} hitSlop={space.md} onPress={() => { setUri(undefined); setAttempt((value) => value + 1); }} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
+		return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${file.name}`} hitSlop={space.md} onPress={() => { setResult(undefined); setAttempt((value) => value + 1); }} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
 			<AppSymbol name="refresh" size={iconSize.xs} color={t.textTertiary} />
 			<Text numberOfLines={1} style={styles.attachmentName}>{file.name}</Text>
 			<Text style={styles.attachmentRetry}>Tap to retry</Text>
 		</Pressable>;
 	}
 	if (!uri) return <View accessibilityLabel={`Loading ${file.name}`} style={[styles.attachmentTile, styles.attachmentLoading, { width: tileSize, height: tileSize }]}><Spinner size={iconSize.sm} color={t.textTertiary} /></View>;
-	return <StagedAttachment name={file.name} source={{ uri, headers: {} }} tileSize={tileSize} onLoadError={() => setFailed("retry")} />;
+	return <StagedAttachment name={file.name} source={{ uri, headers: {} }} tileSize={tileSize} onLoadError={() => setResult((current) => current === result ? { source, id: file.id, failed: "retry" } : current)} />;
 }
 
 function StagedAttachment({ name, source, tileSize, onLoadError }: { name: string; source?: AttachmentImageSource; tileSize: number; onLoadError?: () => void }) {
