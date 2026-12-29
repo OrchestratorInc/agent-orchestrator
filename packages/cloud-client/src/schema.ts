@@ -3736,7 +3736,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The person is signed in (state open). AO reads the signed-in state, closes the window and moves that state, never what was typed, to the agent's desktop. When nothing was signed in, the window stays: the state is open again, with problem nothing_found. With save it is kept for the person's next sessions in the project, for 30 days, after they looked at the saved copy (state checking, checkSessionSignIn). Without it the sign-in lasts for this session only and does not leave the machine. */
+        /** @description The person is signed in (state open). AO reads the signed-in state, closes the window and moves that state to the agent's desktop. When the password or code the person typed is in that state, nothing moves unless they agree to it (allowSessionSignIn). When nothing was signed in, the window stays: the state is open again, with problem nothing_found. With save it is kept for the person's next sessions in the project, for 30 days, after they looked at the saved copy (state checking, checkSessionSignIn). Without it the sign-in lasts for this session only and does not leave the machine. */
         post: operations["finishSessionSignIn"];
         delete?: never;
         options?: never;
@@ -3824,7 +3824,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Say no to a sign-in the agent asked for, in state asked or while its private window is open, which closes it and keeps nothing from it. The agent is told, and goes on without it. */
+        /** @description Say no to a sign-in the agent asked for, in state asked or while its private window is open, which closes it and keeps nothing from it. The agent is told, and goes on without it. Once the state is loading it is too late, and a conflict: the agent gets the sign-in, so tell the person. */
         post: operations["declineSessionSignIn"];
         delete?: never;
         options?: never;
