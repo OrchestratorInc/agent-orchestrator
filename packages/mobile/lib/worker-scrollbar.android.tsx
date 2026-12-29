@@ -54,6 +54,6 @@ export function useWorkerScrollbar(list: RefObject<FlatList<BoardRow> | null>, c
 }
 
 const styles = StyleSheet.create({
-	track: { position: "absolute", right: 1, width: 3, overflow: "hidden" },
+	track: { position: "absolute", right: 0, width: 3, overflow: "hidden" },
 	thumb: { flex: 1, transformOrigin: "top", borderRadius: 2 },
 });

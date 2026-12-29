@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, BackHandler, Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, BackHandler, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import type { DashboardSession } from "./api";
 import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
@@ -641,7 +641,8 @@ const makeStyles = (t: Theme) =>
 		foreground: { backgroundColor: t.bgBase },
 		row: {
 			minHeight: 64,
-			paddingHorizontal: space.lg,
+			paddingLeft: space.lg,
+			paddingRight: Platform.OS === "android" ? space.sm : space.lg,
 			paddingVertical: space.md,
 			justifyContent: "center",
 		},
