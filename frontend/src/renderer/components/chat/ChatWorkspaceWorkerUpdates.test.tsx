@@ -2369,10 +2369,12 @@ describe("Orchestrator V2 chat", () => {
 			expect(workingRows()).toHaveLength(1);
 			twice.unmount();
 			const retry: ConversationActivity = { ...busy, id: "t3-retry", activityKind: "system", summary: "Reconnecting", detail: { event: "provider.failure" } };
-			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession, queuedSteerErrors: { t4: "The agent did not take it." } });
+			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
 			expect(workingRows()).toHaveLength(1);
-			expect(screen.getByText("The agent did not take it.").closest("[data-bubble-actions]")).not.toHaveClass("opacity-0");
 			retrying.unmount();
+			const unjoined = show(running("t3", [wake, busy, later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			unjoined.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",

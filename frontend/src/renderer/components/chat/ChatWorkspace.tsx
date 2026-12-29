@@ -5940,7 +5940,7 @@ export function Timeline({
 		const ruledItems = (group: TimelineGroup) => daemonTurns ? shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId), facts) : group.items;
 		const typesReply = (group: TimelineGroup) => { const tail = ruledItems(group).at(-1); return tail?.kind === "message" && tail.role === "assistant" && tail.streaming && tail.text.trim() !== ""; };
 		// A waiting message takes the working row only when no running turn draws its own.
-		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && (Boolean(group.liveStartupLabel || group.liveProviderFailure) || typesReply(group) || userAwaits(...awaitedWork(group)))) ? undefined : queuedPrompt;
+		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && ((Boolean(group.liveStartupLabel || group.liveProviderFailure) && ruledItems(group).some((item) => !answers.has(item.id))) || typesReply(group) || userAwaits(...awaitedWork(group)))) ? undefined : queuedPrompt;
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
 				const ruled = ruledItems(group);

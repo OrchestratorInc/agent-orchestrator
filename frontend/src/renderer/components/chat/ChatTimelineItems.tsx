@@ -2195,7 +2195,7 @@ export function HumanMessage({
 					) : showBubble ? (
 						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
 						{actionsBesideBubble ? (
-							<div className={cn("flex shrink-0 items-center gap-0.5", !waiting?.error && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")} data-bubble-actions="">
+							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
 								{messageActions}
 							</div>
 						) : null}
