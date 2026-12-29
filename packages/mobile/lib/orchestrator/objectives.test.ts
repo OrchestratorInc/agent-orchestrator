@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BOT_CHARACTERS, BOT_COLORS } from "../../../shared/orchestrator/bot-look";
+import { BOT_CHARACTERS, BOT_COLORS, RETIRED_BOT_COLORS } from "../../../shared/orchestrator/bot-look";
 import { CHARACTER_NAMES, COLOR_NAMES, ORCHESTRATOR_OBJECTIVES, nextOrchestratorColor, objectiveTooLong, repoCandidates, startingIdentity, uniqueOrchestratorName } from "./objectives";
 import { ORCHESTRATOR_NAMES } from "../../../shared/orchestrator/names";
 
 describe("new orchestrator defaults", () => {
 	it("names every character and colour, and gives each template a real look", () => {
 		expect(Object.keys(CHARACTER_NAMES).sort()).toEqual([...BOT_CHARACTERS].sort());
-		expect(Object.keys(COLOR_NAMES).sort()).toEqual([...BOT_COLORS].sort());
+		expect(Object.keys(COLOR_NAMES).sort()).toEqual([...BOT_COLORS, ...RETIRED_BOT_COLORS].sort());
 		for (const objective of ORCHESTRATOR_OBJECTIVES) {
 			expect(BOT_COLORS).toContain(objective.color);
 			expect(BOT_CHARACTERS).toContain(objective.character);

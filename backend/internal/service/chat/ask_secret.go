@@ -55,11 +55,12 @@ func (s *Service) RequestSecret(ctx context.Context, id domain.SessionID, reques
 // RequestSecret draws the card and waits up to wait. A card still open after
 // that stays in the chat, and its files reach the agent in the user's next message.
 func (c *Controller) RequestSecret(ctx context.Context, request secretrequest.Request, files SecretFiles, wait time.Duration) (secretrequest.Response, error) {
-	message, schema := secretrequest.Form(request)
-	answer, err := c.askAndWait(ctx, &askQuestion{secret: &secretCard{request: request, files: files}}, message, schema, wait)
-	if err != nil {
+	question := &askQuestion{secret: &secretCard{request: request, files: files}, answered: make(chan askuser.Response, 1), waiting: true}
+	requestID := askRequestPrefix + c.newID()
+	if err := c.showAskQuestion(ctx, requestID, question); err != nil {
 		return secretrequest.Response{}, err
 	}
+	answer := c.awaitAnswer(ctx, requestID, question, wait)
 	response := secretrequest.Response{Status: answer.Status, RequestID: answer.RequestID}
 	switch answer.Status {
 	case askuser.StatusAnswered:

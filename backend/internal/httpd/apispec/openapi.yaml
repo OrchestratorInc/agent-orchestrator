@@ -8890,6 +8890,11 @@ paths:
         schema:
           description: Project identifier (registry key).
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnsureChatOrchestratorInput'
       responses:
         "200":
           content:
@@ -15365,6 +15370,60 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List the models the provider offers for a chat session
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/objective-suggestion:
+    post:
+      operationId: suggestOrchestratorObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestObjectiveRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user, in an orchestrator's chat, whether to make a suggested
+        objective its own
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/output:
@@ -21914,6 +21973,58 @@ paths:
         output exists)
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/saved-terminal:
+    get:
+      operationId: getSavedTerminal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include the terminal's output.
+        in: query
+        name: output
+        schema:
+          description: Include the terminal's output.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedTerminalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the terminal chat an orchestrator had before Orchestrator V2 moved
+        it to Chat
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/send:
     post:
       operationId: sendSessionMessage
@@ -23180,6 +23291,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListWorkspaceFilePathsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "404":
           content:
             application/json:
@@ -34714,6 +34827,17 @@ components:
       - selection
       - sourceRole
       type: object
+    DomainStoppedOrchestratorWork:
+      properties:
+        sessionId:
+          type: string
+        stoppedAt:
+          format: date-time
+          type: string
+      required:
+      - sessionId
+      - stoppedAt
+      type: object
     EditConversationMessageRequest:
       properties:
         clientMessageId:
@@ -34792,8 +34916,17 @@ components:
       required:
       - purpose
       type: object
+    EnsureChatOrchestratorInput:
+      properties:
+        keptDraft:
+          description: The terminal's unsent text, as this route returned it in draft,
+            once the caller has saved it for the chat.
+          type: string
+      type: object
     EnsureChatOrchestratorResult:
       properties:
+        draft:
+          type: string
         reason:
           type: string
         reasonCode:
@@ -37227,6 +37360,8 @@ components:
       properties:
         color:
           type: string
+        firstFocus:
+          type: string
         name:
           type: string
         objective:
@@ -37241,6 +37376,8 @@ components:
           type: integer
         setUp:
           type: boolean
+        stoppedWork:
+          $ref: '#/components/schemas/DomainStoppedOrchestratorWork'
         v2Marked:
           type: boolean
       type: object
@@ -39657,6 +39794,29 @@ components:
           type: string
       required:
       - path
+      type: object
+    SavedTerminalResponse:
+      properties:
+        cols:
+          description: The width the output was drawn for, when known.
+          type: integer
+        data:
+          description: The terminal's output as it closed, base64. Only with output=true.
+          type: string
+        kept:
+          description: The terminal's output was kept as it closed.
+          type: boolean
+        movedAt:
+          description: When the session left its terminal for Chat. Absent for one
+            that never ran in a terminal.
+          format: date-time
+          type:
+          - "null"
+          - string
+        rows:
+          type: integer
+      required:
+      - kept
       type: object
     SecretAccount:
       properties:
@@ -43422,6 +43582,15 @@ components:
       required:
       - runId
       - verdict
+      type: object
+    SuggestObjectiveRequest:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+      required:
+      - objective
       type: object
     SwitchSessionAgentAccountRequest:
       properties:

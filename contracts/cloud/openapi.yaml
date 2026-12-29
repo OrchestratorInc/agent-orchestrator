@@ -4208,6 +4208,28 @@ paths:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSavedTerminal
+      tags: [Sessions]
+      parameters:
+        - name: output
+          in: query
+          description: Include the terminal's output.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The terminal chat the session had before it moved to Chat, if any.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedTerminal"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -19887,6 +19909,26 @@ components:
         completedAt:
           type: string
           format: date-time
+    SavedTerminal:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        movedAt:
+          type: string
+          format: date-time
+          description: When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+        kept:
+          type: boolean
+          description: The terminal's output was kept.
+        cols:
+          type: integer
+          description: The width the output was drawn for, when known.
+        rows:
+          type: integer
+        data:
+          type: string
+          description: The terminal's output, base64. Only with output=true.
     SessionInterfaceTransitionStatus:
       type: object
       additionalProperties: false
