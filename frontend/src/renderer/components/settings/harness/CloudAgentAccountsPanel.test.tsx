@@ -124,9 +124,11 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(row("a-1")).toHaveAccessibleName("WO · Work · work@example.test");
 		expect(await within(row("a-1")).findByText(/^3K tokens/)).toBeInTheDocument();
 		expect(within(row("a-1")).getAllByText(/work@example\.test/)).toHaveLength(1);
+		expect(within(row("a-1")).getByText("Usage last reported 16 minutes ago")).toHaveClass("text-muted-foreground");
 		expect(within(row("a-1")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 		expect(row("a-2")).toHaveTextContent("Email unavailable");
-		expect(row("a-2")).toHaveTextContent("Usage last reported 8 hours ago");
+		expect(within(row("a-2")).getByText("Usage last reported 8 hours ago · May be out of date")).toHaveClass("text-warning");
+		expect(row("a-2")).toHaveTextContent("Reset since this reading");
 		expect(row("a-2")).not.toHaveTextContent(/Signed out|tokens/);
 		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
 		expect(row("a-3")).toHaveTextContent("No usage reported yet");
