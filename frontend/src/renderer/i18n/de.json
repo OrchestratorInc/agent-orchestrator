@@ -5001,6 +5001,8 @@
 	"chat.plan.earlier": "Früherer Plan",
 	"chat.dictation.placeholder": "Sprich jetzt",
 	"chat.dictation.transcribing": "Wird transkribiert…",
+	"chat.dictation.starting": "Wird gestartet…",
+	"chat.dictation.loading": "Sprich weiter. Das Sprachmodell wird geladen…",
 	"chat.edit.abandonRecovery": "Bearbeitungswiederherstellung aufgeben",
 	"chat.welcome.heading": "Woran möchten Sie arbeiten?",
 	"chat.welcome.heading.2": "Was packen wir als Nächstes an?",

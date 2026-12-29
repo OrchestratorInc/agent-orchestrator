@@ -4812,6 +4812,8 @@ describe("sending a dictated message", () => {
 		const view = render(<ChatComposer onSend={vi.fn()} />);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			expect(screen.getByText("Starting…")).toBeInTheDocument();
+			expect(screen.queryByText("Start speaking")).not.toBeInTheDocument();
 			act(() => { for (const listener of listeners) listener({ type: "listening" }); });
 			expect(screen.getByText("Start speaking")).toBeInTheDocument();
 			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));

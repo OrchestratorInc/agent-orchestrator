@@ -5149,6 +5149,8 @@
 	"chat.plan.earlier": "Plan anterior",
 	"chat.dictation.placeholder": "Empieza a hablar",
 	"chat.dictation.transcribing": "Transcribiendo…",
+	"chat.dictation.starting": "Iniciando…",
+	"chat.dictation.loading": "Sigue hablando. Cargando el modelo de voz…",
 	"chat.edit.abandonRecovery": "Abandonar recuperación de edición",
 	"chat.welcome.heading": "¿En qué quieres trabajar?",
 	"chat.welcome.heading.2": "¿Con qué nos ponemos ahora?",
