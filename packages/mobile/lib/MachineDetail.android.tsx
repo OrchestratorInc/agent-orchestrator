@@ -12,6 +12,7 @@ import {
 	primaryEnvironmentEndpoint,
 } from "./environmentView";
 import { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type MachineDetailProps } from "./MachineDetail.types";
+import { stayAwakeNote } from "./stayAwake";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space } from "./tokens";
 import { useGlassBarInset } from "./useHeaderOverlap";
@@ -24,7 +25,7 @@ export { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type Machine
 // routes, the actions that change how the phone reaches it, and Forget at the
 // foot. Edit is a top app bar action. A route row copies its address on a tap
 // or a long press, as a settings row showing a value does.
-export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, onOrchestratorNotifications, notify }: MachineDetailProps) {
+export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, stayAwake, onStayAwake, onOrchestratorNotifications, notify }: MachineDetailProps) {
 	const t = useTheme();
 	// Under a clear pill bar the list starts below it, clear of the frost's 16dp seam too.
 	const barInset = useGlassBarInset();
@@ -57,6 +58,16 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 						<GroupedRow headline="Status" trailing={<Text color={environmentStatusColor(t, status)}>{status.label}</Text>} testID="machine-status" />
 						{host.platform ? <GroupedRow headline="Platform" trailing={environmentPlatformLabel(host.platform)} /> : null}
 					</GroupedSection>
+					{stayAwake ? (
+						<GroupedSection footer={stayAwakeNote(stayAwake)}>
+							<GroupedRow
+								headline="Stay Awake"
+								toggle={{ value: stayAwake.on, onValueChange: onStayAwake }}
+								disabled={forgetting || status.kind === "offline"}
+								testID={`environment-stay-awake-${host.id}`}
+							/>
+						</GroupedSection>
+					) : null}
 					<GroupedSection title="Routes">
 						{primary ? (
 							<AddressRow

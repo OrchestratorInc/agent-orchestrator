@@ -82,6 +82,7 @@ vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./api", () => ({ ApiError: class ApiError extends Error {}, pingServer: fixtures.ping }));
 vi.mock("./environmentActions", () => ({ forgetEnvironmentMachine: fixtures.forget }));
 vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, followHostId: fixtures.followHostId, loadHosts: fixtures.loadHosts }));
+vi.mock("./useStayAwake", () => ({ useStayAwake: () => ({ state: null, toggle: vi.fn() }) }));
 vi.mock("./store", () => ({
 	useApp: () => ({
 		hostStates: fixtures.hostStates,
@@ -406,7 +407,7 @@ describe("a machine's page on iOS", () => {
 describe("a machine's page on Android", () => {
 	async function render(props: { isDefault?: boolean; forgetting?: boolean; testing?: boolean } = {}) {
 		const { MachineDetail } = await import("./MachineDetail.android");
-		const handlers = { onTest: vi.fn(), onMakeDefault: vi.fn(), onReconnect: vi.fn(), onForget: vi.fn(), onEdit: vi.fn(), notify: vi.fn() };
+		const handlers = { onTest: vi.fn(), onMakeDefault: vi.fn(), onReconnect: vi.fn(), onForget: vi.fn(), onEdit: vi.fn(), onStayAwake: vi.fn(), notify: vi.fn() };
 		await act(async () => {
 			renderer = create(
 				<MachineDetail
@@ -414,6 +415,7 @@ describe("a machine's page on Android", () => {
 					activeConfig={onTailscale}
 					isDefault={props.isDefault ?? false}
 					status={{ kind: "offline", label: "Offline" }}
+					stayAwake={null}
 					switching={false}
 					forgetting={props.forgetting ?? false}
 					testing={props.testing ?? false}

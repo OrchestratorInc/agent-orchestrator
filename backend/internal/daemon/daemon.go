@@ -1773,7 +1773,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())
 		ka.SetLidController(mobilebridge.NewLidAwake(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir))
-		bs.KeepAwake = ka
+		bs.KeepAwake = mobilebridge.NewAwakeGuard(ka)
 	}
 	awakeHost := awakesvc.NewHost(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir)
 	awakeSvc, stopAwake := startAwake(ctx, store, awakeHost, log)
@@ -1815,6 +1815,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
+		AwakeHold:          bs,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
 		ShareLinks:         sessionSvc.ShareLinks(),

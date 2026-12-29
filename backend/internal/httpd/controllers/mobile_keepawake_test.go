@@ -40,6 +40,7 @@ func (f *fakeKeepAwake) ConfigureLid(on, _ bool) error {
 	return nil
 }
 func (f *fakeKeepAwake) LidStatus() (bool, bool, string) { return false, false, "helper_missing" }
+func (f *fakeKeepAwake) PauseReason() string             { return "" }
 
 func newKeepAwakeBridge(t *testing.T, ka KeepAwakeController) (*BridgeService, *fakeLAN) {
 	t.Helper()

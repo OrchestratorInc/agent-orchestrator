@@ -139,6 +139,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountMobile(r, deps.Mobile)
 	mountBrowserLive(r, deps.BrowserLive)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
+	mountStayAwake(r, &controllers.StayAwakeController{Awake: deps.Awake, Hold: deps.AwakeHold})
 	mountMobileDevices(r, &controllers.MobileDevicesController{Registry: deps.DeviceRoster, Presence: deps.DeviceLive, Access: deps.DeviceAccess})
 	api.Register(r)
 
@@ -693,6 +694,12 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 		payload["appImagePath"] = appImage
 	}
 	return payload
+}
+
+// The one wake control a paired device may use, so it is not in lanControlBlockedPrefixes.
+func mountStayAwake(r chi.Router, c *controllers.StayAwakeController) {
+	r.Get("/api/v1/stay-awake", c.Get)
+	r.Put("/api/v1/stay-awake", c.Set)
 }
 
 // Wake policy can alter host power and remains desktop/loopback-only.

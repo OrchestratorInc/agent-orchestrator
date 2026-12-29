@@ -20,7 +20,7 @@ const ROUTE_WORDS = new Set([
 	"projects", "proposals", "provider-switch", "prs", "push", "quality", "read", "read-all", "refresh", "released",
 	"reload", "remote-host", "renders", "repos", "rerequest", "resolve", "restore", "resume-agent", "retry", "reviews",
 	"revision", "rollback", "routines",
-	"screenshot", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "state", "steer",
+	"screenshot", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "state", "stay-awake", "steer",
 	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "uploads", "validate",
 	"workspace",
 ]);

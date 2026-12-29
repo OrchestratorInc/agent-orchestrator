@@ -26,6 +26,7 @@ export function createAwakeTrayMonitor(options: {
 	let lastAwake: string | undefined;
 	let lastActive: boolean | null = null;
 	let lastToggle: string | undefined;
+	let lastHold: string | undefined;
 	let lastMobile: { base: string; status: MobileStatus } | undefined;
 	let pollAgain = false;
 	let writes = 0;
@@ -84,7 +85,16 @@ export function createAwakeTrayMonitor(options: {
 			const active = states.some((state) => state === true) ? true : states.every((state) => state === false) ? false : null;
 			if (!disposed && base === options.baseURL() && fresh()) {
 				lastActive = active;
-				if (mobile.status === "fulfilled") lastMobile = { base, status: mobile.value };
+				if (mobile.status === "fulfilled") {
+					lastMobile = { base, status: mobile.value };
+					// A phone switches only this hold, which the sidebar rereads on a push.
+					const hold = JSON.stringify(mobile.value.keepAwake);
+					if (lastHold !== undefined && hold !== lastHold && awake.status === "fulfilled") {
+						lastAwake = undefined;
+						publishAwake(awake.value, base);
+					}
+					lastHold = hold;
+				}
 				const knownMobile = lastMobile?.base === base ? lastMobile.status : undefined;
 				options.setState(active);
 				const toggle = awake.status === "fulfilled" && typeof awake.value.active === "boolean" ? {

@@ -229,6 +229,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAwakeSession":                                   "AwakeSession",
 	"DomainAwakeCapability":                                "AwakeCapability",
 	"DomainAwakeObservation":                               "AwakeObservation",
+	"ControllersStayAwakeResponse":                         "StayAwakeResponse",
+	"ControllersSetStayAwakeRequest":                       "SetStayAwakeRequest",
 	"DomainStartAwakeRequest":                              "StartAwakeRequest",
 	"ControllersResolveFileReferenceResponse":              "ResolveFileReferenceResponse",
 	"ControllersConversationFileReferenceRequest":          "ConversationFileReferenceRequest",
@@ -7280,6 +7282,8 @@ func awakeOperations() []operation {
 		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
 	}
 	return []operation{
+		{method: http.MethodGet, path: "/api/v1/stay-awake", id: "getStayAwake", tag: "settings", summary: "Read this computer's Stay Awake switch", resps: []respUnit{{http.StatusOK, controllers.StayAwakeResponse{}}}},
+		{method: http.MethodPut, path: "/api/v1/stay-awake", id: "setStayAwake", tag: "settings", summary: "Turn Stay Awake on or off, from this computer or a paired device", reqBody: controllers.SetStayAwakeRequest{}, resps: []respUnit{{http.StatusOK, controllers.StayAwakeResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
 		common(http.MethodGet, "/api/v1/awake", "getAwake", nil),
 		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}),
 		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil),

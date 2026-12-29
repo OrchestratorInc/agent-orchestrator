@@ -59,7 +59,7 @@ export function useStayAwake(enabled = true) {
 	const active = !!awake.state?.active || !!mobile.data?.keepAwake?.active;
 	const on = intent?.on ?? (desktopOn || !!mobile.data?.keepAwake?.enabled || active);
 	// Status also includes recovery/lid errors unrelated to an inactive request.
-	const pauseReason = awake.state?.paused ? awake.state.reason : undefined;
+	const pauseReason = desktopOn ? (awake.state?.paused ? awake.state.reason : undefined) : mobile.data?.keepAwake?.pauseReason;
 	const reason = pauseReason === "low_battery" || pauseReason === "critical_heat" || pauseReason === "battery_unknown"
 		? pauseReason : undefined;
 	const latestChange = () => cache.getMutationCache().findAll({ mutationKey, status: "pending" }).at(-1)?.state.variables as Change | undefined;
@@ -178,7 +178,7 @@ export function useStayAwake(enabled = true) {
 		on,
 		active,
 		attention: on && !active && !busy,
-		reason: desktopOn ? reason : undefined,
+		reason,
 		stopBatteryPercent: awake.state?.settings?.stopBatteryPercent ?? 10,
 		lidOn: intent ? intent.on && (intent.lidClosed ?? false) : desktopLid || !!(mobile.data?.keepAwake?.enabled && mobile.data.keepAwake.lidClosed),
 		toggle: () => {

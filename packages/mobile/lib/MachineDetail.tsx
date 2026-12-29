@@ -1,4 +1,4 @@
-import { Button, DisclosureGroup, Form, LabeledContent, Section, Text, VStack } from "@expo/ui/swift-ui";
+import { Button, DisclosureGroup, Form, LabeledContent, Section, Text, Toggle, VStack } from "@expo/ui/swift-ui";
 import { disabled, font, foregroundStyle, textSelection } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
 import { useMemo, useState } from "react";
@@ -11,6 +11,7 @@ import {
 } from "./environmentView";
 import { FormFooter, formModifiers, FormSection, sectionModifiers } from "./formFields";
 import { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type MachineDetailProps } from "./MachineDetail.types";
+import { stayAwakeNote } from "./stayAwake";
 import { symbols } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space } from "./tokens";
@@ -21,7 +22,7 @@ export { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type Machine
 // iOS: a machine's page as a SwiftUI Form: its status and routes, the actions
 // that change how the phone reaches it, and Forget at the foot. Edit is the
 // bar's trailing item.
-export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, onOrchestratorNotifications }: MachineDetailProps) {
+export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, stayAwake, onStayAwake, onOrchestratorNotifications }: MachineDetailProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const [showOtherRoutes, setShowOtherRoutes] = useState(false);
@@ -50,6 +51,17 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 							</LabeledContent>
 						) : null}
 					</FormSection>
+					{stayAwake ? (
+						<FormSection hint={stayAwakeNote(stayAwake)} modifiers={sectionModifiers(t)}>
+							<Toggle
+								label="Stay Awake"
+								isOn={stayAwake.on}
+								onIsOnChange={onStayAwake}
+								testID={`environment-stay-awake-${host.id}`}
+								modifiers={[disabled(forgetting || status.kind === "offline")]}
+							/>
+						</FormSection>
+					) : null}
 					<Section title="Routes" modifiers={sectionModifiers(t)}>
 						{primary ? (
 							<LabeledContent label="Active route">

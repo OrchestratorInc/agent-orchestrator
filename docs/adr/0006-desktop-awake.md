@@ -5,6 +5,12 @@ the Connect Mobile keep-awake and closed-lid switches, and the battery and heat
 stops remain. The settings page, timed and bound requests, rules, Low Power Mode,
 effects, browser and network actions, and agent reconnection were removed.
 
+Amended: a paired device may use one switch, `GET`/`PUT /api/v1/stay-awake`, which
+reads both owners, turns on the saved Connect Mobile hold (with closed-lid wake
+where supported) and turns off both. View only access can only read it and agent
+tokens cannot use it. `/api/v1/awake` and `/api/v1/mobile` stay blocked on the LAN
+listener. The switch cannot wake a Mac that is already asleep.
+
 ## Intent and controls
 
 Settings contains a dedicated Stay Awake page using the current grouped settings
