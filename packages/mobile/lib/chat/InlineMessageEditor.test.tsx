@@ -45,6 +45,7 @@ function open(value: MessageEditDraft, onEdit: (payload: string, body: string) =
 	act(() => { renderer = create(<InlineMessageEditor draft={value} blocked={blocked} onCancel={onCancel} onEdit={onEdit} />); });
 	return onCancel;
 }
+const alert = () => renderer!.root.findAll((node) => node.props.accessibilityRole === "alert" && (node.type as unknown) === "Text");
 const input = () => renderer!.root.findByType("TextInput" as never);
 const button = (label: string) => renderer!.root.findByProps({ accessibilityLabel: label });
 async function send() { await act(async () => { button("Send edited message").props.onPress(); }); }
@@ -88,7 +89,6 @@ it("explains a blocked Send on tap instead of sending, and leaves on Cancel", as
 	expect(button("Send edited message").props.disabled).toBe(false);
 	await send();
 	expect(onEdit).not.toHaveBeenCalled();
-	const alert = () => renderer!.root.findAll((node) => node.props.accessibilityRole === "alert" && (node.type as unknown) === "Text");
 	expect(alert()[0]?.props.children).toBe("Stop the current turn to edit.");
 	// The reason clears once the agent is idle again.
 	act(() => renderer!.update(<InlineMessageEditor draft={value} blocked={false} onCancel={onCancel} onEdit={onEdit} />));
@@ -136,4 +136,18 @@ it("drops a send still waiting for the field to settle when the edit is cancelle
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+it("rechecks whether the turn can be edited when the iOS field blurs", async () => {
+	fixtures.platform.OS = "ios";
+	const props = { draft: draft(), onEdit: vi.fn(async () => {}), onCancel: vi.fn() };
+	const native = { isFocused: () => true, blur: vi.fn() };
+	act(() => { renderer = create(<InlineMessageEditor {...props} blocked={false} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => input().props.onChangeText("Fix the other bug"));
+	await send();
+	act(() => renderer!.update(<InlineMessageEditor {...props} blocked />));
+	await act(async () => input().props.onBlur());
+	expect(props.onEdit).not.toHaveBeenCalled();
+	expect(alert()[0]?.props.children).toBe("Stop the current turn to edit.");
+	expect(input().props.value).toBe("Fix the other bug");
 });
