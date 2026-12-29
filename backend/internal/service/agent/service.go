@@ -406,9 +406,9 @@ func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
 		return
 	}
 	if changed {
-		if _, err := s.revalidateModels(ctx, agentID, ""); err != nil {
-			return
-		}
+		// The next look records the login once its list is saved, or tries again.
+		_, _ = s.revalidateModels(ctx, agentID, "")
+		return
 	}
 	s.observedClaudeLogin = login
 }
