@@ -99,6 +99,7 @@ var catalog = []Action{
 	onSession("session.move-request", LevelOperate, http.MethodPost, "/move-request"),
 	onSession("session.move-request-clear", LevelOperate, http.MethodDelete, "/move-request"),
 	onSession("session.switch-agent", LevelOperate, http.MethodPost, "/provider-switch"),
+	onSession("session.resume-usage-limit", LevelOperate, http.MethodPost, "/conversation/usage-limit/resume"),
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
 	onSession("follow-up.list", LevelRead, http.MethodGet, "/follow-ups"),
 	onSession("follow-up.create", LevelOperate, http.MethodPost, "/follow-ups"),

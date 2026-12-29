@@ -1112,6 +1112,41 @@ func (c chatLauncher) MarkAccountSwitch(ctx context.Context, id domain.SessionID
 	return c.svc.MarkAccountSwitch(ctx, id, accountID)
 }
 
+// QueueWaitsForResume reports whether queued messages wait behind a request a
+// usage limit stopped.
+func (c chatLauncher) QueueWaitsForResume(ctx context.Context, id domain.SessionID, since time.Time) (bool, error) {
+	return c.svc.QueueWaitsForResume(ctx, id, since)
+}
+
+// UsageLimitedTurnID names the chat's latest request, when a usage limit stopped it.
+func (c chatLauncher) UsageLimitedTurnID(ctx context.Context, id domain.SessionID) (string, error) {
+	turn, err := c.svc.UsageLimitedTurn(ctx, id)
+	return turn.ID, err
+}
+
+// ResumePending reports whether that request still waits to run again.
+func (c chatLauncher) ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error) {
+	return c.svc.ResumePending(ctx, id, turnID)
+}
+
+// ResumeUsageLimitedTurn runs that request again, on accountID and harness only.
+func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string, harness domain.AgentHarness) error {
+	_, err := c.svc.ResumeUsageLimitedTurn(ctx, id, chatsvc.UsageLimitResume{TurnID: turnID, AccountID: accountID, Harness: harness})
+	return accountChanged(err)
+}
+
+func accountChanged(err error) error {
+	if errors.Is(err, chatsvc.ErrResumeMoved) {
+		return errors.Join(err, ports.ErrAgentAccountChanged)
+	}
+	return err
+}
+
+// DrainChatQueueOnAccount is DrainChatQueue unless the session has left accountID.
+func (c chatLauncher) DrainChatQueueOnAccount(ctx context.Context, id domain.SessionID, accountID string) error {
+	return accountChanged(c.svc.DrainQueuedOnAccount(ctx, id, accountID))
+}
+
 // RecordInterfaceTransitionBoundary shows a degraded handoff's boundary notice
 // in the Chat timeline without sending it to the agent.
 func (c chatLauncher) RecordInterfaceTransitionBoundary(ctx context.Context, id domain.SessionID, transitionID, summary string) error {
@@ -1128,6 +1163,11 @@ func (c chatLauncher) PrepareChatHandoff(
 
 func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 	c.svc.AbortChatHandoff(id)
+}
+
+// ExitChat stops the chat's agent and keeps its session.
+func (c chatLauncher) ExitChat(ctx context.Context, id domain.SessionID) error {
+	return c.svc.ExitChat(ctx, id)
 }
 
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
