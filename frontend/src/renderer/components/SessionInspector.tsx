@@ -2899,10 +2899,18 @@ type ReviewRequest = ReturnType<typeof useReviewRequest>;
 const MAX_REVIEW_FOCUS = 4000;
 
 /** What the next pass covers: one pull request or all of them, and what to focus on. Neither is saved. */
-function useReviewRequest(session: WorkspaceSession, ownerKey: string) {
-	const blank = { ownerKey, prUrl: "", focus: "" };
+function useReviewRequest(session: WorkspaceSession, ownerKey: string, unstarted?: ReviewRequestTarget) {
+	const blank = { ownerKey, prUrl: "", focus: "", spent: "", touched: false };
 	const [state, setState] = useState(blank);
-	const current = state.ownerKey === ownerKey ? state : blank;
+	const own = state.ownerKey === ownerKey ? state : blank;
+	const current = !unstarted
+		? own
+		: !own.touched
+			? { ...own, prUrl: unstarted.prUrl ?? "", focus: unstarted.focus ?? "" }
+			: own.spent && own.spent === unstarted.focus
+				? { ...own, focus: own.spent }
+				: own;
+	const edit = (change: { prUrl?: string; focus?: string }) => setState({ ...current, ...change, spent: "", touched: true });
 	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
 	const focus = current.focus.trim();
 	// A chosen pull request that closed is kept as the choice, so the pass never widens to the others.
@@ -2914,11 +2922,13 @@ function useReviewRequest(session: WorkspaceSession, ownerKey: string) {
 		focus: current.focus,
 		target,
 		closed: current.prUrl !== "" && !openPRs.some((pr) => pr.url === current.prUrl),
-		setPR: (next: string) => setState({ ...current, prUrl: next }),
-		setFocus: (next: string) => setState({ ...current, focus: next }),
-		/** A focus lasts for the pass it started. */
+		setPR: (next: string) => edit({ prUrl: next }),
+		setFocus: (next: string) => edit({ focus: next }),
+		/** Keeps what is shown as the choice, whatever happens to the pass it asks for. */
+		submit: () => edit({}),
+		/** A focus lasts for the pass it started; it comes back if that pass never starts. */
 		spend: (request: ReviewRequestTarget) =>
-			setState((latest) => (latest.ownerKey === ownerKey && latest.focus.trim() === (request.focus ?? "") ? { ...latest, focus: "" } : latest)),
+			setState((latest) => (latest.ownerKey === ownerKey && latest.focus.trim() === (request.focus ?? "") ? { ...latest, focus: "", spent: request.focus ?? "" } : latest)),
 		scope: (states: PRReviewState[]) => {
 			const scoped = prUrl ? states.filter((review) => review.prUrl === prUrl) : states;
 			return {
@@ -3399,7 +3409,10 @@ function CloudReviewsSection({
 			};
 			return client.triggerSessionReviews(orgId, session.id, Object.keys(body).length > 0 ? body : undefined);
 		},
-		onMutate: () => setReviewNotice(null),
+		onMutate: () => {
+			setReviewNotice(null);
+			reviewRequest.submit();
+		},
 		onSuccess: (data, { request }) => {
 			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
@@ -3448,6 +3461,12 @@ function CloudReviewsSection({
 				...(config ? { reviewerModel: config.model ?? "", reviewerEffort: config.effort ?? "" } : {}),
 			}),
 		onSuccess: (data, { harness }) => applySavedReviewer(data.session, harness !== undefined),
+		onError: (_error, { harness }) => {
+			if (harness === undefined) return;
+			setSelectedReviewerHarness(effectiveReviewerHarness);
+			// The save may have landed, so Review now waits for the saved reviewer to be read again.
+			return queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
+		},
 	});
 	const savingConfig = updateReviewer.isPending ? updateReviewer.variables.config : undefined;
 	const installReviewerHarness = useMutation({
@@ -3473,11 +3492,10 @@ function CloudReviewsSection({
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 		},
 	});
-	const selectedHarnessStatus = harnessesQuery.data?.harnesses.find(
-		(entry) => entry.harness === selectedReviewerHarness,
-	);
 	// A VM that is off cannot be inspected: the review waits for it instead.
 	const vmOff = session.runtimeConnected === false || isCloudWorkerNotReady(harnessesQuery.failureReason);
+	const harnessStatuses = vmOff ? [] : harnessesQuery.data?.harnesses ?? [];
+	const selectedHarnessStatus = harnessStatuses.find((entry) => entry.harness === selectedReviewerHarness);
 	// The currently running worker proves its own harness binary exists. Keep
 	// review available while the optional inspection request is still loading
 	// (and for older control planes that do not expose it yet).
@@ -3513,8 +3531,9 @@ function CloudReviewsSection({
 		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
-	const reviewRequest = useReviewRequest(cloudSession, session.id);
-	const reviewScope = reviewRequest.scope(openReviewStatesFor(cloudSession, reviewState.reviews));
+	const openReviewStates = openReviewStatesFor(cloudSession, reviewState.reviews);
+	const reviewRequest = useReviewRequest(cloudSession, session.id, scopedReviews ? unstartedCloudReview(openReviewStates, reviewsQuery.data?.runs ?? []) : undefined);
+	const reviewScope = reviewRequest.scope(openReviewStates);
 	const startState = cloudReviewStartState(reviewsQuery.data);
 	const reviewWaits = Boolean(startState);
 	const reviewWaited = useRef(false);
@@ -3570,8 +3589,8 @@ function CloudReviewsSection({
 				// A control plane that reports what the reviewer inherits also saves its
 				// model and effort; an older one picks only the agent.
 				cloudReviewerAgentOnly={reviewsQuery.data?.inheritedReviewerModel === undefined}
-				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
-				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
+				cloudHarnessStatuses={harnessStatuses}
+				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady && !reviewerPending}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
 				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
 				onCloudReviewerChange={(harness, config) => {
@@ -3583,8 +3602,8 @@ function CloudReviewsSection({
 						return;
 					}
 					setSelectedReviewerHarness(agent);
-					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === agent);
-					if (named || status?.status === "ready") updateReviewer.mutate({ harness, ...(named ? { config } : {}) });
+					const status = harnessStatuses.find((entry) => entry.harness === agent);
+					if (named || status === undefined || status.status === "ready") updateReviewer.mutate({ harness, ...(named ? { config } : {}) });
 				}}
 				onTrigger={() => {
 					if (scopedReviews && reviewScope.reviewed) setRerunHeads(reviewScope.heads);
@@ -3694,6 +3713,26 @@ function cloudReviewRun(run: CloudCpAOReviewRun, harness: string): ReviewRunFact
 		reviewerEffort: run.reviewerEffort,
 		instructions: run.instructions,
 	};
+}
+
+/**
+ * What the newest review asked for, when it was asked for by hand and never started. A reopened panel
+ * knows only the runs, so it asks for all pull requests only if every one was asked for the same way.
+ */
+function unstartedCloudReview(states: PRReviewState[], runs: CloudCpAOReviewRun[]): ReviewRequestTarget | undefined {
+	const unstarted = (id?: string) => runs.find((run) => run.id === id && run.failureCode && run.triggerSource === "manual");
+	const newest = states
+		.flatMap((review) => [review.latestRun, review.previousRun])
+		.filter((run): run is ReviewRunFacts => Boolean(run))
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+	const run = unstarted(newest?.id);
+	if (!run) return undefined;
+	const all = states.every((review) => {
+		if (review.status === "ineligible") return true;
+		const other = unstarted(review.latestRun?.id);
+		return other && (other.instructions ?? "") === (run.instructions ?? "");
+	});
+	return { ...(all ? {} : { prUrl: run.pullRequestUrl }), focus: run.instructions };
 }
 
 /** What the running reviews wait for, unless one of them is already reviewing. */
