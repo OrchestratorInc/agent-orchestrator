@@ -125,7 +125,8 @@ type Service struct {
 	unsavedCatalogs map[string]ports.CachedAgentModelCatalog
 	discoverySlots  chan struct{}
 
-	// observedClaudeLogin is used only by the catalog monitor goroutine.
+	// observedClaudeLogin is the login last found listed, with the fingerprint of
+	// its saved catalog. Only the catalog monitor goroutine uses it.
 	observedClaudeLogin string
 
 	savedDefaultLaunchEnv func(ctx context.Context, harness domain.AgentHarness) (map[string]string, error)
@@ -389,7 +390,12 @@ func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
 		return
 	}
 	login, _ := s.currentClaudeLogin(ctx, "")
-	if login == "" || login == s.observedClaudeLogin {
+	if login == "" {
+		return
+	}
+	// Another login's list may have replaced this one's since.
+	observed := login + "\x00" + cached.BinaryVersion
+	if observed == s.observedClaudeLogin {
 		return
 	}
 	changed, err := s.modelCatalogInputsChanged(ctx, agentID, "", cached.BinaryVersion)
@@ -401,7 +407,7 @@ func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
 		_, _ = s.revalidateModels(ctx, agentID, "")
 		return
 	}
-	s.observedClaudeLogin = login
+	s.observedClaudeLogin = observed
 }
 
 // currentClaudeLogin reads the stored Claude login without running the CLI.

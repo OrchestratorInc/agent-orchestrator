@@ -266,6 +266,7 @@ func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
 		{"login replaced, config names the old account", accountA, "token-b", false, ""},
 		{"login replaced, config unreadable", `{"oauthAcc`, "token-b", false, ""},
 		{"login replaced and seen, config names the old account", accountA, "token-b", true, "model-token-b"},
+		{"another login seen in between", accountA, "token-1", true, "model-token-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -324,6 +325,11 @@ func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
 			fresh, err := svc.Models(context.Background(), "claude-code", "", true)
 			if err != nil || len(fresh.Models) != 1 {
 				t.Fatalf("initial discovery = %#v, %v", fresh, err)
+			}
+			if tc.name == "another login seen in between" {
+				svc.listModelsForRenewedClaudeLogin(context.Background())
+				signIn(accountA, "token-b", time.Now().Add(time.Hour))
+				svc.listModelsForRenewedClaudeLogin(context.Background())
 			}
 			if tc.seenWhileValid {
 				signIn(tc.config, tc.token, time.Now().Add(time.Hour))
