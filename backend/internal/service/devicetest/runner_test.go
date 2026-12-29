@@ -43,6 +43,25 @@ func stageExtractedAndroid(t *testing.T, buildDir, localName string) {
 	os.WriteFile(filepath.Join(buildDir, localName+".zip"), []byte("fake-zip"), 0o644)
 }
 
+func fakeAAPT2Script(t *testing.T, appPkg, testPkg, targetPkg, runner string) string {
+	t.Helper()
+	script := fmt.Sprintf(`#!/bin/sh
+# fake aapt2 that returns metadata based on APK filename
+base=$(basename "$3")
+case "$base" in
+  *test*)
+    printf "package: name='%s'\ninstrumentation: name='%s' (targetPackage='%s')\n"
+    ;;
+  *)
+    printf "package: name='%s'\n"
+    ;;
+esac
+`, testPkg, runner, targetPkg, appPkg)
+	path := filepath.Join(t.TempDir(), "aapt2")
+	os.WriteFile(path, []byte(script), 0o755)
+	return path
+}
+
 func digestOf(data []byte) string {
 	h := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(h[:])
@@ -2221,10 +2240,11 @@ RESULT
 done
 `), 0o755)
 
+	fakeAAPT2 := fakeAAPT2Script(t, "com.example.app", "com.example.test", "com.example.app", "androidx.test.runner.AndroidJUnitRunner")
 	buildDir := t.TempDir()
 	stageExtractedAndroid(t, buildDir, "build-00000000-0000-0000-0000-0000000000c0")
 
-	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	android := &AndroidPlatform{ADBPath: fakeADB, AAPT2Path: fakeAAPT2, BuildDir: buildDir}
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -2269,10 +2289,11 @@ RESULT
 done
 `), 0o755)
 
+	fakeAAPT2 := fakeAAPT2Script(t, "com.example.app", "com.example.test", "com.example.app", "androidx.test.runner.AndroidJUnitRunner")
 	buildDir := t.TempDir()
 	stageExtractedAndroid(t, buildDir, "build-00000000-0000-0000-0000-0000000000c1")
 
-	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	android := &AndroidPlatform{ADBPath: fakeADB, AAPT2Path: fakeAAPT2, BuildDir: buildDir}
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -2491,8 +2512,9 @@ done
 	}))
 	defer srv.Close()
 
+	fakeAAPT2 := fakeAAPT2Script(t, "com.example.app", "com.example.test", "com.example.app", "runner")
 	buildDir := t.TempDir()
-	android := &AndroidPlatform{ADBPath: fakeADB, BuildDir: buildDir}
+	android := &AndroidPlatform{ADBPath: fakeADB, AAPT2Path: fakeAAPT2, BuildDir: buildDir}
 	runner := tlsRunner(srv, android, nil)
 
 	entries, _ := os.ReadDir(buildDir)
@@ -2943,6 +2965,31 @@ func TestCachedExtractionMatchesPinnedArchive(t *testing.T) {
 	}
 }
 
+func fakeAAPT2Badging(appPkg, testPkg, targetPkg, runner string) func(context.Context, string, ...string) ([]byte, error) {
+	return func(_ context.Context, name string, args ...string) ([]byte, error) {
+		for i, a := range args {
+			if a == "install" && i+3 < len(args) {
+				return []byte("Success"), nil
+			}
+			if a == "version" {
+				return []byte("Android Debug Bridge version 1.0.41"), nil
+			}
+			if a == "instrument" {
+				return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
+			}
+			if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+				apkPath := filepath.Base(args[i+2])
+				if strings.Contains(apkPath, "test") {
+					out := fmt.Sprintf("package: name='%s'\ninstrumentation: name='%s' (targetPackage='%s')\n", testPkg, runner, targetPkg)
+					return []byte(out), nil
+				}
+				return []byte(fmt.Sprintf("package: name='%s'\n", appPkg)), nil
+			}
+		}
+		return []byte("ok"), nil
+	}
+}
+
 func TestStartTestInstallsPinnedArchiveContent(t *testing.T) {
 	zipContent := makeTestZip(t, map[string][]byte{
 		"app.apk":  []byte("pinned-app-bytes"),
@@ -2970,6 +3017,13 @@ func TestStartTestInstallsPinnedArchiveContent(t *testing.T) {
 				}
 				if a == "instrument" {
 					return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
+				}
+				if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+					apkPath := filepath.Base(args[i+2])
+					if strings.Contains(apkPath, "test") {
+						return []byte("package: name='com.test'\ninstrumentation: name='runner' (targetPackage='com.app')\n"), nil
+					}
+					return []byte("package: name='com.app'\n"), nil
 				}
 			}
 			return []byte("ok"), nil
@@ -3013,5 +3067,240 @@ func TestStartTestInstallsPinnedArchiveContent(t *testing.T) {
 	archivePath := filepath.Join(buildDir, "build-"+reqID+".zip")
 	if err := verifyDigest(archivePath, digest); err != nil {
 		t.Fatalf("archive digest should still match after install: %v", err)
+	}
+}
+
+func TestStartTestReExtractsFromCachedZIP(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("pinned-app-bytes"),
+		"test.apk": []byte("pinned-test-bytes"),
+	})
+	digest := digestOf(zipContent)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	reqID := "00000000-0000-0000-0000-0000000000f2"
+	localName := "build-" + reqID
+	os.WriteFile(filepath.Join(buildDir, localName+".zip"), zipContent, 0o644)
+	extractDir := filepath.Join(buildDir, localName)
+	os.MkdirAll(extractDir, 0o755)
+	os.WriteFile(filepath.Join(extractDir, "app.apk"), []byte("tampered-app"), 0o644)
+	os.WriteFile(filepath.Join(extractDir, "test.apk"), []byte("tampered-test"), 0o644)
+
+	var installedPaths []string
+	android := &AndroidPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for i, a := range args {
+				if a == "install" && i+3 < len(args) {
+					installedPaths = append(installedPaths, args[i+3])
+					return []byte("Success"), nil
+				}
+				if a == "version" {
+					return []byte("Android Debug Bridge version 1.0.41"), nil
+				}
+				if a == "instrument" {
+					return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
+				}
+				if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+					apkPath := filepath.Base(args[i+2])
+					if strings.Contains(apkPath, "test") {
+						return []byte("package: name='com.test'\ninstrumentation: name='runner' (targetPackage='com.app')\n"), nil
+					}
+					return []byte("package: name='com.app'\n"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForResult(t, runner, reqID)
+
+	if len(installedPaths) < 2 {
+		t.Fatalf("expected 2 install calls, got %d", len(installedPaths))
+	}
+	appContent, _ := os.ReadFile(installedPaths[0])
+	if string(appContent) != "pinned-app-bytes" {
+		t.Fatalf("installed app = %q, want pinned-app-bytes (tampered content should not survive)", string(appContent))
+	}
+	testContent, _ := os.ReadFile(installedPaths[1])
+	if string(testContent) != "pinned-test-bytes" {
+		t.Fatalf("installed test = %q, want pinned-test-bytes (tampered content should not survive)", string(testContent))
+	}
+}
+
+func TestAPKMetadataMismatchBlocksInstallAndRun(t *testing.T) {
+	cases := []struct {
+		name     string
+		appPkg   string
+		testPkg  string
+		target   string
+		runner   string
+		testPlan string
+		wantErr  string
+	}{
+		{
+			name:     "instrumentation targets wrong app",
+			appPkg:   "com.example.app",
+			testPkg:  "com.example.test",
+			target:   "com.other.app",
+			runner:   "androidx.test.runner.AndroidJUnitRunner",
+			testPlan: "com.example.test/androidx.test.runner.AndroidJUnitRunner",
+			wantErr:  "targets",
+		},
+		{
+			name:     "testPlan package mismatches test APK",
+			appPkg:   "com.example.app",
+			testPkg:  "com.example.test",
+			target:   "com.example.app",
+			runner:   "androidx.test.runner.AndroidJUnitRunner",
+			testPlan: "com.wrong.test/androidx.test.runner.AndroidJUnitRunner",
+			wantErr:  "does not match test APK package",
+		},
+		{
+			name:     "testPlan runner mismatches test APK",
+			appPkg:   "com.example.app",
+			testPkg:  "com.example.test",
+			target:   "com.example.app",
+			runner:   "androidx.test.runner.AndroidJUnitRunner",
+			testPlan: "com.example.test/com.wrong.Runner",
+			wantErr:  "does not match test APK runner",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			zipContent := makeTestZip(t, map[string][]byte{
+				"app.apk":  []byte("app-bytes"),
+				"test.apk": []byte("test-bytes"),
+			})
+			digest := digestOf(zipContent)
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Write(zipContent)
+			}))
+			defer srv.Close()
+
+			var installCount int
+			var runCount int
+			buildDir := t.TempDir()
+			android := &AndroidPlatform{
+				BuildDir: buildDir,
+				run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+					for i, a := range args {
+						if a == "install" {
+							installCount++
+							return []byte("Success"), nil
+						}
+						if a == "version" {
+							return []byte("Android Debug Bridge version 1.0.41"), nil
+						}
+						if a == "instrument" {
+							runCount++
+							return []byte("OK (1 test)"), nil
+						}
+						if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+							apkPath := filepath.Base(args[i+2])
+							if strings.Contains(apkPath, "test") {
+								return []byte(fmt.Sprintf("package: name='%s'\ninstrumentation: name='%s' (targetPackage='%s')\n", tc.testPkg, tc.runner, tc.target)), nil
+							}
+							return []byte(fmt.Sprintf("package: name='%s'\n", tc.appPkg)), nil
+						}
+					}
+					return []byte("ok"), nil
+				},
+			}
+			runner := tlsRunner(srv, android, nil)
+
+			reqID := "00000000-0000-0000-0000-0000000000a1"
+			_, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID:   reqID,
+				Platform:    "android",
+				DeviceID:    "serial-X",
+				BuildRef:    "build-1",
+				BuildDigest: digest,
+				BuildURL:    srv.URL + "/builds/app.zip",
+				TestPlan:    tc.testPlan,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
+			}
+			if installCount != 0 {
+				t.Fatalf("expected zero installs, got %d", installCount)
+			}
+			if runCount != 0 {
+				t.Fatalf("expected zero test runs, got %d", runCount)
+			}
+		})
+	}
+}
+
+func TestAPKMetadataNoInstrumentationBlocksRun(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("app-bytes"),
+		"test.apk": []byte("test-bytes"),
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	var installCount int
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for i, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("Success"), nil
+				}
+				if a == "version" {
+					return []byte("Android Debug Bridge version 1.0.41"), nil
+				}
+				if a == "dump" && i+1 < len(args) && args[i+1] == "badging" && i+2 < len(args) {
+					apkPath := filepath.Base(args[i+2])
+					if strings.Contains(apkPath, "test") {
+						return []byte("package: name='com.test'\n"), nil
+					}
+					return []byte("package: name='com.app'\n"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, android, nil)
+
+	reqID := "00000000-0000-0000-0000-0000000000a2"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "com.test/runner",
+	})
+	if err == nil || !strings.Contains(err.Error(), "no instrumentation target") {
+		t.Fatalf("expected error about no instrumentation target, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
 	}
 }

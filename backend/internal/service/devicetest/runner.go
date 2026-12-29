@@ -222,6 +222,14 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
+	if ap, ok := p.(*AndroidPlatform); ok {
+		if err := ap.verifyAPKMetadata(ctx, paths, req.TestPlan); err != nil {
+			runCancel()
+			r.removeRun(req.RequestID)
+			return Status{}, fmt.Errorf("APK metadata verification failed: %w", err)
+		}
+	}
+
 	capture := parseCapture(req.DataCapture)
 
 	go func() {
@@ -366,15 +374,6 @@ func localBuildName(requestID string) string {
 }
 
 func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartRequest, localName string) error {
-	if _, err := p.VerifyBuild(ctx, localName); err == nil {
-		return nil
-	}
-
-	safeURL, err := validateBuildURL(req.BuildURL, r.TrustedArtifactHost)
-	if err != nil {
-		return err
-	}
-
 	var buildDir string
 	switch pp := p.(type) {
 	case *AndroidPlatform:
@@ -388,74 +387,83 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		return fmt.Errorf("creating build directory: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-
-	trustedHost := r.TrustedArtifactHost
-	var transport http.RoundTripper
-	if r.HTTPClient != nil {
-		transport = r.HTTPClient.Transport
-	}
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) > 2 {
-				return errors.New("too many redirects")
-			}
-			if next.URL.Scheme != "https" {
-				return fmt.Errorf("redirect to non-HTTPS scheme %q", next.URL.Scheme)
-			}
-			if next.URL.Host != trustedHost {
-				return fmt.Errorf("redirect to untrusted host %q (trusted: %q)", next.URL.Host, trustedHost)
-			}
-			return nil
-		},
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL, nil)
-	if err != nil {
-		return fmt.Errorf("invalid build URL for %s", redactURL(req.BuildURL))
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && strings.Contains(urlErr.Err.Error(), "untrusted host") {
-			return fmt.Errorf("redirect to untrusted host from %s", redactURL(req.BuildURL))
-		}
-		return fmt.Errorf("fetching build artifact from %s failed", redactURL(req.BuildURL))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("build URL %s returned %d", redactURL(req.BuildURL), resp.StatusCode)
-	}
-
 	archiveDest := filepath.Join(buildDir, localName+".zip")
-	tmp := archiveDest + ".tmp"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return fmt.Errorf("downloading build artifact: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("closing build artifact: %w", err)
-	}
-	if err := os.Rename(tmp, archiveDest); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("installing build artifact: %w", err)
-	}
 
-	if req.BuildDigest != "" {
-		if err := verifyDigest(archiveDest, req.BuildDigest); err != nil {
-			os.Remove(archiveDest)
-			return fmt.Errorf("downloaded artifact: %w", err)
+	if _, err := os.Stat(archiveDest); err != nil {
+		safeURL, err := validateBuildURL(req.BuildURL, r.TrustedArtifactHost)
+		if err != nil {
+			return err
+		}
+
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+
+		trustedHost := r.TrustedArtifactHost
+		var transport http.RoundTripper
+		if r.HTTPClient != nil {
+			transport = r.HTTPClient.Transport
+		}
+		client := &http.Client{
+			Transport: transport,
+			CheckRedirect: func(next *http.Request, via []*http.Request) error {
+				if len(via) > 2 {
+					return errors.New("too many redirects")
+				}
+				if next.URL.Scheme != "https" {
+					return fmt.Errorf("redirect to non-HTTPS scheme %q", next.URL.Scheme)
+				}
+				if next.URL.Host != trustedHost {
+					return fmt.Errorf("redirect to untrusted host %q (trusted: %q)", next.URL.Host, trustedHost)
+				}
+				return nil
+			},
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL, nil)
+		if err != nil {
+			return fmt.Errorf("invalid build URL for %s", redactURL(req.BuildURL))
+		}
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) && strings.Contains(urlErr.Err.Error(), "untrusted host") {
+				return fmt.Errorf("redirect to untrusted host from %s", redactURL(req.BuildURL))
+			}
+			return fmt.Errorf("fetching build artifact from %s failed", redactURL(req.BuildURL))
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("build URL %s returned %d", redactURL(req.BuildURL), resp.StatusCode)
+		}
+
+		tmp := archiveDest + ".tmp"
+		f, err := os.Create(tmp)
+		if err != nil {
+			return fmt.Errorf("creating temp file: %w", err)
+		}
+		if _, err := io.Copy(f, resp.Body); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			return fmt.Errorf("downloading build artifact: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(tmp)
+			return fmt.Errorf("closing build artifact: %w", err)
+		}
+		if err := os.Rename(tmp, archiveDest); err != nil {
+			os.Remove(tmp)
+			return fmt.Errorf("installing build artifact: %w", err)
+		}
+
+		if req.BuildDigest != "" {
+			if err := verifyDigest(archiveDest, req.BuildDigest); err != nil {
+				os.Remove(archiveDest)
+				return fmt.Errorf("downloaded artifact: %w", err)
+			}
 		}
 	}
 
 	extractDir := filepath.Join(buildDir, localName)
+	os.RemoveAll(extractDir)
 	if err := extractZip(archiveDest, extractDir, req.Platform); err != nil {
 		os.RemoveAll(extractDir)
 		return fmt.Errorf("extracting build archive: %w", err)
@@ -606,11 +614,11 @@ func redactURL(u string) string {
 	return u
 }
 
-
 type AndroidPlatform struct {
-	ADBPath  string
-	BuildDir string
-	run      func(ctx context.Context, name string, args ...string) ([]byte, error)
+	ADBPath   string
+	AAPT2Path string
+	BuildDir  string
+	run       func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 func (a *AndroidPlatform) Available(ctx context.Context) error {
@@ -752,6 +760,85 @@ func ParseAndroidResult(logs string) Result {
 	}
 
 	return Result{Passed: false, Summary: "no passing test evidence in output", Logs: logs}
+}
+
+type apkMetadata struct {
+	PackageName string
+	// For test APKs: the instrumentation target package and runner class.
+	InstrumentationTarget string
+	InstrumentationRunner string
+}
+
+var (
+	aapt2PackagePattern         = regexp.MustCompile(`package:\s+name='([^']+)'`)
+	aapt2InstrumentationPattern = regexp.MustCompile(`instrumentation:\s+name='([^']+)'\s+\(targetPackage='([^']+)'\)`)
+)
+
+func parseAPKBadging(output string) apkMetadata {
+	m := apkMetadata{}
+	if match := aapt2PackagePattern.FindStringSubmatch(output); match != nil {
+		m.PackageName = match[1]
+	}
+	if match := aapt2InstrumentationPattern.FindStringSubmatch(output); match != nil {
+		m.InstrumentationRunner = match[1]
+		m.InstrumentationTarget = match[2]
+	}
+	return m
+}
+
+func (a *AndroidPlatform) readAPKMetadata(ctx context.Context, apkPath string) (apkMetadata, error) {
+	out, err := a.exec(ctx, a.aapt2Path(), "dump", "badging", apkPath)
+	if err != nil {
+		return apkMetadata{}, fmt.Errorf("aapt2 dump badging failed for %s: %w", filepath.Base(apkPath), err)
+	}
+	return parseAPKBadging(string(out)), nil
+}
+
+func (a *AndroidPlatform) verifyAPKMetadata(ctx context.Context, paths BuildPaths, testPlan string) error {
+	appMeta, err := a.readAPKMetadata(ctx, paths.AppPath)
+	if err != nil {
+		return fmt.Errorf("cannot read app APK metadata: %w", err)
+	}
+	if appMeta.PackageName == "" {
+		return fmt.Errorf("app APK has no package name")
+	}
+
+	testMeta, err := a.readAPKMetadata(ctx, paths.TestPath)
+	if err != nil {
+		return fmt.Errorf("cannot read test APK metadata: %w", err)
+	}
+	if testMeta.PackageName == "" {
+		return fmt.Errorf("test APK has no package name")
+	}
+	if testMeta.InstrumentationTarget == "" {
+		return fmt.Errorf("test APK has no instrumentation target")
+	}
+
+	if testMeta.InstrumentationTarget != appMeta.PackageName {
+		return fmt.Errorf("test APK targets %q but app APK is %q", testMeta.InstrumentationTarget, appMeta.PackageName)
+	}
+
+	parts := strings.SplitN(testPlan, "/", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("testPlan %q is not in package/runner format", testPlan)
+	}
+	planPkg, planRunner := parts[0], parts[1]
+
+	if planPkg != testMeta.PackageName {
+		return fmt.Errorf("testPlan package %q does not match test APK package %q", planPkg, testMeta.PackageName)
+	}
+	if testMeta.InstrumentationRunner != "" && planRunner != testMeta.InstrumentationRunner {
+		return fmt.Errorf("testPlan runner %q does not match test APK runner %q", planRunner, testMeta.InstrumentationRunner)
+	}
+
+	return nil
+}
+
+func (a *AndroidPlatform) aapt2Path() string {
+	if a.AAPT2Path != "" {
+		return a.AAPT2Path
+	}
+	return "aapt2"
 }
 
 func (a *AndroidPlatform) exec(ctx context.Context, name string, args ...string) ([]byte, error) {
