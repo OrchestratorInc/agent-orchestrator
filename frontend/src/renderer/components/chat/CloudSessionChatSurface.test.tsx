@@ -3904,10 +3904,10 @@ describe("CloudSessionChatSurface", () => {
 		);
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
 		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("restored draft", 3, false));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("restored draft", 3, true, false));
 		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("h", 1, true));
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("h", 1, false, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledWith("org-1", session.id));
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
@@ -4322,7 +4322,7 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, false, true));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError)
 			.toBe("This session was deleted. Restore it to continue."));
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
@@ -4341,17 +4341,17 @@ describe("CloudSessionChatSurface", () => {
 		);
 		const view = render(surface(paused("session-a", 1)));
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("a", 1, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("a", 1, false, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
 		view.rerender(surface(paused("session-b", 1)));
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("b", 1, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("b", 1, false, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledWith("org-1", "session-b"));
 		view.rerender(surface(paused("session-a", 1)));
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("ab", 2, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("ab", 2, true, true));
 		expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(2);
 		view.rerender(surface(paused("session-b", 1)));
 		view.rerender(surface(paused("session-a", 2)));
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("abc", 3, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("abc", 3, true, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(3));
 	});
 
@@ -4367,7 +4367,7 @@ describe("CloudSessionChatSurface", () => {
 		);
 		const view = render(surface(true));
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true, true));
 		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
 		view.rerender(surface(false));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
@@ -4375,13 +4375,13 @@ describe("CloudSessionChatSurface", () => {
 		cloudMocks.resumeSession.mockClear();
 		view.rerender(surface(true, 2));
 		const now = Date.now();
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, false, true));
 		const later = vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
 		view.rerender(surface(false, 2));
 		await act(async () => { await Promise.resolve(); });
 		later.mockRestore();
 		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello!", 6, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello!", 6, true, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
 	});
 
@@ -4398,7 +4398,7 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, false, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
 		view.rerender(
 			<QueryClientProvider client={queryClient}>
