@@ -114,6 +114,11 @@ type SessionInterfaceTransition struct {
 	// agent to another provider account; the mode then stays the same.
 	SourceAccountID string `json:"sourceAccountId,omitempty"`
 	TargetAccountID string `json:"targetAccountId,omitempty"`
+	// ResumeTurnID is the usage-limited turn an account move's caller resumes on
+	// the new account. It is cleared once nothing is left to resume.
+	ResumeTurnID string `json:"-"`
+	// ResumeHarness is the agent that turn is resumed on: two agents can share an account.
+	ResumeHarness AgentHarness `json:"-"`
 	// DegradedKind records a handoff that completed by starting the target
 	// fresh instead of transferring native history. "identity-reset" marks a
 	// harness whose installed adapter never declared a compatible TUI+Chat

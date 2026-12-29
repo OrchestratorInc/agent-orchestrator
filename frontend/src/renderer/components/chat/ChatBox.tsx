@@ -6,10 +6,10 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
 
 /**
- * The frame every box in a step's details shares: the chat's own canvas behind a
- * faint outline, so a box reads as part of the conversation rather than a panel
- * laid on it. The Shell box, a tool's arguments and output, code blocks and
- * diagrams all use it.
+ * The frame every box in the chat shares: the chat's own canvas behind a faint
+ * outline, so a box reads as part of the conversation rather than a panel laid on
+ * it. Code blocks and diagrams use it as is; an opened step's boxes (Shell, a
+ * tool's arguments and output, a file) take a tint over it (`.activity-step-branch`).
  */
 export const CHAT_BOX_CLASS =
 	"chat-code mt-1 mb-1 flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background";

@@ -1104,6 +1104,42 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	background-color: var(--project-surface);
 }
 
+/* A stuck orchestrator row has no fill over the translucent window, so its
+ * workers scroll inside a window whose top holds at the row's bottom edge: the
+ * window slides down as they slide up, a scroll-driven transform the compositor
+ * runs with the scroll itself, so no scroll speed shows them through the row. */
+html[data-window-translucent="true"] [data-orchestrator-workers-window] {
+	--orchestrator-row-height: calc(var(--spacing) * 8);
+	view-timeline: --orchestrator-workers block;
+	view-timeline-inset: var(--orchestrator-row-height) 0px;
+	clip-path: inset(0 -100vw -100vh);
+	pointer-events: none;
+	animation: orchestrator-workers-window linear both;
+	animation-timeline: --orchestrator-workers;
+	animation-range: exit-crossing 0% exit-crossing 100%;
+}
+
+html[data-window-translucent="true"] [data-orchestrator-workers-window="detailed"] {
+	--orchestrator-row-height: calc(var(--spacing) * 12);
+}
+
+html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-orchestrator-workers] {
+	pointer-events: auto;
+	animation: orchestrator-workers-list linear both;
+	animation-timeline: --orchestrator-workers;
+	animation-range: exit-crossing 0% exit-crossing 100%;
+}
+
+@keyframes orchestrator-workers-window {
+	from { transform: translateY(0); }
+	to { transform: translateY(100%); }
+}
+
+@keyframes orchestrator-workers-list {
+	from { transform: translateY(0); }
+	to { transform: translateY(-100%); }
+}
+
 .sidebar-v2-projects [data-project-at-end] ~ .edge-fade-cap--end,
 .sidebar-v2-projects [data-fade-start-offset] ~ .edge-fade-cap--start {
 	--edge-fade-surface: var(--project-surface);
@@ -1127,11 +1163,15 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex-direction: column;
 }
 
+.sidebar-sections-split[data-extra-section] {
+	--sidebar-section-extra: 36px;
+}
+
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
 	height: max(
 		var(--sidebar-section-min),
-		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--sidebar-section-extra, 0px) - var(--space-2))
 	);
 }
 
@@ -1441,7 +1481,12 @@ button.settings-row-bar {
 /* Project and orchestrator settings dialog: a dialog's solid surfaces make
  * the card colour equal the dialog's own, so its groups take a faint tint of
  * the text colour, and the same tint for the lines between their rows. */
+[data-project-settings] {
+	--settings-row-inset: 0px;
+}
+
 [data-project-settings] .settings-grouped-rows {
+	--settings-row-inset: var(--space-4);
 	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
@@ -2451,12 +2496,12 @@ textarea,
 	mask-image: linear-gradient(100deg, transparent 35%, rgb(0 0 0 / calc(var(--working-shimmer) * 100%)) 50%, transparent 65%);
 	mask-repeat: no-repeat;
 	mask-size: 100% 100%;
-	animation: chat-working-sweep 2.4s steps(9) infinite;
+	animation: chat-working-sweep 2.4s steps(9) var(--sweep-delay, 0s) infinite;
 }
 
 .chat-working-sweep > span {
 	display: block;
-	animation: chat-working-sweep-counter 2.4s steps(9) infinite;
+	animation: chat-working-sweep-counter 2.4s steps(9) var(--sweep-delay, 0s) infinite;
 }
 
 .chat-working-sweep > span > span {
@@ -2803,11 +2848,23 @@ textarea,
 .sidebar-tree[data-tree-folders] {
 	--tree-arm-y: calc(var(--spacing) * 4);
 	--tree-gap: calc(var(--spacing) * 0.5);
+	/* The list's top edge to its first row: 2px padding, plus a detailed row's 2px margin. */
+	--tree-lead: calc(var(--spacing) * 0.5);
 }
 
 .sidebar-tree[data-tree-folders="detailed"] {
 	--tree-arm-y: calc(var(--spacing) * 3.75);
 	--tree-gap: calc(var(--spacing) * 1.5);
+	--tree-lead: calc(var(--spacing) * 1);
+}
+
+/* A first row's piece stops at its list's top edge, as a list without folders does, never in the pill above. */
+.sidebar-tree[data-tree-folders] .sidebar-tree-item {
+	--tree-reach: var(--tree-gap);
+}
+
+.sidebar-tree[data-tree-folders] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child {
+	--tree-reach: var(--tree-lead);
 }
 
 /* A folder's sessions hang under its icon: the row's 8px inset plus half the 14px icon. */
@@ -2831,7 +2888,7 @@ textarea,
 
 .sidebar-tree[data-tree-folders] .sidebar-tree-item:not(:last-child)::after {
 	display: block;
-	top: calc(-1 * var(--tree-gap));
+	top: calc(-1 * var(--tree-reach));
 	bottom: 0;
 	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
 	width: var(--tree-stroke);
@@ -2841,10 +2898,10 @@ textarea,
 /* The last row's spine piece stops where its elbow starts. */
 .sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before {
 	display: block;
-	top: calc(-1 * var(--tree-gap));
+	top: calc(-1 * var(--tree-reach));
 	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
 	width: var(--tree-stroke);
-	height: calc(var(--tree-gap) + var(--tree-arm-y) - var(--tree-elbow));
+	height: calc(var(--tree-reach) + var(--tree-arm-y) - var(--tree-elbow));
 	background: var(--tree-line);
 }
 
@@ -2964,23 +3021,93 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 	--step-stroke: 1.5px;
 }
 
-/* Painted as a fill, not a border: a 1.5px border draws 1px wide. */
-html[data-new-desktop-ui] .activity-step-line {
+/* A step opened on its own, in both interfaces (each sets --step-line and
+   --step-stroke). The line drops from under the row's icon (--step-icon-x), runs
+   past the command and turns into each box with a tree rail's arm, ending in the
+   rounded elbow at the last one. The arms share one anchor name, which resolves to
+   the last of them; with no box the line runs to the end of the details.
+   Painted as a fill, not a border: a 1.5px border draws 1px wide. */
+.activity-step-line {
+	--step-text: calc(15px + var(--step-stroke) / 2);
+	--step-elbow: 5px;
+	--step-fillet: 2px;
 	position: relative;
+	anchor-scope: --step-branch;
 	margin-left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
-	padding-left: calc(15px + var(--step-stroke) / 2);
-	background: linear-gradient(var(--step-line), var(--step-line)) 0 0 / var(--step-stroke) 100% no-repeat;
+	padding-left: var(--step-text);
 }
 
-html[data-new-desktop-ui] .activity-step-line::before {
+/* It starts above the details, over any space there, cut off by their own frame. */
+.activity-step-line::before {
 	content: "";
 	position: absolute;
 	left: 0;
 	top: -12px;
+	bottom: anchor(--step-branch top, 0px);
 	width: var(--step-stroke);
-	height: 12px;
 	background: var(--step-line);
 	pointer-events: none;
+}
+
+.activity-step-line .activity-step-branch {
+	/* A box header's centre: 1px edge, then the middle of its 40px row under 4px of padding. */
+	--step-head: 23px;
+	position: relative;
+}
+
+/* With no header, the centre of the box's first line. */
+.activity-step-line .activity-step-branch[data-step-branch="plain"] {
+	--step-head: 19px;
+}
+
+/* The arm stops 2px short of the box, as a sidebar row's does. */
+.activity-step-line .activity-step-branch::before {
+	content: "";
+	position: absolute;
+	anchor-name: --step-branch;
+	top: calc(var(--step-head) + var(--step-stroke) / 2 - var(--step-elbow));
+	left: calc(-1 * var(--step-text));
+	width: calc(var(--step-text) - 2px);
+	height: var(--step-elbow);
+	background:
+		radial-gradient(
+			circle at 100% 0,
+			transparent calc(var(--step-elbow) - var(--step-stroke) - 0.5px),
+			var(--step-line) calc(var(--step-elbow) - var(--step-stroke)),
+			var(--step-line) calc(var(--step-elbow) - 0.5px),
+			transparent var(--step-elbow)
+		)
+			0 100% / var(--step-elbow) var(--step-elbow) no-repeat,
+		linear-gradient(var(--step-line), var(--step-line))
+			100% 100% / calc(100% - var(--step-elbow)) var(--step-stroke) no-repeat;
+	pointer-events: none;
+}
+
+/* A box with more below it: a straight arm, rounded above and below where it leaves the line. */
+.activity-step-line .activity-step-branch:not(:nth-last-child(1 of .activity-step-branch))::before,
+.activity-step-line [data-step-repeats] > :where([data-chat-activity-id]):has(~ .activity-step-branch, ~ * .activity-step-branch) .activity-step-branch::before {
+	top: calc(var(--step-head) - var(--step-stroke) / 2 - var(--step-fillet));
+	left: calc(var(--step-stroke) - var(--step-text));
+	width: calc(var(--step-text) - var(--step-stroke) - 2px);
+	height: calc(var(--step-stroke) + var(--step-fillet) * 2);
+	background:
+		radial-gradient(circle at 100% 0, transparent calc(var(--step-fillet) - 0.5px), var(--step-line) var(--step-fillet))
+			0 0 / var(--step-fillet) var(--step-fillet) no-repeat,
+		radial-gradient(circle at 100% 100%, transparent calc(var(--step-fillet) - 0.5px), var(--step-line) var(--step-fillet))
+			0 100% / var(--step-fillet) var(--step-fillet) no-repeat,
+		linear-gradient(var(--step-line), var(--step-line)) 0 50% / 100% var(--step-stroke) no-repeat;
+}
+
+/* The wrapper holds the spacing, so its top is the box's top. */
+.activity-step-branch > .chat-code {
+	margin-block: 0;
+}
+
+/* A step's boxes lift off the chat's canvas with a tint of the text colour, which reads
+   in light, dark and translucent windows alike. */
+.activity-step-branch > *,
+.activity-file-inset > .chat-code {
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
 }
 
 html[data-new-desktop-ui] .activity-action-lines {
@@ -3108,7 +3235,8 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="a"] { @apply text-markdown-link underline decoration-markdown-link/45 underline-offset-2; }
 .chat-md-stream [data-markdown="blockquote"] { @apply my-2.5 border-l-2 border-border-strong pl-3 text-muted-foreground; }
 .chat-md-stream [data-markdown="hr"] { @apply my-3 border-border; }
-.chat-md-stream [data-markdown="table"] { @apply my-2.5 block w-full overflow-x-auto rounded-lg border border-border text-xs; border-collapse: collapse; }
+.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-lg border border-border; }
+.chat-md-stream [data-markdown="table"] { @apply w-full border-collapse text-xs; }
 .chat-md-stream [data-markdown="thead"] { @apply bg-raised/40; }
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
@@ -3120,6 +3248,11 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
+
+/* A table fits the chat column: long links, code and words break, but never to a sliver. */
+.chat-md [data-cell-wrap="anywhere"] { @apply min-w-[16ch] wrap-anywhere; }
+.chat-md [data-cell-wrap="never"] { @apply whitespace-nowrap; }
+.chat-md :is(th, td) code { overflow-wrap: inherit; }
 
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
    shrinks with it. As specific as the timeline's own code size, which it must win over. */
@@ -3636,6 +3769,17 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	}
 }
 
+/* The connectors row's skeleton goes once the chat has filled the slot before it. */
+[data-quick-details-connectors-slot] > :not(:empty) + [data-testid="quick-details-row-skeleton"] {
+	display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-testid="quick-details-row-skeleton"] [data-slot="skeleton"] {
+		animation: none;
+	}
+}
+
 /* A docked Quick Details card reserves room on the content below the topbar
  * (never the topbar itself) while the rail is closed. It rides the card's
  * slide when toggled alone; across a handover with the right sidebar the rail
@@ -3790,6 +3934,30 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 .group\/nav-row[data-focus-visible-within] [data-nav-row-highlight-idle],
 [data-project-drag-row][data-focus-visible-within] [data-nav-row-highlight-idle] {
 	opacity: 1;
+}
+
+@media (forced-colors: active) {
+	:where([data-testid="settings-page"] [data-keyboard-focus], [data-sidebar-settings-nav] [data-keyboard-focus]):focus-visible {
+		outline-color: Highlight !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) {
+		forced-color-adjust: none;
+		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"])[data-keyboard-focus]:focus-visible {
+		outline-color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) * {
+		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) > [data-nav-row-highlight] {
+		forced-color-adjust: none;
+		background-color: Highlight !important;
+	}
 }
 
 /* Project label/icon go foreground whenever the project's pill is lit, including
@@ -4099,26 +4267,10 @@ html:not([data-new-desktop-ui]) {
 		--thread-fillet: 2px;
 		--thread-radius: 5px;
 	}
-	/* A step opened on its own: a straight line under its icon (7px in), in the thread's
-	   stroke and colour, with its details where the step's text starts (22px). */
+	/* A step opened on its own takes the thread's stroke and colour. */
 	.activity-step-line {
-		position: relative;
-		/* Under the opened row's icon: its row sets --step-icon-x (7px for a compact row). */
-		margin-left: calc(var(--step-icon-x, 7px) - var(--thread-stroke) / 2);
-		border-left: var(--thread-stroke) solid var(--thread-line);
-		padding-left: calc(15px - var(--thread-stroke) / 2);
-	}
-	/* Like a thread's, the line starts 3px under the opened row's icon: down the rest of the
-	   row from its button, then up through any space above the details (cut off by the
-	   details' own frame, so it never reaches past the row). */
-	.activity-step-line::before {
-		content: "";
-		position: absolute;
-		left: calc(-1 * var(--thread-stroke));
-		top: -12px;
-		height: 12px;
-		border-left: var(--thread-stroke) solid var(--thread-line);
-		pointer-events: none;
+		--step-line: var(--thread-line);
+		--step-stroke: var(--thread-stroke);
 	}
 	/* The row whose details drew that line marks itself `data-step-open`. */
 	.activity-row-toggle[data-step-open] {
@@ -5083,6 +5235,10 @@ html [data-bubble-turn] .chat-reply-bubble.chat-bubble:not([data-bubble-part="ta
 html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message,
 html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	padding: 5.5px 11px 5px;
+
+	& .chat-human-fold + button:last-child {
+		margin-bottom: -2px;
+	}
 }
 
 /* The bot's bubbles, within one reply (marked on the bubble) and from one reply
@@ -5297,9 +5453,13 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& del,
 	& li::marker,
 	& [data-pr-chip] > span.text-muted-foreground,
-	& .bg-chat-file > code,
-	& .chat-human-fold + button {
+	& .bg-chat-file > code {
 		color: inherit;
+	}
+
+	& .chat-human-fold + button {
+		--bridge-interactive-hover: color-mix(in oklch, var(--bot-bubble) 72%, black);
+		--bridge-interactive-active: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 
 	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
@@ -5397,6 +5557,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 	[data-turn-live-row] .chat-bot-row-enter {
 		animation-delay: var(--duration-quick);
+	}
+
+	.chat-bot-words-enter {
+		animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
 	}
 }
 
@@ -5602,6 +5766,18 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised [data-pr-chip] > svg {
 	stroke: color-mix(in oklch, currentColor 60%, var(--color-chat-user-bubble-foreground));
+}
+
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) li::marker,
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised li::marker {
+	color: inherit;
+}
+
+:root:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) .chat-human-fold + button,
+:root:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised .chat-human-fold + button {
+	--bridge-interactive-hover: color-mix(in oklch, currentColor 5%, transparent);
+	--bridge-interactive-active: color-mix(in oklch, currentColor 8%, transparent);
+	color: inherit;
 }
 
 :root[data-theme="light"] .cursor-chat-activity-panel {
@@ -10280,7 +10456,7 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .s
 }
 
 /* Heights: 32px fields, 28px compact and search fields. */
-html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-field]), [data-field="field"]) {
+html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-size="wrap"], [data-field]), [data-field="field"]) {
 	height: var(--size-control-form);
 }
 

@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
+import { mobileStatusQueryKey } from "../lib/mobile-status-key";
 import { isMacPlatform } from "../lib/platform";
 
 // With the desktop bridge, main forwards each change it reads for the menu bar
@@ -47,6 +48,8 @@ export function useAwake(enabled = true) {
 			// A read already in flight started before this change: drop it, so its
 			// older answer cannot replace the pushed one until the next backstop.
 			void cache.cancelQueries({ queryKey: awakeQueryKey, exact: true }).then(() => cache.setQueryData(awakeQueryKey, state as AwakeState));
+			// The menu bar's switch can change phone keep-awake too.
+			void cache.invalidateQueries({ queryKey: mobileStatusQueryKey, exact: true });
 		});
 	}, [cache, enabled, pushed]);
 	const query = useQuery<AwakeState>({

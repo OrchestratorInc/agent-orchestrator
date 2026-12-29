@@ -11,6 +11,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
 import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
 import { labelForHost } from "../../lib/host-clients";
+import { cloudAgentOffered } from "../../lib/cloud-agents";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { useShellMaybe } from "../../lib/shell-context";
@@ -97,13 +98,15 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
 	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1";
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2);
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
 	// Until ensure-chat answers, or while the host is away, the orchestrator it would answer with: the newest live one, already in Chat.
 	// A Cloud project it first switches to V2 waits for its answer.
 	const listedHome = switchesToV2 ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
 	const listedHomeId = listedHome?.mode === "chat" && listedCloudHomeKept(listedHome) ? listedHome.id : "";
+	// Only a project's first orchestrator says hello, so opening one already in Chat needs no switch.
+	const switchesHost = mode === "v2" && Boolean(target.hostId) && !listedHomeId;
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2 || switchesHost);
 	// An ensure-chat error from before the host dropped says nothing once it is back, until ensure-chat answers again.
 	const ensureKey = `${orchestratorTargetKey(target)}:${projectId}`;
 	const [errorsAtDrop, setErrorsAtDrop] = useState<{ key: string; count: number }>();
@@ -125,7 +128,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const connections = useProviderConnections(Boolean(target.cloudOrgId) && !guest && startFailed);
 	// Only a start the control plane refused can be for want of an agent; a server fault or a request that never arrived keeps its own error and Retry.
 	const startRefused = ensure.data?.state === "failed" || (ensure.error instanceof CloudCpError && ensure.error.status >= 400 && ensure.error.status < 500);
-	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(connections.data));
+	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(
+		connections.data.filter((connection) => !offering.loaded || cloudAgentOffered(connection.provider, offering.chatHarnesses))));
 	const agentMissing = Boolean(target.cloudOrgId) && !guest && startRefused && connections.isSuccess && !agentConnected;
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const agentWasMissing = useRef(false);
@@ -189,6 +193,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotSettingUp bot={bot} />
 	);
 	const noHomeFailed = offline || guest || Boolean(ensure.error) || ensure.data?.state === "failed";
+	const noHomeSettingUp = !noHomeFailed && ensure.data?.state !== "waiting";
 	return (
 		<>
 			<ProjectOrchestrator
@@ -200,6 +205,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				// Shown only without a home chat: passed with one, every ensure-chat refetch would redraw the whole chat.
 				noHome={homeId ? undefined : noHome}
 				noHomeFailed={noHomeFailed}
+				noHomeSettingUp={noHomeSettingUp}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
@@ -207,7 +213,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
@@ -215,6 +221,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	homeId: string;
 	noHome: React.ReactNode;
 	noHomeFailed: boolean;
+	noHomeSettingUp: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -236,6 +243,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}
 				noHomeFailed={noHomeFailed}
+				noHomeSettingUp={noHomeSettingUp}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>

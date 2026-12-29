@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElem
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { userFacingError } from "../connectionError";
 import { refreshControlColors } from "../refreshControlColors";
-import { Spinner } from "../Spinner";
+import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space, type } from "../tokens";
@@ -136,7 +136,7 @@ export const FolderList = memo(function FolderList({ backend, sessionId, dir, he
 			renderItem={renderFolderItem}
 			ListFooterComponent={tree?.truncated ? <Text style={styles.footNote}>This folder has more entries than the daemon lists. Search for a file to reach the rest.</Text> : undefined}
 			ListEmptyComponent={loading ? (
-				<View style={styles.loading}><Spinner size="large" accessibilityLabel="Reading this folder" /></View>
+				<View style={styles.loading}><LoadingState label="Reading this folder" /></View>
 			) : error ? (
 				<EmptyState icon="alert-triangle" title="Couldn't read this folder" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={handleRetry} />} />
 			) : (
@@ -169,7 +169,7 @@ export const SearchResults = memo(function SearchResults({ query, results, searc
 			ItemSeparatorComponent={FileRowDivider}
 			renderItem={renderSearchItem}
 			ListEmptyComponent={searching || !results ? (
-				<View style={styles.loading}><Spinner size="large" accessibilityLabel="Searching" /></View>
+				<View style={styles.loading}><LoadingState label="Searching" /></View>
 			) : (
 				<EmptyState icon="search" title="No matching files" message={`Nothing in this worktree matches “${query}”.`} />
 			)}

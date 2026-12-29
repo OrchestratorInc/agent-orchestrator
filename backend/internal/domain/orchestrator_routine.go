@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/cron"
 )
 
 // OrchestratorRoutine wakes a V2 orchestrator on a cron schedule in its time zone, or the machine's when it names none.
@@ -92,8 +93,8 @@ func (r OrchestratorRoutine) Location(fallback *time.Location) *time.Location {
 }
 
 // Cron parses the routine's schedule.
-func (r OrchestratorRoutine) Cron() (CronSchedule, error) {
-	return ParseCron(r.Schedule)
+func (r OrchestratorRoutine) Cron() (cron.Schedule, error) {
+	return cron.Parse(r.Schedule)
 }
 
 // ValidateRoutineTimezone checks that name is an IANA time zone.
@@ -106,7 +107,7 @@ func ValidateRoutineTimezone(name string) error {
 
 // ValidateRoutineSchedule checks a cron expression and that it runs at most once every MinRoutineInterval.
 func ValidateRoutineSchedule(expr string) error {
-	schedule, err := ParseCron(expr)
+	schedule, err := cron.Parse(expr)
 	if err != nil {
 		return err
 	}

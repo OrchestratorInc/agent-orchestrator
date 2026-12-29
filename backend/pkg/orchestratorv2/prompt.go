@@ -40,8 +40,9 @@ func SystemPrompt(in PromptInput) string {
 	var b strings.Builder
 	data := struct {
 		PromptInput
-		Cloud bool
-	}{in, in.Host == Cloud}
+		Cloud     bool
+		ReplyRule string
+	}{in, in.Host == Cloud, ReplyRule}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}

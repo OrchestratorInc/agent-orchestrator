@@ -1,11 +1,11 @@
 import { Check, ChevronDown, Loader2, RefreshCw, Search } from "@/components/app-icons";
-import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
+import { Fragment, type ComponentProps, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUiStore } from "../../stores/ui-store";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useTranslation } from "react-i18next";
 import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useSuppressStrayFocusRing } from "../../hooks/useSuppressStrayFocusRing";
-import { isConcreteModelID, modelChoiceLabel, splitClaudeModels } from "../../lib/agent-model-choices";
+import { isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { normalizeModelSearch } from "../../lib/model-search";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant, type ModelVariant } from "../../lib/model-variants";
@@ -24,6 +24,8 @@ import {
 	DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 
+const ENABLED_ITEM = '[role="menuitem"]:not([data-disabled]):not([aria-disabled="true"])';
+const ENABLED_CHOICE = `${ENABLED_ITEM}[data-model-choice]`;
 const MAX_VISIBLE_MODELS = 50;
 const MODEL_SEARCH_THRESHOLD = 5;
 const MAX_RECENT_MODELS = 3;
@@ -61,7 +63,12 @@ export type ModelSearchResult = {
 	strategy: "direct" | "provider-index" | "text-index" | "fuzzy-fallback";
 };
 
-export function AgentModelCombobox({
+export function AgentModelCombobox(props: ComponentProps<typeof ScopedModelCombobox>) {
+	const scope = JSON.stringify([props.hostId, props.agentId, props.recentScope]);
+	return <ScopedModelCombobox key={scope} {...props} />;
+}
+
+function ScopedModelCombobox({
 	hostId,
 	value,
 	models,
@@ -75,6 +82,7 @@ export function AgentModelCombobox({
 	onChange,
 	onCustom,
 	onUseDefault,
+	namesModel = isConcreteModelID,
 	useDefaultLabel,
 	preserveDefaultSelection = false,
 	emptyLabel,
@@ -109,6 +117,8 @@ export function AgentModelCombobox({
 	onCustom?: (value: string) => void;
 	/** Offers the agent's native default as a choice, above the listed models. */
 	onUseDefault?: () => void;
+	/** Which ids name a model rather than the agent's default. Must be stable. */
+	namesModel?: (id: string) => boolean;
 	/** Names the onUseDefault choice where "project or agent default" does not fit. */
 	useDefaultLabel?: string;
 	/**
@@ -152,10 +162,10 @@ export function AgentModelCombobox({
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const concreteModels = useMemo(
-		() => models.filter((model) => isConcreteModelID(model.id)),
-		[models],
+		() => models.filter((model) => namesModel(model.id)),
+		[models, namesModel],
 	);
-	const explicitModel = isConcreteModelID(value) ? value : "";
+	const explicitModel = namesModel(value) ? value : "";
 	// Cursor lists one id per model setting: each model shows once, but the variant's id is saved.
 	const families = useMemo(
 		() => (listsModelVariants(agentId) ? collapseModelVariants(concreteModels.map((model) => ({ id: model.id, label: model.label }))) : undefined),
@@ -196,15 +206,12 @@ export function AgentModelCombobox({
 	const entryMode = customModelEntry ?? (allowCustom ? "direct" : "none");
 	const allowDirectCustom = entryMode === "direct";
 	const [search, setSearch] = useState("");
+	const [searchFocused, setSearchFocused] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [effortMenuOpen, setEffortMenuOpen] = useState(false);
 	const [awaitingEffort, setAwaitingEffort] = useState(false);
-	const [refreshFailed, setRefreshFailed] = useState(false);
-	const [refreshingLocal, setRefreshingLocal] = useState(false);
-	const [sessionRecentModels, setSessionRecentModels] = useState<Record<string, string[]>>({});
-	const recentKey = recentScope ?? "";
-	const storedRecentModels = useMemo(() => readRecentModels(recentScope), [recentScope]);
-	const recentModelIDs = recentScope ? (sessionRecentModels[recentKey] ?? storedRecentModels) : [];
+	const [refreshState, setRefreshState] = useState<"idle" | "pending" | "failed">("idle");
+	const [recentModelIDs, setRecentModelIDs] = useState(() => readRecentModels(recentScope));
 	const normalizedSearch = normalizeModelSearch(search);
 	const searchIndex = useMemo(() => buildModelSearchIndex(listedModels), [listedModels]);
 	const defaultModel = concreteModels.find((model) => model.isDefault)?.id || "";
@@ -238,7 +245,7 @@ export function AgentModelCombobox({
 	// Count what the menu lists up front: Claude's folded "Other models" don't
 	// count until expanded, so four visible models never get a search box.
 	const listedModelCount = claude && !showOther ? claude.current.length : concreteModels.length;
-	const showSearch = allowDirectCustom || listedModelCount >= MODEL_SEARCH_THRESHOLD;
+	const showSearch = allowDirectCustom || listedModelCount >= MODEL_SEARCH_THRESHOLD || searchFocused || search !== "";
 
 	const rankedModels = useMemo(() => {
 		if (!normalizedSearch) {
@@ -250,7 +257,18 @@ export function AgentModelCombobox({
 		return searchModelIndex(searchIndex, search).models;
 	}, [claude, compact, shownModel, normalizedSearch, recentModelIDs, search, searchIndex, showOther]);
 
-	const visibleModels = rankedModels.slice(0, MAX_VISIBLE_MODELS);
+	const visibleModels = useMemo(() => {
+		if (rankedModels.length <= MAX_VISIBLE_MODELS) return rankedModels;
+		if (!normalizedSearch) return rankedModels.slice(0, MAX_VISIBLE_MODELS);
+		const enabled: IndexedModel[] = [];
+		const disabled: IndexedModel[] = [];
+		for (const item of rankedModels) {
+			if (isModelSelectable(item.model)) enabled.push(item);
+			else if (disabled.length < MAX_VISIBLE_MODELS) disabled.push(item);
+			if (enabled.length === MAX_VISIBLE_MODELS) return enabled;
+		}
+		return enabled.concat(disabled.slice(0, MAX_VISIBLE_MODELS - enabled.length));
+	}, [rankedModels, normalizedSearch]);
 	const groups = useMemo(
 		() =>
 			compact
@@ -276,16 +294,21 @@ export function AgentModelCombobox({
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const effortTriggerRef = useRef<HTMLDivElement>(null);
+	const focusedItem = useRef<HTMLElement | null>(null);
+	useLayoutEffect(() => {
+		const item = focusedItem.current;
+		if (!menuOpen || !item) return;
+		if (item.isConnected && (!item.hasAttribute("data-model-choice") || item.matches(ENABLED_CHOICE))) return;
+		if (document.activeElement !== item && document.activeElement !== document.body) return;
+		(searchInputRef.current ?? scrollRef.current?.querySelector<HTMLElement>(ENABLED_CHOICE))?.focus();
+	});
 	useEdgeFade(scrollRef, "y", [menuOpen]);
 	const onCloseAutoFocus = useSuppressStrayFocusRing(menuOpen);
 	const selectModel = (picked: string, want?: Partial<ModelVariant>) => {
 		// A Cursor model keeps the current effort, thinking and speed where it has them.
 		const family = families?.find((entry) => entry.id === picked) ?? (want ? variant?.family : undefined);
 		const modelID = family ? pickModelVariant(family, { ...(variant?.variant ?? family.defaultVariant), ...want }).id : picked;
-		if (recentScope) {
-			const next = rememberRecentModel(recentScope, modelID);
-			setSessionRecentModels((current) => ({ ...current, [recentScope]: next }));
-		}
+		if (recentScope) setRecentModelIDs(rememberRecentModel(recentScope, modelID));
 		onChange(!preserveDefaultSelection && modelID === defaultModel ? "" : modelID);
 	};
 	const selectCatalogModel = (event: Event, item: IndexedModel) => {
@@ -299,15 +322,34 @@ export function AgentModelCombobox({
 		setAwaitingEffort(openEffort);
 		if (!openEffort) setMenuOpen(false);
 	};
-	const refreshBusy = refreshing || refreshingLocal;
+	const catalogItemProps = (item: IndexedModel) => ({
+		"data-model-choice": "",
+		"aria-current": item.id === shownModel || undefined,
+		disabled: !isModelSelectable(item.model),
+		onSelect: (event: Event) => selectCatalogModel(event, item),
+		onPointerLeave: (event: React.PointerEvent) => {
+			if (document.activeElement !== event.currentTarget) event.preventDefault();
+		},
+	});
+	const modelNote = (item: IndexedModel) => {
+		const note = item.model.unavailableReason || item.model.note;
+		return note && <p className="text-xs text-muted-foreground">{note}</p>;
+	};
+	const refreshBusy = refreshing || refreshState === "pending";
 	const showManualRefresh = Boolean(
 		onRefresh && (concreteModels.length === 0 || (normalizedSearch !== "" && rankedModels.length === 0)),
 	);
-	const runRefresh = () => {
+	const runRefresh = async (event: Event) => {
+		event.preventDefault();
 		if (!onRefresh || refreshBusy) return;
-		setRefreshFailed(false);
-		setRefreshingLocal(true);
-		void Promise.resolve(onRefresh()).catch(() => setRefreshFailed(true)).finally(() => setRefreshingLocal(false));
+		setRefreshState("pending");
+		try {
+			await onRefresh();
+			setRefreshState("idle");
+		} catch (error) {
+			const aborted = error !== null && typeof error === "object" && "name" in error && error.name === "AbortError";
+			setRefreshState(aborted ? "idle" : "failed");
+		}
 	};
 
 	const menu = (
@@ -315,11 +357,13 @@ export function AgentModelCombobox({
 			open={menuOpen}
 			onOpenChange={(open) => {
 				setMenuOpen(open);
+				focusedItem.current = null;
+				setSearchFocused(false);
 				if (open) {
 					setSearch("");
 					setOtherOpen(false);
 				} else {
-					setRefreshFailed(false);
+					if (refreshState === "failed") setRefreshState("idle");
 					setEffortMenuOpen(false);
 					setAwaitingEffort(false);
 				}
@@ -351,16 +395,24 @@ export function AgentModelCombobox({
 			<DropdownMenuContent
 				align={menuAlign}
 				onCloseAutoFocus={onCloseAutoFocus}
+				onFocusCapture={(event) => {
+					focusedItem.current = event.target.matches(ENABLED_ITEM) ? event.target : null;
+				}}
 				onKeyDownCapture={(event) => {
-					if (!showSearch || !menuOpen || event.target === searchInputRef.current) return;
+					if (!showSearch || !menuOpen || event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return;
 					if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
 
-					if (event.key === "Backspace") {
+					if ((event.key === "ArrowUp" && event.target === scrollRef.current?.querySelector(ENABLED_CHOICE))
+						|| (event.key === "Tab" && event.shiftKey)) {
+						event.preventDefault();
+						event.stopPropagation();
+						searchInputRef.current?.focus();
+					} else if (event.key === "Backspace") {
 						event.preventDefault();
 						event.stopPropagation();
 						searchInputRef.current?.focus();
 						setSearch((current) => Array.from(current).slice(0, -1).join(""));
-					} else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+					} else if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
 						event.preventDefault();
 						event.stopPropagation();
 						searchInputRef.current?.focus();
@@ -382,18 +434,25 @@ export function AgentModelCombobox({
 									type="search"
 									aria-label={t("settings.models.searchAria", { label: ariaLabel.toLocaleLowerCase() })}
 									value={search}
+									onFocus={() => setSearchFocused(true)}
+									onBlur={() => setSearchFocused(false)}
 									onChange={(event) => setSearch(event.target.value)}
 									onKeyDown={(event) => {
-										if (event.key === "ArrowDown") {
+										if (event.key === "Escape" && !event.nativeEvent.isComposing) return;
+										event.stopPropagation();
+										if (event.nativeEvent.isComposing) return;
+										if (event.key === "Tab" && !event.shiftKey) {
 											event.preventDefault();
-											event.stopPropagation();
-											scrollRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
-										} else if (event.key === "Enter") {
+											event.currentTarget.closest('[role="menu"]')?.querySelector<HTMLElement>(ENABLED_ITEM)?.focus();
+										} else if (event.key === "ArrowUp") {
 											event.preventDefault();
-											event.stopPropagation();
-											scrollRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.click();
-										} else if (event.key !== "Escape") {
-											event.stopPropagation();
+											const choices = scrollRef.current?.querySelectorAll<HTMLElement>(ENABLED_CHOICE);
+											choices?.[choices.length - 1]?.focus();
+										} else if (event.key === "ArrowDown" || event.key === "Enter") {
+											event.preventDefault();
+											const first = scrollRef.current?.querySelector<HTMLElement>(ENABLED_CHOICE);
+											if (event.key === "Enter") first?.click();
+											else first?.focus();
 										}
 									}}
 									placeholder={t(
@@ -412,10 +471,7 @@ export function AgentModelCombobox({
 								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:opacity-50"
 								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
 								disabled={refreshBusy}
-								onSelect={(event) => {
-									event.preventDefault();
-									runRefresh();
-								}}
+								onSelect={runRefresh}
 							>
 								{refreshBusy ? (
 									<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
@@ -426,15 +482,12 @@ export function AgentModelCombobox({
 						)}
 					</div>
 				)}
-				{(refreshError || refreshFailed) && (
+				{(refreshError || refreshState === "failed") && (
 					<div className="flex items-center gap-2 px-2 pb-1 text-xs text-settings-muted" aria-live="polite">
 						<DropdownMenuItem
 							className="truncate text-warning underline underline-offset-2"
 							title={refreshError}
-							onSelect={(event) => {
-								event.preventDefault();
-								runRefresh();
-							}}
+							onSelect={runRefresh}
 							disabled={refreshBusy}
 						>
 							{t("settings.models.retry")}
@@ -452,7 +505,7 @@ export function AgentModelCombobox({
 					>
 						{onUseDefault && normalizedSearch === "" && (
 							<>
-								<DropdownMenuItem onSelect={onUseDefault} className={modelItemClass(explicitModel === "" && !(preserveDefaultSelection && explicitEffort))}>
+								<DropdownMenuItem data-model-choice="" onSelect={onUseDefault} className={modelItemClass(explicitModel === "" && !(preserveDefaultSelection && explicitEffort))}>
 									<span className="truncate text-settings-label">
 										{useDefaultLabel ?? t("settings.models.useConfiguredDefault")}
 									</span>
@@ -466,67 +519,54 @@ export function AgentModelCombobox({
 								{!compact && <DropdownMenuLabel className="normal-case tracking-normal">{group.label}</DropdownMenuLabel>}
 								{group.models.map((item) => (
 									<Fragment key={item.id}>
-									{compact ? (
-										<DropdownMenuItem
-											disabled={Boolean(item.model.unavailableReason)}
-											onSelect={(event) => selectCatalogModel(event, item)}
-											className={modelItemClass(item.id === shownModel)}
-											aria-current={tuning && item.id === shownModel ? true : undefined}
-										>
-											<div className="min-w-0 flex-1">
-												<span className="block wrap-anywhere text-settings-label" title={item.id}>{item.label}</span>
-												{sharedLabelDetails.has(item.id) && (
-													<p className="wrap-anywhere text-xs text-settings-muted">{sharedLabelDetails.get(item.id)}</p>
-												)}
-												{item.model.unavailableReason && (
-													<p className="text-xs text-settings-muted">{item.model.unavailableReason}</p>
-												)}
-												{item.model.note && !item.model.unavailableReason && (
-													<p className="text-xs text-settings-muted">{item.model.note}</p>
-												)}
-											</div>
-											{modelHint?.id === item.id && (
-												<span className="ml-2 shrink-0 text-xs text-settings-muted">{modelHint.label}</span>
-											)}
-											{tuning && item.id === shownModel && <Check className="ml-auto size-icon-sm shrink-0" aria-hidden="true" />}
-										</DropdownMenuItem>
-									) : (
-										<DropdownMenuItem
-											disabled={Boolean(item.model.unavailableReason)}
-											onSelect={(event) => selectCatalogModel(event, item)}
-											className={modelItemClass(item.id === shownModel)}
-										>
-										<div className="flex min-w-0 flex-1 items-center gap-3">
-											<div className="min-w-0 flex-1">
-												<span className="truncate text-settings-label">{item.label}</span>
-													{shouldShowModelID(item, visibleModels, normalizedSearch) && (
-														<p className="truncate text-xs text-settings-muted">{item.id}</p>
+										{compact ? (
+											<DropdownMenuItem
+												{...catalogItemProps(item)}
+												className={modelItemClass(item.id === shownModel)}
+											>
+												<div className="min-w-0 flex-1">
+													<span className="block wrap-anywhere text-foreground" title={item.id}>{item.label}</span>
+													{sharedLabelDetails.has(item.id) && (
+														<p className="wrap-anywhere text-xs text-muted-foreground">{sharedLabelDetails.get(item.id)}</p>
 													)}
-													{item.model.unavailableReason && (
-														<p className="text-xs text-settings-muted">{item.model.unavailableReason}</p>
-													)}
-													{item.model.note && !item.model.unavailableReason && (
-														<p className="text-xs text-settings-muted">{item.model.note}</p>
-													)}
+													{modelNote(item)}
 												</div>
 												{modelHint?.id === item.id && (
-													<span className="shrink-0 text-xs text-settings-muted">{modelHint.label}</span>
+													<span className="ml-2 shrink-0 text-xs text-muted-foreground">{modelHint.label}</span>
 												)}
-												{group.kind !== "provider" && item.provider !== "Other" && (
-													<span className="shrink-0 text-xs text-settings-muted">{item.provider}</span>
-												)}
-											</div>
-										</DropdownMenuItem>
-									)}
-									{item.model.requiresVersion && agentId === "claude-code" && (
-										// The model row is disabled; the way out is the usual update flow.
-										<DropdownMenuItem
-											onSelect={() => openGlobalSettings("harness", { hostId, focusAgentId: agentId, harnessView: "local", preserveProject: true })}
-											className="pl-6 text-xs text-settings-label"
-										>
-											{t("settings.models.updateClaudeCode", { defaultValue: "Update Claude Code" })}
-										</DropdownMenuItem>
-									)}
+												{tuning && item.id === shownModel && <Check className="ml-auto size-icon-sm shrink-0" aria-hidden="true" />}
+											</DropdownMenuItem>
+										) : (
+											<DropdownMenuItem
+												{...catalogItemProps(item)}
+												className={modelItemClass(item.id === shownModel)}
+											>
+												<div className="flex min-w-0 flex-1 items-center gap-3">
+													<div className="min-w-0 flex-1">
+														<span className="truncate text-foreground">{item.label}</span>
+														{shouldShowModelID(item, visibleModels, normalizedSearch) && (
+															<p className="truncate text-xs text-muted-foreground">{item.id}</p>
+														)}
+														{modelNote(item)}
+													</div>
+													{modelHint?.id === item.id && (
+														<span className="shrink-0 text-xs text-muted-foreground">{modelHint.label}</span>
+													)}
+													{group.kind !== "provider" && item.provider !== "Other" && (
+														<span className="shrink-0 text-xs text-muted-foreground">{item.provider}</span>
+													)}
+												</div>
+											</DropdownMenuItem>
+										)}
+										{item.model.requiresVersion && agentId === "claude-code" && (
+											// The model row is disabled; the way out is the usual update flow.
+											<DropdownMenuItem
+												onSelect={() => openGlobalSettings("harness", { hostId, focusAgentId: agentId, harnessView: "local", preserveProject: true })}
+												className="pl-6 text-xs text-foreground"
+											>
+												{t("settings.models.updateClaudeCode", { defaultValue: "Update Claude Code" })}
+											</DropdownMenuItem>
+										)}
 									</Fragment>
 								))}
 							</div>
@@ -547,7 +587,7 @@ export function AgentModelCombobox({
 						) : null}
 
 						{showCustomSearchAction && (
-							<DropdownMenuItem onSelect={() => onCustom?.(customSearchValue)} className={modelItemClass(false)}>
+							<DropdownMenuItem data-model-choice="" onSelect={() => onCustom?.(customSearchValue)} className={modelItemClass(false)}>
 								{t("settings.models.useCustom", { model: customSearchValue })}
 							</DropdownMenuItem>
 						)}
@@ -569,10 +609,7 @@ export function AgentModelCombobox({
 									{onRefresh && !refreshError && !showManualRefresh && (
 										<DropdownMenuItem
 											className="text-settings-label underline underline-offset-2 disabled:opacity-50"
-											onSelect={(event) => {
-												event.preventDefault();
-												runRefresh();
-											}}
+											onSelect={runRefresh}
 											disabled={refreshBusy}
 										>
 											{refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
@@ -685,7 +722,7 @@ export function AgentModelCombobox({
 }
 
 function modelIDKey(value: string): string {
-	return value.trim().toLocaleLowerCase();
+	return value.trim();
 }
 
 function recentModelsStorage(): Storage | undefined {
@@ -822,7 +859,7 @@ export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 
 export function searchModelIndex(index: ModelSearchIndex, query: string): ModelSearchResult {
 	const directMatch = index.byID.get(modelIDKey(query));
-	if (directMatch) {
+	if (directMatch && isModelSelectable(directMatch.model)) {
 		return { models: [directMatch], candidateCount: 1, strategy: "direct" };
 	}
 

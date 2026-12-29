@@ -1,12 +1,18 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
-import { isPathQuery, mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionSections, mentionToken, parseEventMentions, mentionWorkspaceName, splitByMentions, uniqueMentions } from "./cloud-mentions";
+import { eventMentions, isPathQuery, mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionSections, mentionToken, parseEventMentions, mentionWorkspaceName, splitByMentions, uniqueMentions } from "./cloud-mentions";
 
 describe("mention tokens", () => {
 	it("sends a person by userId and a team by teamId, never a name", () => {
 		expect(mentionToken({ kind: "person", id: "u-1" })).toEqual({ kind: "person", userId: "u-1" });
 		expect(mentionToken({ kind: "team", id: "t-1" })).toEqual({ kind: "team", teamId: "t-1" });
+	});
+
+	it("sends an orchestrator by its project, and shows it as the event will record it", () => {
+		expect(mentionToken({ kind: "bot", id: "p-nova" })).toEqual({ kind: "orchestrator", projectId: "p-nova" });
+		expect(eventMentions([{ kind: "bot", id: "p-nova", name: "Nova", look: "violet", at: 0 }, { kind: "person", id: "u-1", name: "Ann" }]))
+			.toEqual([{ kind: "orchestrator", id: "p-nova", name: "Nova" }, { kind: "person", id: "u-1", name: "Ann" }]);
 	});
 
 	it("keeps each person or team once, in the order first named", () => {

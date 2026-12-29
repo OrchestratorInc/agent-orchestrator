@@ -4,15 +4,20 @@ package e2e
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 // TestFakeApprovalACP is launched by the disposable opencode shim below. It
@@ -308,4 +313,54 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 		t.Fatalf("provider got %d prompts, want one:\n%s", got, calls)
 	}
 	restarted.mustCall("POST", "/sessions/"+retry.Session.ID+"/kill", http.StatusOK, nil, nil)
+}
+
+// A daemon that dies as a moved session's agent starts has not recorded the agent yet. The cancel
+// that a restarted daemon accepts must leave none running: the session goes on in AO Cloud.
+func TestCancelledMoveHereLeavesNoAgentAfterDaemonSIGKILL(t *testing.T) {
+	useFakeApprovalAgent(t)
+	binDir, pidFile := t.TempDir(), filepath.Join(t.TempDir(), "agent.pid")
+	shim := "#!/bin/sh\ncase \"$1\" in\n  auth) printf '0 credentials\\n'; exit ;;\n  --version) printf '1.0.0\\n'; exit ;;\nesac\n" +
+		"echo $$ > \"$AO_E2E_AGENT_PID\"\n[ \"$1\" = acp ] && exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$'\nexec sleep 300\n"
+	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AO_E2E_AGENT_PID", pidFile)
+	for _, mode := range []string{"tui", "chat"} {
+		t.Run(mode, func(t *testing.T) {
+			_ = os.Remove(pidFile)
+			dataDir := t.TempDir()
+			d := startDaemon(t, dataDir)
+			session := spawn(t, d, map[string]any{
+				"projectId": seedProject(t, d, "move-"+mode), "kind": "worker", "harness": "opencode", "mode": mode,
+				"prompt": "Wait.", "clientRequestId": "move-1",
+			}).Session.ID
+			var pid int
+			for deadline := time.Now().Add(30 * time.Second); pid == 0; time.Sleep(50 * time.Millisecond) {
+				data, _ := os.ReadFile(pidFile)
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+				if pid == 0 && time.Now().After(deadline) {
+					t.Fatalf("the agent never started\n%s", d.tailLog())
+				}
+			}
+			d.kill()
+			db, err := sql.Open("sqlite", filepath.Join(dataDir, "ao.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec(`UPDATE sessions SET client_request_committed = 0, runtime_handle_id = '', runtime_launch_id = '', provider_conversation_id = '' WHERE id = ?`, session)
+			if err := errors.Join(err, db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if !processAlive(pid) {
+				t.Fatal("the agent did not outlive its daemon")
+			}
+			restarted := startDaemon(t, dataDir)
+			restarted.mustCall("POST", "/sessions/move/cancel", http.StatusNoContent, map[string]any{"moveId": "move-1"}, nil)
+			if processAlive(pid) {
+				t.Fatal("the cancelled move left its agent running")
+			}
+		})
+	}
 }

@@ -15,6 +15,10 @@ async function desktopIssueArtifactRequired(): Promise<never> {
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
+		wrapped: {
+			stats: async () => null,
+			prefetch: () => undefined,
+		},
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
@@ -31,6 +35,7 @@ export const aoBridge: AoBridge =
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
 			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
@@ -157,6 +162,7 @@ export const aoBridge: AoBridge =
 				return true;
 			},
 		},
+		artifactMedia: { save: async () => null },
 		// Outside the desktop app a made link is remembered for this page only.
 		sessionShareUrls: (() => {
 			const urls = new Map<string, string>();
@@ -182,6 +188,7 @@ export const aoBridge: AoBridge =
 			downloadArtifacts: async () => {
 				throw new AoError("ARTIFACT_COPY_DESKTOP_REQUIRED", "Copying artifact files requires the desktop app.");
 			},
+			cancelArtifacts: () => undefined,
 			onArtifactsProgress: () => () => undefined,
 		},
 		cloudShare: {
@@ -229,6 +236,7 @@ export const aoBridge: AoBridge =
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
@@ -492,7 +500,7 @@ export const aoBridge: AoBridge =
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
@@ -582,7 +590,7 @@ export const aoBridge: AoBridge =
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
-			signOut: async () => true,
+			signOut: async () => undefined,
 			finishPaneSplit: async () => undefined,
 			claimPaneSplit: async () => false,
 			providerAuthAvailable: async () => false,

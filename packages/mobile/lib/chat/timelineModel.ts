@@ -361,7 +361,21 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 	// their own first item, so loading still older rows above them changes
 	// nothing in them.
 	const ends = cutAt === undefined;
-	const starts = group.items.flatMap((item, index) => isHumanSteer(item) ? [index] : []);
+	const starts: number[] = [];
+	let segmentHasWork = false;
+	for (let index = 0; index < group.items.length; index += 1) {
+		const item = group.items[index];
+		if (isHumanSteer(item)) {
+			if (index === 0 || segmentHasWork) {
+				starts.push(index);
+				segmentHasWork = false;
+			}
+			continue;
+		}
+		if (!isHumanItem(item) && !isEmptyAssistantPlaceholder(item)) {
+			segmentHasWork = true;
+		}
+	}
 	if (starts.length === 0) {
 		return [ends
 			? { ...group, endsTurn: true, sourceTurn: turn }
@@ -466,6 +480,10 @@ function isSteerItem(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "steer";
 }
 
+function isEmptyAssistantPlaceholder(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "assistant" && item.text.trim() === "";
+}
+
 function isHumanItem(item: ConversationItem): boolean {
 	return (item.kind === "message" && item.role === "user") || isSteerItem(item);
 }
@@ -530,10 +548,11 @@ function settledActivityStatus(state: ConversationTurn["state"]): ConversationAc
 export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined, replyStart?: number): TurnItemPartition | undefined {
 	if (!turn || turn.state === "queued") return undefined;
 	const settled = turn.state !== "running";
-	const firstWork = items.findIndex((item) => !isHumanItem(item));
-	const leading = firstWork < 0 ? items.length : firstWork;
-	const prompt = items.slice(0, leading);
-	const rest = items.slice(leading);
+	const visible = items.filter((item) => !isEmptyAssistantPlaceholder(item));
+	const firstWork = visible.findIndex((item) => !isHumanItem(item));
+	const leading = firstWork < 0 ? visible.length : firstWork;
+	const prompt = visible.slice(0, leading);
+	const rest = visible.slice(leading);
 	if (!settled) return { settled, prompt, work: rest, notices: [], final: [] };
 	let final: ConversationItem[] = [];
 	for (let index = rest.length - 1; index >= 0; index -= 1) {

@@ -10,10 +10,10 @@ routines for anything recurring.
 |---|---|---|---|
 | `status` | Show session, PR and review state | Before starting work, to avoid duplicating a worker | [commands/status.md](commands/status.md) |
 | `subagent` | Start a helper in the background; its result wakes you (`start "<brief>"`, `ls`) | Any longer work that changes no code: research, reports, comparisons, second opinions, or a small task your shell refuses, such as filing an issue the user asked for. The user sees only your reply | [commands/subagent.md](commands/subagent.md) |
-| `spawn` | Start a visible worker with `--orchestrator <your-id>` | Every implementation, fix, test or PR task, or work the user wants to follow | [commands/spawn.md](commands/spawn.md) |
+| `spawn` | Start a visible worker with `--orchestrator <your-id>`, in a fitting folder with `--folder` | Every implementation, fix, test or PR task, or work the user wants to follow. Not for organizing your sessions: that is `folder` | [commands/spawn.md](commands/spawn.md) |
 | `send` | Message a running worker | Redirecting a worker, or passing it CI or review feedback | [commands/send.md](commands/send.md) |
 | `session` | List, inspect, read, interrupt or kill your workers | Checking a worker, reading its conversation, recovering a stuck one | [commands/session.md](commands/session.md) |
-| `folder` | Group your workers into folders in the sidebar | Only when the user asks. You may suggest it when they lose track of their sessions | [commands/folder.md](commands/folder.md) |
+| `folder` | Group your workers into folders in the sidebar | When the user asks to organize, group, sort or put sessions into folders: do it yourself right away, never through a worker. "Here" means your own workers. Never unprompted; you may suggest it when they lose track of their sessions | [commands/folder.md](commands/folder.md) |
 | `review` | Run Orchestrator's native reviewer on a worker's PR | Reviewing a worker's implementation | [commands/review.md](commands/review.md) |
 | `follow-up` | Be woken at a time, when a worker reports, or when the user hasn't answered | Whenever you need to come back to something | [commands/follow-up.md](commands/follow-up.md) |
 | `orchestrator` | Your settings and rules, pause/unpause, and routines (`ao orchestrator routine add\|list\|remove\|pause\|resume`) | Changing rules on the user's request; adding a recurring check the user asks for | [commands/orchestrator.md](commands/orchestrator.md), [commands/routine.md](commands/routine.md) |

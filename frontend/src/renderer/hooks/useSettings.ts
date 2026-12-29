@@ -10,7 +10,7 @@ import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/rea
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
-import { clientForHost } from "../lib/host-clients";
+import { backgroundCIClient, clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { setOrchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
@@ -58,8 +58,7 @@ export interface Settings {
 	skillSharing?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
-	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
-	canvas?: boolean;
+	backgroundCi?: boolean;
 	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
 	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
@@ -127,7 +126,7 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
-				canvas: data?.canvas,
+				backgroundCi: data?.backgroundCi,
 				// Absent on a daemon that predates it, which has nothing to sync.
 				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
@@ -371,26 +370,20 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 	};
 }
 
-/** Switches the design canvas (Developer mode). Sessions already running keep the tools they started with. */
-export function useUpdateCanvas() {
+export function useUpdateBackgroundCI(hostId?: string) {
 	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/canvas", {
+			const { data, error } = await backgroundCIClient(hostId).PATCH("/api/v1/settings/background-ci", {
 				body: { enabled },
 			});
 			if (error) throw error;
 			return data;
 		},
-		// The daemon is the source of truth: refetch instead of assuming the write.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: key, exact: true }),
 	});
-
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
+	return { update: mutation.mutate, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];

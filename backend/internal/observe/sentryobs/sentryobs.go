@@ -212,6 +212,8 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
 	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
+	"GITHUB_AUTH_CHECK_FAILED":                  {},
+	"GITHUB_AUTH_CHECK_UNAVAILABLE":             {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
 	"HOOKS_UNAVAILABLE":                         {},
 	"HOOK_CALL_FAILED":                          {},
@@ -281,6 +283,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
@@ -305,6 +308,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REGEN":                        {},
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_VIEW_ONLY":                    {},
 	"MOBILE_SECURE_PAIRING":               {},
 	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
@@ -316,6 +320,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PR_OPERATION_FAILED":                 {},
 	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
+	"PR_SUBSCRIPTIONS_UNAVAILABLE":        {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
@@ -330,6 +335,7 @@ var safeErrorCodes = map[string]struct{}{
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 	"TRANSFER_FAILED":                     {},
 	"TRANSFER_UNAVAILABLE":                {},
+	"VIEW_ONLY_UNAVAILABLE":               {},
 }
 
 // Config configures the daemon Sentry client.
