@@ -712,8 +712,8 @@ func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "history reader is unavailable") {
 		t.Fatalf("a continuation that cannot be prepared: %v", err)
 	}
-	if unsent, _, err := sessions.GetSession(ctx, rec.ID); err != nil || unsent.Metadata.RaisedPermissions != "" {
-		t.Fatalf("after an unsent continuation: saved raise = %q, %v; want none", unsent.Metadata.RaisedPermissions, err)
+	if unsent, _, err := sessions.GetSession(ctx, rec.ID); err != nil || unsent.Metadata.RaisedPermissions != "" || ctrl.Settings().ApprovalMode != before.ApprovalMode || providerMode() != "default" {
+		t.Fatalf("after an unsent continuation: saved raise = %q, mode = %q, provider mode = %q, %v; want none raised", unsent.Metadata.RaisedPermissions, ctrl.Settings().ApprovalMode, providerMode(), err)
 	}
 
 	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); err != nil {

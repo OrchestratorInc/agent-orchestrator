@@ -60,6 +60,9 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	pickMu                 sync.Mutex
+	lastPickAt             int64
+	savedPickAt            map[domain.SessionID]int64
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store
@@ -1544,7 +1547,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
 	controller := newController(
-		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.saveSteeredPick, s.reader)
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
@@ -3652,6 +3655,9 @@ func (s *Service) setConfigOptionLocked(
 			return nil, undoModePick(err)
 		}
 	}
+	if configID == "mode" && raiseHeldBy(ctx) == nil && pickedByPerson(ctx) {
+		s.notePick(ctx, id)
+	}
 	if settings != previous {
 		// The config-options route is how provider-owned pickers (e.g. Claude
 		// Code's model menu) change the model; it must persist the pick the same
@@ -4145,10 +4151,55 @@ func (s *Service) refuseAgentRaise(ctx context.Context, controller *Controller, 
 type heldRaiseKey struct{}
 
 // heldRaise is a looser mode a person picked, kept unsaved until the request it came with has gone through.
-type heldRaise struct{ mode ports.PermissionMode }
+type heldRaise struct {
+	mode ports.PermissionMode
+	// at orders the pick among the session's others. limit, the saved limit it was made against, stands in after a restart.
+	at    int64
+	limit *domain.PermissionMode
+	// before and nativeMode are what an agent already running goes back to if the request fails.
+	before     *domain.ConversationSettings
+	nativeMode string
+}
 
-func holdRaise(ctx context.Context) (context.Context, *heldRaise) {
-	held := &heldRaise{}
+// pickAtKey carries when a pick being saved was made.
+type pickAtKey struct{}
+
+func (s *Service) nextPickAt() int64 {
+	s.pickMu.Lock()
+	defer s.pickMu.Unlock()
+	s.lastPickAt = max(s.lastPickAt+1, time.Now().UnixNano())
+	return s.lastPickAt
+}
+
+func (s *Service) notePick(ctx context.Context, id domain.SessionID) {
+	at, _ := ctx.Value(pickAtKey{}).(int64)
+	if held := raiseHeldBy(ctx); held != nil {
+		at = held.at
+	}
+	if at == 0 {
+		at = s.nextPickAt()
+	}
+	s.pickMu.Lock()
+	defer s.pickMu.Unlock()
+	if s.savedPickAt == nil {
+		s.savedPickAt = map[domain.SessionID]int64{}
+	}
+	s.savedPickAt[id] = max(s.savedPickAt[id], at)
+}
+
+// outdated reports whether a person has picked another mode since held.
+func (s *Service) outdated(record domain.SessionRecord, held *heldRaise) bool {
+	s.pickMu.Lock()
+	saved, known := s.savedPickAt[record.ID]
+	s.pickMu.Unlock()
+	if known {
+		return saved > held.at
+	}
+	return held.limit != nil && record.Metadata.RaisedPermissions != *held.limit
+}
+
+func (s *Service) holdRaise(ctx context.Context) (context.Context, *heldRaise) {
+	held := &heldRaise{at: s.nextPickAt()}
 	return context.WithValue(ctx, heldRaiseKey{}, held), held
 }
 
@@ -4174,12 +4225,21 @@ func (s *Service) savePickedMode(ctx context.Context, controller *Controller, mo
 }
 
 func (s *Service) saveLimit(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness, mode ports.PermissionMode, raise bool) error {
+	if record.Metadata.Permissions != domain.PermissionModeAsk {
+		return nil
+	}
+	if !raise || raiseHeldBy(ctx) == nil {
+		s.notePick(ctx, record.ID)
+	}
 	raised := domain.RaisedPermissionMode(harness, mode)
-	if record.Metadata.Permissions != domain.PermissionModeAsk || record.Metadata.RaisedPermissions == raised || record.Metadata.RaisesLimit(raised) != raise {
+	if record.Metadata.RaisedPermissions == raised || record.Metadata.RaisesLimit(raised) != raise {
 		return nil
 	}
 	if held := raiseHeldBy(ctx); raise && held != nil {
 		held.mode = mode
+		if held.limit == nil {
+			held.limit = &record.Metadata.RaisedPermissions
+		}
 		return nil
 	}
 	recorder, ok := s.sessions.(interface {
@@ -4220,6 +4280,14 @@ func (s *Service) finishRaiseLocked(ctx context.Context, controller *Controller,
 	defer cancel()
 	ctx = context.WithValue(ctx, heldRaiseKey{}, (*heldRaise)(nil))
 	ctx = context.WithValue(ctx, personPickKey{}, true)
+	record, err := s.requireChatSession(ctx, controller.sessionID)
+	if err != nil {
+		return errors.Join(errors.Errorf("save the picked permission mode: %w", err), s.returnToLimit(ctx, controller))
+	}
+	if s.outdated(record, held) {
+		return nil
+	}
+	ctx = context.WithValue(ctx, pickAtKey{}, held.at)
 	if controller.harness == domain.HarnessCodex {
 		settings := controller.Settings()
 		settings.ApprovalMode = held.mode
@@ -4231,6 +4299,71 @@ func (s *Service) finishRaiseLocked(ctx context.Context, controller *Controller,
 		return errors.Join(err, s.returnToLimit(ctx, controller))
 	}
 	return nil
+}
+
+// dropRaise puts an agent that already took a held raise back to its old mode, unless someone picked another since.
+func (s *Service) dropRaise(ctx context.Context, id domain.SessionID, held *heldRaise) error {
+	if held.mode == "" || held.before == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	controller, err := s.Controller(id)
+	if errors.Is(err, ErrNoController) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return err
+	}
+	defer controller.settingsGate.unlock()
+	return s.dropRaiseLocked(ctx, controller, held)
+}
+
+func (s *Service) dropRaiseLocked(ctx context.Context, controller *Controller, held *heldRaise) error {
+	settings := controller.Settings()
+	if held.mode == "" || held.before == nil || (settings.ApprovalMode != held.mode && settings.ApprovalMode != held.before.ApprovalMode) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	record, err := s.requireChatSession(ctx, controller.sessionID)
+	if err == nil && s.outdated(record, held) {
+		return nil
+	}
+	if configurer, ok := controller.conv.(ports.ChatConfigOptionController); ok && held.nativeMode != "" && nativeModeChoice(ctx, controller) != held.nativeMode {
+		if _, setErr := configurer.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: held.nativeMode}); setErr != nil {
+			err = errors.Join(err, errors.Errorf("put back permission mode %q: %s", held.nativeMode, setErr.Error()))
+		}
+	}
+	settings.ApprovalMode, settings.OpenCodeMode = held.before.ApprovalMode, held.before.OpenCodeMode
+	if settings == controller.Settings() {
+		return err
+	}
+	return errors.Join(err, controller.SetSettings(ctx, settings))
+}
+
+func (h *heldRaise) remember(ctx context.Context, controller *Controller) {
+	settings := controller.Settings()
+	h.before, h.nativeMode = &settings, nativeModeChoice(ctx, controller)
+}
+
+func nativeModeChoice(ctx context.Context, controller *Controller) string {
+	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
+	if !ok {
+		return ""
+	}
+	options, err := configurer.ListConfigOptions(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, option := range options {
+		if option.ID == "mode" {
+			return option.Current.Select
+		}
+	}
+	return ""
 }
 
 // returnToLimit puts an agent that already runs in a looser mode back to the one the session's saved limit gives it.
@@ -4324,7 +4457,9 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 				return domain.ConversationSettings{}, err
 			}
 			if limitMode(settings.ApprovalMode) != settings.ApprovalMode {
-				held.mode = settings.ApprovalMode
+				if err := s.savePickedMode(ctx, controller, settings.ApprovalMode, true); err != nil {
+					return domain.ConversationSettings{}, err
+				}
 				settings.ApprovalMode = previous.ApprovalMode
 				modePicked = false
 			}

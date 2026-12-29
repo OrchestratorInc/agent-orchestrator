@@ -292,6 +292,7 @@ type Controller struct {
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
 	queuedSwitch             func(domain.SessionID)
+	steeredPick              func(domain.SessionID, string)
 	canRefreshEndpoint       func() bool
 	endpointRefresh          func(domain.SessionID, *Controller)
 	onUsageLimitResetMissing func(context.Context, string, string)
@@ -654,6 +655,7 @@ func newController(
 	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
 	queuedSwitch func(domain.SessionID),
+	steeredPick func(domain.SessionID, string),
 	reader SnapshotReader,
 ) *Controller {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
@@ -678,6 +680,7 @@ func newController(
 		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
 		queuedSwitch:           queuedSwitch,
+		steeredPick:            steeredPick,
 		bgCtx:                  bgCtx,
 		bgCancel:               bgCancel,
 		state:                  ports.ChatControllerReady,
@@ -2047,6 +2050,8 @@ func (c *Controller) sendLocked(
 	}
 	if waitsForSwitch {
 		record.ProviderSwitchJSON = msg.QueuedProviderSwitch
+	} else if shouldQueue && c.reviewID == "" {
+		record.ProviderSwitchJSON = msg.SwitchIfQueued
 	}
 
 	var created bool
@@ -3038,6 +3043,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	take := limit
 	var preview []domain.QueuedTurn
 	var previewMsg ports.ChatUserMessage
+	released := ""
 	for {
 		var err error
 		preview, err = c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
@@ -3060,6 +3066,15 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 			// interface cannot switch agents on the way, so the message fails where
 			// the user can send it again.
 			if handoff == controllerHandoffInterfaceDrain || c.queuedSwitch == nil {
+				stored := preview[0].ProviderSwitchJSON
+				if stored != released && QueuedSwitchTarget(stored) == c.harness && !QueuedSwitchResetsContext(stored) {
+					// It waits only for its mode, which it can go without.
+					if err := c.store.ReleaseQueuedComposerSwitch(ctx, c.conversation.ID, stored); err != nil {
+						return err
+					}
+					released = stored
+					continue
+				}
 				if err := c.store.SettleTurnByID(ctx, preview[0].TurnID, domain.TurnStateFailed, queuedSwitchInterrupted, c.now()); err != nil {
 					return err
 				}

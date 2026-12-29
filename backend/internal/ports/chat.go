@@ -624,6 +624,8 @@ type ChatUserMessage struct {
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
 	QueuedProviderSwitch string
+	// SwitchIfQueued becomes QueuedProviderSwitch when the message has to wait. It is internal too.
+	SwitchIfQueued string
 }
 
 // PromptSender is who wrote a session's opening prompt: another session's agent, an

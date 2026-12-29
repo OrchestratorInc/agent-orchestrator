@@ -120,7 +120,7 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 	}
 	resume := &switchResume{}
 	defer resume.done.Store(true)
-	ctx, raise := holdRaise(context.WithValue(ctx, resumeSwitchKey{}, resume))
+	ctx, raise := s.holdRaise(context.WithValue(ctx, resumeSwitchKey{}, resume))
 	if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}, true); err != nil {
 		return ProviderSwitchSendResult{}, err
 	}
@@ -394,7 +394,7 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 		return result, true, err
 	}
 	owner := domain.SessionConversationOwner(id)
-	ctx, raise := holdRaise(context.WithValue(ctx, personPickKey{}, request.PickedByPerson))
+	ctx, raise := s.holdRaise(context.WithValue(ctx, personPickKey{}, request.PickedByPerson))
 	if request.PermissionMode != "" {
 		if err := s.savePickedMode(ctx, controller, request.PermissionMode, true); err != nil {
 			return result, true, err

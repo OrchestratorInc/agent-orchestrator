@@ -267,7 +267,7 @@ func (s *Service) switchAgentAndContinue(
 		KeepQueue:         true,
 	}
 	var switchResult domain.ProviderSwitchResult
-	ctx, raise := holdRaise(ctx)
+	ctx, raise := s.holdRaise(ctx)
 	var target *Controller
 	if err := s.switchProviderAgentWithOptions(ctx, id, switchReq, &switchResult, switchAgentOptions{
 		expectedTurnID:           req.ExpectedTurnID,
@@ -439,10 +439,11 @@ func (s *Service) switchModelAndContinueSameAgent(
 	if controller.busy() {
 		return SwitchAndContinueResult{}, ErrTurnRunning
 	}
-	ctx, raise := holdRaise(ctx)
+	ctx, raise := s.holdRaise(ctx)
+	raise.remember(ctx, controller)
 	updatedOpts, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, nextSettings)
 	if err != nil {
-		return SwitchAndContinueResult{}, err
+		return SwitchAndContinueResult{}, errors.Join(err, s.dropRaiseLocked(ctx, controller, raise))
 	}
 
 	queuedCount := s.countQueuedTurns(ctx, conversation.ID)
@@ -473,11 +474,11 @@ func (s *Service) switchModelAndContinueSameAgent(
 		AuthoredByUser:  req.SenderSessionID == "",
 		SenderSessionID: req.SenderSessionID,
 	}, false, nil, nil, nil)
-	if sendErr == nil {
-		sendErr = s.finishRaiseLocked(ctx, controller, raise)
-	}
 	if sendErr != nil {
-		return SwitchAndContinueResult{}, sendErr
+		return SwitchAndContinueResult{}, errors.Join(sendErr, s.dropRaiseLocked(ctx, controller, raise))
+	}
+	if err := s.finishRaiseLocked(ctx, controller, raise); err != nil {
+		return SwitchAndContinueResult{}, err
 	}
 
 	return SwitchAndContinueResult{

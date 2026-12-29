@@ -143,7 +143,7 @@ func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, 
 		}
 		if slices.ContainsFunc(queued, func(turn domain.QueuedTurn) bool { return turn.ProviderSwitchJSON != "" }) {
 			request.IdempotencyKey = s.newID()
-			msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request)
+			msg.QueuedProviderSwitch, err = s.encodeQueuedProviderSwitch(ctx, id, request)
 			if err != nil {
 				return msg, err
 			}
