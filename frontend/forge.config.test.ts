@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MachOParseError } from "./makers/macho-archs";
@@ -179,5 +180,61 @@ describe("native runtime resources", () => {
 		const hook = config.hooks?.postPackage;
 		if (typeof hook !== "function") throw new Error("postPackage hook missing");
 		await expect(hook(config, { platform: "darwin", arch: "arm64", outputPaths: [fixtureDir] })).rejects.toThrow("packaged cloudflared missing");
+	});
+});
+
+describe.skipIf(process.platform === "win32")("Linux package metadata", () => {
+	const load = createRequire(import.meta.url);
+	let stagingDir = "";
+	beforeEach(() => {
+		stagingDir = mkdtempSync(join(tmpdir(), "ao-linux-package-"));
+	});
+	afterEach(() => rmSync(stagingDir, { recursive: true, force: true }));
+
+	function installerFor(makerName: string, installerName: string, defaults: Record<string, unknown>) {
+		const maker = config.makers?.find((entry) => "name" in entry && entry.name === makerName);
+		if (!maker || !("config" in maker)) throw new Error(`${makerName} missing`);
+		const { Installer } = load(installerName);
+		const installer = new Installer({ ...(maker.config as object), logger: () => undefined });
+		installer.defaults = {
+			name: appPackage.name,
+			description: appPackage.description,
+			productDescription: appPackage.description,
+			version: appPackage.version,
+			revision: 1,
+			arch: "x64",
+			...defaults,
+		};
+		installer.generateOptions();
+		installer.stagingDir = stagingDir;
+		return installer;
+	}
+
+	it("requires ALSA and omits shared build-id links in the rpm spec", async () => {
+		const installer = installerFor("@electron-forge/maker-rpm", "electron-installer-redhat", {
+			requires: ["gtk3"],
+			compressionLevel: 2,
+			pre: undefined,
+			post: undefined,
+			preun: undefined,
+			postun: undefined,
+		});
+		await installer.createSpec();
+		const spec = readFileSync(installer.specPath, "utf8").split("\n");
+		expect(spec).toContain("Requires: gtk3, libasound.so.2()(64bit)");
+		expect(spec).toContain("License: MIT");
+		expect(spec).toContain("%define _build_id_links none");
+	});
+
+	it("depends on ALSA under its old and new names in the deb control file", async () => {
+		const installer = installerFor("@electron-forge/maker-deb", "electron-installer-debian", {
+			depends: ["libgtk-3-0"],
+			section: "utils",
+			priority: "optional",
+			size: 1,
+		});
+		await installer.createControl();
+		const control = readFileSync(join(stagingDir, "DEBIAN", "control"), "utf8").split("\n");
+		expect(control).toContain("Depends: libgtk-3-0, libasound2t64 | libasound2");
 	});
 });
