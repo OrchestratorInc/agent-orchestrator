@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -283,18 +284,18 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 				LaunchConfig: []byte(`{}`),
 			}
 			_, _, _ = store.CreateSideConversation(ctx, side)
-			_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: "turn", SideID: "side", ClientMessageID: "client", CreatedAt: now}, "run")
-			_, _, _, _ = store.ClaimNextSideTurn(ctx, "run", nil, now)
+			for _, id := range []string{"earlier", "turn"} {
+				_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: id, SideID: "side", ClientMessageID: id, CreatedAt: now}, "run")
+				_, _, _, _ = store.ClaimNextSideTurn(ctx, "run", nil, now)
+				_ = store.UpsertSideActivity("side", "g", domain.SideActivity{ID: "ask-" + id, SideID: "side", TurnID: id, RequestID: "ask-" + id, Kind: "approval", Status: "pending"})
+				if id == "earlier" {
+					_ = store.SettleSideTurn(ctx, "side", id, "g", "completed", "earlier-native", "", now)
+				}
+			}
 			_ = store.SetSideTurnProviderID(ctx, "side", "turn", "g", "native")
-
-			_ = store.UpsertSideActivity("side", "g", domain.SideActivity{ID: "ask", SideID: "side", TurnID: "turn", RequestID: "ask", Kind: "approval", Status: "pending"})
 
 			svc.sides.restore(ctx, side)
 
-			hostGone := tc.replaced || tc.resumeErr != nil || tc.activateErr != nil
-			if _, err := store.SideApproval("side", "ask"); (err != nil) != hostGone {
-				t.Fatalf("approval left open by the stopped turn: %v, host gone = %v", err, hostGone)
-			}
 			if tc.unfinished == "native" && !tc.replaced && tc.activateErr == nil {
 				select {
 				case <-conv.acknowledged:
@@ -302,7 +303,13 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 					t.Fatal("the stopped turn never settled")
 				}
 			}
+			for _, request := range []string{"ask-earlier", "ask-turn"} {
+				if _, err := store.SideApproval("side", request); (err != nil) != (tc.wantTurn == "failed") {
+					t.Fatalf("%s still answerable = %v after the turn ended %q", request, err == nil, tc.wantTurn)
+				}
+			}
 			turns, _, _ := store.SideTurns(ctx, "side", time.Time{}, 0)
+			turns = slices.DeleteFunc(turns, func(turn domain.SideTurn) bool { return turn.ID != "turn" })
 			if len(turns) != 1 || turns[0].State != tc.wantTurn || hostStopped != tc.wantStopped {
 				t.Fatalf("turns = %+v, host stopped = %v", turns, hostStopped)
 			}

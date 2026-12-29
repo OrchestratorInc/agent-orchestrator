@@ -302,6 +302,13 @@ func TestStopKeepsItsQueueCutoffAcrossADaemonRestart(t *testing.T) {
 	}
 }
 
+type stoppedLiveConversation struct {
+	*liveReconnectedConversation
+	stopped string
+}
+
+func (c *stoppedLiveConversation) UnfinishedStop() (string, bool) { return c.stopped, false }
+
 func testStopAcrossRestart(t *testing.T, restart string) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -357,7 +364,18 @@ func testStopAcrossRestart(t *testing.T, restart string) {
 	}
 	fake := newFakeConversation()
 	fake.turnSeq = 1
-	after = &liveReconnectedConversation{nativeHistoryConversation: &nativeHistoryConversation{fakeConversation: fake}}
+	after = &stoppedLiveConversation{
+		liveReconnectedConversation: &liveReconnectedConversation{nativeHistoryConversation: &nativeHistoryConversation{fakeConversation: fake}},
+		stopped:                     turn.ProviderTurnID,
+	}
+	if restart == "live" {
+		// The refusal reached the provider, but the first daemon died before recording it.
+		if err := st.UpsertActivity(ctx, h.ctrl.ConversationID(), turn.ProviderTurnID, domain.ConversationActivity{
+			ID: "open-approval", Kind: domain.ActivityKindApproval, Status: domain.ActivityStatusPending, RequestID: "open-approval",
+		}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if restart != "live" {
 		if err := st.SettleTurn(ctx, h.ctrl.ConversationID(), turn.ProviderTurnID, domain.TurnStateInterrupted, "", time.Now()); err != nil {
 			t.Fatal(err)
@@ -367,6 +385,9 @@ func testStopAcrossRestart(t *testing.T, restart string) {
 		after = fake
 	}
 	_, h = start(after, before.ProviderConversationID())
+	if pending, err := st.HasPendingConversationInteractions(ctx, h.ctrl.ConversationID()); err != nil || pending {
+		t.Fatalf("stopped turn's approval still open = %v, %v; it blocks a new provider", pending, err)
+	}
 	if restart == "live" {
 		after.emit(ports.ChatEvent{
 			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateInterrupted,

@@ -1100,7 +1100,11 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 		}
 		if turn.ProviderTurnID != "" && stopped == turn.ProviderTurnID {
 			if live, ok := conv.(ports.ChatLiveReconnector); ok && live.ReconnectedLive() {
-				continue // The live host still owns the turn; reattaching finishes the Stop.
+				// The live host still owns the turn; reattaching finishes the Stop.
+				if err := m.closeStoppedRequests(side, turns); err != nil {
+					return err
+				}
+				continue
 			}
 			if err := m.settleStoppedTurn(side, stopped); err != nil {
 				return err
@@ -1216,16 +1220,28 @@ func (m *sideManager) settleStoppedTurn(side domain.SideConversation, providerTu
 		if turn.State != "running" || turn.ProviderTurnID != providerTurnID {
 			continue
 		}
-		for _, activity := range m.store.SideActivities(side.ID, []string{turn.ID}) {
-			if activity.Status != "pending" {
-				continue
-			}
-			activity.Status = "completed"
-			if err := m.store.UpsertSideActivity(side.ID, side.Generation, activity); err != nil {
-				return err
-			}
+		if err := m.closeStoppedRequests(side, turns); err != nil {
+			return err
 		}
 		return m.store.SettleSideTurn(ctx, side.ID, turn.ID, side.Generation, "failed", providerTurnID, "Stopped.", m.service.now())
+	}
+	return nil
+}
+
+// closeStoppedRequests closes every open request of the side: a Stop refuses those of earlier turns too.
+func (m *sideManager) closeStoppedRequests(side domain.SideConversation, turns []domain.SideTurn) error {
+	ids := make([]string, 0, len(turns))
+	for _, turn := range turns {
+		ids = append(ids, turn.ID)
+	}
+	for _, activity := range m.store.SideActivities(side.ID, ids) {
+		if activity.Status != "pending" {
+			continue
+		}
+		activity.Status = "completed"
+		if err := m.store.UpsertSideActivity(side.ID, side.Generation, activity); err != nil {
+			return err
+		}
 	}
 	return nil
 }

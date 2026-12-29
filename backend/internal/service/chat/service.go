@@ -1584,6 +1584,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		controller.restoreAskQuestions(liveRows.Activities)
 		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
+		if stopped, _ := unfinishedStop(conv); stopped != "" && stopped == providerTurnID {
+			// The earlier daemon may have refused these without recording it, and
+			// the provider will not ask again.
+			s.failOrphanedRequests(ctx, cfg.SessionID, conversation.ID, askRequestPrefix, s.now())
+		}
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
