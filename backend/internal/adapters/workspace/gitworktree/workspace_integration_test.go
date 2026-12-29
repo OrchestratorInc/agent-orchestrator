@@ -2565,6 +2565,18 @@ func TestFetchRequestedBranchReportsOnlyAnUnansweredLookup(t *testing.T) {
 			prepare: func(*testing.T, string) {},
 			branch:  "feature/new",
 		},
+		"time runs out before the name check": {
+			prepare: func(*testing.T, string) {},
+			branch:  "feature/remote-only", timeout: time.Nanosecond, wantUnfetched: true,
+		},
+		"time runs out before the name check, branch known locally": {
+			prepare: func(*testing.T, string) {},
+			branch:  "main", timeout: time.Nanosecond,
+		},
+		"invalid name": {
+			prepare: func(*testing.T, string) {},
+			branch:  "bad..name",
+		},
 		"no origin": {
 			prepare: func(t *testing.T, repo string) { runGit(t, git, repo, "remote", "remove", "origin") },
 			branch:  "feature/new",

@@ -276,10 +276,14 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 	if target.BaseRef != wantRef {
 		return errors.Errorf("gitworktree: invalid default branch target %q (want %q)", target.BaseRef, wantRef)
 	}
-	if err := w.validateBranch(ctx, repo, target.Branch); err != nil {
+	err = w.validateBranch(ctx, repo, target.Branch)
+	if errors.Is(err, ErrBranchInvalid) {
 		return err
 	}
-	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...); err != nil {
+	if err == nil {
+		_, err = w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...)
+	}
+	if err != nil {
 		if w.branchLookupFailed(ctx, repo, target) {
 			return errors.Errorf("%w: %q was not found locally and could not be looked up on %q; check the connection and retry (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
 		}
@@ -288,7 +292,7 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 	return nil
 }
 
-// branchLookupFailed reports, after a failed fetch of target, that the branch
+// branchLookupFailed reports, after a fetch of target did not succeed, that the branch
 // is unknown locally and its remote did not confirm that it is missing.
 func (w *Workspace) branchLookupFailed(fetchCtx context.Context, repo string, target ports.WorkspaceDefaultBranch) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(fetchCtx), defaultBranchResolutionBudget)
