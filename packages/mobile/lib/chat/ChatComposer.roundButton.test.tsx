@@ -276,6 +276,21 @@ it("keeps a caret the user placed while the words keep coming, and follows them 
 	expect(setSelection).toHaveBeenLastCalledWith(end("and add a test now"), end("and add a test now"));
 });
 
+it("keeps a caret the user places just before the frame that moves it", async () => {
+	const setSelection = vi.fn();
+	const { show } = await dictateInline("and", { createNodeMock: () => ({ setSelection, focus: vi.fn(), blur: vi.fn() }) });
+	let move = () => {};
+	vi.stubGlobal("requestAnimationFrame", (cb: () => void) => { move = cb; return 1; });
+	try {
+		await show("recording", "and add");
+		await act(async () => { renderer.root.findByType("TextInput" as never).props.onSelectionChange({ nativeEvent: { selection: { start: 4, end: 4 } } }); });
+		await act(async () => { move(); });
+		expect(setSelection).toHaveBeenLastCalledWith(4, 4);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
 it("keeps the words on screen when inline dictation is cut short", async () => {
 	const { show, value } = await dictateInline("and add a test");
 	await show("idle", "");

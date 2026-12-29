@@ -566,8 +566,11 @@ function Composer({
 			// Read before the new text lands: iOS shifts the caret by what was added.
 			if (fieldSelection.current && fieldSelection.current.start < followedEnd.current) placedCaret.current ??= fieldSelection.current;
 		}
+		const scheduledAt = fieldSelection.current;
 		const frame = requestAnimationFrame(() => {
 			if (typedOver.current) return;
+			// Android also reports the shift from setting the text, which would pass for a tap.
+			if (Platform.OS === "ios" && fieldSelection.current !== scheduledAt) placedCaret.current = fieldSelection.current;
 			setFieldRemeasure((n) => n + 1);
 			// A full field scrolls to its caret, not to text set from code.
 			const end = latestShown.current.length;
