@@ -9,7 +9,7 @@ const announce = vi.hoisted(() => vi.fn());
 vi.mock("react-native", () => ({
 	AccessibilityInfo: { announceForAccessibilityWithOptions: announce },
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
@@ -20,6 +20,7 @@ vi.mock("react-native-reanimated", () => {
 });
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
 const focus = vi.hoisted(() => ({ chat: true }));
@@ -45,6 +46,7 @@ vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handle
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
@@ -222,6 +224,11 @@ describe("over a request card", () => {
 		expect(retry).toHaveLength(1);
 		await act(async () => { retry[0].props.onPress(); });
 		expect(onRetryMachine).toHaveBeenCalledOnce();
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={down} onRetryMachine={onRetryMachine} retryingMachine />); });
+		const checking = roundButton("Checking connection");
+		expect(checking).toHaveLength(1);
+		expect(checking[0].props.accessibilityState).toEqual({ disabled: true, busy: true });
+		expect(roundButton("Retry connection")).toHaveLength(0);
 	});
 
 	it("has nothing to retry while reconnecting, and nothing to say when live", async () => {
@@ -231,4 +238,32 @@ describe("over a request card", () => {
 		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={null} onRetryMachine={vi.fn()} />); });
 		expect(note()).toHaveLength(0);
 	});
+});
+
+describe("over a connector card", () => {
+	const actions = { approve: vi.fn(), decline: vi.fn(), openSignIn: vi.fn(), finishSignIn: vi.fn(), restart: vi.fn() };
+	const card = () => renderer.root.findAllByType("ConnectorRequestCard" as never);
+
+	it("follows the model from request to ready", async () => {
+		const request = { kind: "request", view: { id: "p1" } } as never;
+		const ready = { kind: "ready", key: "linear", name: "linear" } as never;
+		await act(async () => { renderer = create(<ChatComposer {...props("completed")} connector={{ model: request, actions, onDismiss: vi.fn() }} />); });
+		expect(card().map((node) => node.props.model)).toEqual([request]);
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} connector={{ model: ready, actions, onDismiss: vi.fn() }} />); });
+		expect(card().map((node) => node.props.model)).toEqual([ready]);
+	});
+});
+
+it("keeps a long paste as text until the draft is read back, then attaches the next one", async () => {
+	let finish = (_value: string | null) => {};
+	storage.getItem.mockImplementationOnce(() => new Promise<string | null>((resolve) => { finish = resolve; }));
+	const base = props("completed");
+	const long = "line of the log\n".repeat(400);
+	await act(async () => { renderer = create(<ChatComposer {...base} sessionId="early-paste" machine="host.m" snapshot={{ ...base.snapshot, capabilities: ["embedded_context"] }} />); });
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe(long);
+	await act(async () => { finish(null); });
+	await act(async () => { field().props.onChangeText(""); });
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe("");
 });

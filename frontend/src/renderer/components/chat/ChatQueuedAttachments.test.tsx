@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
@@ -6,7 +6,7 @@ import { purgeFileAttachmentsForSession, useFileAttachments } from "../../hooks/
 import { readChatSessionDraft } from "../../lib/chat-drafts";
 import { chatFixture } from "../../lib/chat-fixture";
 import { typeInLexicalEditor } from "../../test/lexical";
-import { TooltipProvider } from "../ui/tooltip";
+import { renderChat as render } from "../../test/render-chat";
 import type { ConversationContentSummary, ConversationSnapshot } from "../../types/conversation";
 
 beforeEach(() => {
@@ -42,16 +42,14 @@ function setup(text = "inspect this", content: ConversationContentSummary[] = []
 		],
 	};
 	const view = render(
-		<TooltipProvider>
-			<ChatWorkspace
-				snapshot={snapshot}
-				onSend={send}
-				onEditQueuedTurn={edit}
-				onCancelQueuedTurn={cancel}
-				onStageAttachments={stage}
-				nativeImages={nativeImages}
-			/>
-		</TooltipProvider>,
+		<ChatWorkspace
+			snapshot={snapshot}
+			onSend={send}
+			onEditQueuedTurn={edit}
+			onCancelQueuedTurn={cancel}
+			onStageAttachments={stage}
+			nativeImages={nativeImages}
+		/>,
 	);
 	return {
 		unmount: view.unmount,
@@ -63,16 +61,14 @@ function setup(text = "inspect this", content: ConversationContentSummary[] = []
 		field: screen.getByRole("combobox"),
 		rerenderSnapshot: (next: ConversationSnapshot) =>
 			view.rerender(
-				<TooltipProvider>
-					<ChatWorkspace
-						snapshot={next}
-						onSend={send}
-						onEditQueuedTurn={edit}
-						onCancelQueuedTurn={cancel}
-						onStageAttachments={stage}
-						nativeImages={nativeImages}
-					/>
-				</TooltipProvider>,
+				<ChatWorkspace
+					snapshot={next}
+					onSend={send}
+					onEditQueuedTurn={edit}
+					onCancelQueuedTurn={cancel}
+					onStageAttachments={stage}
+					nativeImages={nativeImages}
+				/>,
 			),
 	};
 }
@@ -479,7 +475,7 @@ describe("queued message attachments", () => {
 		let failWriteProof = true;
 		let failWrite = false;
 		const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
-			if (failRead) { failRead = false; throw new Error("read unavailable"); }
+			if (failRead && key.startsWith("ao.chat.draft")) { failRead = false; throw new Error("read unavailable"); }
 			return getItem(key);
 		});
 		const write = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
@@ -506,7 +502,7 @@ describe("queued message attachments", () => {
 		const getItem = storage.getItem.bind(storage);
 		let failRead = false;
 		const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
-			if (failRead) { failRead = false; throw new Error("read unavailable"); }
+			if (failRead && key.startsWith("ao.chat.draft")) { failRead = false; throw new Error("read unavailable"); }
 			return getItem(key);
 		});
 		edit.mockImplementationOnce(async () => { failRead = true; });

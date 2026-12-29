@@ -76,6 +76,11 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }, { url: "script.png", fromDocument: true, guessed: true }]);
 	});
 
+	it("skips comments that end with --!> or run to the end of the page", () => {
+		const html = `<img src="live.png"><!-- <img src="draft.png"> --!><img alt="a <!-- b" src="quoted.png"><!--><img src="empty.png"><!-- <img src="missing.png">`;
+		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual(["live.png", "quoted.png", "empty.png"]);
+	});
+
 	it("finds the stylesheets, scripts, frames, and the pages its links open, not other files they open", () => {
 		const html = `<link rel="stylesheet" href="css/site.css"><link rel="modulepreload" href="js/util.mjs"><link rel="preload" href="fonts/a.woff2" as="font"><link rel="canonical" href="https://x.test/">
 <script src="js/app.js"></script><script type="module">import { a } from "./js/a.mjs"; import lib from "lodash"; fetch("data/rows.json");</script>

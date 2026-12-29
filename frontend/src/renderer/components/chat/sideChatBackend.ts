@@ -5,7 +5,8 @@ import { aoBridge } from "../../lib/bridge";
 import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
 
 export type SideChatSide = components["schemas"]["SideConversation"];
-export type SideChatSnapshot = components["schemas"]["SideSnapshot"];
+/** `waitingTurnId` is a queued turn waiting for another side chat of the session to finish. */
+export type SideChatSnapshot = components["schemas"]["SideSnapshot"] & { waitingTurnId?: string };
 export type SideChatTurn = components["schemas"]["SideTurn"];
 export type SideChatSendRequest = components["schemas"]["SendSideQuestionRequest"];
 export type SideChatCreateRequest = components["schemas"]["CreateConversationSideChatRequest"];
@@ -15,7 +16,16 @@ export type SideChatResult<T> = { data?: T; error?: unknown; response?: { status
 
 /** A live change feed for one side chat; absent when the backend only polls. */
 export interface SideChatWatch {
+	/** False while the feed is down; absent when it reconnects by itself. */
+	readonly live?: boolean;
 	close(): void;
+}
+
+/** A session's side chats as last shown. */
+export interface SideChatsKept {
+	sides: SideChatSide[];
+	activeId?: string;
+	snapshots: SideChatSnapshot[];
 }
 
 /**
@@ -29,6 +39,8 @@ export interface SideChatBackend {
 	watch(sessionId: string, sideId: string, baseUrl: string | undefined, onChange: () => void): SideChatWatch | undefined;
 	/** How often the open side is read again, with and without a live feed. */
 	pollMs(live: boolean): number;
+	/** How often the list is read again while no side chat is open or working; unset reads it as often as ever. */
+	quietListPollMs?: number;
 	create(sessionId: string, body: SideChatCreateRequest): Promise<SideChatResult<{ side: SideChatSide }>>;
 	send(sessionId: string, sideId: string, body: SideChatSendRequest): Promise<SideChatResult<{ turn: SideChatTurn }>>;
 	interrupt(sessionId: string, sideId: string): Promise<SideChatResult<unknown>>;
@@ -54,6 +66,9 @@ export interface SideChatBackend {
 	requestClose(request: SideCloseRequest): Promise<SideCloseState>;
 	/** Calls back when the backend's connection changes identity, so in-flight work is dropped. */
 	onConnectionChanged(listener: () => void): () => void;
+	/** What `keep` last held for the session, to show while it is read again; absent when nothing is kept. */
+	kept?(sessionId: string): SideChatsKept | undefined;
+	keep?(sessionId: string, sides: SideChatSide[], activeId: string | undefined): void;
 	/** The actions this backend offers besides create, send, stop, approve, rename and close. */
 	supports: { compact: boolean; retry: boolean; recover: boolean; editQueued: boolean };
 	/** Most files one message may carry; unset when the backend sets no count limit. */

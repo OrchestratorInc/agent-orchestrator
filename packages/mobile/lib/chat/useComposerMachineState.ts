@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 import { shouldPoll } from "../appStatePoll";
 import { UNKNOWN_PHONE_NETWORK } from "../linkHealth";
 import { composerMachineState, composerMachineStateKey, machineFreshness, type ComposerMachineState } from "../machineFreshness";
-import { useApp } from "../store";
+import { useApp, useAppSelector, useAppSnapshot } from "../store";
 import { FRESHNESS_TICK_MS } from "../useMachineFreshness";
 
 type Store = ReturnType<typeof useApp>;
@@ -40,13 +40,25 @@ export function readComposerMachineState(
  * keeps its identity until then.
  */
 export function useComposerMachineState(hostId: string | undefined): ComposerMachineState | null {
-	const app = useApp();
-	const appRef = useRef(app);
-	appRef.current = app;
+	const getAppState = useAppSnapshot();
 	const hostRef = useRef(hostId);
 	hostRef.current = hostId;
-	const [, recheck] = useReducer((n: number) => n + 1, 0);
-	const current = readComposerMachineState(app, hostId, Date.now());
+	const [tick, recheck] = useReducer((n: number) => n + 1, 0);
+	const clockRef = useRef<{ app: Store | null; hostId: string | undefined; tick: number; now: number }>({
+		app: null,
+		hostId,
+		tick,
+		now: Date.now(),
+	});
+	const current = useAppSelector(
+		(app) => {
+			if (clockRef.current.app !== app || clockRef.current.hostId !== hostId || clockRef.current.tick !== tick) {
+				clockRef.current = { app, hostId, tick, now: Date.now() };
+			}
+			return readComposerMachineState(app, hostId, clockRef.current.now);
+		},
+		(a, b) => composerMachineStateKey(a) === composerMachineStateKey(b),
+	);
 	const key = composerMachineStateKey(current);
 	const keyRef = useRef(key);
 	keyRef.current = key;
@@ -54,7 +66,7 @@ export function useComposerMachineState(hostId: string | undefined): ComposerMac
 	useEffect(() => {
 		let id: ReturnType<typeof setInterval> | undefined;
 		const check = () => {
-			if (composerMachineStateKey(readComposerMachineState(appRef.current, hostRef.current, Date.now())) !== keyRef.current) recheck();
+			if (composerMachineStateKey(readComposerMachineState(getAppState(), hostRef.current, Date.now())) !== keyRef.current) recheck();
 		};
 		const start = () => { if (id === undefined) id = setInterval(check, FRESHNESS_TICK_MS); };
 		const stop = () => { if (id !== undefined) clearInterval(id); id = undefined; };
@@ -64,7 +76,7 @@ export function useComposerMachineState(hostId: string | undefined): ComposerMac
 			if (shouldPoll(state)) { check(); start(); } else stop();
 		});
 		return () => { stop(); sub.remove(); };
-	}, []);
+	}, [getAppState]);
 
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- key covers the state and its words
 	return useMemo(() => current, [key]);

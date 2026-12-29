@@ -106,6 +106,7 @@ func sendWithClientID(t *testing.T, h *harness, text, clientMessageID, providerT
 		},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
 	)
+	awaitTurnSettled(t, h, turn.ID)
 	return turn.ID
 }
 
@@ -201,6 +202,7 @@ func replyWithItem(t *testing.T, h *harness, text, clientMessageID, providerTurn
 		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: providerTurn, ProviderItemID: itemID, Text: reply},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
 	)
+	awaitTurnSettled(t, h, turn.ID)
 	return turn.ID
 }
 
@@ -832,6 +834,11 @@ func TestQueuedWorkWaitsForAnUnsettledRollback(t *testing.T) {
 	}
 	if got := h.conv.sentTexts(); len(got) != 1 {
 		t.Fatalf("sent %q while the rollback was unsettled", got)
+	}
+
+	// Send now says why instead of leaving the message for a later drain.
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("PromoteQueuedTurn err = %v, want the unsettled rollback", err)
 	}
 
 	recorder.block(nil)

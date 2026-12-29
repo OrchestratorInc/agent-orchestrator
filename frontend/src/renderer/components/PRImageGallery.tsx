@@ -7,8 +7,7 @@ export type DescriptionImage = { alt: string; src: string };
 
 /**
  * The description's images, one at a time over the app via the shared
- * `MediaViewer`: full size, stepped through with the arrows, the arrow keys
- * or the background minimap.
+ * `MediaViewer`: full size, stepped through with the arrow keys or the minimap.
  */
 export function PRImageGallery({ images, index, onIndexChange }: {
 	images: DescriptionImage[];

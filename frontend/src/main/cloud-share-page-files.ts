@@ -211,6 +211,8 @@ export interface PageElement {
 /** Elements whose content a browser reads as text, never as markup: a tag written in one loads nothing. */
 const TEXT_ELEMENTS = new Set(["textarea", "title", "xmp", "noembed", "noframes", "iframe"]);
 
+const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?--!?>)/y;
+
 /** Where the end tag of a <script>, <style> or text element named name starts, from from on; -1 when the file ends first. */
 function endTagAt(html: string, name: string, from: number): number {
 	const pattern = new RegExp(`</${name}[\\t\\n\\f\\r />]`, "gi");
@@ -234,9 +236,9 @@ export function pageElements(html: string): PageElement[] {
 		const open = html.indexOf("<", i);
 		if (open === -1) break;
 		if (html.startsWith("<!--", open)) {
-			const close = html.indexOf("-->", open + 4);
-			if (close === -1) break;
-			i = close + 3;
+			HTML_COMMENT.lastIndex = open;
+			if (!HTML_COMMENT.exec(html)) break;
+			i = HTML_COMMENT.lastIndex;
 			continue;
 		}
 		const next = html[open + 1];

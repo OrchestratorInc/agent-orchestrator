@@ -28,7 +28,7 @@ function details(freshness: "fresh" | "stale" = "fresh") {
 function renderTab(props: Partial<ComponentProps<typeof HarnessAccountTab>> = {}) {
 	return render(<HarnessAccountTab details={details()} authWorkflowActive={false} copied={false} diagnosticsExpanded={false}
 		onToggleDiagnostics={vi.fn()} onCopyDiagnostics={vi.fn()} onInstall={vi.fn()} onSelectMethod={vi.fn()} onCopyCommand={vi.fn()} onUpdate={vi.fn()}
-		onLogin={vi.fn()} onLogout={vi.fn()} onVerify={vi.fn()} onCloseAuth={vi.fn()} onRetryAuth={vi.fn()} onTerminalState={vi.fn()} {...props} />);
+		onLogin={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} onVerify={vi.fn()} onCloseAuth={vi.fn()} onRetryAuth={vi.fn()} onTerminalState={vi.fn()} {...props} />);
 }
 
 describe("HarnessAccountTab sign-in row", () => {
@@ -50,7 +50,7 @@ describe("HarnessAccountTab sign-in row", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 		view.rerender(<HarnessAccountTab details={details()} authWorkflowActive={false} signedIn copied={false} diagnosticsExpanded={false}
 			onToggleDiagnostics={vi.fn()} onCopyDiagnostics={vi.fn()} onInstall={vi.fn()} onSelectMethod={vi.fn()} onCopyCommand={vi.fn()} onUpdate={vi.fn()}
-			onLogin={vi.fn()} onLogout={vi.fn()} onVerify={vi.fn()} onCloseAuth={vi.fn()} onRetryAuth={vi.fn()} onTerminalState={vi.fn()} />);
+			onLogin={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} onVerify={vi.fn()} onCloseAuth={vi.fn()} onRetryAuth={vi.fn()} onTerminalState={vi.fn()} />);
 		expect(announcer).toHaveTextContent("Connected");
 		expect(screen.getByRole("button", { name: "Log in again" })).toHaveFocus();
 	});
@@ -88,6 +88,34 @@ describe("HarnessAccountTab diagnostics", () => {
 	it("omits the output block when the capture is only control sequences and a newline", () => {
 		const view = renderTab({ details: withDiagnostics("\x1b[?25l\x1b[0m\n"), diagnosticsExpanded: true });
 		expect(view.container.querySelector("[data-harness-diagnostics] pre")).toBeNull();
+	});
+});
+
+describe("HarnessAccountTab npm install failure", () => {
+	const rawError = "exit status 1";
+	const rawOutput = "npm error code ENOTFOUND\nnpm error network request to https://registry.example.test/goose failed, reason: getaddrinfo ENOTFOUND registry.example.test";
+	function failedNpmInstall(failureCause: InstallJob["failureCause"]) {
+		const job = { agentId: "goose", status: "failed", method: "npm", error: rawError, output: rawOutput, failureCause } as unknown as InstallJob;
+		return describeHarness({
+			agentId: "goose", t: appI18n.t.bind(appI18n) as TFunction, language: "en", job,
+			installed: false, pending: false, readinessPending: false, readinessFailed: false,
+			authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+		});
+	}
+
+	it("summarizes a registry failure and keeps the raw output in diagnostics", () => {
+		renderTab({ details: failedNpmInstall("network"), diagnosticsExpanded: true });
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Couldn't reach the npm registry. Check this machine's network or proxy, then try again.");
+		expect(alert).not.toHaveTextContent(rawError);
+		expect(alert).not.toHaveTextContent("registry.example.test");
+		expect(document.querySelector("[data-harness-diagnostics]")).toHaveTextContent(rawError);
+		expect(document.querySelector("[data-harness-diagnostics] pre")).toHaveTextContent("registry.example.test");
+	});
+
+	it("keeps the existing message for a failure it does not recognize", () => {
+		renderTab({ details: failedNpmInstall("exit_nonzero") });
+		expect(screen.getByRole("alert")).toHaveTextContent(rawError);
 	});
 });
 

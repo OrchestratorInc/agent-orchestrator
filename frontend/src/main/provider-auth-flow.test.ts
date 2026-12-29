@@ -1,7 +1,7 @@
 // @vitest-environment node
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,9 +12,69 @@ import {
 	extractClaudeOAuthToken,
 	findCodexAuthFile,
 	firstExecutable,
+	providerAuthFlow,
 	readClaudeOAuthTokenFromDir,
 	resolveViaLoginShell,
 } from "./provider-auth-flow";
+
+vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
+
+describe("Codex cloud login", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		vi.mocked(spawn).mockReset();
+	});
+
+	it("does not launch a CLI if cancelled before binary discovery finishes", async () => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-codex-cancel-"));
+		try {
+			await writeFile(path.join(dir, "codex"), "", { mode: 0o755 });
+			vi.stubEnv("PATH", dir);
+			const cancellation = new AbortController();
+			const login = providerAuthFlow("codex").authenticate(dir, cancellation.signal);
+			cancellation.abort();
+			await expect(login).rejects.toThrow("cancelled");
+			expect(spawn).not.toHaveBeenCalled();
+			expect(await readdir(dir)).toEqual(["codex"]);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("ignores a cancelled child's late exit and accepts only the new login's file", async () => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-codex-retry-"));
+		try {
+			await writeFile(path.join(dir, "codex"), "", { mode: 0o755 });
+			vi.stubEnv("PATH", dir);
+			const start = async () => {
+				const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
+				const ready = new Promise<string>((resolve) => {
+					vi.mocked(spawn).mockImplementationOnce((_command, _args, options) => {
+						resolve(options!.env!.CODEX_HOME!);
+						return child as unknown as ChildProcess;
+					});
+				});
+				const cancellation = new AbortController();
+				const login = providerAuthFlow("codex").authenticate(dir, cancellation.signal);
+				return { child, cancellation, login, home: await ready };
+			};
+			const first = await start();
+			first.cancellation.abort();
+			await expect(first.login).rejects.toThrow("cancelled");
+			expect(first.child.kill).toHaveBeenCalledTimes(1);
+			const retry = await start();
+			expect(retry.home).not.toBe(first.home);
+			first.child.emit("exit", 1);
+			const secret = JSON.stringify({ tokens: { access_token: "mock" } });
+			await writeFile(path.join(retry.home, "auth.json"), secret);
+			retry.child.emit("exit", 0);
+			await expect(retry.login).resolves.toEqual({ provider: "codex", credentialType: "auth_json", secret });
+			expect(await readdir(dir)).toEqual(["codex"]);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+});
 
 // firstExecutable is the core of the GUI-launched-app PATH fix: it must locate an
 // agent CLI in an install directory that a Finder-launched app's minimal inherited

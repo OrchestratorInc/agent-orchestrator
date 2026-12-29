@@ -23,7 +23,7 @@ func (f *flow) userWorker() domain.SessionID {
 // wantContextOnly checks news reads before the user's-tasks lead and context after it.
 func wantContextOnly(t *testing.T, msg string, news, context []string) {
 	t.Helper()
-	lead := strings.Index(msg, "Context only: tasks the user started themselves.")
+	lead := strings.Index(msg, "Context only: tasks the user started themselves or asked a worker for directly.")
 	if lead < 0 {
 		t.Fatalf("message lacks the context-only lead:\n%s", msg)
 	}
@@ -187,5 +187,22 @@ func TestUserStartedTaskReportsStillReachAV1Orchestrator(t *testing.T) {
 	f.runDue()
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "finished") {
 		t.Fatalf("submissions = %+v, want V1 delivery unchanged", f.delivery.sent)
+	}
+}
+
+func TestV2WakeKeepsUserStartedTaskReportsAsContextOnly(t *testing.T) {
+	r := newOutcomeRig(t)
+	mine, own := r.userWorker(), r.session(domain.KindWorker)
+	r.wantRidesAlong(r.report(mine, domain.ReportBlocked, "my task: which color?"))
+	r.report(own, domain.ReportDone, "orchestrator's task")
+	r.afterGather()
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one wake", r.delivery.sent)
+	}
+	msg := r.delivery.sent[0].message
+	wantContextOnly(t, msg, []string{"What's new:", "orchestrator's task"}, []string{"my task: which color?", "Status:"})
+	why, _, _ := strings.Cut(msg, "\nWake key:")
+	if !strings.HasPrefix(why, "Why you woke:") || strings.Contains(why, string(mine)) || !strings.Contains(why, string(own)) {
+		t.Errorf("why = %q, want only the orchestrator's own worker", why)
 	}
 }

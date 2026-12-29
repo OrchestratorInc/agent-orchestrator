@@ -77,6 +77,34 @@ describe("useCloudSession", () => {
     vi.doUnmock("./bridge");
   });
 
+  it("keeps a newer sign-in when signOut finishes late", async () => {
+    vi.resetModules();
+    const account = { authProvider: "workos", user: { id: "first" } };
+    const next = { ...account, user: { id: "second" } };
+    const done = Promise.withResolvers<void>();
+    let changed!: (s: unknown) => void;
+    vi.doMock("./bridge", () => ({
+      aoBridge: { cloud: {
+        getSession: async () => account,
+        onSessionChanged: (listener: typeof changed) => { changed = listener; return () => undefined; },
+        signOut: () => done.promise,
+      } },
+    }));
+    const { useCloudSession } = await import("./cloud-session");
+    const view = renderHook(() => useCloudSession());
+    await waitFor(() => expect(view.result.current.session).toEqual(account));
+    const signingOut = view.result.current.signOut();
+    await act(async () => {
+      changed(null);
+      changed(next);
+      done.resolve();
+      await signingOut;
+    });
+    expect(view.result.current.session).toEqual(next);
+    view.unmount();
+    vi.doUnmock("./bridge");
+  });
+
   it("drops a read that finishes after a newer session change", async () => {
     vi.resetModules();
     const account = { authProvider: "workos", user: { id: "user-1" } };

@@ -12,14 +12,14 @@ function layoutWidth(button: HTMLButtonElement): number {
 export class ButtonWidthTransition extends Component<Props> {
 	private animation: Animation | undefined;
 
-	getSnapshotBeforeUpdate(previous: Readonly<Props>): number | null {
+	override getSnapshotBeforeUpdate(previous: Readonly<Props>): number | null {
 		const button = this.props.button.current;
 		if (!button || previous.loading === this.props.loading) return null;
 		if (typeof button.animate !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
 		return layoutWidth(button);
 	}
 
-	componentDidUpdate(_previous: Readonly<Props>, _state: unknown, from: number | null) {
+	override componentDidUpdate(_previous: Readonly<Props>, _state: unknown, from: number | null) {
 		const button = this.props.button.current;
 		if (from === null || !button) return;
 		this.animation?.cancel();
@@ -34,7 +34,7 @@ export class ButtonWidthTransition extends Component<Props> {
 		);
 	}
 
-	render() {
+	override render() {
 		return null;
 	}
 }

@@ -38,18 +38,20 @@ export interface UseCloudCpResult {
  */
 export { cloudCpFetch, createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
 
-export function useCloudCp(enabled = true): UseCloudCpResult {
+export function useCloudCp(enabled = true, { bindAccount = false } = {}): UseCloudCpResult {
 	const { settings } = useSettings(undefined, enabled);
 	const { cloudEnabled, loading: gateLoading } = useCloudGate(enabled);
 	const { session, status } = useCloudSession();
 	const baseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const client = useMemo(() => createRendererCloudCpClient(baseUrl), [baseUrl]);
-	const ready = cloudEnabled && status === "authenticated" && baseUrl !== "";
+	const userId = session?.user.id ?? "";
+	const account = bindAccount ? userId : undefined;
+	const client = useMemo(() => createRendererCloudCpClient(baseUrl, account), [baseUrl, account]);
+	const ready = cloudEnabled && status === "authenticated" && baseUrl !== "" && account !== "";
 	return {
 		client,
 		ready,
 		loading: enabled && !ready && (settings === undefined || gateLoading || status === "loading"),
 		baseUrl,
-		userId: session?.user.id ?? "",
+		userId,
 	};
 }

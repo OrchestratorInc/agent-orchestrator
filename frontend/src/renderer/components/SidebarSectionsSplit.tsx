@@ -4,9 +4,9 @@
  *
  * Until the divider is dragged, both wrappers are `display: contents`, so the
  * sections stay rows of the sidebar's grid and share its height exactly as
- * they always have. Once dragged, the Orchestrators section takes at most the
- * chosen height (a short list still takes only its own rows) and Sessions
- * takes the rest; each scrolls inside its own scroller. The CSS clamp in
+ * they always have. Once dragged, the Orchestrators section takes the
+ * chosen height, up to all but Sessions' minimum. Sessions takes the rest. Each
+ * scrolls inside its own scroller. The CSS clamp in
  * `styles.css` (`.sidebar-sections-split`) keeps both at least a header and
  * about one row tall when the window shrinks.
  *
@@ -31,6 +31,8 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
  * `--sidebar-section-min` in `styles.css`.
  */
 export const SIDEBAR_SECTION_MIN_PX = 72;
+/** One more section's 36px header below Sessions. Matches `--sidebar-section-extra` in `styles.css`. */
+const EXTRA_SECTION_PX = 36;
 /** The Orchestrators section's bottom margin (`mb-2`), the gap the divider sits in. */
 const SECTION_GAP_PX = 8;
 /** One arrow key press: about one row. */
@@ -52,35 +54,31 @@ function applySplit(split: HTMLElement, height: number | null) {
 	split.style.setProperty(HEIGHT_VAR, `${height}px`);
 }
 
-/**
- * The Orchestrators section's height now and the most it can take: every row
- * showing, with Sessions keeping its minimum below it.
- */
 function measureOrchestrators(split: HTMLElement | null) {
 	const section = orchestratorsSection(split);
-	if (!section) return null;
-	const rect = section.getBoundingClientRect();
-	const scroller = section.querySelector<HTMLElement>("[data-sidebar-section-scroller]");
-	const natural = rect.height + (scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0);
 	const container = split?.closest<HTMLElement>(".sidebar-sections-container");
-	const room = container ? container.getBoundingClientRect().bottom - rect.top - SECTION_GAP_PX - SIDEBAR_SECTION_MIN_PX : natural;
-	return { height: rect.height, max: Math.max(SIDEBAR_SECTION_MIN_PX, Math.min(natural, room)) };
+	if (!section || !container) return null;
+	const rect = section.getBoundingClientRect();
+	const extra = split?.hasAttribute("data-extra-section") ? EXTRA_SECTION_PX : 0;
+	const room = container.getBoundingClientRect().height - SECTION_GAP_PX - SIDEBAR_SECTION_MIN_PX - extra;
+	return { height: rect.height, max: Math.max(SIDEBAR_SECTION_MIN_PX, room) };
 }
 
 function clampHeight(height: number, max: number) {
 	return Math.round(Math.min(Math.max(height, SIDEBAR_SECTION_MIN_PX), max));
 }
 
-export function SidebarSectionsSplit({ orchestrators, children }: { orchestrators: ReactNode; children: ReactNode }) {
+export function SidebarSectionsSplit({ orchestrators, extraSection = false, children }: { orchestrators: ReactNode; extraSection?: boolean; children: ReactNode }) {
 	const splitRef = useRef<HTMLDivElement>(null);
-	const enabled = orchestrators != null;
+	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
+	const enabled = orchestrators != null && sessionsOpen;
 	const height = useSidebarViewStore((state) => state.orchestratorsHeight);
 	useLayoutEffect(() => {
 		const split = splitRef.current;
 		if (split) applySplit(split, enabled ? height : null);
 	}, [enabled, height]);
 	return (
-		<div ref={splitRef} className="sidebar-sections-split" data-sidebar-sections-split="">
+		<div ref={splitRef} className="sidebar-sections-split" data-extra-section={extraSection ? "" : undefined} data-sidebar-sections-split="">
 			{orchestrators}
 			{enabled ? <SidebarSectionDivider splitRef={splitRef} /> : null}
 			<div className="sidebar-sections-split__rest">{children}</div>

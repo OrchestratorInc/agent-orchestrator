@@ -12,15 +12,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -78,6 +82,11 @@ func (s *fakeStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]domain.SessionRecord(nil), s.sessions...), nil
+}
+
+func (s *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := s.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
 
 func (s *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
@@ -587,6 +596,74 @@ func TestStartAsyncPerformsImmediatePollAndStopsOnCancel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("observer did not exit after context cancellation")
 	}
+}
+
+type signedOutProvider struct {
+	*fakeProvider
+	paths []string
+}
+
+func (p *signedOutProvider) SCMCredentialsAvailable(ctx context.Context) (bool, error) {
+	p.paths = nil
+	for _, name := range []string{"gh", "glab"} {
+		if path, err := forgecli.LookPath(ctx, name); err == nil {
+			p.paths = append(p.paths, path)
+		}
+	}
+	return false, nil
+}
+
+func TestPoll_ReusesForgeShellLookupsAcrossTicks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix login shell")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	t.Setenv("SHELL", filepath.Join(home, "shell"))
+	write := func(name, script string) string {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("shell", `#!/bin/sh
+echo x >> "$HOME/starts"
+export PATH="$HOME/install"
+shift 2
+exec /bin/sh "$@"
+`)
+	now := time.Unix(1, 0)
+	provider := &signedOutProvider{fakeProvider: &fakeProvider{}}
+	obs := New(provider, testStoreWithSession(), &fakeLifecycle{}, Config{Clock: func() time.Time { return now }, Logger: quietSlog()})
+	poll := func(after time.Duration, starts int, paths ...string) {
+		t.Helper()
+		now = now.Add(after)
+		if err := obs.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(home, "starts"))
+		if err != nil || strings.Count(string(data), "x") != starts || !slices.Equal(provider.paths, paths) {
+			t.Fatalf("starts=%q err=%v paths=%v, want %d starts and %v", data, err, provider.paths, starts, paths)
+		}
+	}
+	poll(0, 2)
+	poll(DefaultTickInterval, 2)
+	if err := os.Mkdir(filepath.Join(home, "install"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gh := write("install/gh", "#!/bin/sh\nexit 1\n")
+	glab := write("install/glab", "#!/bin/sh\nexit 1\n")
+	poll(9*time.Minute, 2)
+	poll(DefaultTickInterval, 4, gh, glab)
+	poll(DefaultTickInterval, 4, gh, glab)
+	if err := os.Remove(gh); err != nil {
+		t.Fatal(err)
+	}
+	direct := write("glab", "#!/bin/sh\nexit 1\n")
+	poll(DefaultTickInterval, 4, direct)
 }
 
 func TestPoll_SkipsProviderWhenCredentialsUnavailable(t *testing.T) {
@@ -1889,6 +1966,29 @@ func TestPoll_UnchangedHashesDoNotWriteOrNotify(t *testing.T) {
 	}
 }
 
+type resendLifecycle struct {
+	fakeLifecycle
+	url string
+}
+
+func (l *resendLifecycle) AwaitsCIResend(_ context.Context, prURL string) bool {
+	return prURL == l.url && len(l.observed) == 0
+}
+
+func TestPoll_UnchangedPRIsRelayedOnceWhileItsCIFailureIsOwed(t *testing.T) {
+	store, provider, local := detailsPollFixture(testObs(1))
+	lc := &resendLifecycle{url: local.URL}
+	obs := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
+	for range 2 {
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle observed the unchanged PR %d times, want 1", len(lc.observed))
+	}
+}
+
 // detailsPollFixture is a tracked PR #1 whose stored hashes match obsValue,
 // with a provider that answers obsValue.
 func detailsPollFixture(obsValue ports.SCMObservation) (*fakeStore, *fakeProvider, domain.PullRequest) {
@@ -1981,8 +2081,55 @@ func TestPoll_StoresDetailsReadForAnOtherwiseUnchangedPR(t *testing.T) {
 	if len(w.checks) != 0 || w.reviewMode != ports.ReviewWritePreserve {
 		t.Fatalf("details write touched checks/reviews: checks=%d mode=%v", len(w.checks), w.reviewMode)
 	}
-	if len(lc.observed) != 0 {
-		t.Fatalf("lifecycle notified %d times for a details-only write", len(lc.observed))
+	// Details read late can carry a conversation comment, so the lifecycle
+	// sees them once; its nudges dedupe anything it already sent.
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle notified %d times for a details-only write, want once", len(lc.observed))
+	}
+	// The lifecycle learns the account the agent posts as.
+	if lc.observed[0].Viewer != "alice" {
+		t.Fatalf("observation viewer = %q, want the SCM identity alice", lc.observed[0].Viewer)
+	}
+}
+
+// A relay of late details that fails stays pending, so a later poll that
+// carries no details still runs the lifecycle until it succeeds.
+func TestPoll_RetriesAFailedRelayOfLateDetails(t *testing.T) {
+	obsValue := testObs(1)
+	obsValue.PR.UpdatedAtProvider = time.Unix(50, 0).UTC()
+	store, provider, _ := detailsPollFixture(obsValue)
+	read := obsValue
+	read.PR.Details = &domain.PullRequestDetails{Description: "body"}
+	provider.observations[prKey(testRepo, 1)] = read
+	lc := &fakeLifecycle{err: errors.New("send failed")}
+	obs := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !obs.hasPendingLifecycle(store.writes[0].pr) {
+		t.Fatal("a failed relay of late details was not kept pending")
+	}
+	if got, ok := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; ok {
+		t.Fatalf("repo ETag advanced to %q with the relay still owed", got)
+	}
+	// The details are stored now, so the next read carries none.
+	provider.observations[prKey(testRepo, 1)] = obsValue
+	lc.err = nil
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle ran %d times after the failure cleared, want once", len(lc.observed))
+	}
+	if obs.hasPendingLifecycle(store.writes[0].pr) {
+		t.Fatal("relay still pending after it succeeded")
+	}
+	// Nothing pending: an unchanged poll leaves the lifecycle alone.
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle ran %d times on an unchanged poll, want once", len(lc.observed))
 	}
 }
 
@@ -4604,4 +4751,129 @@ func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
 			t.Fatalf("expected existing PR to be queued for refresh under key %q", key)
 		}
 	})
+}
+
+type subscribedFakeStore struct {
+	*fakeStore
+	subs map[string][]domain.PRSubscription
+}
+
+func (s *subscribedFakeStore) HasActivePRSubscriptionsForPR(_ context.Context, prURL string) (bool, error) {
+	return len(s.subs[prURL]) > 0, nil
+}
+
+func (s *subscribedFakeStore) ListActiveSubscribedPRURLs(_ context.Context) ([]string, error) {
+	var out []string
+	for prURL, subs := range s.subs {
+		if len(subs) > 0 {
+			out = append(out, prURL)
+		}
+	}
+	return out, nil
+}
+
+func (s *subscribedFakeStore) ListActivePRSubscriptionsByPR(_ context.Context, prURL string) ([]domain.PRSubscription, error) {
+	return append([]domain.PRSubscription(nil), s.subs[prURL]...), nil
+}
+
+func (s *subscribedFakeStore) GetPR(_ context.Context, prURL string) (domain.PullRequest, bool, error) {
+	for _, list := range s.prs {
+		for _, pr := range list {
+			if pr.URL == prURL || pr.HTMLURL == prURL {
+				return pr, true, nil
+			}
+		}
+	}
+	return domain.PullRequest{}, false, nil
+}
+
+func TestPRSubscriptionsDiscoverTerminatedOwnerAndBoundGracePolls(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	parentURL := "https://github.com/o/r/pull/100"
+	parentPR := domain.PullRequest{
+		URL:          parentURL,
+		HTMLURL:      parentURL,
+		SessionID:    "parent",
+		Number:       100,
+		Provider:     "github",
+		Host:         "github.com",
+		Repo:         "o/r",
+		SourceBranch: "feat/parent",
+		TargetBranch: "main",
+		HeadSHA:      "sha-parent",
+		CI:           domain.CIUnknown,
+	}
+	base := &fakeStore{
+		sessions: []domain.SessionRecord{
+			{ID: "parent", ProjectID: "p", IsTerminated: true, Metadata: domain.SessionMetadata{Branch: "feat/parent"}},
+			{ID: "child", ProjectID: "p", Metadata: domain.SessionMetadata{Branch: "feat/child"}},
+		},
+		projects: map[string]domain.ProjectRecord{
+			"p": {ID: "p", RepoOriginURL: "https://github.com/o/r.git"},
+		},
+		prs: map[domain.SessionID][]domain.PullRequest{
+			"parent": {parentPR},
+		},
+	}
+	st := &subscribedFakeStore{
+		fakeStore: base,
+		subs: map[string][]domain.PRSubscription{
+			parentURL: {{
+				ID:        "sub_1",
+				SessionID: "child",
+				PRURL:     parentURL,
+				PRNumber:  100,
+				Events:    []domain.PRSubscriptionEvent{domain.PREventCIPassed},
+				Status:    domain.PRSubscriptionActive,
+			}},
+		},
+	}
+	obs := New(&fakeProvider{}, st, &fakeLifecycle{}, Config{Clock: func() time.Time { return now }, Tick: time.Hour, Logger: quietSlog(), CacheMax: 128})
+
+	subjects, _, err := obs.discoverSubjects(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := keyForTrackedPR(parentPR, testRepo)
+	subj := subjects[key]
+	if subj == nil || subj.session.ID != "parent" {
+		t.Fatalf("expected terminated owner's subscribed PR to stay discovered under parent, got %#v", subj)
+	}
+	if obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now) {
+		t.Fatal("ci_passed on CIUnknown must not force unconditional refetches")
+	}
+
+	st.subs[parentURL] = []domain.PRSubscription{{
+		ID:        "sub_2",
+		Baseline:  domain.PRSubscriptionBaseline{NoChecksAt: now, NoChecksHead: parentPR.HeadSHA},
+		SessionID: "child",
+		PRURL:     parentURL,
+		PRNumber:  100,
+		Events:    []domain.PRSubscriptionEvent{domain.PREventCIFinished},
+		Status:    domain.PRSubscriptionActive,
+	}}
+	if !obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now) {
+		t.Fatal("ci_finished on CIUnknown should promote during the no-checks grace window")
+	}
+	now = now.Add(time.Hour)
+	if !obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now.Add(-time.Hour)) {
+		t.Fatal("a grace that ended while no poll ran still needs one read")
+	}
+	if obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now) {
+		t.Fatal("a read after the grace must end the extra polls")
+	}
+
+	parentPR.Merged, parentPR.MetadataHash, parentPR.CIHash = true, "m", "c"
+	base.prs["parent"] = []domain.PullRequest{parentPR}
+	ended := map[string]*subject{key: {session: base.sessions[0], repo: testRepo, known: parentPR, hasPR: true}}
+	refs := func() int {
+		return len(obs.selectRefreshCandidates(context.Background(), ended, map[string]repoGuardState{prKey(testRepo, 0): {result: ports.SCMGuardResult{NotModified: true}}}, nil, nil, nil, now).refs)
+	}
+	if refs() != 1 {
+		t.Fatal("a merged PR with an undelivered watch must be read again")
+	}
+	delete(st.subs, parentURL)
+	if refs() != 0 {
+		t.Fatal("a merged PR without watches must not be read again")
+	}
 }

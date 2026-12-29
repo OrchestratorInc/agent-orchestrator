@@ -76,7 +76,7 @@ describe("retained-stack host routes", () => {
 		const retry = between(web, "retryAfterVerified(() => {", "});");
 		expect(retry).toContain("setError(undefined);");
 		expect(retry).toContain("setAttempt((n) => n + 1);");
-		expect(between(web, "<Pressable onPress={() => {", "retryAfterVerified(() => {")).not.toContain("setError(undefined)");
+		expect(between(web, "onPress={waiting ? undefined : () => {", "retryAfterVerified(() => {")).not.toContain("setError(undefined)");
 		expect(web).toContain("key={`${version}|${pageFile ? \"local\" : \"url\"}|${attempt}`}");
 		expect(web).not.toContain("web.current?.reload()");
 		expect(artifact).not.toMatch(/<ArtifactWeb[^>]*source=/);
@@ -101,7 +101,7 @@ describe("retained-stack host routes", () => {
 	// not yet swiped to) checks when it first loads, not when it mounted.
 	it("checks a picture, a strip tile, a player and a document peek when they first load", () => {
 		const poster = source("./ArtifactPoster.tsx");
-		expectBefore(poster, "const wanted = reached && thumbnail && failedUri !== thumbnail.uri ? thumbnail : undefined;", "const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;");
+		expectBefore(poster, "JSON.stringify([attempt?.id, sourceKey(thumbnail)])", "const picture = useVerifiedFor(backend, request) ? thumbnail : undefined;");
 		const artifact = source("../app/artifact/[sessionId].tsx");
 		const strip = between(artifact, "function StripPreview(", "function PagerTitle(");
 		expectBefore(strip, "backend.imageSource(sessionId, artifact.path, artifact.updatedAt)", "const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;");
@@ -158,13 +158,13 @@ describe("retained-stack host routes", () => {
 	// screen that waited on it spun for good.
 	it("says a machine is offline or refused this phone only by the shared rule, never for a connection an app switch closed", () => {
 		const screens: [path: string, read: string, gate: string, state: string][] = [
-			["../app/preview/[id].tsx", "const app = useApp();", "const machine = !config ? machineState(app) : \"ok\";", "machine"],
-			["../app/artifact/[sessionId].tsx", "const app = useApp();", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
-			["../app/artifacts/[sessionId].tsx", "const app = useApp();", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
+			["../app/preview/[id].tsx", "const appMachine = useAppSelector(machineState);", "const machine = !config ? appMachine : \"ok\";", "machine"],
+			["../app/artifact/[sessionId].tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend && !cloud ? appMachine : \"ok\";", "machine"],
+			["../app/artifacts/[sessionId].tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend && !cloud ? appMachine : \"ok\";", "machine"],
 			["../app/files/[sessionId]/index.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
 			["../app/files/[sessionId]/folder.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
 			["../app/files/[sessionId]/file.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
-			["../app/shell/[handleId].tsx", "const app = useApp();", "const state = !config && !opened ? machineState(app) : \"ok\";", "state"],
+			["../app/shell/[handleId].tsx", "const appMachine = useAppSelector(machineState);", "const state = !config && !opened ? appMachine : \"ok\";", "state"],
 		];
 		// A paired, reachable machine whose connection an app switch closed: the
 		// shared rule reads it as a reconnect, so neither of the branches below
@@ -191,8 +191,9 @@ describe("retained-stack host routes", () => {
 		// The live browser pane, kept on screen through an app switch.
 		const pane = source("./preview/BrowserLivePane.tsx");
 		expect(pane).not.toMatch(CLOSED_CONNECTION_CHECK);
-		expect(pane).toContain("const state = config ? \"ok\" : machineState(app);");
-		expect(pane).toContain("rejectedMachineLine(app.errorStatus)");
+		expect(pane).toContain("const appMachine = useAppSelector(machineState);");
+		expect(pane).toContain("const state = config ? \"ok\" : appMachine;");
+		expect(pane).toContain("rejectedMachineLine(errorStatus)");
 	});
 
 	// The board's copy and the repair Settings offers; never a Retry, which would
@@ -216,6 +217,6 @@ describe("retained-stack host routes", () => {
 		expect(rows).not.toMatch(CLOSED_CONNECTION_CHECK);
 		expect(rows).toContain("hostName: host.name,");
 		const projects = source("../app/(tabs)/(projects)/projects.tsx");
-		expect(projects).toContain("freshness={showMachine ? freshness.get(item.project.hostId) : undefined}");
+		expect(projects).toContain("freshness={showMachine ? freshness.get(item.row.project.hostId) : undefined}");
 	});
 });

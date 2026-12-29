@@ -10,7 +10,7 @@ the Automations page); they are refused to it.
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--timezone <zone>] [--run-as worker|orchestrator] [--only-if-changed] [--delivers-digest] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ao routine pause <id> [--project <project>]
@@ -25,8 +25,9 @@ pause one from the orchestrator's panel.
 Orchestrator V2 name, and `--orchestrator` is an alias of `--project`.
 
 `--schedule` is a 5-field cron expression (minute hour day-of-month month
-day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`. A
-routine runs at most once every 15 minutes. The instruction is up to 1000
+day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`, or
+in `--timezone` (an IANA name such as `Europe/London`) when the user names
+another zone ("9 am London time"). A routine runs at most once every 15 minutes. The instruction is up to 1000
 characters.
 
 ## Who runs it
@@ -79,17 +80,16 @@ characters.
 
 ## Briefs that deliver the digest
 
-A routine with `deliversDigest: true` in the project's config, such as a morning
-brief, first sends the user their waiting background updates, then
-runs. It sends nothing extra when the digest is off or empty.
-
-`ao routine add` cannot set `deliversDigest`. Removing such a routine and adding
-it again loses the setting, so tell the user before you change one that way.
+A routine added with `--delivers-digest` (`deliversDigest: true` in the
+project's config), such as a morning brief, first sends the user their waiting
+background updates, then runs. It sends nothing extra when the digest is off or
+empty. Removing such a routine and adding it again keeps the setting only when
+you pass `--delivers-digest` again.
 
 ## Example
 
 ```bash
-ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" \
+ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" --delivers-digest \
   "Summarize what each worker did overnight and what needs me"
 ao routine list my-project
 ao routine remove rt_3f9a2c1d7e

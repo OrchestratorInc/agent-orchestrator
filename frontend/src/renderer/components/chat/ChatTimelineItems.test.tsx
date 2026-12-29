@@ -8,6 +8,8 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
+	formatMessageTimestamp,
+	formatTime,
 	HumanMessage,
 	BubbleReplies,
 	LiveResponseStatus,
@@ -24,7 +26,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import type { ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
@@ -878,10 +880,24 @@ describe("AssistantMessage streaming", () => {
 			<AssistantMessage message={message({ createdAt: yesterday, streaming: false })} showCopy />,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent Yesterday · ${formatTime(yesterday)}`)).toBeInTheDocument();
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
 		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatMessageTimestamp(older)}`)).toBeInTheDocument();
+	});
+
+	it("formats message times with the date on any day but today", () => {
+		const now = new Date(2026, 11, 2, 15, 0);
+		const at = (year: number, month: number, day: number) => new Date(year, month, day, 9, 30);
+		// The runtime locale picks the order and separators, so build each expected label with it.
+		const expected = (date: Date, parts: Intl.DateTimeFormatOptions) =>
+			new Intl.DateTimeFormat(undefined, { ...parts, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+		const shown = (date: Date) => formatMessageTimestamp(date.toISOString(), now);
+
+		expect(shown(at(2026, 11, 2))).toBe(expected(at(2026, 11, 2), {}));
+		expect(formatMessageTimestamp(at(2026, 11, 1).toISOString(), now, "de")).toMatch(/^Gestern · /);
+		expect(shown(at(2026, 10, 28))).toBe(expected(at(2026, 10, 28), { month: "short", day: "numeric" }));
+		expect(shown(at(2025, 10, 28))).toBe(expected(at(2025, 10, 28), { year: "numeric", month: "short", day: "numeric" }));
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
@@ -1250,6 +1266,151 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
+	it("keeps image bytes out of expanded MCP output and preserves accompanying text", () => {
+		const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+		const image = { type: "image", mimeType: "image/png", data };
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const blocks = [
+			image,
+			{ ...image, data: `data:image/png;base64,${data}` },
+			{ type: "content", content: { ...image, text: "Legend" } },
+			{ type: "image", mimeType: "image/jpeg", bytes: 2048 },
+			...content("Summary"),
+		];
+		const { container } = render(
+			<ActivityRow activity={{
+				...base, id: "chart", status: "completed", summary: "Chart",
+				detail: {
+					content: blocks,
+					result: {
+						content: [
+							{ source: { media_type: "image/png", data } },
+							{ type: "image", mimeType: "image/tiff", data: tiff, bytes: 123, source: { type: "base64", media_type: "image/png", data } },
+							{ ...image, source: { type: "base64", media_type: "image/tiff", data: tiff, truncated: true } },
+						],
+						page: 2,
+					},
+				},
+			}} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Chart/ }));
+		expect(container.textContent).not.toContain("iVBOR");
+		expect(container.textContent).toContain('"page": 2');
+		expect(screen.getByText("image/jpeg (2 KB)")).toBeInTheDocument();
+		expect(container.querySelector('[data-tool-box="output"] pre')?.textContent).toBe("Legend\nSummary");
+		const images = screen.getAllByRole("img");
+		expect(container.textContent).not.toContain(tiff);
+		expect(images).toHaveLength(6);
+		for (const image of images) {
+			expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
+			expect(image).toHaveAttribute("alt", "image/png (68 B)");
+		}
+		fireEvent.error(images[0]!);
+		expect(screen.getByText("image/png (68 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("iVBOR");
+	});
+
+	it("removes inline bytes from structured results without losing metadata or inventing a missing size", () => {
+		const data = "iVBORw0KGgo=";
+		const chart = { uri: "file:///chart.png", mimeType: "image/png" };
+		const other = { type: "resource", resource: { uri: "file:///note.txt", mimeType: "text/plain", blob: "YWJj" } };
+		const result = {
+			truncated: true, bytes: 16384,
+			content: [{ type: "image", mimeType: "image/jpeg" }, { type: "resource", resource: { ...chart, blob: data } }, other],
+			structuredContent: {
+				preview: { type: "image", mimeType: "image/png", data, _meta: { page: 2 } },
+				source: { media_type: "image/png", uri: "file:///input.png" },
+				output: "Detected invoice", confidence: 0.97,
+			},
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "invoice", status: "completed", summary: "Invoice", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Invoice/ }));
+		expect(screen.getAllByRole("img").map((image) => image.getAttribute("src"))).toEqual(Array(2).fill(`data:image/png;base64,${data}`));
+		expect(screen.getByText("image/jpeg")).toBeInTheDocument();
+		expect(container.textContent).toContain("16 KB");
+		expect(container.textContent).not.toContain(data);
+		expect(JSON.parse(container.querySelector("pre code")!.textContent!)).toEqual({
+			content: [{ type: "resource", resource: chart }, other],
+			structuredContent: { ...result.structuredContent, preview: { _meta: { page: 2 } } },
+		});
+	});
+
+	it("recognizes a JSON text copy of structured images without discarding unrelated asset data", () => {
+		const data = "iVBORw0KGgo=";
+		const source = { type: "sensor", data: "camera" };
+		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
+		const references = [
+			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
+			{ type: "image", uri: "file:///input.png", mimeType: "image/png", bytes: 1087 },
+			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			{ type: "image", mimeType: "image/png", data: "assets/chart" },
+			{ type: "image", mimeType: "image/png", data: "logo" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/" },
+			{ type: "image", mimeType: "image/png", data: "//server/share" },
+			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
+		];
+		const deep = JSON.parse("[".repeat(510) + "0" + "]".repeat(510));
+		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references, deep };
+		const mirror = { type: "text", text: JSON.stringify(structuredContent) };
+		const result = { structuredContent, content: [mirror, { type: "content", content: mirror }, { type: "text", text: "Summary" }] };
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "capture", status: "completed", summary: "Capture", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Capture/ }));
+		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(container.textContent).not.toContain(data);
+		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
+		expect(JSON.stringify(kept.structuredContent)).toBe(JSON.stringify({ preview: { source }, asset, references, deep }));
+		expect(kept.content[0].text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[1].content.text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[2]).toEqual({ type: "text", text: "Summary" });
+	});
+
+	it("preserves deeply nested fields and omits unsupported image bytes", () => {
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const svg = btoa("<svg></svg>");
+		const deep = JSON.parse("[".repeat(1500) + '"retained"' + "]".repeat(1500));
+		const result = {
+			content: [
+				{ type: "image", mimeType: "image/svg+xml", data: svg },
+				{ type: "image", mimeType: "image/png", data: "/wAAAA==" },
+				{ source: { type: "base64", media_type: "image/tiff", data: "////" } },
+				{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			],
+			structuredContent: { deep, preview: { type: "image", mimeType: "image/tiff", data: tiff } },
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "archive", status: "completed", summary: "Archive", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Archive/ }));
+		expect(screen.queryByRole("img")).toBeNull();
+		expect(screen.getByText("image/tiff (3 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("////");
+		expect(screen.getByText("image/tiff (123 B)")).toBeInTheDocument();
+		expect(screen.getByText("image/svg+xml (11 B)")).toBeInTheDocument();
+		expect(container.textContent).toContain("/api/images/1234");
+		expect(container.textContent).toContain("retained");
+		expect(container.textContent).not.toContain("/wAAAA==");
+		expect(container.textContent).not.toContain(tiff);
+		expect(container.textContent).not.toContain(svg);
+	});
+
+	it("keeps text and unified diffs in their respective output views", () => {
+		const { container } = render(
+			<>
+				<ActivityRow activity={{ ...base, id: "text", status: "completed", summary: "Summary", detail: { content: content("Done") } }} />
+				<ActivityRow activity={{ ...base, id: "diff", status: "completed", summary: "Patch", detail: { content: content("@@ -1 +1 @@\n-old\n+new") } }} />
+			</>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+		fireEvent.click(screen.getByRole("button", { name: /Patch/ }));
+		expect(container.querySelector("pre code")?.textContent).toBe("Done");
+		expect([...container.querySelectorAll("[data-tool-diff-row]")].map((row) => row.textContent?.trim())).toEqual(["@@ -1 +1 @@", "-old", "+new"]);
+	});
+
 	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
 		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
 		render(
@@ -1335,6 +1496,27 @@ describe("TurnActions", () => {
 			</TooltipProvider>,
 		);
 		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("orchestratorTellText", () => {
+	const target = "ao://sessions/orchestrators-issue-triage/orchestrators-issue-triage-13/artifacts/pr-12322-before-after.png";
+	it("rejoins a tell that was cut inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and…", `after](${target}).\n\nThe V2 pickers changed.`))
+			.toBe(`Nothing merged: [before and after](${target}).\n\nThe V2 pickers changed.`);
+	});
+	it("rejoins a tell that ended on a line break inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and", `after](${target}).`)).toBe(`Nothing merged: [before and\nafter](${target}).`);
+	});
+	it("rejoins a tell that was cut inside a link's target", () => {
+		const head = `${"a".repeat(204)} [shot](ao://sessions/orchestrators-`;
+		expect([...head]).toHaveLength(240);
+		expect(orchestratorTellText(`${head}…`, "issue-triage/s/artifacts/a.png) is up.")).toBe(`${head}issue-triage/s/artifacts/a.png) is up.`);
+	});
+	it("keeps a whole tell and its detail as two paragraphs", () => {
+		expect(orchestratorTellText(`See [the shot](${target}).`, "More [here](https://example.com).")).toBe(`See [the shot](${target}).\n\nMore [here](https://example.com).`);
+		expect(orchestratorTellText("A long sentence that was cut…", "short] (not a link)")).toBe("A long sentence that was cut…\n\nshort] (not a link)");
+		expect(orchestratorTellText("Only a tell.")).toBe("Only a tell.");
 	});
 });
 
