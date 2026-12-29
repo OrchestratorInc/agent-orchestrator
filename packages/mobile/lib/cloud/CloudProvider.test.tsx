@@ -692,4 +692,18 @@ describe("CloudProvider", () => {
 		await reResolve();
 		expect(latest?.connections).toEqual(saved);
 	});
+
+	it("notices Cloud offering or withdrawing Grok when the app comes back or the logins are read again", async () => {
+		fixtures.polling = true;
+		await mount();
+		expect(latest?.chatHarnesses).not.toContain("grok");
+
+		fixtures.client.getMe.mockImplementation(async () => me("a", { chatHarnesses: ["codex", "grok"] }));
+		await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
+		expect(latest?.chatHarnesses).toEqual(["codex", "grok"]);
+
+		fixtures.client.getMe.mockImplementation(async () => me("a", { chatHarnesses: ["codex"] }));
+		await act(async () => { await latest?.refreshConnections(); });
+		expect(latest?.chatHarnesses).toEqual(["codex"]);
+	});
 });

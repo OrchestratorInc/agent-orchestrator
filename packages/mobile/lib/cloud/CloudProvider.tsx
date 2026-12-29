@@ -356,7 +356,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 	}, [client, fail, readProjects]);
 
-	const refreshConnections = useCallback(async () => {
+	const readConnections = useCallback(async () => {
 		const own = generation.current;
 		if (!orgRef.current) return;
 		try {
@@ -370,6 +370,20 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			fail(cause, own);
 		}
 	}, [client, fail]);
+
+	const refreshOffered = useCallback(async () => {
+		const own = generation.current;
+		if (!orgRef.current) return;
+		try {
+			const next = await client.getMe();
+			if (own !== generation.current) return;
+			meRef.current = next;
+			setMe((current) => keepUnchanged(current, next));
+		} catch (cause) {
+			fail(cause, own);
+		}
+	}, [client, fail]);
+	const refreshConnections = useCallback(async () => { await Promise.all([refreshOffered(), readConnections()]); }, [readConnections, refreshOffered]);
 
 	const refreshNotifications = useCallback(async () => {
 		const current = orgRef.current;
@@ -459,7 +473,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			orgRef.current = nextOrg;
 			setError(null);
 			setStatus("ready");
-			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
+			await Promise.all([refreshProjects(), refreshSessions(), readConnections(), refreshNotifications(), refreshShared()]);
 			void refreshPeople();
 			// Signed out or another account meanwhile: not this account's to register.
 			if (own === generation.current && !signingOut.current) syncCloudPush();
@@ -468,7 +482,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
+	}, [client, readConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
 	resolveRef.current = resolve;
 
 	// The account's last board, shown while sign-in and the first reads are
@@ -589,11 +603,14 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (!shouldPoll(next)) return;
 			tick();
 			// Projects change rarely, so they are read on return and not on the timer.
-			if (next === "active") void refreshProjects();
+			if (next === "active") {
+				void refreshProjects();
+				void refreshOffered();
+			}
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
+	}, [refreshNotifications, refreshOffered, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
 
 	const refreshSessionsRef = useRef(refreshSessions);
 	refreshSessionsRef.current = refreshSessions;

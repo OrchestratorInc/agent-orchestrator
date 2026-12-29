@@ -75,6 +75,7 @@ type Flow =
 	| { kind: "paste"; method: CloudCredentialMethod }
 	| { kind: "claude"; method: CloudCredentialMethod; login: ClaudeLogin; attempt: number }
 	| { kind: "codex"; method: CloudCredentialMethod; device: CodexDeviceCode; saving?: boolean };
+const CHOOSE: Flow = { kind: "choose" };
 
 /** What the field holding a pasted credential is called. */
 function fieldLabel(method: CloudCredentialMethod): string {
@@ -129,7 +130,10 @@ export default function CloudAgentScreen() {
 	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
 	const agent = String(raw ?? "");
 	const { status, error: cloudError, client, account, chatHarnesses, savedConnections, connectionsLoaded, refresh, refreshConnections } = useCloud();
-	const [flow, setFlow] = useState<Flow>({ kind: "choose" });
+	// Cloud stopped offering the agent: its saved login can only be removed.
+	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
+	const [startedFlow, setFlow] = useState<Flow>(CHOOSE);
+	const flow = withdrawn ? CHOOSE : startedFlow;
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
 	// Which row's action is running, so that row alone shows the spinner.
@@ -167,7 +171,7 @@ export default function CloudAgentScreen() {
 		codexAbort.current?.abort();
 		browserCancel.current?.();
 		setBusy(false);
-		setFlow({ kind: "choose" });
+		setFlow(CHOOSE);
 	}, [accountId]);
 
 	const titleScreen = useMemo(() => <Stack.Screen options={{ title: label }} />, [label]);
@@ -233,8 +237,6 @@ export default function CloudAgentScreen() {
 	}
 
 	const state = connectionsLoaded ? agentConnectionState(savedConnections, agent) : null;
-	// Cloud stopped offering the agent: its saved login can only be removed.
-	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
 	if (withdrawn && state === "none") {
 		return page(<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}><EmptyState icon="error" title={`Orchestrator Cloud doesn't run ${label}`} /></View>);
 	}
@@ -271,7 +273,7 @@ export default function CloudAgentScreen() {
 
 	const backToChoose = () => {
 		endAttempt();
-		setFlow({ kind: "choose" });
+		setFlow(CHOOSE);
 		setSecret("");
 		setError(null);
 	};
@@ -394,7 +396,7 @@ export default function CloudAgentScreen() {
 		if (!hasCodeSignIn(agent)) {
 			// Reached from a browser sign-in whose listener couldn't start: that
 			// step's run() no longer owns the attempt, so busy is cleared here.
-			setFlow({ kind: "choose" });
+			setFlow(CHOOSE);
 			setBusy(false);
 			haptics.error();
 			setError(`${provider} sign-in couldn't start on this phone. Try again.`);

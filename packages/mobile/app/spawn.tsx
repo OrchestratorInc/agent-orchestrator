@@ -43,7 +43,7 @@ import { fastModelName, fastPendingKey, useLearnedFastModels } from "../lib/chat
 import { offersUltracode, ultracodeKey, withUltracode } from "../lib/chat/ultracode";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachments";
-import { connectedAgents } from "../lib/cloud/agents";
+import { cloudAgentOffered, connectedAgents } from "../lib/cloud/agents";
 import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
 import { canManageCredits, cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
@@ -923,6 +923,14 @@ function SpawnPage() {
 	// A cleared catalog is not loaded any more: picking the same agent or
 	// project again (A, B, then A) loads it again rather than leaving it empty.
 	const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };
+	const agentWithdrawn = cloudSelected && cloudState.connectionsLoaded && !cloudAgentOffered(harness, cloudState.chatHarnesses);
+	useEffect(() => {
+		if (!agentWithdrawn) return;
+		resetModelSource();
+		setAgentTouched(false);
+		setHarness("");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the picked agent stops being offered
+	}, [agentWithdrawn]);
 	// Clears what was chosen for the machine being left: a project id is never
 	// carried across machines. Shared by a pick by hand and the page's own choice.
 	const resetHostChoice = () => {

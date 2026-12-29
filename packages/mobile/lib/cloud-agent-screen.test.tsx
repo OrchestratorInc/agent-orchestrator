@@ -300,6 +300,19 @@ describe("Cloud coding agent: Grok", () => {
 		expect(has("cloud-agent-disconnect")).toBe(true);
 	});
 
+	it("closes an open key form, saving nothing, when Cloud stops offering Grok", async () => {
+		fixtures.connections = [saved];
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-grok-api-key").props.onPress(); });
+		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText("grok_key"); });
+		fixtures.chatHarnesses = ["codex"];
+		await act(async () => { tree.update(<CloudAgentScreen />); });
+		expect(has("cloud-agent-secret")).toBe(false);
+		expect(has("cloud-agent-submit")).toBe(false);
+		expect(row(tree, "cloud-agent-status").props.value).toBe("Unavailable");
+		expect(fixtures.client.putProviderConnection).not.toHaveBeenCalled();
+	});
+
 	it("opens no login page for Grok where Cloud doesn't offer it", async () => {
 		fixtures.chatHarnesses = ["codex"];
 		await act(async () => { tree = create(<CloudAgentScreen />); });
