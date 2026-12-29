@@ -74,9 +74,10 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
-		QueueWhenBusy: req.QueueWhenBusy, PickedByPerson: access.IsPerson(ctx),
+		QueueWhenBusy: req.QueueWhenBusy,
 		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
 	}
+	request.PickedByPerson = access.IsPerson(ctx)
 	warnings, err := c.checkSwitchPicks(ctx, &request)
 	if err != nil {
 		writeProviderSwitchError(w, r, err)
