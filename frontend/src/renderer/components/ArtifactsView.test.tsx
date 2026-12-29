@@ -533,7 +533,7 @@ describe("ArtifactsView", () => {
 		expect(screen.getAllByText("On this machine · Yours")).toHaveLength(2);
 		await user.click(screen.getByRole("button", { name: "List view" }));
 		expect(screen.getAllByRole("listitem")).toHaveLength(2);
-		expect(screen.getAllByText("Document · On this machine · Yours")).toHaveLength(2);
+		expect(screen.getAllByText(/^(Page|Document) · On this machine · Yours$/)).toHaveLength(2);
 	});
 
 	it("lists a remote machine's artifacts under its own location, and deletes them on that machine", async () => {

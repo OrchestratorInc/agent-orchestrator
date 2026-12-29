@@ -491,10 +491,10 @@ describe("SessionArtifactsView", () => {
 		const privateMark = within(card(/^Notes/)).getByRole("img", { name: "Shared privately" });
 		expect(privateMark).toHaveClass("text-status-in-review");
 		expect(privateMark.querySelector("svg")).toHaveClass("icon-link");
-		const publicMark = within(card(/^report\.html/)).getByRole("img", { name: "Published" });
+		const publicMark = within(card(/^Report/)).getByRole("img", { name: "Published" });
 		expect(publicMark).toHaveClass("text-success");
 		expect(publicMark.querySelector("svg")).toHaveClass("icon-globe");
-		expect(within(card(/^plan\.md/)).queryByRole("img")).toBeNull();
+		expect(within(card(/^Plan/)).queryByRole("img")).toBeNull();
 		shareAccessMock.current = new Map();
 	});
 

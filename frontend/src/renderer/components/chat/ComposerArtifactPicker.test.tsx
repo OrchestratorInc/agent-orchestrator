@@ -69,7 +69,7 @@ describe("ArtifactMenuPanel", () => {
 		recordArtifactOpened(artifactKey(deck));
 		renderMenu();
 		const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent ?? "");
-		const names = items.filter((text) => /(Page|Spreadsheet|PDF) ·/.test(text));
+		const names = items.filter((text) => /Board deck|Pricing analysis|Churn q3/.test(text));
 		// Just opened leads; then by newest change.
 		expect(names[0]).toContain("Board deck");
 		expect(names[1]).toContain("Pricing analysis");
