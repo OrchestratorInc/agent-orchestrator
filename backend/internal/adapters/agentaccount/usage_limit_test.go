@@ -449,7 +449,7 @@ echo '{"type":"control_response","response":{"subtype":"success","request_id":"a
 
 func TestUsageDropsMalformedResetsWithoutLosingSiblings(t *testing.T) {
 	now := time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
-	for _, raw := range []string{`"tomorrow"`, `"2026-02-31T02:03:04Z"`, `123`, `""`} {
+	for _, raw := range []string{`"tomorrow"`, `"2026-02-31T02:03:04Z"`, `"2026-08-03T10:00:00+24:00"`, `123`, `""`} {
 		t.Run("agy/"+raw, func(t *testing.T) {
 			var data agyUsageData
 			if err := json.Unmarshal([]byte(`{"groups":[{"buckets":[
