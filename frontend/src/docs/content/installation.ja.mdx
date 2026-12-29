@@ -1,14 +1,14 @@
 ---
 title: インストール
 description: Orchestrator のデスクトップアプリまたは CLI だけをインストールし、コーディングツールを接続します。
-translatedFrom: b2e13be55ddb
+translatedFrom: 347a0afe1128
 ---
 
 最新の安定版デスクトップビルドは、[Orchestrator の公式ダウンロードページ](https://orchestrator.inc/download/)から入手してください。ナイトリービルドとモバイルアプリもこのページにあります。デスクトップのパッケージを直接入手したい場合は、以下から選んでください。
 
 <InstallDownloads />
 
-インストール済みなら[エージェントを設定](#set-up-orchestrator)します。Windows x64 ではデスクトップアプリに[同梱の `ao.exe`](#where-the-ao-command-is) を使います。macOS と Linux では [CLI だけをインストール](#install-the-cli-only)することもできます。
+インストール済みなら[エージェントを設定](#set-up-orchestrator)します。Windows（x64 / arm64）ではデスクトップアプリに[同梱の `ao.exe`](#where-the-ao-command-is) を使います。macOS と Linux では [CLI だけをインストール](#install-the-cli-only)することもできます。
 
 <span id="prerequisites" />
 ## 前提条件
@@ -29,7 +29,7 @@ translatedFrom: b2e13be55ddb
 <span id="install-and-open-the-desktop-app" />
 ### デスクトップアプリをインストールして開く
 
-macOS ではチップに合うディスクイメージを開き、アプリを「アプリケーション」にドラッグします。Windows ではインストーラーを実行します。Linux では対応する `.deb` または `.rpm` をインストールするか、AppImage に実行権限を付けて起動します。迷ったら[対応環境](/platforms)を確認してください。
+macOS ではチップに合うディスクイメージを開き、アプリを「アプリケーション」にドラッグします。Windows ではプロセッサに合う x64 または arm64 のインストーラーを選んで実行します。Linux では対応する `.deb` または `.rpm` をインストールするか、AppImage に実行権限を付けて起動します。迷ったら[対応環境](/platforms)を確認してください。
 
 **Orchestrator** を開くとローカルのデーモンが起動します。アカウント画面が表示されたら、ローカルで使うには **Not now** を選べます。Orchestrator へのサインインは、GitHub やコーディングエージェントへのサインインとは別です。
 
@@ -76,7 +76,7 @@ Chat に対応しているかどうかは、ハーネスとそのインストー
 <span id="add-a-project" />
 ### プロジェクトを追加する
 
-**New project** では **Open a local folder** を選びます。**New orchestrator** では、表示に応じて **Create orchestrator** → **Open a local folder** または **Start from scratch** → **Add a local folder** と進みます。[最初のデスクトップタスク](/quickstart)で回答を確認します。すでにリポジトリを開いている場合は[プロンプトに進みます](/quickstart#send-the-first-prompt)。
+**New project** では **Open a local folder** を選びます。v0.16.3 の **New orchestrator** では **Start from scratch** を選び、名前と目標を確認してから **Add a local folder** を選びます。[最初のデスクトップタスク](/quickstart)で回答を確認します。すでにリポジトリを開いている場合は[プロンプトに進みます](/quickstart#send-the-first-prompt)。
 
 </Step>
 </Steps>
@@ -90,9 +90,9 @@ Chat に対応しているかどうかは、ハーネスとそのインストー
 <span id="install-the-cli-only" />
 ## CLI だけをインストールする
 
-v0.16.2 では macOS と Linux 向けに arm64 と x64 の CLI パッケージが提供されています。Linux arm64 では CLI を使います。インストーラーはパッケージの SHA-256 を確認して `~/.ao/host` に展開し、`~/.local/bin/ao` にランチャーを作成します。`sudo` は不要です。
+v0.16.3 では macOS と Linux 向けに arm64 と x64 の CLI パッケージが提供されています。Linux arm64 では CLI を使います。インストーラーはパッケージの SHA-256 を確認して `~/.ao/host` に展開し、`~/.local/bin/ao` にランチャーを作成します。`sudo` は不要です。
 
-Windows 用のホスト ZIP はこのリリースに含まれません。Windows x64 では以下のインストールコマンドを省略し、[デスクトップアプリに同梱の CLI](#where-the-ao-command-is) を使ってください。
+Windows 用のホスト ZIP はこのリリースに含まれません。Windows（x64 / arm64）では以下のインストールコマンドを省略し、[デスクトップアプリに同梱の CLI](#where-the-ao-command-is) を使ってください。
 
 macOS と Linux では:
 
@@ -151,7 +151,7 @@ brew install --cask agent-orchestrator
 
 デスクトップアプリには `ao` CLI が同梱されています。通常のデスクトップでの利用には必要ありませんが、スクリプトやコーディングエージェントが Orchestrator を操作するときに使います。
 
-Windows x64 ではデスクトップアプリをインストールしても `ao.exe` は `PATH` に追加されません。ユーザーごとの既定の場所にインストールした場合は、PowerShell で次のように確認します。
+Windows（x64 / arm64）ではデスクトップアプリをインストールしても `ao.exe` は `PATH` に追加されません。ユーザーごとの既定の場所にインストールした場合は、PowerShell で次のように確認します。
 
 ```powershell
 $ao = "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"

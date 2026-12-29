@@ -1,14 +1,14 @@
 ---
 title: 安装
 description: 安装 Orchestrator 桌面应用或单独安装 CLI，并连接编程工具。
-translatedFrom: b2e13be55ddb
+translatedFrom: 347a0afe1128
 ---
 
 如需最新的稳定版桌面构建，请从 [Orchestrator 官方下载页面](https://orchestrator.inc/download/)开始。该页面还列出了每夜构建和移动应用。如果你想直接获取桌面安装包，请从下面选择：
 
 <InstallDownloads />
 
-已安装？请[设置编程代理](#set-up-orchestrator)。在 Windows x64 上，使用桌面应用[自带的 `ao.exe`](#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](#install-the-cli-only)。
+已安装？请[设置编程代理](#set-up-orchestrator)。在 Windows（x64 或 arm64）上，使用桌面应用[自带的 `ao.exe`](#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](#install-the-cli-only)。
 
 <span id="prerequisites" />
 ## 前提条件
@@ -29,7 +29,7 @@ translatedFrom: b2e13be55ddb
 <span id="install-and-open-the-desktop-app" />
 ### 安装并打开桌面应用
 
-在 macOS 上，打开适合你芯片的磁盘映像，将应用拖入“应用程序”。在 Windows 上运行安装程序。在 Linux 上安装匹配的 `.deb` 或 `.rpm`，或给 AppImage 添加执行权限后运行。如有疑问，请查看[平台支持](/platforms)。
+在 macOS 上，打开适合你芯片的磁盘映像，将应用拖入“应用程序”。在 Windows 上，选择与处理器匹配的 x64 或 arm64 安装程序并运行。在 Linux 上安装匹配的 `.deb` 或 `.rpm`，或给 AppImage 添加执行权限后运行。如有疑问，请查看[平台支持](/platforms)。
 
 打开 **Orchestrator** 后，本地守护进程会自动启动。如果看到账户页面，可选择 **Not now** 在本机工作。登录 Orchestrator 与登录 GitHub 或编程代理是分开的。
 
@@ -76,7 +76,7 @@ macOS 和 Linux 内置的 Unreal Agent 需要配置提供方。它在 Chat 中�
 <span id="add-a-project" />
 ### 添加项目
 
-在 **New project** 中选择 **Open a local folder**。在 **New orchestrator** 中，根据界面提示选择 **Create orchestrator** → **Open a local folder** 或 **Start from scratch** → **Add a local folder**。请按[第一个桌面任务](/quickstart)的步骤核对代理的回答。如果仓库已打开，请[直接查看提示词](/quickstart#send-the-first-prompt)。
+在 **New project** 中选择 **Open a local folder**。在 v0.16.3 的 **New orchestrator** 中，选择 **Start from scratch**，确认名称和目标后再选择 **Add a local folder**。请按[第一个桌面任务](/quickstart)的步骤核对代理的回答。如果仓库已打开，请[直接查看提示词](/quickstart#send-the-first-prompt)。
 
 </Step>
 </Steps>
@@ -90,9 +90,9 @@ macOS 和 Linux 内置的 Unreal Agent 需要配置提供方。它在 Chat 中�
 <span id="install-the-cli-only" />
 ## 只安装 CLI
 
-v0.16.2 为 macOS 和 Linux 提供 arm64 和 x64 的独立 CLI 包。Linux arm64 只能使用 CLI。安装脚本会校验包的 SHA-256，安装到 `~/.ao/host`，并在 `~/.local/bin/ao` 创建启动器。无需 `sudo`。
+v0.16.3 为 macOS 和 Linux 提供 arm64 和 x64 的独立 CLI 包。Linux arm64 只能使用 CLI。安装脚本会校验包的 SHA-256，安装到 `~/.ao/host`，并在 `~/.local/bin/ao` 创建启动器。无需 `sudo`。
 
-此版本没有 Windows 主机 ZIP 包。在 Windows x64 上，请跳过下方的安装命令，使用[桌面应用自带的 CLI](#where-the-ao-command-is)。
+此版本没有 Windows 主机 ZIP 包。在 Windows（x64 或 arm64）上，请跳过下方的安装命令，使用[桌面应用自带的 CLI](#where-the-ao-command-is)。
 
 在 macOS 和 Linux 上：
 
@@ -151,7 +151,7 @@ brew install --cask agent-orchestrator
 
 桌面应用自带 `ao` CLI。日常使用桌面应用不需要它，但脚本和编程代理会用它来操作 Orchestrator。
 
-在 Windows x64 上，桌面安装程序不会将 `ao.exe` 加入 `PATH`。如果按默认设置为当前用户安装，请在 PowerShell 中检查应用自带的 CLI。
+在 Windows（x64 或 arm64）上，桌面安装程序不会将 `ao.exe` 加入 `PATH`。如果按默认设置为当前用户安装，请在 PowerShell 中检查应用自带的 CLI。
 
 ```powershell
 $ao = "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"

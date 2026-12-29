@@ -7,7 +7,7 @@ For the latest stable desktop build, start at the [official Orchestrator downloa
 
 <InstallDownloads />
 
-Already installed? [Set up a coding agent](#set-up-orchestrator). On Windows x64, use the desktop app and its [bundled `ao.exe`](#where-the-ao-command-is). On macOS and Linux, you can also [install the CLI only](#install-the-cli-only).
+Already installed? [Set up a coding agent](#set-up-orchestrator). On Windows x64 and arm64, use the desktop app and its [bundled `ao.exe`](#where-the-ao-command-is). On macOS and Linux, you can also [install the CLI only](#install-the-cli-only).
 
 ## Prerequisites
 
@@ -25,7 +25,7 @@ Already installed? [Set up a coding agent](#set-up-orchestrator). On Windows x64
 
 ### Install and open the desktop app
 
-On macOS, open the disk image for your chip and drag the app to Applications. On Windows, run the installer. On Linux, install the matching `.deb` or `.rpm`, or mark the AppImage executable and run it. [Check platform support](/platforms) if you’re unsure.
+On macOS, open the disk image for your chip and drag the app to Applications. On Windows, choose the x64 or arm64 installer for your processor and run it. On Linux, install the matching `.deb` or `.rpm`, or mark the AppImage executable and run it. [Check platform support](/platforms) if you’re unsure.
 
 Open **Orchestrator**. It starts the local daemon. If you see the account screen, choose **Not now** to work locally. Signing in to Orchestrator is separate from signing in to GitHub or your coding agent.
 
@@ -69,7 +69,7 @@ Chat support depends on the harness and installed version; see the [agent capabi
 
 ### Add a project
 
-For **New project**, choose **Open a local folder**. In **New orchestrator**, look for **Create orchestrator** then **Open a local folder**, or **Start from scratch** then **Add a local folder**. Follow the [first desktop task](/quickstart) to check the agent’s reply. If your repository is already open, [go straight to the prompt](/quickstart#send-the-first-prompt).
+For **New project**, choose **Open a local folder**. In **New orchestrator** on v0.16.3, choose **Start from scratch**, then **Add a local folder** after the name and objective step. Follow the [first desktop task](/quickstart) to check the agent’s reply. If your repository is already open, [go straight to the prompt](/quickstart#send-the-first-prompt).
 
 </Step>
 </Steps>
@@ -82,7 +82,7 @@ The desktop app is the recommended install. It runs the local daemon, needs no g
 
 ## Install the CLI only
 
-For macOS and Linux, v0.16.2 provides standalone packages for arm64 and x64. Linux arm64 requires the CLI. On Windows x64, skip the standalone and offline installer commands below. This release has no Windows host ZIP. Use the [desktop app’s bundled CLI](#where-the-ao-command-is).
+For macOS and Linux, v0.16.3 provides standalone packages for arm64 and x64. Linux arm64 requires the CLI. On Windows x64 and arm64, skip the standalone and offline installer commands below. This release has no Windows host ZIP. Use the [desktop app’s bundled CLI](#where-the-ao-command-is).
 
 On macOS and Linux:
 
@@ -101,7 +101,7 @@ The installer downloads the headless host package for your machine from the late
 | Option | Effect |
 | --- | --- |
 | `--nightly` | Install the newest nightly instead of the latest stable release. |
-| `--version X.Y.Z` | Install that release, for example `--version 0.16.1`. |
+| `--version X.Y.Z` | Install that release, for example `--version 0.16.3`. |
 | `--bundle FILE` | Install a local `ao-host-<os>-<arch>.tar.gz` without downloading. Cannot be combined with `--nightly` or `--version`. |
 | `--sha256 HEX` | With `--bundle`, refuse the file unless its SHA-256 matches. Without it, a local bundle is installed unchecked. |
 
@@ -152,7 +152,7 @@ brew install --cask agent-orchestrator
 
 The desktop app bundles the `ao` CLI. You don't need it for normal desktop use, but scripts and coding agents use it to drive Orchestrator.
 
-On Windows x64, the desktop installer does not add `ao.exe` to `PATH`. For the default per-user installation, check the bundled CLI in PowerShell.
+On Windows x64 and arm64, the desktop installer does not add `ao.exe` to `PATH`. For the default per-user installation, check the bundled CLI in PowerShell.
 
 ```powershell
 $ao = "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"
