@@ -2601,15 +2601,9 @@ func (c *conversation) ResolveRequest(
 	}
 	command.EventID = eventID
 
-	event := persistentInteractionEvent(command)
-	if c.withdrawn(request.round) {
-		event.Detail = nil
-		c.emit(event)
-		c.answerPermission(request, "")
+	if !c.settlePermission(request, command) {
 		return ports.ErrChatRequestNotPending
 	}
-	c.emit(event)
-	c.answerPermission(request, decision.ID)
 	return nil
 }
 

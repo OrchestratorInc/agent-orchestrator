@@ -540,10 +540,16 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		controller.sendMu.Unlock()
 		return false, nil
 	}
+	// Nobody can answer what an ended provider asked. Orchestrator's own
+	// questions carry over to its replacement.
+	replacing := opts.endpointRefresh && providerEnded(controller.conv)
+	if replacing {
+		s.failOrphanedRequests(ctx, id, controller.conversation.ID, askRequestPrefix, s.now())
+	}
 	if pending, err := s.store.HasPendingConversationInteractions(ctx, controller.conversation.ID); err != nil {
 		controller.sendMu.Unlock()
 		return false, errors.Errorf("check pending chat interactions: %w", err)
-	} else if pending {
+	} else if pending && !replacing {
 		controller.sendMu.Unlock()
 		return false, nil
 	}

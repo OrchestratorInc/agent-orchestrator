@@ -721,6 +721,47 @@ func testStopWithdrawsOpenRequests(t *testing.T, recordErr error, afterSettling 
 	}
 }
 
+func TestAReplayedAnswerOvertakenByStopIsReportedAsWithdrawn(t *testing.T) {
+	conv, _ := startStoppableTurn(t, &fakeAgent{}, func() error { return nil })
+	approval := &parkedPermission{ready: make(chan struct{}), result: make(chan string, 1)}
+	input := &parkedInput{ready: make(chan struct{}), result: make(chan ports.ChatInputResponse, 1)}
+	conv.mu.Lock()
+	approval.round, input.round = conv.requestRound, conv.requestRound
+	conv.pending["approval"], conv.pendingInputs["input"] = approval, input
+	conv.mu.Unlock()
+	replayed := make(chan struct{}, 2)
+	for _, command := range []persistentInteractionCommand{
+		{EventID: "acp-host:1", RequestID: "approval", Kind: persistentInteractionApproval, ProviderPending: true, Decision: &persistentDecision{ID: "allow"}},
+		{EventID: "acp-host:2", RequestID: "input", Kind: persistentInteractionInput, ProviderPending: true, Input: &ports.ChatInputResponse{Action: ports.ChatInputActionAccept}},
+	} {
+		go func() { conv.applyPersistentInteraction(command); replayed <- struct{}{} }()
+	}
+	for taken := false; !taken; time.Sleep(time.Millisecond) {
+		conv.mu.Lock()
+		taken = len(conv.pending) == 0 && len(conv.pendingInputs) == 0
+		conv.mu.Unlock()
+	}
+	conv.closeOpenRequests(nil)
+	close(approval.ready)
+	close(input.ready)
+	<-replayed
+	<-replayed
+	if selected, response := <-approval.result, <-input.result; selected != "" || response.Action != ports.ChatInputActionCancel {
+		t.Fatalf("the agent was given %q and %+v after Stop", selected, response)
+	}
+	resolved := 0
+	for _, event := range collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool {
+		if event.Kind == ports.ChatEventApprovalResolved || event.Kind == ports.ChatEventInputResolved {
+			resolved++
+		}
+		return resolved == 2
+	}) {
+		if strings.Contains(string(event.Detail), "allow") || strings.Contains(string(event.Detail), "accept") {
+			t.Fatalf("%s reported an answer the agent never got: %s", event.RequestID, event.Detail)
+		}
+	}
+}
+
 func TestAStopIsKeptUntilItsResultIsAcknowledged(t *testing.T) {
 	kept := make(chan rememberedClientState, 8)
 	agent := &fakeAgent{extension: func(method string, raw json.RawMessage) (any, error) {

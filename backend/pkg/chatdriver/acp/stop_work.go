@@ -166,6 +166,30 @@ func (c *conversation) answerInput(request *parkedInput, response ports.ChatInpu
 	request.result <- response
 }
 
+// settlePermission reports the decision and passes it on, both withdrawn if a
+// Stop came first. It returns whether the agent was given the decision.
+func (c *conversation) settlePermission(request *parkedPermission, command persistentInteractionCommand) bool {
+	event := persistentInteractionEvent(command)
+	selected := command.Decision.ID
+	withdrawn := c.withdrawn(request.round)
+	if withdrawn {
+		event.Detail, selected = nil, ""
+	}
+	c.emit(event)
+	c.answerPermission(request, selected)
+	return !withdrawn
+}
+
+func (c *conversation) settleInput(request *parkedInput, command persistentInteractionCommand) bool {
+	withdrawn := c.withdrawn(request.round)
+	if withdrawn {
+		command.Input = &ports.ChatInputResponse{Action: ports.ChatInputActionCancel}
+	}
+	c.emit(persistentInteractionEvent(command))
+	c.answerInput(request, *command.Input)
+	return !withdrawn
+}
+
 func (c *conversation) closeEndedProvider(turnID string) {
 	select {
 	case <-c.closing:

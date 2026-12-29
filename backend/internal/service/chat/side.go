@@ -1368,6 +1368,15 @@ func (m *sideManager) consumeEvents(ctx context.Context, runtime *sideRuntime) {
 				m.claimEditedArtifacts(ctx, runtime, event)
 				m.projectSideActivity(runtime, event)
 			case ports.ChatEventTurnCompleted:
+				if providerEnded(runtime.conv) {
+					turns, _, err := m.store.SideTurns(ctx, runtime.side.ID, time.Time{}, 0)
+					if err == nil {
+						err = m.closeStoppedRequests(runtime.side, turns)
+					}
+					if err != nil {
+						m.service.log.Warn("could not close a stopped side chat's requests", "side", runtime.side.ID, "error", err)
+					}
+				}
 				runtime.mu.Lock()
 				noActiveTurn := runtime.activeTurnID == ""
 				compactionCompleted := noActiveTurn && runtime.compacting
@@ -1441,6 +1450,10 @@ func (m *sideManager) projectSideActivity(runtime *sideRuntime, event ports.Chat
 	}
 	id := runtime.activityIDs[key]
 	if id == "" {
+		if event.Kind == ports.ChatEventApprovalResolved {
+			runtime.mu.Unlock()
+			return
+		}
 		id = m.service.newID()
 		runtime.activityIDs[key] = id
 	}

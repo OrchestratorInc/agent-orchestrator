@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 type hibernationConversation struct {
@@ -1876,6 +1877,10 @@ func (c *staleACPEndpointConversation) AcknowledgeProviderEvent(context.Context,
 	return nil
 }
 
+type endedProviderConversation struct{ *staleACPEndpointConversation }
+
+func (endedProviderConversation) ProviderEnded() bool { return true }
+
 func (c *staleACPEndpointConversation) StartDeferredTurn(string) error { return nil }
 func (c *staleACPEndpointConversation) DiscardDeferredTurn(string)     {}
 
@@ -1893,8 +1898,10 @@ func TestStaleEndpointRefreshCoordinatesQueuedFollowUp(t *testing.T) {
 		acpStyle bool
 		harness  domain.AgentHarness
 		eventID  string
+		ended    bool
 	}{
 		{name: "acp_completion_ack", acpStyle: true, harness: domain.HarnessClaudeCode, eventID: "acp-host:1"},
+		{name: "provider_ended_by_stop_with_an_open_ao_question", acpStyle: true, harness: domain.HarnessFX, eventID: "acp-host:1", ended: true},
 		{name: "codex_completion_pump", acpStyle: false, harness: domain.HarnessCodex},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1911,6 +1918,9 @@ func TestStaleEndpointRefreshCoordinatesQueuedFollowUp(t *testing.T) {
 			var staleConv ports.ChatConversation = staleBase
 			if tc.acpStyle {
 				staleConv = &staleACPEndpointConversation{staleEndpointConversation: staleBase}
+			}
+			if tc.ended {
+				staleConv = endedProviderConversation{&staleACPEndpointConversation{staleEndpointConversation: staleBase}}
 			}
 
 			freshConv := newFakeConversation()
@@ -1996,6 +2006,17 @@ func TestStaleEndpointRefreshCoordinatesQueuedFollowUp(t *testing.T) {
 				t.Fatalf("queued Send = %+v, %v; want queued", queued, err)
 			}
 
+			if tc.ended {
+				if _, err := ctrl.AskQuestions(ctx, []askuser.Question{{Question: "Which?", Options: []askuser.Option{{Label: "A"}, {Label: "B"}}}}, 0); err != nil {
+					t.Fatalf("AskQuestions: %v", err)
+				}
+				if err := st.UpsertActivity(ctx, convRecord.ID, "provider-turn-1", domain.ConversationActivity{
+					ID: "left-approval", Kind: domain.ActivityKindApproval, Status: domain.ActivityStatusPending, RequestID: "left", Summary: "run it?",
+				}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			// Finish Turn 1 on the stale host.
 			staleBase.emit(ports.ChatEvent{
 				Kind:            ports.ChatEventTurnCompleted,
@@ -2026,6 +2047,9 @@ func TestStaleEndpointRefreshCoordinatesQueuedFollowUp(t *testing.T) {
 				t.Fatalf("ACP terminal event ACK calls = %d, want 1", staleBase.acks.Load())
 			}
 
+			if pending, err := st.HasPendingConversationInteractions(ctx, convRecord.ID); err != nil || pending {
+				t.Fatalf("requests still open after the follow-up = %v, %v", pending, err)
+			}
 			freshConv.emit(
 				ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"},
 				ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},

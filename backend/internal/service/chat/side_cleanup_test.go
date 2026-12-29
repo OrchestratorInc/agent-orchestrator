@@ -322,3 +322,38 @@ func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
 		})
 	}
 }
+
+type endedSideConversation struct{ recoveredSideTestConversation }
+
+func (*endedSideConversation) ProviderEnded() bool { return true }
+
+func TestSideStopThatEndedItsProviderClosesLeftoverApprovals(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := time.Now().UTC()
+	svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, NewID: func() string { return "new" }})
+	store := svc.sides.store
+	_, _ = store.ClaimSideLaunch(ctx, "run", now)
+	side := domain.SideConversation{PolicyVersion: sidePolicyVersion, ID: "side", SessionID: "session", AppRunID: "run", Generation: "g", State: "ready"}
+	_, _, _ = store.CreateSideConversation(ctx, side)
+	_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: "turn", SideID: "side", ClientMessageID: "turn", CreatedAt: now}, "run")
+	_, _, _, _ = store.ClaimNextSideTurn(ctx, "run", nil, now)
+	if err := store.UpsertSideActivity("side", "g", domain.SideActivity{ID: "left", SideID: "side", TurnID: "turn", RequestID: "left", Kind: "approval", Status: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	conv := &endedSideConversation{}
+	conv.events = make(chan ports.ChatEvent, 2)
+	conv.events <- ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: "never-shown"}
+	conv.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "native", TurnState: domain.TurnStateInterrupted}
+	runtime := &sideRuntime{side: side, conv: conv, cancel: cancel, activeTurnID: "turn", completed: make(chan ports.ChatEvent, 1),
+		messageIDs: map[string]string{}, messageText: map[string]string{}, activityIDs: map[string]string{}, activityText: map[string]string{}}
+	go svc.sides.consumeEvents(ctx, runtime)
+	select {
+	case <-runtime.completed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stopped turn never completed")
+	}
+	if rows := store.SideActivities("side", []string{"turn"}); len(rows) != 1 || rows[0].ID != "left" || rows[0].Status != "completed" {
+		t.Fatalf("requests after Stop ended the provider = %+v, want only the leftover approval, closed", rows)
+	}
+}
