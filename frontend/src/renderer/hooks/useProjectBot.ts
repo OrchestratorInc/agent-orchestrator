@@ -171,6 +171,12 @@ function throwCloudCpError(error: unknown): never {
 	throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
 }
 
+/** A control plane that has no provider list, or refuses it, starts on the project's own agent; any other failure is asked again. */
+function noProviderList(error: unknown): [] {
+	if (error instanceof CloudCpError && (error.status === 404 || error.status === 501 || !ensureChatFailureIsTransient(error))) return [];
+	return throwCloudCpError(error);
+}
+
 function ensureChatRetryDelay(attempt: number, error: unknown): number {
 	const backoff = Math.min(1_000 * 2 ** attempt, ENSURE_CHAT_RETRY_MAX_MS);
 	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
@@ -212,7 +218,7 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				}
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
-				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
+				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, noProviderList);
 				const preferred = selectCloudOrchestratorHarness(connections);
 				const offered = preferred && (cloudAgentOffered(preferred, undefined) ||
 					cloudAgentOffered(preferred, (await client.me().catch(throwCloudCpError)).chatHarnesses));

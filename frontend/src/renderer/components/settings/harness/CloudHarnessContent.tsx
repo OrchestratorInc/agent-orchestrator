@@ -12,6 +12,7 @@ import { providerConnectionsQueryKey, useProviderConnections } from "../../../ho
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
+import { cloudMeQueryKey } from "../../../lib/cloud-offering";
 import { cn } from "../../../lib/utils";
 import { AgentAvatar } from "../../AgentAvatar";
 import { Button } from "../../ui/button";
@@ -55,7 +56,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	// Each harness can hold several accounts: its Account tab lists them instead of one login.
 	// A custom base URL, as on the local side, for the harnesses that take one, when
 	// the organization's offering lists custom-model-endpoints; never probed otherwise.
-	const { agentAccounts, features, chatHarnesses, source } = useCloudOffering();
+	const { agentAccounts, features, chatHarnesses, source, isError: offeringFailed } = useCloudOffering();
 	const takesEndpoint = (agentId: CloudHarness) => features.includes(CUSTOM_MODEL_ENDPOINTS_FEATURE) && Boolean(CLOUD_ENDPOINT_PROTOCOLS[agentId]);
 	// With custom model sessions, a harness whose own endpoint can run a session
 	// is ready without a login, as the New Task picker counts it: it is shown
@@ -78,6 +79,8 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const listed = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
 		cloudAgentOffered(agentId, chatHarnesses) || connections?.some((connection) => connection.provider === agentId));
 	const withdrawn = (agentId: CloudHarness) => source !== undefined && !cloudAgentOffered(agentId, chatHarnesses);
+	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
+	const unresolved = (agentId: CloudHarness) => source === undefined && !cloudAgentOffered(agentId, undefined);
 	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
@@ -156,6 +159,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
 		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
 			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
+			: unresolved(agentId) ? <UnresolvedLogin connected={selectedConnected} failed={offeringFailed} />
 			: withdrawn(agentId) ? <WithdrawnLogin key={agentId} agentId={agentId} connected={selectedConnected} />
 			// As on the local Account card, the login takes the status row's place while it is open.
 			: <HarnessDetailGroup title={t("settings.harness.account")}>
@@ -245,6 +249,20 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 			) : null}
 		</div>
 	);
+}
+
+/** A saved login while Cloud has not said whether it still offers the agent: shown, not changeable. */
+function UnresolvedLogin({ connected, failed }: { connected: boolean; failed: boolean }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	return <HarnessDetailGroup title={t("settings.harness.account")}>
+		<HarnessDetailRow
+			label={connected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span> : t("settings.harness.cloudNotConnected")}
+			description={t(failed ? "projectBots.create.cloudLoadFailed" : "settings.harness.cloud.loading")}
+		>
+			{failed ? <Button type="button" data-harness-primary-action="" variant="secondary" onClick={() => void queryClient.refetchQueries({ queryKey: cloudMeQueryKey })}>{t("settings.harness.retry")}</Button> : null}
+		</HarnessDetailRow>
+	</HarnessDetailGroup>;
 }
 
 /** The saved login of an agent Cloud stopped offering, on a control plane that keeps one login per agent. */

@@ -33,6 +33,7 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 const listAgentAccounts = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ agentAccounts: [] })));
+const me = vi.hoisted(() => vi.fn(async (): Promise<unknown> => new Promise(() => {})));
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
 // Whether the control-plane client counts as signed in, for hooks that wait for it.
@@ -55,7 +56,7 @@ vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 		...actual,
 		useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
 			const real = actual.useCloudCp(...args);
-			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, deleteUserAgentConnection, listAgentAccounts, listUserAgentModels, listCustomModelConnections } };
+			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, deleteUserAgentConnection, listAgentAccounts, me, listUserAgentModels, listCustomModelConnections } };
 		},
 	};
 });
@@ -200,6 +201,30 @@ describe("Cloud harness tab", () => {
 		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
 		open();
 		await waitFor(() => expect(document.querySelector('div[data-agent="grok"]')).not.toBeNull());
+	});
+
+	it("leaves a saved Grok login alone until Cloud says whether it offers Grok, and asks again on Retry", async () => {
+		cp.ready = true;
+		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
+		let fail = (_: Error) => {};
+		me.mockReset().mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; })).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+			.mockResolvedValue({ user: { id: "u-1" }, organizations: [{ id: "org-1" }], chatHarnesses: ["grok"], agentAccounts: false });
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })}><TooltipProvider><CloudHarnessContent search="" focusAgentId="grok" /></TooltipProvider></QueryClientProvider>);
+		const page = await waitFor(() => {
+			const element = document.querySelector<HTMLElement>('div[data-agent="grok"]');
+			if (!element) throw new Error("no page yet");
+			return element;
+		});
+		const changes = () => within(page).queryByRole("button", { name: /log ?in|remove|add account/i });
+		expect(within(page).getByText("Connected")).toBeInTheDocument();
+		expect(within(page).getByText("Checking…")).toBeInTheDocument();
+		expect(changes()).toBeNull();
+		fail(new TypeError("Failed to fetch"));
+		const retry = await within(page).findByRole("button", { name: "Retry" });
+		expect(changes()).toBeNull();
+		await userEvent.click(retry);
+		expect(await within(page).findByRole("button", { name: "Log in again" })).toBeInTheDocument();
 	});
 
 	it.each([false, true])("only lets a withdrawn agent's saved login be removed (accounts: %s)", async (agentAccounts) => {
