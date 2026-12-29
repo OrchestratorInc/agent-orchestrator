@@ -3109,7 +3109,7 @@ func (m *Manager) fetchRequestedBranch(ctx context.Context, project domain.Proje
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, m.defaultBranchRefreshTimeout)
 	defer cancel()
-	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch}
+	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch, Requested: true}
 	if err := refresher.FetchDefaultBranch(fetchCtx, project.Path, target); err != nil {
 		if errors.Is(err, ports.ErrWorkspaceBranchNotFetched) && !cfg.RequireNewBranch {
 			return errors.Join(ctx.Err(), err)

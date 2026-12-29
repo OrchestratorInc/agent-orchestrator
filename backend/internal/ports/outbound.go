@@ -494,6 +494,9 @@ type WorkspaceDefaultBranch struct {
 	// Fetched reports that resolving the target already fetched BaseRef from
 	// the remote, so the caller's own refresh would fetch it a second time.
 	Fetched bool
+	// Requested marks a branch the caller named, not a default: a fetch that
+	// gets no answer about it reports ErrWorkspaceBranchNotFetched.
+	Requested bool
 }
 
 // WorkspaceObserver is an optional read-only capability implemented by

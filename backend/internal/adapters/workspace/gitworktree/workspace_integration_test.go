@@ -2489,10 +2489,35 @@ func TestFetchRequestedBranchLookupStaysWithinTheFetchDeadline(t *testing.T) {
 		return run(ctx, binary, args...)
 	}
 	err = ws.FetchDefaultBranch(fetchCtx, repo, ports.WorkspaceDefaultBranch{
-		Remote: "origin", Branch: "feature/remote-only", BaseRef: "refs/remotes/origin/feature/remote-only",
+		Remote: "origin", Branch: "feature/remote-only", BaseRef: "refs/remotes/origin/feature/remote-only", Requested: true,
 	})
 	if !errors.Is(err, ports.ErrWorkspaceBranchNotFetched) || lookups != 1 {
 		t.Fatalf("fetch = %v after %d lookups, want an unfetched branch after 1", err, lookups)
+	}
+}
+
+func TestDefaultBranchRefreshRunsNoChecksAfterItsDeadline(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	run := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if ctx.Err() == nil {
+			t.Errorf("git %v ran after the refresh was over", args)
+		}
+		return run(ctx, binary, args...)
+	}
+	err = ws.FetchDefaultBranch(ctx, repo, ports.WorkspaceDefaultBranch{
+		Remote: "origin", Branch: "not-cached", BaseRef: "refs/remotes/origin/not-cached",
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("refresh = %v, want context.Canceled", err)
 	}
 }
 
@@ -2524,7 +2549,7 @@ func TestFetchRequestedBranchWhenTheLocalCheckFails(t *testing.T) {
 				return run(ctx, binary, args...)
 			}
 			err = ws.FetchDefaultBranch(t.Context(), repo, ports.WorkspaceDefaultBranch{
-				Remote: "origin", Branch: "feature/x", BaseRef: "refs/remotes/origin/feature/x",
+				Remote: "origin", Branch: "feature/x", BaseRef: "refs/remotes/origin/feature/x", Requested: true,
 			})
 			if err == nil || errors.Is(err, ports.ErrWorkspaceBranchNotFetched) != tc.wantUnfetched {
 				t.Fatalf("fetch = %v, want unfetched = %v", err, tc.wantUnfetched)
@@ -2597,7 +2622,7 @@ func TestFetchRequestedBranchReportsOnlyAnUnansweredLookup(t *testing.T) {
 				defer cancel()
 			}
 			err = ws.FetchDefaultBranch(fetchCtx, repo, ports.WorkspaceDefaultBranch{
-				Remote: "origin", Branch: tc.branch, BaseRef: "refs/remotes/origin/" + tc.branch,
+				Remote: "origin", Branch: tc.branch, BaseRef: "refs/remotes/origin/" + tc.branch, Requested: true,
 			})
 			if err == nil {
 				t.Fatal("fetch succeeded, want an error")

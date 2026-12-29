@@ -284,7 +284,7 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 		_, err = w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...)
 	}
 	if err != nil {
-		if w.branchLookupFailed(ctx, repo, target) {
+		if target.Requested && w.branchLookupFailed(ctx, repo, target) {
 			return errors.Errorf("%w: %q was not found locally and could not be looked up on %q; check the connection and retry (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
 		}
 		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
