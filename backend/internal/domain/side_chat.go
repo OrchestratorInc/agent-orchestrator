@@ -69,6 +69,8 @@ type SideTurn struct {
 	CreatedAt        time.Time       `json:"createdAt"`
 	StartedAt        *time.Time      `json:"startedAt,omitempty"`
 	CompletedAt      *time.Time      `json:"completedAt,omitempty"`
+	// Artifacts are the parent session's artifact files this turn created or edited.
+	Artifacts []ConversationTurnArtifact `json:"artifacts,omitempty"`
 }
 
 // SideReference carries a captured snapshot or legacy server-verified context.

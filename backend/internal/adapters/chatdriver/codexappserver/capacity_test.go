@@ -67,6 +67,21 @@ func TestCapacityNormalizationRejectsNonFinitePercent(t *testing.T) {
 	}
 }
 
+func TestCapacityIgnoresUnencodableResetTimes(t *testing.T) {
+	var envelope capacityReadEnvelope
+	if err := json.Unmarshal([]byte(`{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":1785664860000},"secondary":null},
+		"rateLimitResetCredits":{"availableCount":1,"credits":[{"status":"available","expiresAt":1785664860000}]}}`), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	got := capacityObservationFromEnvelope(envelope, time.Unix(1785664800, 0), false)
+	if _, err := json.Marshal(got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AutoResumeResetsAt != nil || got.Overall.Primary.ResetsAt != nil || got.ResetCredits.NearestExpiresAt != nil {
+		t.Fatalf("invalid timestamp used as reset or credit deadline: %+v", got)
+	}
+}
+
 func TestSparseCapacityNormalizationKeepsUnknownReachedState(t *testing.T) {
 	var envelope capacityReadEnvelope
 	if err := json.Unmarshal([]byte(`{"rateLimits":{"limitId":"codex","primary":{"usedPercent":10}}}`), &envelope); err != nil {

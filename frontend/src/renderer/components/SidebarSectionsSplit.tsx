@@ -31,6 +31,8 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
  * `--sidebar-section-min` in `styles.css`.
  */
 export const SIDEBAR_SECTION_MIN_PX = 72;
+/** One more section's 36px header below Sessions. Matches `--sidebar-section-extra` in `styles.css`. */
+const EXTRA_SECTION_PX = 36;
 /** The Orchestrators section's bottom margin (`mb-2`), the gap the divider sits in. */
 const SECTION_GAP_PX = 8;
 /** One arrow key press: about one row. */
@@ -57,7 +59,8 @@ function measureOrchestrators(split: HTMLElement | null) {
 	const container = split?.closest<HTMLElement>(".sidebar-sections-container");
 	if (!section || !container) return null;
 	const rect = section.getBoundingClientRect();
-	const room = container.getBoundingClientRect().height - SECTION_GAP_PX - SIDEBAR_SECTION_MIN_PX;
+	const extra = split?.hasAttribute("data-extra-section") ? EXTRA_SECTION_PX : 0;
+	const room = container.getBoundingClientRect().height - SECTION_GAP_PX - SIDEBAR_SECTION_MIN_PX - extra;
 	return { height: rect.height, max: Math.max(SIDEBAR_SECTION_MIN_PX, room) };
 }
 
@@ -65,7 +68,7 @@ function clampHeight(height: number, max: number) {
 	return Math.round(Math.min(Math.max(height, SIDEBAR_SECTION_MIN_PX), max));
 }
 
-export function SidebarSectionsSplit({ orchestrators, children }: { orchestrators: ReactNode; children: ReactNode }) {
+export function SidebarSectionsSplit({ orchestrators, extraSection = false, children }: { orchestrators: ReactNode; extraSection?: boolean; children: ReactNode }) {
 	const splitRef = useRef<HTMLDivElement>(null);
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const enabled = orchestrators != null && sessionsOpen;
@@ -75,7 +78,7 @@ export function SidebarSectionsSplit({ orchestrators, children }: { orchestrator
 		if (split) applySplit(split, enabled ? height : null);
 	}, [enabled, height]);
 	return (
-		<div ref={splitRef} className="sidebar-sections-split" data-sidebar-sections-split="">
+		<div ref={splitRef} className="sidebar-sections-split" data-extra-section={extraSection ? "" : undefined} data-sidebar-sections-split="">
 			{orchestrators}
 			{enabled ? <SidebarSectionDivider splitRef={splitRef} /> : null}
 			<div className="sidebar-sections-split__rest">{children}</div>

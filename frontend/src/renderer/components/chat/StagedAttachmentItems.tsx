@@ -67,6 +67,7 @@ export function AttachmentFileCard({ name, bytes }: { name: string; bytes?: numb
  */
 export function StagedAttachmentItems({
 	paths,
+	names,
 	sessionId,
 	apiBaseUrl,
 	ariaLabel,
@@ -74,6 +75,7 @@ export function StagedAttachmentItems({
 	onRemove,
 }: {
 	paths: string[];
+	names?: Readonly<Record<string, string>>;
 	sessionId: string;
 	apiBaseUrl: string | null;
 	ariaLabel: string;
@@ -91,7 +93,7 @@ export function StagedAttachmentItems({
 					<StagedAttachmentItem
 						key={path}
 						path={path}
-						name={originalNames[path] ?? attachmentName(path)}
+						name={names?.[path] ?? originalNames[path] ?? attachmentName(path)}
 						imageIndex={images.indexOf(path)}
 						sessionId={sessionId}
 						apiBaseUrl={apiBaseUrl}

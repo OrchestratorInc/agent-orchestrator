@@ -11,6 +11,7 @@ import { ProviderMark } from "./chat/ProviderMark";
 import { LimitMeters } from "./settings/AgentAccountsSection";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { useCloudSessionAccountSwitch, useSessionAccountSwitch } from "./SessionAccountSummary";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -62,7 +63,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	const current = choice?.options.find((option) => option.id === choice.value);
 	// Holds the row's height while the binding and a Cloud session's limits load, so nothing under it moves
 	// and the menu opens on its final contents.
-	if (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading))) return <div aria-hidden="true" className="h-7" />;
+	if (cloud.ownerLoading || (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading)))) return <QuickRowSkeleton />;
 	// A bound account missing from the list keeps its row, so the menu can still move the session off it.
 	if (!accountSwitch.shown || !choice || (!current && !choice.value)) return null;
 

@@ -347,10 +347,28 @@ describe("artifact snapshot store", () => {
 });
 
 describe("registerArtifactSnapshotIpc", () => {
+	it("renders chat tiles fresh without reading or writing disk, and drops results across sign-out", async () => {
+		let finish!: (bytes: Buffer) => void;
+		const next = new Promise<Buffer>((resolve) => { finish = resolve; });
+		const render = vi.fn().mockResolvedValueOnce(Buffer.from("disk")).mockResolvedValueOnce(Buffer.from("fresh")).mockReturnValue(next);
+		const store = createArtifactSnapshotStore({ directory, render, gapMs: 0 });
+		const tile = job({ size: "5:4", cloud: { orgId: "one" } });
+		await store.bindCloudAccount("alice");
+		await store.request(tile);
+		expect(await store.paint(tile, "bob")).toBeNull();
+		expect(await store.paint(tile, "alice")).toEqual(Buffer.from("fresh"));
+		expect(await store.get(tile)).toEqual(Buffer.from("disk"));
+		const pending = store.paint(tile, "alice");
+		await store.clearCloud();
+		await store.bindCloudAccount("alice");
+		finish(Buffer.from("late"));
+		expect(await pending).toBeNull();
+		expect(await store.get(tile)).toBeNull();
+	});
 	it("renders only well-formed jobs, and answers whether the snapshot is now cached", async () => {
 		const handlers = new Map<string, (event: unknown, value: unknown) => unknown>();
-		const store = { request: vi.fn<(request: ArtifactSnapshotJob) => Promise<Buffer | null | typeof SNAPSHOT_DROPPED>>(async () => Buffer.from("b")) };
-		registerArtifactSnapshotIpc({ ipcMain: { handle: (channel, handler) => void handlers.set(channel, handler as never) }, store });
+		const store = { paint: vi.fn(), request: vi.fn<(request: ArtifactSnapshotJob) => Promise<Buffer | null | typeof SNAPSHOT_DROPPED>>(async () => Buffer.from("b")) };
+		registerArtifactSnapshotIpc({ trusted: () => false, ipcMain: { handle: (channel, handler) => void handlers.set(channel, handler as never) }, store });
 		const request = handlers.get("artifactSnapshot:request")!;
 		expect(await request({}, { nope: true })).toBe(false);
 		expect(await request({}, job({ hostId: 42 as unknown as string }))).toBe(false);

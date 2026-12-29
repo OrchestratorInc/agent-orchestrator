@@ -21,6 +21,8 @@ const (
 	PRWatchCIFinished FollowUpEvent = prwatch.PRWatchCIFinished
 	// PRWatchClosed fires when the PR is merged or closed.
 	PRWatchClosed FollowUpEvent = prwatch.PRWatchClosed
+	// PRWatchNeedsUser fires when a person has to act on the PR: it is ready for review, ready to merge, or stuck.
+	PRWatchNeedsUser FollowUpEvent = prwatch.PRWatchNeedsUser
 )
 
 // MaxWatchedPRs is how many different PRs all orchestrators on this computer can watch at once.
@@ -32,7 +34,7 @@ const DefaultPRWatchLimit = orchestratorv2.DefaultPRWatchLimit
 // ValidPRWatchEvent reports a PR event a watch can wait for.
 func ValidPRWatchEvent(e FollowUpEvent) bool {
 	switch e {
-	case PRWatchAddressed, PRWatchReviewRequested, PRWatchNewCommits, PRWatchCIFinished, PRWatchClosed:
+	case PRWatchAddressed, PRWatchReviewRequested, PRWatchNewCommits, PRWatchCIFinished, PRWatchClosed, PRWatchNeedsUser:
 		return true
 	}
 	return false

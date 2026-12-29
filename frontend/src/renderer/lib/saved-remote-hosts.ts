@@ -15,8 +15,14 @@ export type SavedRemoteHost = {
 	status: "connecting" | "connected" | "offline";
 	/** Why its connection ended, when the machine said: a refused password or an AO this desktop cannot talk to. */
 	failureReason?: "unauthorized" | "incompatible";
-	/** Still connected, but its last check went unanswered. */
-	missedCheck?: true;
+	/** The last connect found nothing answering at its address. */
+	unreachable?: boolean;
+	/** What went wrong on the last connect, when it fits none of the reasons above. */
+	error?: string;
+	/** Orchestrator on this computer was not ready to check it. */
+	localNotReady?: true;
+	/** Still connected, but its last check went unanswered: while the connection still carried traffic, or in silence. */
+	missedCheck?: "answering" | "silent";
 };
 
 const listeners = new Set<() => void>();
@@ -36,11 +42,11 @@ export function publishSavedRemoteHosts(hosts: readonly SavedRemoteHost[]): void
 	const same = hosts.length === snapshot.length && hosts.every((host, index) => {
 		const previous = snapshot[index];
 		return previous?.hostId === host.hostId && previous.label === host.label && previous.status === host.status
-			&& previous.failureReason === host.failureReason && previous.missedCheck === host.missedCheck;
+			&& previous.failureReason === host.failureReason && Boolean(previous.unreachable) === Boolean(host.unreachable) && previous.error === host.error && previous.localNotReady === host.localNotReady && previous.missedCheck === host.missedCheck;
 	});
 	if (same) return;
-	snapshot = hosts.map(({ hostId, label, status, failureReason, missedCheck }) => ({
-		hostId, label, status, ...(failureReason ? { failureReason } : {}), ...(missedCheck ? { missedCheck } : {}),
+	snapshot = hosts.map(({ hostId, label, status, failureReason, unreachable, error, localNotReady, missedCheck }) => ({
+		hostId, label, status, ...(failureReason ? { failureReason } : {}), ...(unreachable ? { unreachable: true } : {}), ...(error ? { error } : {}), ...(localNotReady ? { localNotReady } : {}), ...(missedCheck ? { missedCheck } : {}),
 	}));
 	for (const listener of listeners) listener();
 }
