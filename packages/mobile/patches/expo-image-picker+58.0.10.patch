@@ -108,7 +108,7 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
          null -> ImagePickerAsset(
            type = null,
            uri = uri.toString()
-@@ -45,17 +81,19 @@
+@@ -45,17 +81,25 @@
 
    private suspend fun handleImage(
      sourceUri: Uri,
@@ -127,11 +127,17 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
      val outputFile = createOutputFile(cacheDirectory, mimeType.toImageFileExtension())
 
 -    val exportedImage = exporter.exportAsync(sourceUri, outputFile, context.contentResolver)
-+    val exportedImage = exporter.exportAsync(input, outputFile, context.contentResolver)
++    val exportedImage = try {
++      exporter.exportAsync(input, outputFile, context.contentResolver)
++    } catch (error: FailedToReadFileException) {
++      if (options.localSelectionToken == null) throw error
++      outputFile.delete()
++      return ImagePickerAsset()
++    }
      val base64 = options.base64.takeIf { it }
        ?.let { exportedImage.data(context.contentResolver) }
        ?.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) }
-@@ -146,3 +184,34 @@
+@@ -146,3 +190,34 @@
    val fileName: String?,
    val fileSize: Long?
  )
