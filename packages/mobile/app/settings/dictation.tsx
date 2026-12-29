@@ -78,10 +78,13 @@ export default function DictationSettingsScreen() {
 		];
 	}, [preferred, selectedDesktopModel?.languages, supportedLocales]);
 
-	// Said only when the phone listens in another language than the one picked.
-	const resolutionNote = !preferred || resolved.source === "shared"
+	// Said only when the phone listens in something else than the language picked; one picked without a region takes any.
+	const sameLanguage = resolved.source === "shared-region";
+	const resolutionNote = !preferred || resolved.source === "shared" || (sameLanguage && !/[-_]/.test(preferred))
 		? undefined
-		: `This phone can't listen in ${languageName(preferred)}, so it uses ${languageName(resolved.locale)}.`;
+		: sameLanguage
+			? `This phone uses ${languageName(resolved.locale)}, its closest match for ${languageName(preferred)}.`
+			: `This phone can't listen in ${languageName(preferred)}, so it uses ${languageName(resolved.locale)}.`;
 
 	const desktopSummary = paired === false && !config?.host
 		? "Not paired"
