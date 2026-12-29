@@ -2594,8 +2594,8 @@ func TestIOSMultipleAppBundlesAllowedForUITests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyBuild should allow multiple .app dirs for UI test packages, got: %v", err)
 	}
-	if paths.AppPath == "" {
-		t.Fatal("AppPath should be set to first .app found")
+	if paths.AppPath != "" {
+		t.Fatal("AppPath should be empty — verifyXCTestRunPackage selects the install paths")
 	}
 	if paths.ExtractedDir != extractDir {
 		t.Fatalf("ExtractedDir = %q, want %q", paths.ExtractedDir, extractDir)
@@ -3033,6 +3033,263 @@ func TestIOSTestHostPlugInsResolution(t *testing.T) {
 	}
 	if !hasRunner {
 		t.Fatal("expected runner app Runner.app in AppPaths")
+	}
+}
+
+func TestIOSOmittedTestHostPathWithTwoAppsRejected(t *testing.T) {
+	plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>MyTests</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.example.App</string>
+		<key>ProductModuleName</key>
+		<string>MyTests</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/MyTests.xctest</string>
+	</dict>
+</dict>
+</plist>`)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist":        []byte("<plist/>"),
+		"App.app/App":               []byte("fake"),
+		"Runner.app/Info.plist":     []byte("<plist/>"),
+		"Runner.app/Runner":         []byte("fake"),
+		"MyTests.xctest/Info.plist": []byte("<plist/>"),
+		"MyTests.xctest/Tests":      []byte("fake"),
+		"App.xctestrun":             plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+	defer srv.Close()
+
+	var installCount int
+	ios := &IOSPhysicalPlatform{
+		BuildDir: t.TempDir(),
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-00000000b001", Platform: "ios", DeviceID: "UDID-X",
+		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "MyTests",
+	})
+	if err == nil || !strings.Contains(err.Error(), "no TestHostPath") {
+		t.Fatalf("expected no TestHostPath error, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+}
+
+func TestIOSSameHostAndUITargetRejected(t *testing.T) {
+	plist := []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>TestConfigurations</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>Config</string>
+			<key>TestTargets</key>
+			<array>
+				<dict>
+					<key>BlueprintName</key>
+					<string>UITests</string>
+					<key>TestHostBundleIdentifier</key>
+					<string>com.example.App</string>
+					<key>TestBundlePath</key>
+					<string>__TESTROOT__/UITests.xctest</string>
+					<key>TestHostPath</key>
+					<string>__TESTROOT__/App.app</string>
+					<key>UITargetAppPath</key>
+					<string>__TESTROOT__/App.app</string>
+				</dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>`))
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist":        []byte("<plist/>"),
+		"App.app/App":               []byte("fake"),
+		"UITests.xctest/Info.plist": []byte("<plist/>"),
+		"UITests.xctest/Tests":      []byte("fake"),
+		"App.xctestrun":             plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+	defer srv.Close()
+
+	var installCount int
+	ios := &IOSPhysicalPlatform{
+		BuildDir: t.TempDir(),
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-00000000b002", Platform: "ios", DeviceID: "UDID-X",
+		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "UITests",
+	})
+	if err == nil || !strings.Contains(err.Error(), "same app for host and UITargetAppPath") {
+		t.Fatalf("expected same-app rejection, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+}
+
+func TestIOSInvalidResolvedSelectorRejected(t *testing.T) {
+	plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Bad Name!</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.example.App</string>
+		<key>ProductModuleName</key>
+		<string>BadName</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/BadName.xctest</string>
+		<key>TestHostPath</key>
+		<string>__TESTROOT__/App.app</string>
+	</dict>
+</dict>
+</plist>`)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist":        []byte("<plist/>"),
+		"App.app/App":               []byte("fake"),
+		"BadName.xctest/Info.plist": []byte("<plist/>"),
+		"BadName.xctest/Tests":      []byte("fake"),
+		"App.xctestrun":             plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+	defer srv.Close()
+
+	var installCount int
+	ios := &IOSPhysicalPlatform{
+		BuildDir: t.TempDir(),
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-00000000b003", Platform: "ios", DeviceID: "UDID-X",
+		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "Bad Name!",
+	})
+	if err == nil {
+		t.Fatal("expected invalid test plan rejection")
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
+	}
+}
+
+func TestIOSSharedBlueprintNameAcrossConfigurationsRejected(t *testing.T) {
+	plist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>TestConfigurations</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>Config1</string>
+			<key>TestTargets</key>
+			<array>
+				<dict>
+					<key>BlueprintName</key>
+					<string>UITests</string>
+					<key>TestHostBundleIdentifier</key>
+					<string>com.example.Host1</string>
+					<key>TestBundlePath</key>
+					<string>__TESTROOT__/UITests.xctest</string>
+					<key>TestHostPath</key>
+					<string>__TESTROOT__/App.app</string>
+				</dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key>
+			<string>Config2</string>
+			<key>TestTargets</key>
+			<array>
+				<dict>
+					<key>BlueprintName</key>
+					<string>UITests</string>
+					<key>TestHostBundleIdentifier</key>
+					<string>com.example.Host2</string>
+					<key>TestBundlePath</key>
+					<string>__TESTROOT__/UITests.xctest</string>
+					<key>TestHostPath</key>
+					<string>__TESTROOT__/App.app</string>
+				</dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>`)
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist":        []byte("<plist/>"),
+		"App.app/App":               []byte("fake"),
+		"UITests.xctest/Info.plist": []byte("<plist/>"),
+		"UITests.xctest/Tests":      []byte("fake"),
+		"App.xctestrun":             plist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zipContent) }))
+	defer srv.Close()
+
+	var installCount int
+	ios := &IOSPhysicalPlatform{
+		BuildDir: t.TempDir(),
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+					return []byte("ok"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-00000000b004", Platform: "ios", DeviceID: "UDID-X",
+		BuildRef: "b", BuildDigest: digest, BuildURL: srv.URL + "/app.zip", TestPlan: "com.example.Host1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "appears in") {
+		t.Fatalf("expected shared BlueprintName rejection, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs, got %d", installCount)
 	}
 }
 
@@ -3750,20 +4007,34 @@ func TestIOSDevicectlDefaultCommandFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(paths.AppPath, ".app") || !strings.HasSuffix(paths.TestPath, ".xctestrun") {
+	if paths.AppPath != "" {
+		t.Fatalf("AppPath should be empty after VerifyBuild, got %q", paths.AppPath)
+	}
+	if !strings.HasSuffix(paths.TestPath, ".xctestrun") {
 		t.Fatalf("paths = %+v", paths)
+	}
+	verified, err := ios.verifyXCTestRunPackage(paths, "com.example.UITests")
+	if err != nil {
+		t.Fatalf("verifyXCTestRunPackage: %v", err)
+	}
+	if len(verified.AppPaths) == 0 {
+		t.Fatal("expected at least one install path")
 	}
 
 	commands = nil
-	if err := ios.Install(context.Background(), "UDID-TEST", paths); err != nil {
-		t.Fatal(err)
+	for _, app := range verified.AppPaths {
+		installPaths := paths
+		installPaths.AppPath = app
+		if err := ios.Install(context.Background(), "UDID-TEST", installPaths); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if len(commands) != 1 || !strings.Contains(commands[0], "xcrun devicectl device install app --device UDID-TEST") {
 		t.Fatalf("Install command = %v", commands)
 	}
 
 	commands = nil
-	result, err := ios.RunTest(context.Background(), "UDID-TEST", "com.example.UITests", paths)
+	result, err := ios.RunTest(context.Background(), "UDID-TEST", verified.Name, paths)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -225,6 +225,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			r.removeRun(req.RequestID)
 			return Status{}, fmt.Errorf("iOS package verification failed: %w", err)
 		}
+		if len(verified.AppPaths) == 0 {
+			runCancel()
+			r.removeRun(req.RequestID)
+			return Status{}, fmt.Errorf("iOS package verification produced no install paths for %q", req.TestPlan)
+		}
 		resolvedTestPlan = verified.Name
 		iosInstallApps = verified.AppPaths
 	}
@@ -948,7 +953,6 @@ func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (
 	}
 	return BuildPaths{
 		ArchivePath:  archivePath,
-		AppPath:      appPaths[0],
 		TestPath:     xctestrunPaths[0],
 		ExtractedDir: extractDir,
 	}, nil
@@ -1216,24 +1220,35 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 	if matched.TestBundlePath == "" {
 		return iosVerifiedTarget{}, fmt.Errorf("test target %q has no TestBundlePath", matched.Name)
 	}
+	if matched.TestHostPath == "" {
+		return iosVerifiedTarget{}, fmt.Errorf("test target %q has no TestHostPath", matched.Name)
+	}
+	if !validIOSTestPlan.MatchString(matched.Name) {
+		return iosVerifiedTarget{}, fmt.Errorf("test target %q has invalid name for use as -only-testing selector", matched.Name)
+	}
+	nameCount := 0
+	for _, t := range targets {
+		if t.Name == matched.Name {
+			nameCount++
+		}
+	}
+	if nameCount > 1 {
+		return iosVerifiedTarget{}, fmt.Errorf("test target name %q appears in %d configurations; -only-testing cannot distinguish them", matched.Name, nameCount)
+	}
 
 	extractDir := paths.ExtractedDir
-	var resolvedHostDir string
 
-	if matched.TestHostPath != "" {
-		resolvedHost := resolveTestRoot(matched.TestHostPath, extractDir)
-		cleanHost := filepath.Clean(resolvedHost)
-		if !insideDir(cleanHost, extractDir) {
-			return iosVerifiedTarget{}, fmt.Errorf("test target %q references host app %q outside extraction directory", matched.Name, matched.TestHostPath)
-		}
-		if !strings.HasSuffix(cleanHost, ".app") {
-			return iosVerifiedTarget{}, fmt.Errorf("test target %q host path %q is not a .app directory", matched.Name, filepath.Base(cleanHost))
-		}
-		info, err := os.Stat(cleanHost)
-		if err != nil || !info.IsDir() {
-			return iosVerifiedTarget{}, fmt.Errorf("test target %q references host app %q which is missing from package", matched.Name, filepath.Base(matched.TestHostPath))
-		}
-		resolvedHostDir = cleanHost
+	resolvedHost := resolveTestRoot(matched.TestHostPath, extractDir)
+	cleanHost := filepath.Clean(resolvedHost)
+	if !insideDir(cleanHost, extractDir) {
+		return iosVerifiedTarget{}, fmt.Errorf("test target %q references host app %q outside extraction directory", matched.Name, matched.TestHostPath)
+	}
+	if !strings.HasSuffix(cleanHost, ".app") {
+		return iosVerifiedTarget{}, fmt.Errorf("test target %q host path %q is not a .app directory", matched.Name, filepath.Base(cleanHost))
+	}
+	info, err := os.Stat(cleanHost)
+	if err != nil || !info.IsDir() {
+		return iosVerifiedTarget{}, fmt.Errorf("test target %q references host app %q which is missing from package", matched.Name, filepath.Base(matched.TestHostPath))
 	}
 
 	var appPaths []string
@@ -1246,22 +1261,20 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 		if !strings.HasSuffix(cleanTarget, ".app") {
 			return iosVerifiedTarget{}, fmt.Errorf("test target %q UITargetAppPath %q is not a .app directory", matched.Name, filepath.Base(cleanTarget))
 		}
-		info, err := os.Stat(cleanTarget)
-		if err != nil || !info.IsDir() {
+		targetInfo, targetErr := os.Stat(cleanTarget)
+		if targetErr != nil || !targetInfo.IsDir() {
 			return iosVerifiedTarget{}, fmt.Errorf("test target %q references target app %q which is missing from package", matched.Name, filepath.Base(matched.UITargetAppPath))
 		}
-		appPaths = append(appPaths, cleanTarget)
-		if resolvedHostDir != "" && resolvedHostDir != cleanTarget {
-			appPaths = append(appPaths, resolvedHostDir)
+		if cleanTarget == cleanHost {
+			return iosVerifiedTarget{}, fmt.Errorf("test target %q has same app for host and UITargetAppPath %q", matched.Name, filepath.Base(cleanTarget))
 		}
-	} else if resolvedHostDir != "" {
-		appPaths = append(appPaths, resolvedHostDir)
+		appPaths = append(appPaths, cleanTarget, cleanHost)
+	} else {
+		appPaths = append(appPaths, cleanHost)
 	}
 
 	bundlePath := resolveTestRoot(matched.TestBundlePath, extractDir)
-	if resolvedHostDir != "" {
-		bundlePath = resolveTestHost(bundlePath, resolvedHostDir)
-	}
+	bundlePath = resolveTestHost(bundlePath, cleanHost)
 	cleanBundle := filepath.Clean(bundlePath)
 	if !insideDir(cleanBundle, extractDir) {
 		return iosVerifiedTarget{}, fmt.Errorf("test target %q references test bundle %q outside extraction directory", matched.Name, matched.TestBundlePath)
@@ -1269,8 +1282,8 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 	if !strings.HasSuffix(cleanBundle, ".xctest") {
 		return iosVerifiedTarget{}, fmt.Errorf("test target %q test bundle %q is not a .xctest directory", matched.Name, filepath.Base(cleanBundle))
 	}
-	info, err := os.Stat(cleanBundle)
-	if err != nil || !info.IsDir() {
+	bundleInfo, bundleErr := os.Stat(cleanBundle)
+	if bundleErr != nil || !bundleInfo.IsDir() {
 		return iosVerifiedTarget{}, fmt.Errorf("test target %q references test bundle %q which is missing from package", matched.Name, filepath.Base(matched.TestBundlePath))
 	}
 
