@@ -5482,11 +5482,7 @@ ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unkn
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
 function focusCloudWindow(): void {
-	const window = BaseWindow.getAllWindows()[0];
-	if (!window) return;
-	if (window.isMinimized()) window.restore();
-	showWindow(window);
-	window.focus();
+	if (mainWindow) focusMainWindow();
 }
 
 // A shared session's link (ao-app://share/<code>, or ao-app://share/<orgId>/<token>
