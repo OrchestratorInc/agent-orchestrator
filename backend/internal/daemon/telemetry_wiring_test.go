@@ -149,6 +149,7 @@ func TestTelemetryWiringDailyUsageSummaryPreservesCountOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPostHogSink: %v", err)
 	}
+	t.Cleanup(func() { _ = remote.Close(context.Background()) })
 
 	daily := telemetryadapter.NewDailySummarySink(remote, filepath.Join(t.TempDir(), "cli-usage.json"))
 	day := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
