@@ -4474,6 +4474,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "408":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Timeout
         "409":
           content:
             application/json:
@@ -4548,6 +4554,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "408":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Timeout
         "409":
           content:
             application/json:
@@ -8821,6 +8833,52 @@ paths:
         first, and hand issue intake over; loopback only
       tags:
       - projects
+  /api/v1/projects/{id}/needs-you:
+    get:
+      operationId: listProjectNeedsYou
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListNeedsYouResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List what waits for the user in an orchestrator's project, without
+        what they already answered in its chat
+      tags:
+      - projects
   /api/v1/projects/{id}/orchestrator/ensure-chat:
     post:
       operationId: ensureChatOrchestrator
@@ -8832,6 +8890,11 @@ paths:
         schema:
           description: Project identifier (registry key).
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnsureChatOrchestratorInput'
       responses:
         "200":
           content:
@@ -15089,6 +15152,122 @@ paths:
       summary: List the models the provider offers for a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/objective-suggestion:
+    post:
+      operationId: suggestOrchestratorObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestObjectiveRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user, in an orchestrator's chat, whether to make a suggested
+        objective its own
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/output:
+    get:
+      operationId: getSessionConversationOutput
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The activity's conversation sequence, as its page row carries
+          it.
+        in: query
+        name: sequence
+        required: true
+        schema:
+          description: The activity's conversation sequence, as its page row carries
+            it.
+          format: int64
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationOutputResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the whole output of one activity a page cut to its head and tail
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/prompt-suggestion:
     post:
       operationId: suggestSessionConversationPrompt
@@ -16762,6 +16941,63 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Promote a queued message into the in-flight turn
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/usage-limit/resume:
+    post:
+      operationId: resumeSessionUsageLimit
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeUsageLimitRequest'
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryTurnResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run the request the chat's usage limit stopped again, ahead of its
+        queue
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/device:
@@ -19644,6 +19880,153 @@ paths:
       summary: Claim an existing pull request for a session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/pr/subscriptions:
+    get:
+      operationId: listSessionPRSubscriptions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include fired and canceled subscriptions.
+        in: query
+        name: all
+        schema:
+          description: Include fired and canceled subscriptions.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPRSubscriptionsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List pull request event subscriptions for a session
+      tags:
+      - sessions
+    post:
+      operationId: createSessionPRSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePRSubscriptionRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePRSubscriptionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Subscribe a session to background pull request watcher events
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}:
+    delete:
+      operationId: cancelSessionPRSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: PR subscription identifier.
+        in: path
+        name: subscriptionId
+        required: true
+        schema:
+          description: PR subscription identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelPRSubscriptionResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel an active pull request event subscription
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/preview:
     delete:
       operationId: clearSessionPreview
@@ -21306,6 +21689,58 @@ paths:
         output exists)
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/saved-terminal:
+    get:
+      operationId: getSavedTerminal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include the terminal's output.
+        in: query
+        name: output
+        schema:
+          description: Include the terminal's output.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedTerminalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the terminal chat an orchestrator had before Orchestrator V2 moved
+        it to Chat
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/send:
     post:
       operationId: sendSessionMessage
@@ -22572,6 +23007,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListWorkspaceFilePathsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "404":
           content:
             application/json:
@@ -23377,14 +23814,14 @@ paths:
         merge
       tags:
       - settings
-  /api/v1/settings/canvas:
+  /api/v1/settings/background-ci:
     patch:
-      operationId: updateCanvas
+      operationId: updateBackgroundCI
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateCanvasRequest'
+              $ref: '#/components/schemas/UpdateBackgroundCIRequest'
         required: true
       responses:
         "200":
@@ -23411,7 +23848,44 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Turn the design canvas (Developer mode) on or off for new chat sessions
+      summary: Turn Background CI on or off for this machine
+      tags:
+      - settings
+  /api/v1/settings/browser-scripts:
+    patch:
+      operationId: updateBrowserScripts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBrowserScriptsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn agents' browser scripts on or off
       tags:
       - settings
   /api/v1/settings/chat-hibernation:
@@ -26373,6 +26847,7 @@ components:
           - waiting
           - menu
           - terminal_required
+          - connecting
           type: string
         panelOpensLink:
           type: boolean
@@ -26795,6 +27270,19 @@ components:
       required:
       - proposal
       - connector
+      type: object
+    ArtifactFileRef:
+      properties:
+        deleteToken:
+          type: string
+        id:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - id
+      - deleteToken
       type: object
     ArtifactFileResponse:
       properties:
@@ -27817,6 +28305,13 @@ components:
       - connected
       - transport
       - target
+      type: object
+    CancelPRSubscriptionResponse:
+      properties:
+        subscription:
+          $ref: '#/components/schemas/PRSubscription'
+      required:
+      - subscription
       type: object
     CancelReviewResponse:
       properties:
@@ -30611,6 +31106,17 @@ components:
       properties:
         callerSessionId:
           type: string
+        deleteArtifactFiles:
+          description: Deletes only these artifact files, with their saved versions,
+            once the session is archived, and keeps its other files. Each is a file
+            of the session's artifactFiles, by its path, id and deleteToken, and a
+            bundle goes only with every file in it named. If any named file is no
+            longer at its path with that id and token, or a bundle holds a file not
+            named, nothing is deleted and artifactsDeleted is false. Sent instead
+            of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles.
+          items:
+            $ref: '#/components/schemas/ArtifactFileRef'
+          type: array
         deleteArtifacts:
           type: boolean
       type: object
@@ -31298,6 +31804,12 @@ components:
       properties:
         activity:
           $ref: '#/components/schemas/DomainActivity'
+        artifactDeleteKeepsOtherFiles:
+          description: Set when the kill route takes deleteArtifactFiles, so archiving
+            deletes only the artifacts counted and keeps the other files in the session's
+            artifact directory. Absent from a daemon that can only delete the whole
+            directory.
+          type: boolean
         artifactFiles:
           items:
             $ref: '#/components/schemas/SessionArtifact'
@@ -32469,6 +32981,22 @@ components:
       - models
       - selected
       type: object
+    ConversationOutputResponse:
+      properties:
+        id:
+          description: The activity at that sequence. A client checks it is the row
+            it asked about.
+          type: string
+        output:
+          description: The whole output. Absent when the activity has no text output.
+          type: string
+        revision:
+          format: int64
+          type: integer
+      required:
+      - id
+      - revision
+      type: object
     ConversationPlanResponse:
       properties:
         explanation:
@@ -32686,6 +33214,10 @@ components:
         oldestSequence:
           format: int64
           type: integer
+        openQuestions:
+          items:
+            $ref: '#/components/schemas/ConversationActivityResponse'
+          type: array
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         sessionId:
@@ -32823,6 +33355,8 @@ components:
           type: string
         usageLimit:
           $ref: '#/components/schemas/ConversationUsageLimitResponse'
+        userPrompted:
+          type: boolean
       required:
       - id
       - state
@@ -33113,6 +33647,35 @@ components:
           type: string
       required:
       - instruction
+      type: object
+    CreatePRSubscriptionRequest:
+      properties:
+        events:
+          items:
+            type: string
+          minItems: 1
+          type: array
+        headSha:
+          type: string
+        note:
+          type: string
+        pr:
+          type: string
+      required:
+      - events
+      type: object
+    CreatePRSubscriptionResponse:
+      properties:
+        currentState:
+          $ref: '#/components/schemas/PRSubscriptionCurrentState'
+        next:
+          type: string
+        subscription:
+          $ref: '#/components/schemas/PRSubscription'
+      required:
+      - subscription
+      - currentState
+      - next
       type: object
     CreateReportRequest:
       properties:
@@ -33951,6 +34514,17 @@ components:
       - selection
       - sourceRole
       type: object
+    DomainStoppedOrchestratorWork:
+      properties:
+        sessionId:
+          type: string
+        stoppedAt:
+          format: date-time
+          type: string
+      required:
+      - sessionId
+      - stoppedAt
+      type: object
     EditConversationMessageRequest:
       properties:
         clientMessageId:
@@ -34029,8 +34603,17 @@ components:
       required:
       - purpose
       type: object
+    EnsureChatOrchestratorInput:
+      properties:
+        keptDraft:
+          description: The terminal's unsent text, as this route returned it in draft,
+            once the caller has saved it for the chat.
+          type: string
+      type: object
     EnsureChatOrchestratorResult:
       properties:
+        draft:
+          type: string
         reason:
           type: string
         reasonCode:
@@ -34913,6 +35496,13 @@ components:
           type: boolean
         freed:
           type: boolean
+        keptArtifactIds:
+          description: IDs of artifacts named in deleteArtifactFiles that were kept,
+            though artifactsDeleted is true, because another file was registered at
+            their path during the delete.
+          items:
+            type: string
+          type: array
         ok:
           type: boolean
         sessionId:
@@ -35146,6 +35736,15 @@ components:
       required:
       - followUps
       type: object
+    ListNeedsYouResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/NeedsYouItem'
+          type: array
+      required:
+      - items
+      type: object
     ListNotificationsResponse:
       properties:
         nextCursor:
@@ -35190,6 +35789,15 @@ components:
       - commits
       - truncated
       - summary
+      type: object
+    ListPRSubscriptionsResponse:
+      properties:
+        subscriptions:
+          items:
+            $ref: '#/components/schemas/PRSubscription'
+          type: array
+      required:
+      - subscriptions
       type: object
     ListProjectsResponse:
       properties:
@@ -36242,6 +36850,53 @@ components:
       required:
       - request
       type: object
+    NeedsYouItem:
+      properties:
+        activityId:
+          description: The chat item that shows a question or permission request.
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - permission
+          - question
+          - review
+          - merge
+          - failed
+          - stuck
+          type: string
+        more:
+          description: How many further questions the question card has.
+          type: integer
+        prUrl:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        since:
+          description: When it began to wait for the user. Missing when that is not
+            known.
+          format: date-time
+          type:
+          - "null"
+          - string
+        text:
+          description: The whole text the title is taken from, without a question's
+            choices.
+          type: string
+        title:
+          description: 'One short line: a question''s header or first sentence, a
+            PR''s title or what went wrong. Empty when nothing says more than the
+            kind.'
+          type: string
+      required:
+      - id
+      - kind
+      - sessionId
+      - sessionName
+      type: object
     NotificationEnvelope:
       properties:
         notification:
@@ -36392,6 +37047,8 @@ components:
       properties:
         color:
           type: string
+        firstFocus:
+          type: string
         name:
           type: string
         objective:
@@ -36406,6 +37063,8 @@ components:
           type: integer
         setUp:
           type: boolean
+        stoppedWork:
+          $ref: '#/components/schemas/DomainStoppedOrchestratorWork'
         v2Marked:
           type: boolean
       type: object
@@ -36702,6 +37361,67 @@ components:
       - baseBranch
       - open
       - layers
+      type: object
+    PRSubscription:
+      properties:
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        events:
+          items:
+            type: string
+          type: array
+        firedEvent:
+          type: string
+        firedSummary:
+          type: string
+        headSha:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        prNumber:
+          type: integer
+        prUrl:
+          type: string
+        sessionId:
+          type: string
+        status:
+          enum:
+          - active
+          - pending
+          - fired
+          - canceled
+          type: string
+      required:
+      - id
+      - sessionId
+      - prUrl
+      - prNumber
+      - events
+      - status
+      - createdAt
+      type: object
+    PRSubscriptionCurrentState:
+      properties:
+        ci:
+          type: string
+        headSha:
+          type: string
+        mergeability:
+          type: string
+        review:
+          type: string
+      required:
+      - ci
+      - review
+      - mergeability
       type: object
     PackSkillRequest:
       properties:
@@ -37229,6 +37949,8 @@ components:
         resumeTurnId:
           maxLength: 200
           type: string
+        resumeUsageLimit:
+          type: boolean
         targetHarness:
           type: string
         ultracode:
@@ -37244,6 +37966,8 @@ components:
           type: boolean
         message:
           $ref: '#/components/schemas/SendConversationMessageResponse'
+        resumed:
+          type: boolean
         settingsUpdated:
           type: boolean
         state:
@@ -38329,6 +39053,18 @@ components:
       - resumeMode
       - session
       type: object
+    ResumeUsageLimitRequest:
+      properties:
+        accountId:
+          maxLength: 200
+          type: string
+        harness:
+          maxLength: 64
+          type: string
+        turnId:
+          maxLength: 200
+          type: string
+      type: object
     RetryTurnResponse:
       properties:
         providerTurnId:
@@ -38399,6 +39135,9 @@ components:
           type: string
         id:
           type: string
+        instructions:
+          description: Focus instructions requested for this pass only.
+          type: string
         launchingAt:
           format: date-time
           type:
@@ -38407,6 +39146,14 @@ components:
         prUrl:
           type: string
         reviewId:
+          type: string
+        reviewerEffort:
+          description: Reasoning effort the reviewer was launched with; omitted when
+            it is the model's default.
+          type: string
+        reviewerModel:
+          description: Model the reviewer runs on; empty when that is the agent's
+            default model.
           type: string
         sessionId:
           type: string
@@ -38467,6 +39214,7 @@ components:
       - githubReviewId
       - createdAt
       - autoInjectReview
+      - reviewerModel
       type: object
     ReviewRunResponse:
       properties:
@@ -38667,6 +39415,29 @@ components:
       required:
       - path
       - name
+      type: object
+    SavedTerminalResponse:
+      properties:
+        cols:
+          description: The width the output was drawn for, when known.
+          type: integer
+        data:
+          description: The terminal's output as it closed, base64. Only with output=true.
+          type: string
+        kept:
+          description: The terminal's output was kept as it closed.
+          type: boolean
+        movedAt:
+          description: When the session left its terminal for Chat. Absent for one
+            that never ran in a terminal.
+          format: date-time
+          type:
+          - "null"
+          - string
+        rows:
+          type: integer
+      required:
+      - kept
       type: object
     SendConversationMessageRequest:
       properties:
@@ -39074,6 +39845,9 @@ components:
       type: object
     SessionArtifact:
       properties:
+        deleteToken:
+          description: Opaque file identity to echo when archiving with deleteArtifactFiles.
+          type: string
         id:
           type: string
         inlineUrl:
@@ -39630,6 +40404,25 @@ components:
       - name
       - status
       type: object
+    SessionPRCheckCounts:
+      properties:
+        cancelled:
+          type: integer
+        failed:
+          type: integer
+        passed:
+          type: integer
+        running:
+          type: integer
+        skipped:
+          type: integer
+      required:
+      - passed
+      - failed
+      - running
+      - skipped
+      - cancelled
+      type: object
     SessionPRComment:
       properties:
         author:
@@ -39681,6 +40474,12 @@ components:
       type: object
     SessionPRFacts:
       properties:
+        additions:
+          type: integer
+        changedFiles:
+          type: integer
+        checks:
+          $ref: '#/components/schemas/SessionPRCheckCounts'
         ci:
           enum:
           - unknown
@@ -39688,6 +40487,8 @@ components:
           - passing
           - failing
           type: string
+        deletions:
+          type: integer
         mergeability:
           enum:
           - unknown
@@ -39715,6 +40516,8 @@ components:
           - open
           - merged
           - closed
+          type: string
+        title:
           type: string
         updatedAt:
           format: date-time
@@ -40995,10 +41798,18 @@ components:
             Off keeps sessions open after merge. Applies to open and future worker
             sessions.
           type: boolean
-        canvas:
-          description: 'Developer mode: new chat sessions get the design canvas tools
-            and the app shows the Canvas tab.'
+        backgroundCi:
+          description: Allow PR event subscriptions and mid-turn CI feedback on this
+            machine.
           type: boolean
+        browserScripts:
+          description: Absent when the connected desktop app has no script engine.
+            Agents can run a whole script in the Browser panel with browser_run (Settings,
+            Browser). Off refuses it and puts every browser command back on agent-browser,
+            from the next command.
+          type:
+          - "null"
+          - boolean
         chatHarnesses:
           items:
             type: string
@@ -41091,7 +41902,7 @@ components:
       - claudeInChrome
       - commitAttribution
       - skillSharing
-      - canvas
+      - backgroundCi
       - notificationsRevamp
       - orchestratorMode
       - orchestratorNotifications
@@ -41620,6 +42431,10 @@ components:
       type: object
     SideTurn:
       properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/SideTurnArtifact'
+          type: array
         clientMessageId:
           type: string
         completedAt:
@@ -41662,6 +42477,16 @@ components:
       - text
       - state
       - createdAt
+      type: object
+    SideTurnArtifact:
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+      required:
+      - path
+      - status
       type: object
     SpawnOrchestratorRequest:
       properties:
@@ -42100,6 +42925,10 @@ components:
       properties:
         ok:
           type: boolean
+        resumeHarness:
+          type: string
+        resumeTurnId:
+          type: string
         sessionId:
           type: string
         transition:
@@ -42341,11 +43170,22 @@ components:
       - runId
       - verdict
       type: object
+    SuggestObjectiveRequest:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+      required:
+      - objective
+      type: object
     SwitchSessionAgentAccountRequest:
       properties:
         accountId:
           minLength: 1
           type: string
+        resumeUsageLimit:
+          type: boolean
         stopTurn:
           type: boolean
       required:
@@ -42672,6 +43512,13 @@ components:
           - cline
           - autohand
           type: string
+        instructions:
+          description: Focus for this pass only, given to the reviewer as guidance
+            on where to look. It does not change the reviewer's rules, its verdict
+            or later passes. A trigger that carries it is refused rather than reusing
+            a pass that was not given it.
+          maxLength: 4000
+          type: string
         interfaceMode:
           enum:
           - chat
@@ -42915,7 +43762,16 @@ components:
           - "null"
           - string
       type: object
-    UpdateCanvasRequest:
+    UpdateBackgroundCIRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
+      type: object
+    UpdateBrowserScriptsRequest:
       properties:
         enabled:
           type:

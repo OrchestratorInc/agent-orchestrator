@@ -107,6 +107,7 @@ type Service struct {
 	githubRepos    ports.GitHubRepositoryResolver
 	dataDir        string
 	projectFiles   FilesWriter
+	greeter        OrchestratorGreeter
 	supportsChat   func(domain.AgentHarness) bool
 	mode           func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
@@ -120,6 +121,11 @@ type Service struct {
 const maxDisplayNameLen = 100
 
 var _ Manager = (*Service)(nil)
+
+// OrchestratorGreeter has a running orchestrator open its chat.
+type OrchestratorGreeter interface {
+	GreetSetUpOrchestrator(ctx context.Context, id domain.ProjectID)
+}
 
 // Deps captures optional collaborators for project use-cases.
 type Deps struct {
@@ -152,6 +158,8 @@ type Deps struct {
 	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
 	// orchestrator folders. Left nil, only the owned root's copy is written.
 	ProjectFiles FilesWriter
+	// Greeter greets for an orchestrator once its first-open setup is done. Left nil, none does.
+	Greeter OrchestratorGreeter
 	// SupportsChat reports whether an agent has a Chat driver, so a project
 	// whose orchestrator agent has none is not shown as an Orchestrator V2
 	// orchestrator. Left nil, every agent counts as supported.
@@ -184,6 +192,7 @@ func NewWithDeps(d Deps) *Service {
 		dataDir:        d.DataDir,
 		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
+		greeter:        d.Greeter,
 		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {

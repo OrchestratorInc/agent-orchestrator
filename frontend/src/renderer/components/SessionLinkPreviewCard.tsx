@@ -11,7 +11,7 @@ import { FileText, Sheet } from "@/components/app-icons";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { csvPreviewRows, tabularDelimiter } from "../lib/csv-preview";
 import { formatTimeCompact } from "../lib/format-time";
-import { clampPreviewText, parseMarkdownFrontmatter } from "../lib/markdown-frontmatter";
+import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } from "../lib/markdown-frontmatter";
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
@@ -32,6 +32,7 @@ const prToneClasses = {
 	neutral: { dot: "bg-status-idle", text: "text-muted-foreground" },
 	passive: { dot: "bg-status-idle", text: "text-muted-foreground" },
 	success: { dot: "bg-status-ready", text: "text-status-ready" },
+	merged: { dot: "bg-status-merged", text: "text-status-merged" },
 	review: { dot: "bg-status-in-review", text: "text-status-in-review" },
 	warning: { dot: "bg-status-needs-you", text: "text-status-needs-you" },
 	error: { dot: "bg-destructive", text: "text-destructive" },
@@ -225,7 +226,6 @@ const TABLE_PREVIEW_COLUMNS = 4;
 const PAGE_PREVIEW_WIDTH = 1000;
 const PAGE_PREVIEW_HEIGHT = 625;
 const PAGE_PREVIEW_SCALE = 296 / PAGE_PREVIEW_WIDTH;
-const MARKDOWN_FRONTMATTER = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** The leading readable text of an artifact, for a hover preview. */
 export function artifactExcerpt(kind: SessionArtifact["kind"], content: string): string {
@@ -237,7 +237,7 @@ export function artifactExcerpt(kind: SessionArtifact["kind"], content: string):
 		const body = (document.body?.textContent ?? "").replace(/\s+/g, " ").trim();
 		text = title && !body.startsWith(title) ? `${title}\n${body}` : body;
 	} else if (kind === "markdown") {
-		text = content.replace(MARKDOWN_FRONTMATTER, "");
+		text = stripMarkdownFrontmatter(content);
 	}
 	text = text.trim();
 	return text.length > ARTIFACT_EXCERPT_CHARS ? `${text.slice(0, ARTIFACT_EXCERPT_CHARS).trimEnd()}…` : text;
@@ -245,7 +245,7 @@ export function artifactExcerpt(kind: SessionArtifact["kind"], content: string):
 
 /** A Markdown artifact's body without frontmatter, cut at a line break near the preview limit. */
 export function markdownPreviewSource(content: string): string {
-	const body = content.replace(MARKDOWN_FRONTMATTER, "").trim();
+	const body = stripMarkdownFrontmatter(content).trim();
 	if (body.length <= MARKDOWN_PREVIEW_CHARS) return body;
 	const cut = body.lastIndexOf("\n", MARKDOWN_PREVIEW_CHARS);
 	return body.slice(0, cut > 0 ? cut : MARKDOWN_PREVIEW_CHARS).trimEnd();

@@ -64,7 +64,6 @@ vi.mock("../ThemeProvider", () => {
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: vi.fn() }));
-vi.mock("../useRefreshActions", () => ({ useRefreshActions: () => ({ retry: vi.fn(), retrying: false }) }));
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
 vi.mock("./ChatTimeline", async () => ({ ChatTimeline: await host("ChatTimeline") }));
@@ -203,16 +202,22 @@ describe("ArchivedChatScreen", () => {
 	});
 
 	// The machine can answer the board and still fail this conversation.
-	it("shows a refresh that failed over saved history, with Retry, and keeps the history", () => {
+	it("shows a refresh that failed over saved history, with Retry, and keeps the history", async () => {
 		fixtures.conversation.error = "Request failed (500)";
-		fixtures.conversation.refresh.mockClear();
+		const request = Promise.withResolvers<void>();
+		fixtures.conversation.refresh.mockClear().mockReturnValueOnce(request.promise);
 		try {
 			const tree = render();
 			expect(tree.root.findAllByType("ChatTimeline" as never)).toHaveLength(1);
 			const banner = tree.root.findByType("InlineBanner" as never);
 			expect(banner.props).toMatchObject({ title: "Couldn't refresh the conversation", body: "Request failed (500)", action: "Retry" });
-			act(() => banner.props.onPress());
+			act(() => { banner.props.onPress(); });
 			expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+			expect(banner.props.progress).toBe("Refreshing conversation…");
+			expect(banner.props.onPress).toBeUndefined();
+			expect(tree.root.findAllByType("ChatTimeline" as never)).toHaveLength(1);
+			await act(async () => { request.resolve(); });
+			expect(banner.props.action).toBe("Retry");
 			act(() => banner.props.onDismiss());
 			expect(tree.root.findAllByType("InlineBanner" as never)).toHaveLength(0);
 		} finally {

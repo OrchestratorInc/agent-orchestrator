@@ -323,11 +323,13 @@ export interface CloudCpAsideReplyNotificationMetadata {
 /** A person or team named in a message or steer, as the composer sends it. */
 export type CloudCpMentionToken =
 	| { kind: "person"; userId: string }
-	| { kind: "team"; teamId: string };
+	| { kind: "team"; teamId: string }
+	| { kind: "orchestrator"; projectId: string };
 
 /** A mention as a message's or steer's event records it, with the name it had then. */
 export interface CloudCpEventMention {
-	kind: "person" | "team";
+	/** An orchestrator's id is its project's. */
+	kind: "person" | "team" | "orchestrator";
 	id: string;
 	name: string;
 }
@@ -350,6 +352,14 @@ export interface CloudCpMentionTeam {
 export interface CloudCpMentionCandidates {
 	people: CloudCpMentionPerson[];
 	teams: CloudCpMentionTeam[];
+	/** Other Orchestrator V2 orchestrators of the organization the caller can write to (feature mentions.orchestrators). */
+	orchestrators?: CloudCpMentionOrchestrator[];
+}
+
+export interface CloudCpMentionOrchestrator {
+	projectId: string;
+	name: string;
+	look: string;
 }
 
 export interface CloudCpMentionCandidatesQuery {
@@ -1603,6 +1613,14 @@ export interface CloudCpInterfaceTransition {
 	completedAt?: string;
 }
 
+export interface CloudCpSavedTerminal {
+	movedAt?: string;
+	kept: boolean;
+	cols?: number;
+	rows?: number;
+	data?: string;
+}
+
 export interface CloudCpInterfaceTransitionStatusResponse {
 	supported: boolean;
 	targetMode: CloudCpInterfaceMode;
@@ -1936,7 +1954,13 @@ export interface CloudCpAOReviewRun {
 	createdAt: string;
 	deliveredAt?: string;
 	autoInjectReview: boolean;
+	reviewerModel?: string;
+	reviewerEffort?: string;
+	/** What this pass was asked to focus on. */
+	instructions?: string;
 }
+
+export type CloudCpTriggerReviewsRequest = import("../../../../../packages/cloud-client/src/schema").components["schemas"]["TriggerSessionReviewsRequest"];
 
 /** The reviewer conversation a Cloud session shows: its newest review that runs in Chat. */
 export interface CloudCpReviewerSurface {
@@ -1973,6 +1997,8 @@ export interface CloudCpSessionReviewState {
 	runs: CloudCpAOReviewRun[];
 	/** Absent from an older control plane, whose reviews all run in a terminal. */
 	reviewerSurface?: CloudCpReviewerSurface;
+	/** Whether a review can be given one pull request and a focus; an older control plane ignores both. */
+	scopedReviews?: boolean;
 }
 
 export interface CloudCpHarnessStatus {
@@ -2447,7 +2473,7 @@ export interface CloudCpTerminalTicketResponse {
 // ---------------------------------------------------------------------------
 
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */
-export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy";
+export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
 
 /**
  * Credential types by provider (`validAgentCredentialType`):

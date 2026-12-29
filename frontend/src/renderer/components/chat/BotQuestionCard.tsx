@@ -10,7 +10,7 @@ import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
-import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, otherAnswerLabel, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
@@ -19,8 +19,6 @@ export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
 	onResolve?: Resolve;
-	/** A message was sent after the question: it can no longer be answered from the card. */
-	superseded?: boolean;
 } | undefined>(undefined);
 
 type CardQuestion = {
@@ -30,6 +28,8 @@ type CardQuestion = {
 	multi: boolean;
 	/** The field that takes a "Something else" answer, when the question has one. */
 	other?: string;
+	/** What that field asks for, when the question says so itself. */
+	otherLabel?: string;
 	required: boolean;
 };
 
@@ -56,6 +56,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 			options,
 			multi: question[1].type === "array",
 			other: other?.[0],
+			otherLabel: other && otherAnswerLabel(other[1]),
 			required: required.has(question[0]),
 		});
 	}
@@ -65,7 +66,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 
 /** A bot's question as a card: one question at a time, options as rows, then "Something else". */
-export function BotQuestionCard({ activity, harness, onResolve, superseded = false }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve; superseded?: boolean }) {
+export function BotQuestionCard({ activity, harness, onResolve }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve }) {
 	const { t } = useTranslation();
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
 	const requestId = activity.requestId;
@@ -113,27 +114,6 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 			setError(reason instanceof Error ? reason.message : t("bots.question.sendFailed"));
 			setSending(false);
 		}
-	}
-
-	// A message sent after it ends answering here, but the bot still waits until it is cancelled, so Skip stays.
-	if (superseded) {
-		return (
-			<div className="flex min-w-0 flex-col gap-1">
-				<AnsweredQuestions
-					activity={activity}
-					harness={harness}
-					content={values}
-					ending=""
-					open
-					action={(
-						<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={disabled} loading={sending} onClick={() => void send("cancel")}>
-							{t("bots.question.skip")}
-						</Button>
-					)}
-				/>
-				{error ? <p role="alert" className="px-1.5 text-xs text-destructive">{error}</p> : null}
-			</div>
-		);
 	}
 
 	// A question opens with its written answer back in the box, so it still reads as answered.
@@ -219,12 +199,13 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 		answer(question!.multi ? withWritten() : withAnswer(question!.other, draft.trim()));
 	}
 
+	const otherLabel = question.otherLabel ?? t("bots.question.somethingElse");
 	const picked = (value: string) => question.multi
 		? Array.isArray(values[question.name]) && (values[question.name] as string[]).includes(value)
 		: values[question.name] === value;
 
 	return (
-		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
+		<div className="flex min-w-0 flex-col gap-1" data-bot-question="" data-chat-focus-id={activity.id}>
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
 			<div ref={groupRef} role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
 				<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
@@ -245,14 +226,14 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 							<input
 								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
-								aria-label={t("bots.question.somethingElse")}
+								aria-label={otherLabel}
 								className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
 								disabled={disabled}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key === "Escape") setDraft(undefined);
 								}}
-								placeholder={t("bots.question.somethingElse")}
+								placeholder={otherLabel}
 								value={draft}
 							/>
 							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
@@ -260,7 +241,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 							</Button>
 						</form>
 					) : (
-						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setDraft("")} />
+						<OptionRow disabled={disabled} label={otherLabel} quiet onPick={() => setDraft("")} />
 					)
 				) : null}
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
@@ -452,16 +433,12 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 }
 
 /** A bot chat's question history: one card that steps through the form's questions. */
-export function AnsweredQuestions({ activity, harness, content, ending, open = false, action }: {
+export function AnsweredQuestions({ activity, harness, content, ending }: {
 	activity: ConversationActivity;
 	harness?: string;
 	/** What was sent; absent when the form ended without an answer. */
 	content?: Record<string, unknown>;
 	ending: string;
-	/** An unanswered question, not a finished one: an option with no pick is still listed, greyed out, rather than "Skipped". */
-	open?: boolean;
-	/** A button on the card's bottom row, left of Back and Next. */
-	action?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const [at, setAt] = useState(0);
@@ -477,26 +454,21 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 				prompt={question.prompt}
 				options={question.options}
 				picks={cardPicks(question, content)}
-				ending={content ? (open ? undefined : t("bots.question.skipped")) : ending}
+				ending={content ? t("bots.question.skipped") : ending}
 				createdAt={activity.createdAt}
 				multi={question.multi}
 				// One card is one message: Copy takes every question in it.
-				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : t("bots.question.skipped"))).join("\n\n") : undefined}
-				footer={stepping || action ? (
+				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), t("bots.question.skipped"))).join("\n\n") : undefined}
+				footer={stepping ? (
 					<div className="flex items-center justify-between gap-3 pt-2">
-						<span className="pl-1.5">{stepping ? <PagerDots total={shown.length} at={at} /> : null}</span>
+						<span className="pl-1.5"><PagerDots total={shown.length} at={at} /></span>
 						<div className="flex items-center gap-1.5">
-							{action}
-							{stepping ? (
-								<>
-									<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
-										{t("bots.question.back")}
-									</Button>
-									<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
-										{t("bots.question.next")}
-									</Button>
-								</>
-							) : null}
+							<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
+								{t("bots.question.back")}
+							</Button>
+							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
+								{t("bots.question.next")}
+							</Button>
 						</div>
 					</div>
 				) : undefined}

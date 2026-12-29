@@ -9,7 +9,7 @@ import { hostedProjectKey, type HostedProjectRow } from "./hostedRows";
 import { orchestratorStatus, type OrchestratorProjectRow } from "./orchestratorView";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
+import { font, duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
 import { useExperiment } from "./experiments/store";
@@ -735,7 +735,7 @@ const makeStyles = (t: Theme) =>
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
-		monogram: { fontFamily: "Geist_600SemiBold", fontSize: type.callout.fontSize, fontWeight: "600" },
+		monogram: { fontFamily: font.semibold, fontSize: type.callout.fontSize, fontWeight: "600" },
 		cloudMark: { position: "absolute", bottom: -5, right: -5 },
 		dotSlot: {
 			position: "absolute",

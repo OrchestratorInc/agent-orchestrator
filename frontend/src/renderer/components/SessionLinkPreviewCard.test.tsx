@@ -129,6 +129,10 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("PR #2").parentElement).toHaveTextContent("Blocked");
 		expect(screen.getByText("PR #3").parentElement).toHaveTextContent("Ready to merge");
 		expect(screen.getByText("PR #4").parentElement).toHaveTextContent(/merged/i);
+		const colours = (label: string) => Array.from(screen.getByText(label).parentElement!.children).slice(1).map((child) => child.className).join(" ");
+		expect(colours("PR #3")).toMatch(/bg-status-ready.*text-status-ready/);
+		expect(colours("PR #4")).toMatch(/bg-status-merged.*text-status-merged/);
+		expect(colours("PR #4")).not.toContain("status-ready");
 		expect(container.innerHTML).not.toContain("text-[");
 	});
 

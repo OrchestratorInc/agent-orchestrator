@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -490,17 +491,18 @@ func (m *Manager) pointForkLinksAtFork(ctx context.Context, project domain.Proje
 		m.logger.Warn("session fork: find conversation for link rewrite", "session", fork, "err", err)
 		return
 	}
-	from := "ao://sessions/" + string(project) + "/" + string(source) + "/artifacts/"
-	to := "ao://sessions/" + string(project) + "/" + string(fork) + "/artifacts/"
-	if _, err := rewriter.RewriteConversationText(ctx, conversation.ID, from, to); err != nil {
-		m.logger.Warn("session fork: point artifact links at the fork", "session", fork, "err", err)
-	}
 	// The agent's history writes pasted images as "[Image]"; take them back
-	// from the original's messages.
+	// from the original's messages first: they are matched by unchanged text.
 	if original, err := rewriter.ConversationForSession(ctx, source); err != nil {
 		m.logger.Warn("session fork: find the original's conversation", "session", source, "err", err)
 	} else if _, err := rewriter.CopyForkMessageContent(ctx, original.ID, conversation.ID); err != nil {
 		m.logger.Warn("session fork: copy images from the original", "session", fork, "err", err)
+	}
+	prefix := "ao://sessions/" + string(cmp.Or(project, domain.StandaloneLinkProject)) + "/"
+	from := prefix + string(source) + "/artifacts/"
+	to := prefix + string(fork) + "/artifacts/"
+	if _, err := rewriter.RewriteConversationText(ctx, conversation.ID, from, to); err != nil {
+		m.logger.Warn("session fork: point artifact links at the fork", "session", fork, "err", err)
 	}
 }
 
@@ -615,56 +617,16 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 	return err == nil && found
 }
 
-// cleanupForkLeftovers removes a fork's canvas, its starting-files ref, and
-// the agent's own session file made for it. The original's are never touched.
+// cleanupForkLeftovers removes a fork's canvas and its starting-files ref.
+// The agent's transcript stays: the user can open any of their own chats in a fork.
 // Its artifact files are left to the caller, which may be keeping them.
-func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile string) {
+func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord) {
 	m.cleanupCanvasDir(rec.ID)
 	if project, err := m.loadSessionProject(context.Background(), rec); err == nil && project.Path != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = m.forkSeeds.Delete(ctx, project.Path, forkseed.BaseRef(string(rec.ID)))
 		cancel()
 	}
-	if nativeFile == "" {
-		return
-	}
-	if err := os.Remove(nativeFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.logger.Warn("session fork: remove the agent's session copy", "session", rec.ID, "path", nativeFile, "err", err)
-	}
-}
-
-// forkNativeSessionFile is the agent's own session file for a fork, found
-// through the agent's transcript locator. Empty when the agent has none.
-func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionRecord) string {
-	agent, ok := m.agents.Agent(rec.Harness)
-	if !ok {
-		return ""
-	}
-	configs, hasConfig := agent.(ports.AgentNativeSessionConfigProvider)
-	locator, hasLocator := agent.(ports.AgentTranscriptLocator)
-	if !hasConfig || !hasLocator {
-		return ""
-	}
-	native := rec.Metadata.ProviderConversationID
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		native = rec.Metadata.AgentSessionID
-	}
-	if strings.TrimSpace(native) == "" {
-		return ""
-	}
-	var env map[string]string
-	if project, err := m.loadSessionProject(ctx, rec); err == nil {
-		env = m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
-	}
-	dir, err := configs.NativeSessionConfigDir(ctx, env)
-	if err != nil || dir == "" {
-		return ""
-	}
-	path, found, err := locator.LocateTranscript(ctx, ports.NativeSessionRef{NativeSessionID: native, ConfigDir: dir})
-	if err != nil || !found {
-		return ""
-	}
-	return path
 }
 
 // discardForkConversation removes a native copy made for a fork. Only Claude's
