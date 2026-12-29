@@ -99,15 +99,6 @@ func (s *Service) CheckStartup(ctx context.Context) (Report, error) {
 	}), nil
 }
 
-// CheckGitHubAuth runs the bounded, advisory GitHub credential probe separately
-// from the startup gate so a slow credential store cannot delay first render.
-func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
-	if err := ctx.Err(); err != nil {
-		return Requirement{}, err
-	}
-	return s.checkGitHubAuth(ctx), nil
-}
-
 // OpenGitHubAuthTerminal starts the fixed GitHub CLI login flow. Executable
 // resolution remains daemon-owned so callers cannot choose an arbitrary
 // command or binary.
@@ -144,7 +135,11 @@ func (s *Service) Check(ctx context.Context) (Report, error) {
 		s.checkGit(),
 		s.checkHarness(ctx),
 		s.checkGH(),
-		s.checkGitHubAuth(ctx),
+	}
+	if auth, err := s.CheckGitHubAuth(ctx); err == nil && auth.ID == "github-auth" {
+		requirements = append(requirements, auth)
+	} else if ctx.Err() != nil {
+		return Report{}, ctx.Err()
 	}
 
 	return reportFor(requirements), nil
@@ -218,62 +213,86 @@ func (s *Service) checkStartupHarness(ctx context.Context) Requirement {
 func (s *Service) checkGH() Requirement {
 	path, err := s.executables.LookPath("gh")
 	if err != nil || path == "" {
-		return Requirement{
-			ID: "gh", Label: "gh",
-			Detail: "gh was not found on PATH. It lets agent sessions open pull requests and read issues, but Orchestrator runs fine without it.",
-		}
+		return missingGH()
 	}
 	return Requirement{ID: "gh", Label: "gh", Satisfied: true, Detail: path}
 }
 
-// checkGitHubAuth is advisory: local work remains available when GitHub is
-// not configured, but onboarding should surface the missing capability before
-// an agent first tries to open a pull request. Token bytes are never captured.
-func (s *Service) checkGitHubAuth(ctx context.Context) Requirement {
-	const detail = "Sign in with `gh auth login` so agent sessions can open pull requests and read issues."
+func missingGH() Requirement {
+	return Requirement{
+		ID: "gh", Label: "gh",
+		Detail: "gh was not found on PATH. It lets agent sessions open pull requests and read issues, but Orchestrator runs fine without it.",
+	}
+}
+
+// CheckGitHubAuth runs the bounded, advisory GitHub credential probe separately
+// from the startup gate so a slow credential store cannot delay first render.
+func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
+	if err := ctx.Err(); err != nil {
+		return Requirement{}, err
+	}
 	path, err := s.executables.LookPath("gh")
 	if err != nil || path == "" {
-		return Requirement{ID: "github-auth", Label: "GitHub access", Detail: detail}
+		return missingGH(), nil
 	}
 	if s.commands == nil {
-		// An unavailable probe is not proof of authentication. Keep this advisory
-		// unsatisfied so a wiring error cannot silently disable onboarding.
-		return Requirement{ID: "github-auth", Label: "GitHub access", Detail: detail}
+		return Requirement{}, apierr.Internal("GITHUB_AUTH_CHECK_UNAVAILABLE", "GitHub authentication check is unavailable.")
+	}
+	signedIn := Requirement{ID: "github-auth", Label: "GitHub access", Satisfied: true, Detail: "GitHub CLI is signed in."}
+	signedOut := Requirement{
+		ID: "github-auth", Label: "GitHub access",
+		Detail: "Sign in with `gh auth login` so agent sessions can open pull requests and read issues.",
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	var stdout bytes.Buffer
-	err = s.commands.Run(probeCtx, []string{path, "auth", "status", "--active", "--json", "hosts"}, &stdout, io.Discard)
+	var stdout, stderr bytes.Buffer
+	err = s.commands.Run(probeCtx, []string{path, "auth", "status", "--active", "--json", "hosts"}, &stdout, &stderr)
 	var status struct {
 		Hosts map[string][]struct {
 			Active bool   `json:"active"`
 			State  string `json:"state"`
 		} `json:"hosts"`
 	}
-	if err == nil && json.Unmarshal(stdout.Bytes(), &status) == nil {
+	if ctx.Err() != nil {
+		return Requirement{}, ctx.Err()
+	}
+	if err == nil && probeCtx.Err() == nil && json.Unmarshal(stdout.Bytes(), &status) == nil && status.Hosts != nil {
 		// An empty host map is a definitive sign-out, not a validation failure.
 		if len(status.Hosts) == 0 {
-			return Requirement{ID: "github-auth", Label: "GitHub access", Detail: detail}
+			return signedOut, nil
 		}
 		for _, accounts := range status.Hosts {
 			for _, account := range accounts {
 				if account.Active && account.State == "success" {
-					return Requirement{ID: "github-auth", Label: "GitHub access", Satisfied: true, Detail: "GitHub CLI is signed in."}
+					return signedIn, nil
 				}
 			}
 		}
 	}
+	firstLine, _, _ := strings.Cut(stderr.String(), "\n")
+	legacy := err != nil && probeCtx.Err() == nil && (firstLine == "unknown flag: --active" || firstLine == "unknown flag: --json")
+
 	// Unsupported/malformed JSON or failed validation falls back to the local
 	// credential check so an offline user is not prompted to sign in again.
-	if s.hasGitHubAuth(ctx, path) {
-		return Requirement{ID: "github-auth", Label: "GitHub access", Satisfied: true, Detail: "GitHub CLI is signed in."}
+	tokenCtx, cancelToken := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelToken()
+	err = s.commands.Run(tokenCtx, []string{path, "auth", "token"}, io.Discard, io.Discard)
+	if ctx.Err() != nil {
+		return Requirement{}, ctx.Err()
 	}
-	return Requirement{ID: "github-auth", Label: "GitHub access", Detail: detail}
-}
-
-func (s *Service) hasGitHubAuth(ctx context.Context, path string) bool {
-	// Give the local credential probe its own budget, even when status timed out.
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	return s.commands.Run(probeCtx, []string{path, "auth", "token"}, io.Discard, io.Discard) == nil
+	if err == nil && tokenCtx.Err() == nil {
+		return signedIn, nil
+	}
+	// Share the token deadline so older gh cannot add another timeout.
+	if legacy && tokenCtx.Err() == nil {
+		stderr.Reset()
+		err = s.commands.Run(tokenCtx, []string{path, "auth", "status"}, io.Discard, &stderr)
+		if ctx.Err() != nil {
+			return Requirement{}, ctx.Err()
+		}
+		if err != nil && tokenCtx.Err() == nil && strings.HasPrefix(stderr.String(), "You are not logged into any GitHub hosts.") {
+			return signedOut, nil
+		}
+	}
+	return Requirement{}, apierr.Internal("GITHUB_AUTH_CHECK_FAILED", "Could not check GitHub authentication.")
 }
