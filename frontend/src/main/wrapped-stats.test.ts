@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { createWrappedStatsCache } from "./wrapped-cache";
 import { readWrappedSnapshot } from "./wrapped-stats";
 
 let dir: string;
@@ -71,4 +72,14 @@ it("leaves helpers out of sessions, keeps deleted sessions' tokens and rates que
 	expect(stats).toMatchObject({ sessions: 2, peak_parallel: 1, agent_hours: 5, asked_you: 2, asked_hours: 1, tokens: 330 });
 	expect(stats?.asked_since).toMatch(/^2026-10-(29|30)$/);
 	expect(stats?.per_session.map((session) => session.u)).toEqual([1, 0]);
+});
+
+it("keeps the command tally when the saved stats are in an older shape, so an update does not rescan every command", async () => {
+	const tally = { year: 2026, zone: "UTC", upTo: 5, upToId: "a5", conversations: [["c1", 3, [["t1", 3]]]] };
+	const saved = path.join(dir, "wrapped-stats.json");
+	writeFileSync(saved, JSON.stringify({ version: 2, db: file, year: 2026, at: 1, stats: { sessions: 9 }, tally }));
+	const worker = path.join(dir, "worker.mjs");
+	writeFileSync(worker, 'import { parentPort, workerData } from "node:worker_threads"; parentPort.postMessage({ stats: { given: workerData.tally }, tally: workerData.tally });');
+	const cache = createWrappedStatsCache({ file: saved, db: file, year: 2026, worker });
+	expect(await cache.stats()).toEqual({ given: tally });
 });

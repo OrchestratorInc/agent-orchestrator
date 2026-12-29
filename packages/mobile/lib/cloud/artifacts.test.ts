@@ -66,6 +66,24 @@ describe("a cloud session's artifact access", () => {
 		expect(cloud.createArtifactAccess).toHaveBeenCalledTimes(2);
 	});
 
+	it("never renders the previous signed root while switching organizations", async () => {
+		const cloud = client();
+		const seen: Array<string | undefined> = [];
+		function Probe({ orgId }: { orgId: string }) {
+			seen.push(useCloudArtifactAccess(cloud, orgId, "s1", true).root);
+			return null;
+		}
+		let renderer!: ReactTestRenderer;
+		await act(async () => { renderer = create(createElement(Probe, { orgId: "first" })); });
+		const previous = seen.at(-1);
+		expect(previous).toBeDefined();
+		seen.length = 0;
+		await act(async () => { renderer.update(createElement(Probe, { orgId: "second" })); });
+		expect(seen).not.toContain(previous);
+		expect(seen.at(-1)).toBeDefined();
+		act(() => renderer.unmount());
+	});
+
 	it("leaves a screen without access when its earlier request comes back after the organization changed", async () => {
 		let answer!: (value: { filesPrefix: string; expiresAt: string }) => void;
 		const cloud = client({ createArtifactAccess: vi.fn().mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })) });

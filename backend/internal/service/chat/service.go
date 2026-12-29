@@ -2725,6 +2725,8 @@ type Snapshot struct {
 	AfterSequence int64
 	// BatchedDeliveries links queued turns AO batched into another turn's input.
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	// OpenQuestions are pending questions older than a page's oldest row.
+	OpenQuestions []domain.ConversationActivity
 	// Usage and RateLimits are current state carried on the snapshot the client
 	// already polls, rather than timeline entries or a second request. Both are nil
 	// until the provider has reported, so a client can tell "not known yet" from a
@@ -2773,6 +2775,8 @@ type ConversationRows struct {
 	AfterSequence                    int64
 	// BatchedDeliveries links queued turns AO batched into another turn's input.
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	// OpenQuestions are pending questions older than the page's oldest row.
+	OpenQuestions []domain.ConversationActivity
 }
 
 // idleControllerState is what a session with no live controller reports. A
@@ -3007,6 +3011,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		HasMoreBefore:                    rows.HasMoreBefore,
 		AfterSequence:                    rows.AfterSequence,
 		BatchedDeliveries:                rows.BatchedDeliveries,
+		OpenQuestions:                    rows.OpenQuestions,
 		Capabilities:                     caps,
 		Usage:                            rows.Conversation.Usage,
 		RateLimits:                       rows.Conversation.RateLimits,
