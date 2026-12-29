@@ -32,7 +32,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -466,7 +465,8 @@ type Manager struct {
 	// ownedRoots rebuilds a missing Orchestrator-owned project root at spawn.
 	ownedRoots OwnedRootRepairer
 	// forkSeeds copies a fork source's files into the fork's worktree.
-	forkSeeds forkSeedApplier
+	forkSeeds       forkSeedApplier
+	artifactScanner ArtifactScanner
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
 	// late-bound by SetClaudeSessionForker.
 	claudeSessionFork    ClaudeSessionForker
@@ -674,9 +674,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
-	// canvas reports the design canvas setting; nil is off.
-	canvasMu sync.Mutex
-	canvas   func(context.Context) bool
+	// backgroundCI reports the Background CI setting; nil is off.
+	backgroundCIMu sync.Mutex
+	backgroundCI   func(context.Context) bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -1637,20 +1637,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
-	if cfg.Walled {
-		if cfg.Harness != domain.HarnessClaudeCode {
-			return domain.SessionRecord{}, 0, 0, ports.ErrWalledHarness
-		}
-		if cfg.Kind != domain.KindWorker || projectKind != domain.ProjectKindSingleRepo {
-			return domain.SessionRecord{}, 0, 0, ports.ErrWalledUnsupported
-		}
-		if err := box.Check(ctx); err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-		cfg.RequestedMode = domain.SessionModeChat
-		cfg.AgentConfig.Permissions = domain.PermissionModeBypassPermissions
-		cfg.TaskPreparation, cfg.Fork = "", nil
-	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
@@ -2184,7 +2170,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 
 	if cfg.BeforeStart != nil {
-		cfg.BeforeStart(ctx, rec)
+		if err := cfg.BeforeStart(ctx, rec); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+		}
 	}
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
@@ -2788,6 +2777,12 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			resolved.Effort = ""
 			return resolved, nil
 		}
+		if selected.Efforts == nil && !selected.IsDefault && !unattendedSpawn(cfg) &&
+			(cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2) {
+			// Discovery reads effort levels for OpenCode's default model only,
+			// so nil means unknown here, not none supported. The CLI checks it.
+			return resolved, nil
+		}
 		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, resolved.Effort, modelID)
 	}
 	if cfg.Harness == domain.HarnessFreebuff && resolved.Model == "" {
@@ -3339,7 +3334,6 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
 			BaseRef:          baseRefs[filepath.Clean(project.Path)],
-			Walled:           cfg.Walled,
 		}
 		if cfg.Fork != nil {
 			return m.createForkWorkspace(ctx, cfg.Fork, workspaceCfg)
@@ -3997,6 +3991,18 @@ func (m *Manager) RollbackSpawn(ctx context.Context, id domain.SessionID) (delet
 	return m.rollbackSpawn(ctx, id)
 }
 
+// StopUnrecordedAgent stops the agent of a spawn that a stopped daemon left
+// before the session's row named it, and fails unless it is gone. Both kinds of
+// host are found by the session's id, which they are recorded under on disk.
+func (m *Manager) StopUnrecordedAgent(ctx context.Context, id domain.SessionID) error {
+	if m.chat != nil {
+		if err := m.stopReceivedChat(ctx, id); err != nil {
+			return err
+		}
+	}
+	return m.destroySessionRuntime(ctx, ports.RuntimeHandle{ID: string(id)})
+}
+
 // expectedWorkspaceRefusal reports a teardown refusal AO already has a name
 // for: uncommitted work that is deliberately never force-removed, a project
 // whose repository has been deleted, or a directory still pinned by a process
@@ -4186,7 +4192,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
 	workspaceProject := false
-	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); rowErr != nil {
+	var removedRepoErr error
+	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); errors.Is(rowErr, ports.ErrWorkspaceRepoUnavailable) {
+		removedRepoErr = rowErr
+		workspaceProject = true
+	} else if rowErr != nil {
 		return KillResult{}, errors.Errorf("kill %s: workspace rows: %w", id, rowErr)
 	} else if ok {
 		workspaceProjectRows = rows
@@ -4235,6 +4245,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err := m.branchStates.ReconcileSessionBranchState(ctx, id); err != nil {
 			m.logger.Warn("kill: record worktree branch failed", "sessionID", id, "error", err)
 		}
+	}
+	if removedRepoErr != nil && cleanup != keepWorkspace {
+		return m.terminateWithPreservedWorkspace(ctx, rec, result, cleanupRefusalFor(removedRepoErr), removedRepoErr, false)
 	}
 	freed := false
 	if ws.Path != "" {
@@ -6941,7 +6954,7 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 			repoPath = repoPaths[row.RepoName]
 		}
 		if repoPath == "" {
-			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry", row.RepoName)
+			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry: %w", row.RepoName, ports.ErrWorkspaceRepoUnavailable)
 		}
 		if _, ok := relPaths[row.RepoName]; !ok && rootWorktree != "" && row.RepoName != domain.RootWorkspaceRepoName {
 			if rel, err := filepath.Rel(rootWorktree, row.WorktreePath); err == nil {
@@ -8239,7 +8252,7 @@ func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws p
 	m.dropInheritedForkChanges(ctx, rec, ws)
 	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); rowErr != nil {
 		m.logger.Warn("cleanup: workspace rows failed", "sessionID", rec.ID, "error", rowErr)
-		return ports.WorkspaceReclaimRemoved, refusedTeardownFailed
+		return ports.WorkspaceReclaimRemoved, cleanupRefusalFor(rowErr)
 	} else if ok {
 		reclaim, err := m.destroyWorkspaceProjectRows(ctx, rows)
 		if err != nil {
@@ -8357,6 +8370,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		BrowserTemporary:    cfg.BrowserTemporary,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
+		FileIn:              cfg.FileIn,
 		Kind:                cfg.Kind,
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -8636,13 +8650,15 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if err != nil {
 			return "", err
 		}
-		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
+		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, subagentRole(rec.IsTabChat(), !rec.BorrowsWorkspace()))
 	}
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
 		Chat:       chat,
 		Project:    promptProjectContext(projectID, project),
+
+		BackgroundCI: m.backgroundCIEnabled(ctx),
 	}
 
 	switch kind {
@@ -8694,9 +8710,6 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.ProjectRules = rules
-		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
-			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil
-		}
 	default:
 		return "", nil
 	}
@@ -8749,6 +8762,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputRoutine {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, routineWorkerPrompt)
+	}
+	if kind == domain.KindOrchestrator && cfg.BackgroundCI {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, backgroundCIOrchestratorPrompt)
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil
@@ -9470,8 +9486,7 @@ func HookPATH(executable func() (string, error), getenv func(string) string, pro
 // .worktreeinclude names, then run any post-create commands. Symlinks go first
 // so the explicit project setting wins over the repository's file. Any step
 // failing aborts the spawn so a half-provisioned workspace never launches an
-// agent. A walled session gets neither links nor copies, because it could push
-// a file such as .env.
+// agent.
 func (m *Manager) provisionWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionFromSettings, "")
 }
@@ -9490,6 +9505,9 @@ func (m *Manager) provisionSpawnWorkspace(ctx context.Context, project domain.Pr
 // made explicit: a recreated worktree of an existing session keeps the choice
 // that session started with.
 func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string, choice attributionChoice, decided string) error {
+	if ports.InRemovedCloudSandbox(workspacePath) {
+		return nil
+	}
 	// Before post-create commands, so commits they make are credited too.
 	var coAuthor string
 	if choice == attributionDecided {
@@ -9502,13 +9520,10 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
 		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
-	walled := box.Root(workspacePath) != ""
-	if !walled {
-		if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-			return err
-		}
+	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
+		return err
 	}
-	if !walled && project.Kind.WithDefault() != domain.ProjectKindScratch {
+	if project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
 			return err
 		}

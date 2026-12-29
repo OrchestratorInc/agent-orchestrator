@@ -22,6 +22,7 @@ export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orche
 export const SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-project-folders";
 export const SIDEBAR_SESSION_SORT_STORAGE_KEY = "ao.sidebar.session-sort";
 export const SIDEBAR_SESSION_ORDERS_STORAGE_KEY = "ao.sidebar.session-orders";
+const FOLDER_ORDERS_KEY = "ao.sidebar.folder-orders";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
@@ -103,6 +104,12 @@ function readSessionOrders(): Record<string, GroupOrder> {
 	return out;
 }
 
+function readFolderOrders(): Record<string, string[]> {
+	const saved = read(FOLDER_ORDERS_KEY);
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+	return Object.fromEntries(Object.entries(saved).map(([key, ids]) => [key, readIds(ids)]));
+}
+
 function readNumberRecord(key: string): Record<string, number> {
 	const saved = read(key);
 	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
@@ -133,6 +140,9 @@ type SidebarViewState = {
 	/** Ids of the closed session folders. The daemon keeps the folders themselves. */
 	collapsedFolders: ReadonlySet<string>;
 	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
+	/** Each list's dragged folder order, by folder scope key. Folders it does not name come after the ones it does. */
+	folderOrders: Readonly<Record<string, readonly string[]>>;
+	setFolderOrder: (scopeKey: string, order: readonly string[]) => void;
 	folderDraft: FolderDraft | null;
 	setFolderDraft: (draft: FolderDraft | null) => void;
 	editingFolderId: string | null;
@@ -214,6 +224,12 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		else collapsedFolders.delete(folderId);
 		write(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY, [...collapsedFolders]);
 		set({ collapsedFolders });
+	},
+	folderOrders: readFolderOrders(),
+	setFolderOrder: (scopeKey, order) => {
+		const next = { ...get().folderOrders, [scopeKey]: [...new Set(order)] };
+		write(FOLDER_ORDERS_KEY, next);
+		set({ folderOrders: next });
 	},
 	folderDraft: null,
 	setFolderDraft: (folderDraft) => set({ folderDraft }),

@@ -944,7 +944,7 @@ describe("NewChatPage", () => {
 
 		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false));
 		await act(async () => fireEvent.click(button));
-		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files);
+		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files, undefined);
 	});
 
 	it("keeps a refused retry on its project and shows why", async () => {

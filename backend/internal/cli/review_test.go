@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -884,6 +885,126 @@ func TestReviewTriggerForwardsReviewerAndPolicyFlags(t *testing.T) {
 	}
 	if !strings.Contains(out, "left review auto-inject unchanged for mer-1") {
 		t.Fatalf("stdout = %q, want the unchanged-inject note", out)
+	}
+}
+
+// The receipt states what the pass runs on, and a daemon that ran something
+// else than was asked (an older one ignores new options) is never a success.
+func TestReviewTriggerReceiptConfirmsTheFocusedRequest(t *testing.T) {
+	const pr = "https://github.com/o/cloud/pull/7"
+	receipt := func(run string) string {
+		return `{"created":true,"reviews":[{"prUrl":"` + pr + `","prNumber":7,"status":"running","latestRun":{"id":"run-4","harness":"codex","prUrl":"` + pr + `","targetSha":"0123456789abcdef","status":"running"` + run + `}}]}`
+	}
+	for name, tc := range map[string]struct{ run, want, wantErr string }{
+		"confirmed":     {run: `,"reviewerModel":"gpt-6.3-astra","reviewerEffort":"high","instructions":"Recovery\nand permissions"`, want: "    model: gpt-6.3-astra, effort: high\n    focus: Recovery and permissions\n"},
+		"another model": {run: `,"reviewerModel":"gpt-6-sol","reviewerEffort":"high","instructions":"Recovery\nand permissions"`, wantErr: "model: asked for gpt-6.3-astra, got gpt-6-sol"},
+		"focus ignored": {run: ``, wantErr: "instructions: asked for a focus, got not confirmed"},
+		"default model": {run: `,"reviewerModel":"","reviewerEffort":"high","instructions":"Recovery\nand permissions"`, wantErr: "model: asked for gpt-6.3-astra, got not confirmed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := setReviewEnv(t)
+			srv, capture := reviewServer(t, http.StatusCreated, receipt(tc.run))
+			writeRunFileFor(t, cfg, srv)
+			deps := aliveDeps()
+			deps.In = strings.NewReader("Recovery\nand permissions\n")
+			out, _, err := executeCLI(t, deps, "review", "trigger", "mer-1", "--pr", pr, "--agent", "codex", "--model", "gpt-6.3-astra", "--effort", "high", "--instructions", "-")
+			if !strings.Contains(capture.body, `"instructions":"Recovery\nand permissions"`) {
+				t.Fatalf("body = %s, want the instructions", capture.body)
+			}
+			if tc.wantErr != "" {
+				if ExitCode(err) != 1 || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "ao review cancel mer-1") {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("stdout = %q, err = %v, want %q", out, err, tc.want)
+			}
+		})
+	}
+	t.Run("only this launch is checked", func(t *testing.T) {
+		cfg := setReviewEnv(t)
+		other := `{"id":"run-3","batchId":"b1","harness":"claude-code","prUrl":"https://github.com/o/app/pull/7","targetSha":"aaaa","status":"running","reviewerModel":""}`
+		srv, _ := reviewServer(t, http.StatusCreated, `{"created":true,"reviews":[{"prUrl":"https://github.com/o/app/pull/7","latestRun":`+other+`}],"runs":[
+			{"id":"run-4","batchId":"b2","harness":"codex","prUrl":"https://api.github.com/repos/o/cloud/pulls/7","targetSha":"0123456789abcdef","status":"completed","reviewerModel":"","instructions":"Recovery"},`+other+`]}`)
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--pr", pr, "--agent", "codex", "--instructions", "Recovery")
+		if err != nil || !strings.Contains(out, "run run-4") || !strings.Contains(out, "focus: Recovery") || strings.Contains(out, "run-3") {
+			t.Fatalf("stdout = %q, err = %v, want only run-4", out, err)
+		}
+	})
+	t.Run("an older daemon does not confirm the model", func(t *testing.T) {
+		cfg := setReviewEnv(t)
+		srv, _ := reviewServer(t, http.StatusCreated, receipt(""))
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--model", "gpt-6.3-astra", "--effort", "high")
+		if err != nil || !strings.Contains(out, "asked for gpt-6.3-astra, high; not confirmed") {
+			t.Fatalf("stdout = %q, err = %v", out, err)
+		}
+	})
+	for _, text := range []string{" ", strings.Repeat("x", 4001)} {
+		cfg := setReviewEnv(t)
+		srv, capture := reviewServer(t, http.StatusCreated, `{}`)
+		writeRunFileFor(t, cfg, srv)
+		if _, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--instructions", text); ExitCode(err) != 2 || strings.Contains(capture.path, "/reviews/") {
+			t.Fatalf("err = %v, path = %q, want a usage error before any request", err, capture.path)
+		}
+	}
+}
+
+func TestSamePullRequestComparesWebAndAPIForms(t *testing.T) {
+	const web, api = "https://github.com/o/r/pull/7", "https://api.github.com/repos/o/r/pulls/7"
+	for _, tc := range []struct {
+		got, want string
+		same      bool
+	}{
+		{api, web, true},
+		{"https://GitHub.com/O/R/pull/7/", api, true},
+		{"https://ghe.test/o/r/pull/7", "https://ghe.test/api/v3/repos/o/r/pulls/7", true},
+		{"https://api.github.com/repos/o/r/pulls/8", api, false},
+		{"https://github.com/o/r/pull/8", api, false},
+		{"https://github.com/o/other/pull/7", api, false},
+		{"", api, false},
+		{"https://gitlab.test/o/r/-/merge_requests/8", "https://gitlab.test/o/r/-/merge_requests/7", false},
+	} {
+		if same := samePullRequest(tc.got, tc.want); same != tc.same {
+			t.Errorf("samePullRequest(%q, %q) = %v, want %v", tc.got, tc.want, same, tc.same)
+		}
+	}
+}
+
+func TestAgentModelsListsWhatThePickerOffers(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_PROJECT_ID", "")
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/settings") {
+			_, _ = io.WriteString(w, `{"harnessDefaults":{"codex":{"disabledModels":["gpt-5"]}},"standaloneDefault":{"agent":""}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"agentId":"codex","stale":true,"customModelEntry":"direct","configuredProviders":["openai"],"models":[{"id":"other-1","label":"Other","provider":"other"},{"id":"gpt-6.3-astra","label":"GPT-6.3 Astra","efforts":["low","high"],"isDefault":true},{"id":"gpt-5","label":"GPT-5"},{"id":"gpt-7","label":"GPT-7","unavailableReason":"Update Codex to use this model."}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, aliveDeps(), "agent", "models", "codex", "--project", "mer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(asked, "GET /api/v1/agents/codex/models?projectId=mer") {
+		t.Fatalf("requests = %v", asked)
+	}
+	for _, want := range []string{"gpt-6.3-astra  GPT-6.3 Astra  low,high  default", "unavailable: Update Codex to use this model.", "ao agent models codex --refresh"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout = %q, want %q", out, want)
+		}
+	}
+	for _, hidden := range []string{"gpt-5 ", "other-1"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("stdout = %q, want no %q: it is switched off or its provider is not set up", out, hidden)
+		}
 	}
 }
 
