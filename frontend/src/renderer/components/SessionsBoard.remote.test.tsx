@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
 import { ArchiveModalHost } from "./ArchiveModalHost";
@@ -19,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 	remoteHosts: [] as Array<{ hostId: string; label: string; url: string; status: string; failureReason?: string }>,
 	connected: ["box-a", "box-b"],
 	workspaces: {} as Record<string, {
-		hostId: string; id: string; name: string; path: string; orchestratorAgent: string;
+		hostId: string; id: string; name: string; path: string; repoKey?: string; orchestratorAgent: string;
 		sessions: Array<Record<string, unknown>>;
 	}>,
 }));
@@ -35,18 +36,20 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	remoteSessionsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "sessions"],
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	useWorkspaceQuery: () => ({
-		data: [{ id: "shared", name: "Local", sessions: [worker("local", "Local worker")] }],
+		data: [{ id: "shared", name: "Local", repoKey: "github.com/acme/todo", sessions: [{ ...worker("local", "Local worker"), hostId: undefined }] }],
 		isError: false, isSuccess: false,
 	}),
 	useRemoteProjectQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId], isError: false, isSuccess: Boolean(mocks.workspaces[hostId]),
 		dataUpdatedAt: Date.now(),
 	}),
+	useRemoteWorkspaces: () => ({ data: Object.values(mocks.workspaces) }),
 	useRemoteHostWorkspacesQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId] ? [mocks.workspaces[hostId]] : undefined, isError: false,
 	}),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 }));
+vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
 vi.mock("../hooks/useBoardPresentation", () => ({
 	useBoardPresentation: () => ({ showStartup: true, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "error" }),
 }));
@@ -132,6 +135,7 @@ beforeEach(() => {
 	mocks.connected = ["box-a", "box-b"];
 	mocks.remoteHosts = [];
 	useUiStore.setState({ archiveModal: null });
+	useSidebarViewStore.setState({ combineProjects: false });
 	mocks.workspaces = {
 		"box-a": { hostId: "box-a", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode", sessions: [worker("box-a")] },
 		"box-b": { hostId: "box-b", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode", sessions: [worker("box-b", "Fix billing")] },
@@ -235,4 +239,24 @@ it("sends a refused device to the host settings instead of retrying", () => {
 	fireEvent.click(screen.getByRole("button", { name: "Pair again" }));
 	expect(openGlobalSettings).toHaveBeenCalledWith("remoteHosts", { preserveProject: true });
 	expect(mocks.retryRemoteHosts).not.toHaveBeenCalled();
+});
+
+it("shows a combined project's sessions from every computer and opens each on its own", async () => {
+	for (const workspace of Object.values(mocks.workspaces)) workspace.repoKey = "github.com/acme/todo";
+	mocks.remoteHosts = [
+		{ hostId: "box-a", label: "Studio", url: "https://a", status: "connected" },
+		{ hostId: "box-b", label: "Laptop", url: "https://b", status: "failed", failureReason: "unreachable" },
+	];
+	mocks.connected = ["box-a"];
+	const view = renderBoard("box-a");
+	expect(screen.getAllByTestId("board-session-card")).toHaveLength(1);
+	act(() => useSidebarViewStore.getState().setCombineProjects(true));
+	expect(screen.getAllByTestId("board-session-card").map((card) => card.dataset.sessionHostId)).toEqual([undefined, "box-a", "box-b"]);
+	expect(screen.getAllByTestId("board-session-tag").map((tag) => tag.textContent)).toEqual(["Studio", "Laptop · Offline"]);
+	fireEvent.click(screen.getByRole("button", { name: "Local worker" }));
+	expect(mocks.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ to: "/projects/$projectId/sessions/$sessionId" }));
+	fireEvent.click(screen.getByRole("button", { name: "Fix billing" }));
+	expect(mocks.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ params: expect.objectContaining({ hostId: "box-b" }) }));
+	expect(screen.queryByRole("button", { name: "Archive Fix billing" })).toBeNull();
+	view.unmount();
 });

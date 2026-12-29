@@ -206,8 +206,8 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
-import { hostsWithRepo, reposOnSeveralHosts, shortHostLabels } from "../lib/repo-hosts";
-import { hostConnectionState, hostStatusText } from "../lib/remote-host-offline";
+import { hostsWithRepo, shortHostLabels } from "../lib/repo-hosts";
+import { useProjectMachines, type ProjectMachine } from "../hooks/useProjectMachines";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
@@ -851,29 +851,19 @@ export const Sidebar = memo(function Sidebar({
 	const orchestratorMode = useOrchestratorMode();
 	const combineProjects = useSidebarViewStore((state) => state.combineProjects);
 	const setCombineProjects = useSidebarViewStore((state) => state.setCombineProjects);
-	const reposAcrossHosts = useMemo(() => {
-		if (orchestratorMode === "v2") return [];
-		return reposOnSeveralHosts(workspaces, remoteHosts.flatMap((host) => host.failureReason === "unauthorized" ? [] : remoteWorkspaces.filter((workspace) => workspace.hostId === host.hostId)));
-	}, [orchestratorMode, remoteHosts, remoteWorkspaces, workspaces]);
-	const combined = combineProjects && !workspaceError && reposAcrossHosts.length > 0;
+	const projectMachines = useProjectMachines(workspaces, remoteWorkspaces, remoteHosts);
+	const combined = combineProjects && !workspaceError && projectMachines.length > 0;
 	const hostLabels = useMemo(() => shortHostLabels(remoteHosts), [remoteHosts]);
 	const { machinesOf, combinedInto } = useMemo(() => {
 		const machinesOf = new Map<string, ProjectMachine[]>();
 		const combinedInto = new Map<string, WorkspaceSummary>();
-		for (const projects of combined ? reposAcrossHosts : []) {
-			machinesOf.set(sessionUiKey(projects[0].id, projects[0].hostId), projects.map((workspace) => {
-				const host = remoteHosts.find((candidate) => candidate.hostId === workspace.hostId);
-				const connection = host ? hostConnectionState(host, true) : "connected";
-				return {
-					workspace,
-					label: workspace.hostId ? hostLabels.get(workspace.hostId) ?? workspace.hostId : t("remote.thisComputer"),
-					status: connection === "unreachable" ? t("remote.offline") : hostStatusText(connection, "", t),
-				};
-			}));
-			for (const workspace of projects.slice(1)) combinedInto.set(sessionUiKey(workspace.id, workspace.hostId), projects[0]);
+		for (const machines of combined ? projectMachines : []) {
+			const [{ workspace: row }, ...others] = machines;
+			machinesOf.set(sessionUiKey(row.id, row.hostId), machines);
+			for (const { workspace } of others) combinedInto.set(sessionUiKey(workspace.id, workspace.hostId), row);
 		}
 		return { machinesOf, combinedInto };
-	}, [combined, hostLabels, remoteHosts, reposAcrossHosts, t]);
+	}, [combined, projectMachines]);
 	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
 	const removeProject = useLatestCallback(onRemoveProject);
 	const renderMachine = useCallback((machine: ProjectMachine, selection: Selection) => {
@@ -1536,7 +1526,7 @@ export const Sidebar = memo(function Sidebar({
 								onToggle={() => toggleSection("projects", projectsOpen, setProjectsOpen)}
 								trailing={
 									<span className="flex items-center gap-0.5">
-										{reposAcrossHosts.length > 0 ? <ProjectsOptionsMenu combine={combineProjects} onCombineChange={setCombineProjects} /> : null}
+										{projectMachines.length > 0 ? <ProjectsOptionsMenu combine={combineProjects} onCombineChange={setCombineProjects} /> : null}
 										<CreateProjectButton
 											existingProjectPaths={existingProjectPaths}
 											remoteHosts={remoteHosts}
@@ -1804,7 +1794,6 @@ export const Sidebar = memo(function Sidebar({
 
 type Selection = ReturnType<typeof useSelection>;
 
-type ProjectMachine = { workspace: WorkspaceSummary; label: string; status: string };
 
 type ProjectItemProps = {
 	workspace: WorkspaceSummary;

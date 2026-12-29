@@ -32,6 +32,7 @@ export type BoardSessionPresentation = {
 	activity?: SessionActivity;
 	branch?: string;
 	id: string;
+	hostId?: string;
 	/**
 	 * Daemon-derived lane placement. Absent only for fixtures and for a daemon
 	 * too old to send one; {@link toKanbanColumn} then keeps the placement the
@@ -224,7 +225,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
-						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>
+						<Fragment key={`${session.hostId ?? ""}:${session.id}`}>{renderSessionCard(session)}</Fragment>
 					))}
 				</div>
 			</div>
@@ -458,6 +459,7 @@ export function SessionCardView({
 			)}
 			data-testid="board-session-card"
 			data-session-id={session.id}
+			data-session-host-id={session.hostId}
 		>
 			{interactive && onOpen ? (
 				<button
