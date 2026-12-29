@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,5 +91,33 @@ func TestVerifyArguments(t *testing.T) {
 	}
 	if got := shellCommandLine([]string{"./flow.sh", "it's here"}); got != `'./flow.sh' 'it'\''s here'` {
 		t.Fatalf("arguments = %q", got)
+	}
+}
+
+// A recording that fails names the browser's reason, not only its exit status.
+func TestVerifySaysWhyThereIsNoVideo(t *testing.T) {
+	browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req remoteBrowserRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		var out remoteBrowserResponse
+		if strings.HasPrefix(strings.Join(req.Args, " "), "record stop") {
+			out = remoteBrowserResponse{Output: "✗ Recording encoder fell behind\n", Error: "exit status 1"}
+		}
+		if err := json.NewEncoder(w).Encode(out); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer browser.Close()
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	verifyTestRepo(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
+	t.Setenv("AO_AGENT_BROWSER_URL", browser.URL)
+	t.Setenv("AO_AGENT_BROWSER_TOKEN", "test")
+	t.Setenv("AO_BROWSER_CAPABILITY", "")
+	out, _, err := executeCLI(t, Deps{}, "verify", "--out", t.TempDir(), "--url", app.URL, "--", "true")
+	if err != nil || !strings.Contains(out, "could not save the video: Recording encoder fell behind (exit status 1)") {
+		t.Fatalf("err = %v, output %q", err, out)
 	}
 }

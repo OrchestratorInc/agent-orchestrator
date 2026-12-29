@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -166,11 +167,27 @@ func (c *commandContext) verifyBrowser() verify.Browser {
 	if err != nil || remote == nil {
 		return nil
 	}
-	deps := c.deps
-	deps.Out = io.Discard
 	return func(ctx context.Context, args ...string) error {
-		return runRemoteBrowserCommand(ctx, deps, *remote, args)
+		var out bytes.Buffer
+		deps := c.deps
+		deps.Out = &out
+		err := runRemoteBrowserCommand(ctx, deps, *remote, args)
+		return browserFailure(out.String(), err)
 	}
+}
+
+// browserFailure adds the last line the browser printed to err: the error of
+// a failed command is only its exit status, and the reason is in its output.
+func browserFailure(output string, err error) error {
+	if err == nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "✗"))
+	if reason == "" {
+		return err
+	}
+	return fmt.Errorf("%s (%w)", reason, err)
 }
 
 func (c *commandContext) finishVerify(ctx context.Context, cmd *cobra.Command, log io.Writer, outDir, title string, recipe verify.Recipe, result *verify.Result, register bool) error {
