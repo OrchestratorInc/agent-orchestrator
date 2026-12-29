@@ -786,3 +786,57 @@ func TestPRWatchLimitIsSetOnAskAndResetWithTheObjective(t *testing.T) {
 		t.Fatalf("a new objective should start from the default limit: %+v, %v", p.Identity, err)
 	}
 }
+
+func TestEmptyCloneWorkspaceBeforeAndAfterFirstCommit(t *testing.T) {
+	ctx := t.Context()
+	f := newRepoFixture(t)
+	gitIn(t, f.src, "init", "--bare", "-b", "trunk", "empty.git")
+	gitIn(t, f.src, "clone", "empty.git", "child")
+	child := filepath.Join(f.src, "child")
+	gitIn(t, child, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	p, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Demo"), Repos: []project.AddRepoInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mgr.AddRepo(ctx, p.ID, project.AddRepoInput{Path: child}); err != nil {
+		t.Fatal(err)
+	}
+	repos, err := f.store.ListWorkspaceRepos(ctx, string(p.ID))
+	if err != nil || len(repos) != 1 || repos[0].DefaultBranch != "trunk" {
+		t.Fatalf("registered repos = %+v, %v", repos, err)
+	}
+	ws, err := gitworktree.New(gitworktree.Options{ManagedRoot: t.TempDir(), RepoResolver: gitworktree.StaticRepoResolver{p.ID: p.Path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := func(id string) ports.WorkspaceProjectInfo {
+		t.Helper()
+		base, err := ws.ResolveDefaultBranch(ctx, child, repos[0].DefaultBranch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+			ProjectID: p.ID, SessionID: domain.SessionID(id), Kind: domain.KindWorker, Branch: "ao/" + id, RootRepoPath: p.Path, FreshBranch: true,
+			Repos: []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: child, BaseRef: base.BaseRef}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := spawn("first")
+	wt := first.Worktrees[1]
+	if wt.BaseSHA != "" || wt.CreationSHA != "" || strings.TrimSpace(gitIn(t, wt.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/first" {
+		t.Fatalf("empty worktree = %+v", wt)
+	}
+	if spawn("first").Worktrees[1].Path != wt.Path || gitIn(t, child, "for-each-ref") != "" || strings.TrimSpace(gitIn(t, child, "symbolic-ref", "HEAD")) != "refs/heads/trunk" {
+		t.Fatal("reopening changed the empty checkout")
+	}
+	gitIn(t, child, "commit", "--allow-empty", "-m", "User commit")
+	if next := spawn("second").Worktrees[1]; next.BaseSHA != strings.TrimSpace(gitIn(t, child, "rev-parse", "HEAD")) {
+		t.Fatalf("new workspace missed the user's first commit: %+v", next)
+	}
+	if gitIn(t, filepath.Join(f.src, "empty.git"), "for-each-ref") != "" {
+		t.Fatal("remote changed")
+	}
+}

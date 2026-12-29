@@ -107,7 +107,9 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 }
 
 /**
- * Picked folders that aren't ready to join a bot, one setup card at a time.
+ * Picked folders that aren't ready to join a bot, one setup card at a time and
+ * nothing else beside it: each is set up (made a Git repo and pushed to a new
+ * GitHub repo) or swapped for another, then its card gives way to the next.
  * `onReady` runs once every folder is set up, with where each went;
  * `onPickOther` drops one folder and ends the run, with the folders already
  * set up, so the caller can go back to its picker without losing where they
@@ -252,6 +254,7 @@ function RepoSetupStepsCard({ name, state, rows, detail, look, error, footer }: 
 	);
 }
 
+/** One folder's setup: how to set it up (S1), then a review of what will be pushed (S2). */
 function RepoSetupCard({ item, look, position, onDone, onPickOther }: {
 	item: BotRepoToSetUp;
 	look?: string;
@@ -260,44 +263,38 @@ function RepoSetupCard({ item, look, position, onDone, onPickOther }: {
 	onPickOther: () => void;
 }) {
 	const { t } = useTranslation();
-	const [reviewing, setReviewing] = useState<"first_commit" | "create_github">();
+	const [reviewing, setReviewing] = useState(false);
 	const { check } = item;
 	const gaps = check.gaps ?? [];
 	const notGit = gaps.some((gap) => gap.id === "not_git");
 	const options = gaps.flatMap((gap) => gap.options).filter((option, index, all) => all.findIndex((other) => other.id === option.id) === index);
 
-	if (reviewing) return <RepoReviewCard option={reviewing} item={item} look={look} position={position} onBack={() => setReviewing(undefined)} onDone={onDone} />;
+	if (reviewing) return <RepoReviewCard item={item} look={look} position={position} onBack={() => setReviewing(false)} onDone={onDone} />;
 
-	const choices = options.map(({ id, recommended }): Choice => {
-		if (id === "pick_other") return {
-			id,
+	const choices = options.map((option): Choice => option.id === "create_github"
+		? {
+			id: option.id,
+			label: t("bots.repoSetup.createGitHub"),
+			hint: notGit ? t("bots.repoSetup.createGitHubHint") : t("bots.repoSetup.pushHint"),
+			badge: option.recommended ? t("bots.repoSetup.recommended") : undefined,
+			onChoose: () => setReviewing(true),
+		}
+		: {
+			id: option.id,
 			label: t("bots.repoSetup.pickOther"),
 			hint: t("bots.repoSetup.pickOtherHint", { name: check.name }),
 			onChoose: onPickOther,
-		};
-		const local = id === "first_commit";
-		return {
-			id,
-			label: local ? t("bots.repoSetup.reviewCommit") : t("bots.repoSetup.createGitHub"),
-			hint: local ? t("bots.repoSetup.localHint") : notGit ? t("bots.repoSetup.createGitHubHint") : t("bots.repoSetup.pushHint"),
-			badge: recommended ? t("bots.repoSetup.recommended") : undefined,
-			onChoose: () => setReviewing(id),
-		};
-	});
-	const question = gaps.some((gap) => gap.id === "no_commit")
-		? t("bots.repoSetup.noCommitQuestion", { name: check.name })
-		: notGit ? t("bots.repoSetup.notGitQuestion", { name: check.name }) : t("bots.repoSetup.noRemoteQuestion", { name: check.name });
+		});
 	return (
 		<QuestionCard
-			question={question}
+			question={notGit ? t("bots.repoSetup.notGitQuestion", { name: check.name }) : t("bots.repoSetup.noRemoteQuestion", { name: check.name })}
 			choices={choices}
 			busy={false}
 		/>
 	);
 }
 
-function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
-	option: "first_commit" | "create_github";
+function RepoReviewCard({ item, look, position, onBack, onDone }: {
 	item: BotRepoToSetUp;
 	look?: string;
 	position?: Position;
@@ -318,20 +315,18 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 	const [gitignore, setGitignore] = useState(true);
 	const [suggested, setSuggested] = useState<string>();
 	const [error, setError] = useState<string>();
+	// Set while Create and push runs, and after it fails: each step's state as the daemon reports it.
 	const [run, setRun] = useState<{ plan: BotRepoPlan; progress: Partial<Record<StepId, StepState>>; failed?: string }>();
 	const queryClient = useQueryClient();
 	// The user's yes to pushing the secret-looking files the plan lists; it
 	// covers only the list it was given for.
 	const [secretsYes, setSecretsYes] = useState<string>();
-	const local = option === "first_commit";
-	const question = local ? t("bots.repoSetup.reviewLocal", { name: check.name }) : t("bots.repoSetup.reviewQuestion", { name: check.name });
-	const preview = local ? { path: item.path, option } : { path: item.path, option, owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
-	const enabled = local || Boolean(preview.owner && preview.name);
-	const plan = useBotRepoPlan(preview, enabled, hostId);
+	const preview = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
+	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name), hostId);
 	const secrets = plan.data?.secrets ?? [];
 	const secretsKey = secrets.join("\n");
 	const secretsConfirmed = secrets.length === 0 || secretsYes === secretsKey;
-	const canApply = enabled && plan.data && !plan.isError && !plan.isFetching && secretsConfirmed && (!local || plan.data.confirmation);
+	const input = { ...preview, pushSecrets: secrets.length > 0 && secretsConfirmed };
 	const cardRef = useRef<HTMLDivElement>(null);
 	useEffect(() => cardRef.current?.focus({ preventScroll: true }), []);
 	useEffect(() => {
@@ -340,10 +335,7 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 
 	const submit = async () => {
 		const planned = plan.data;
-		if (!planned || !canApply) return;
-		const input = local
-			? { ...preview, confirmation: planned.confirmation }
-			: { ...preview, pushSecrets: secrets.length > 0 && secretsConfirmed };
+		if (!planned) return;
 		setError(undefined);
 		setRun({ plan: planned, progress: {} });
 		const onProgress = (event: BotRepoSetupProgress) =>
@@ -360,7 +352,7 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 				progress: Object.fromEntries(Object.entries(current.progress).map(([id, state]) => [id, state === "running" ? "failed" : state])),
 			});
 			// Some steps may have run: the next preview starts from where the folder is now.
-			void queryClient.invalidateQueries({ queryKey: ["repo-setup", "plan", hostId ?? "local"] });
+			void queryClient.invalidateQueries({ queryKey: ["bots", "repo-plan"] });
 		}
 	};
 	const busy = Boolean(run);
@@ -370,7 +362,8 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 		const rows = runRows(item.path, run.plan, run.progress);
 		// "acme/notes-app · Private", and "· 1 of 2" when several folders are being set up.
 		const detail = [
-			...(local ? [run.plan.branch] : [run.plan.repository, t(run.plan.private ? "bots.repoSetup.private" : "bots.repoSetup.public")]),
+			run.plan.repository,
+			t(run.plan.private ? "bots.repoSetup.private" : "bots.repoSetup.public"),
 			...(position ? [t("bots.repoSetup.position", position)] : []),
 		].join(" · ");
 		return run.failed ? (
@@ -384,7 +377,7 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 				footer={
 					<>
 						<Button type="button" variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
-						{local ? null : <Button type="button" variant="primary" size="sm" disabled={!canApply} onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>}
+						<Button type="button" variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
 					</>
 				}
 			/>
@@ -400,7 +393,7 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 			ref={cardRef}
 			tabIndex={-1}
 			role="group"
-			aria-label={question}
+			aria-label={t("bots.repoSetup.reviewQuestion", { name: check.name })}
 			className={cn(SETUP_CARD_CLASS, "w-full max-w-[35rem]")}
 			data-setup-question=""
 			onKeyDown={(event) => {
@@ -410,8 +403,8 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 				}
 			}}
 		>
-			<p className="px-1 text-sm font-medium wrap-anywhere text-foreground">{question}</p>
-			{local ? null : <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-1">
+			<p className="px-1 text-sm font-medium wrap-anywhere text-foreground">{t("bots.repoSetup.reviewQuestion", { name: check.name })}</p>
+			<div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-1">
 				<Label htmlFor="bot-repo-setup-owner" className="text-sm text-muted-foreground">{t("bots.repoSetup.owner")}</Label>
 				{owners.length ? (
 					<Select value={owner} onValueChange={setOwner} disabled={busy}>
@@ -455,7 +448,7 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 						<SelectItem value="public">{t("bots.repoSetup.public")}</SelectItem>
 					</SelectContent>
 				</Select>
-			</div>}
+			</div>
 
 			<div className="flex flex-col gap-1.5 px-1 pt-2" data-bot-repo-plan="">
 				{plan.isError ? (
@@ -464,7 +457,7 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 					<>
 						<p className="flex items-center gap-2.5 text-sm text-foreground">
 							<FileText aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
-							{local ? t("bots.repoSetup.localPreview", { branch: shown.branch }) : !shown.newCommit
+							{!shown.newCommit
 								? t("bots.repoSetup.pushAsIs")
 								: shown.includedFiles === 0
 									? t("bots.repoSetup.emptyCommit")
@@ -546,10 +539,10 @@ function RepoReviewCard({ option, item, look, position, onBack, onDone }: {
 				<Button type="button"
 					variant="primary"
 					size="sm"
-					disabled={!canApply}
+					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}
 					onClick={() => void submit()}
 				>
-					{local ? t("bots.repoSetup.commit") : t("bots.repoSetup.apply")}
+					{t("bots.repoSetup.apply")}
 				</Button>
 			</div>
 		</div>

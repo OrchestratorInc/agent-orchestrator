@@ -247,6 +247,9 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 			}, nil
 		}
 	}
+	if !qualifiedRemote && gitdefault.New(w.binary, gitdefault.Runner(w.run)).EmptyCloneBranch(ctx, repo) == branch {
+		return ports.WorkspaceDefaultBranch{}, nil
+	}
 	return ports.WorkspaceDefaultBranch{
 		Remote:  remote,
 		Branch:  branch,
@@ -371,7 +374,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
+	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, worktreeRefs{baseRef: cfg.BaseRef, seedRef: seedRef}, true, cfg.RequireNewBranch)
 	if err != nil {
 		// An occupied path is refused before git runs, so there is no prepared
 		// branch or worktree to roll back, and the rollback would misreport the
@@ -609,7 +612,7 @@ type workspaceProjectAdd struct {
 
 func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.WorkspaceProjectConfig, repo workspaceProjectRepo, branch string, recovered bool) workspaceProjectAdd {
 	creationSHA := ""
-	if cfg.FreshBranch {
+	if cfg.FreshBranch && !repo.unborn {
 		localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
 		if err != nil {
 			return workspaceProjectAdd{err: err}
@@ -628,11 +631,13 @@ func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.Works
 		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
 		SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
 	}}
-	add.baseSHA, add.err = w.revParse(ctx, repo.repoPath, repo.baseRef)
-	if add.err != nil {
-		return add
+	if !repo.unborn {
+		add.baseSHA, add.err = w.revParse(ctx, repo.repoPath, repo.baseRef)
+		if add.err != nil {
+			return add
+		}
+		add.info.BaseSHA = add.baseSHA
 	}
-	add.info.BaseSHA = add.baseSHA
 	if !recovered {
 		add.touched = cfg.FreshBranch
 		add.baseSHA, add.err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
@@ -696,6 +701,10 @@ func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, 
 		} else if exists {
 			repo.seedRef = requestedRef
 		}
+		return nil
+	}
+	if repo.baseBranch == "" && gitdefault.New(w.binary, gitdefault.Runner(w.run)).EmptyCloneBranch(ctx, repo.repoPath) != "" {
+		repo.unborn = true
 		return nil
 	}
 	refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repo.repoPath, branch, repo.baseBranch, true)
@@ -1562,7 +1571,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh)
+	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, worktreeRefs{baseRef: cfg.BaseRef}, false, fresh)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -1686,7 +1695,8 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 	return false, nil
 }
 
-func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
+func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch string, refs worktreeRefs, resolveExistingBase, requireNewBranch bool) (string, error) {
+	baseRef, seedRef := refs.baseRef, refs.seedRef
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
 		return "", err
@@ -1719,6 +1729,17 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		return "", err
 	}
 
+	if refs.unborn {
+		if gitdefault.New(w.binary, gitdefault.Runner(w.run)).EmptyCloneBranch(ctx, repo) == "" {
+			return "", errors.New("gitworktree: empty repository changed before worktree creation")
+		}
+		args := []string{"-C", repo, "worktree", "add", "--orphan", "-b", branch}
+		if force {
+			args = append(args, worktreeAddForce)
+		}
+		_, err := w.run(ctx, w.binary, append(args, path)...)
+		return "", err
+	}
 	localBranch, err := w.refExists(ctx, repo, "refs/heads/"+branch)
 	if err != nil {
 		return "", err
@@ -1967,6 +1988,7 @@ type workspaceProjectRepo struct {
 	baseBranch   string
 	seedRef      string
 	baseRef      string
+	unborn       bool
 }
 
 func (w *Workspace) workspaceProjectBranch(ctx context.Context, repos []workspaceProjectRepo, requested string, fresh, requireNewBranch bool) (string, error) {
@@ -2048,6 +2070,9 @@ func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, in
 }
 
 func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspaceProjectRepo, branch string, requireNewBranch bool) (string, error) {
+	if repo.unborn {
+		return w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, "", worktreeRefs{unborn: true}, false, requireNewBranch)
+	}
 	baseRef := strings.TrimSpace(repo.baseRef)
 	if baseRef == "" {
 		return "", errors.New("gitworktree: workspace repository base was not resolved before creation")
@@ -2059,7 +2084,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspa
 	}
 	// addWorktree handles both the ordinary new-branch path and a preparation
 	// recovered after a daemon crash left this branch or registration behind.
-	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
+	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, worktreeRefs{baseRef: baseRef, seedRef: seedRef}, false, requireNewBranch); err != nil {
 		return "", errors.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
 	}
 	return baseSHA, nil
@@ -2165,6 +2190,7 @@ var errNoBaseRef = errors.New("gitworktree: no base ref found")
 // repository-default ref used for diffs. A fetched session branch may be ahead
 // of the default; returning it as the diff base would hide all of those commits.
 type worktreeRefs struct {
+	unborn  bool
 	seedRef string
 	baseRef string
 }

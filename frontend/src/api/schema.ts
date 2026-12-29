@@ -13478,7 +13478,7 @@ export interface components {
         };
         ReposetupRepoGap: {
             /** @enum {string} */
-            id: "not_git" | "no_remote" | "no_commit";
+            id: "not_git" | "no_remote";
             options: components["schemas"]["ReposetupRepoOption"][];
         };
         ReposetupRepoInputField: {
@@ -13490,13 +13490,11 @@ export interface components {
         };
         ReposetupRepoOption: {
             /** @enum {string} */
-            id: "create_github" | "first_commit" | "pick_other";
+            id: "create_github" | "pick_other";
             inputs?: components["schemas"]["ReposetupRepoInputField"][];
             recommended?: boolean;
         };
         ReposetupRepoPlan: {
-            branch?: string;
-            confirmation?: string;
             gitignore?: string;
             included: components["schemas"]["ReposetupRepoFileGroup"][];
             /** Format: int64 */
@@ -13510,7 +13508,6 @@ export interface components {
             steps: string[];
         };
         ReposetupRepoSetupInput: {
-            confirmation?: string;
             gitignore?: null | boolean;
             name?: string;
             option: string;

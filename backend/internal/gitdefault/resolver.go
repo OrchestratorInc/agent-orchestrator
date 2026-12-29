@@ -79,6 +79,23 @@ func New(binary string, run Runner) *Resolver {
 	return &Resolver{binary: binary, run: run, lookPath: exec.LookPath}
 }
 
+func (r *Resolver) EmptyCloneBranch(ctx context.Context, repo string) string {
+	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)")
+	if err != nil || len(refs) != 0 {
+		return ""
+	}
+	origin, err := r.run(ctx, r.binary, "-C", repo, "remote", "get-url", "origin")
+	if err != nil || strings.TrimSpace(string(origin)) == "" {
+		return ""
+	}
+	head, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "HEAD")
+	branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "refs/heads/")
+	if err != nil || !ok {
+		return ""
+	}
+	return branch
+}
+
 // RecordInitialBranch records the branch AO is about to give its first commit.
 // Call only while initializing an unborn repository; ordinary default-branch
 // resolution must never infer a default from the current checkout.

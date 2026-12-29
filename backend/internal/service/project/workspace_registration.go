@@ -285,10 +285,10 @@ func validateWorkspaceChild(ctx context.Context, child string) error {
 	} else if strings.TrimSpace(out) == "true" {
 		return apierr.Invalid("WORKSPACE_CHILD_BARE", "Workspace child repositories must not be bare repositories", map[string]any{"path": child})
 	}
-	if _, err := gitOutput(ctx, child, "rev-parse", "--verify", "HEAD"); err != nil {
-		return apierr.Invalid("WORKSPACE_CHILD_UNBORN", "Workspace child repositories must have at least one commit", map[string]any{
+	if _, err := gitOutput(ctx, child, "rev-parse", "--verify", "HEAD"); err != nil && gitdefault.New("git", nil).EmptyCloneBranch(ctx, child) == "" {
+		return apierr.Invalid("WORKSPACE_CHILD_UNBORN", "Workspace child repositories need a commit or an empty clone with an origin", map[string]any{
 			"path":         child,
-			"suggestedFix": "Run `git init -b main`, add the initial files, and create the first commit before registering the workspace.",
+			"suggestedFix": "Check the current branch and the origin remote before registering the workspace.",
 		})
 	}
 	if origin := resolveGitOriginURL(child); origin == "" {
@@ -434,7 +434,7 @@ func resolveWorkspaceChildDefaultBranch(ctx context.Context, child string) strin
 	if out, err := gitOutput(ctx, child, "config", "--local", "--get", gitdefault.ManagedDefaultConfigKey); err == nil {
 		return strings.TrimSpace(out)
 	}
-	return ""
+	return gitdefault.New("git", nil).EmptyCloneBranch(ctx, child)
 }
 
 func guardNoGitlinks(ctx context.Context, repo string) error {

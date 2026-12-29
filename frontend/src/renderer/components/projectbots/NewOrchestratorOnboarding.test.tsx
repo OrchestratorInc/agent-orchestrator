@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +6,7 @@ import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 
-const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machine, check, plan, apply, chooseDirectories } = vi.hoisted(() => ({
+const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machine, check, chooseDirectories } = vi.hoisted(() => ({
 	state: {
 		cloud: true,
 		features: [] as string[],
@@ -35,8 +34,6 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 	upgrade: vi.fn(),
 	machine: vi.fn(),
 	check: vi.fn(),
-	plan: vi.fn(),
-	apply: vi.fn(),
 	chooseDirectories: vi.fn(),
 }));
 
@@ -93,17 +90,7 @@ vi.mock("../../hooks/useProviderConnections", () => ({
 	useProviderConnections: () => ({ isSuccess: state.agentsLoaded, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
 }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
-vi.mock("../../lib/host-clients", () => ({
-	clientForSessionHost: (hostId?: string) => ({
-		POST: async (route: string, { body }: { body: { path: string } }) => {
-			if (route === "/api/v1/repo-setup/check") return { data: { check: (await check(body.path, hostId)) ?? { ready: true } } };
-			if (route === "/api/v1/repo-setup/plan") return { data: { plan: plan(body, hostId) } };
-			if (route === "/api/v1/repo-setup/apply/stream") return { response: { status: 404 } };
-			if (route === "/api/v1/repo-setup/apply") return { data: { result: await apply(body, hostId) } };
-			throw new Error(route);
-		},
-	}),
-}));
+vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => (await check(path, hostId), { ready: true }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
 vi.mock("../../lib/bridge", async (importOriginal) => {
 	const { aoBridge } = await importOriginal<typeof import("../../lib/bridge")>();
 	return { aoBridge: { ...aoBridge, app: { ...aoBridge.app, chooseDirectories } } };
@@ -521,43 +508,12 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Repository URL" }), "https://github.com/acme/docs.git{Enter}");
 		await next();
+		expect(check).toHaveBeenCalledWith("/home/me/ao/projects/docs", "box-b");
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/srv/api", "/srv/picked", "/home/me/ao/projects/docs"]);
 		expect(machine.mock.calls).toEqual([["clone", "box-b"], ["create", "box-b"], ["repos", "box-b"]]);
 		expect(window.localStorage.getItem("ao.clone.lastDestinationParent.box-b")).toBe("~/ao/projects");
 		expect(readBotSetup("box-b:orchestrator-3")).toMatchObject({ done: true });
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" }, search: { host: "box-b" } });
-	});
-
-	it("reviews and commits an empty clone on the chosen host before creating the orchestrator", async () => {
-		boxes();
-		const path = "/srv/docs";
-		prepare.mockResolvedValue({ path, remoteUrl: "" });
-		check.mockImplementation(async (folder: string) => folder === path ? {
-			path, name: "docs", ready: false,
-			gaps: [{ id: "no_commit", options: [{ id: "first_commit" }, { id: "pick_other" }] }],
-		} : { ready: true });
-		plan.mockReturnValue({ newCommit: true, steps: ["first_commit"], branch: "trunk", confirmation: "reviewed" });
-		apply.mockResolvedValue({ steps: [{ id: "first_commit" }], check: { path, name: "docs", ready: true } });
-		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider></QueryClientProvider>);
-		await next();
-		await next();
-		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
-		await userEvent.click(screen.getByRole("option", { name: "Box B" }));
-		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
-		await userEvent.type(screen.getByRole("textbox", { name: "Repository URL" }), "https://github.com/acme/docs.git{Enter}");
-		await next();
-		expect(check).toHaveBeenCalledWith(path, "box-b");
-		expect(screen.queryByText(/Create a GitHub repo/)).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: /Review the first commit/ }));
-		expect(plan).toHaveBeenCalledWith({ path, option: "first_commit" }, "box-b");
-		expect(screen.queryByText("Owner")).toBeNull();
-		expect(await screen.findByText(/empty commit on trunk/)).toBeInTheDocument();
-		expect(apply).not.toHaveBeenCalled();
-		expect(create).not.toHaveBeenCalled();
-		await userEvent.click(screen.getByRole("button", { name: "Create empty commit" }));
-		expect(apply).toHaveBeenCalledWith({ path, option: "first_commit", confirmation: "reviewed" }, "box-b");
-		await waitFor(() => expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/srv/api", path]));
-		expect(machine.mock.calls).toEqual([["clone", "box-b"], ["create", "box-b"], ["repos", "box-b"]]);
 	});
 
 	it("starts over from this computer's repos when the machine is switched back", async () => {
