@@ -1353,7 +1353,7 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 	reply = withoutLeadingDots(reply)
 	tag, text := splitTag(reply)
 	switch {
-	case isPlaceholder(text) && (len(w.RoutineResults) == 0 || tag == DigestMarker || tag == orchestratorv2.SilentTag):
+	case isPlaceholder(text) && (len(w.RoutineResults) == 0 || tag == orchestratorv2.SilentTag):
 		res.Reason = "ended with only an ellipsis"
 		o.log(w, res)
 		return res, nil
@@ -1372,6 +1372,10 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 		w.NeedsUser = tag == orchestratorv2.AskTag
 	}
 	line, digest := digestLine(reply)
+	if digest && isPlaceholder(text) {
+		// Kept, so the routine results take its place wherever it goes.
+		line = text
+	}
 	if digest && o.leaveToTurnReplied(w.TurnID) {
 		res.Reason = "digest reply already ended with its turn"
 		o.log(w, res)
@@ -1401,6 +1405,7 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 	if digest {
 		if line != "" {
 			var err error
+			line = saidOrResults(line, w.RoutineResults)
 			res = wakeResult{Outcome: domain.WakeOutcomeDigest, Reason: "digest marker", Message: line, DowngradedBy: domain.WakeDowngradeNone}
 			if res.DigestItemID, err = o.queue(ctx, w.ProjectID, w.Key, line); err != nil {
 				return res, err

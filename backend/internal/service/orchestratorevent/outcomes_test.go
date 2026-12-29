@@ -1036,7 +1036,9 @@ func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 
 func TestARoutinesResultIsToldWithoutTheEllipsisItsWakeEndedWith(t *testing.T) {
 	for name, end := range map[string]func(*outcomeRig){
-		"told": func(r *outcomeRig) { r.endWakeTurn("…") },
+		"told":              func(r *outcomeRig) { r.endWakeTurn("…") },
+		"digest":            func(r *outcomeRig) { r.endWakeTurn("[digest] …") },
+		"digest turned off": func(r *outcomeRig) { r.setDigest(false); r.endWakeTurn("[digest] …") },
 		"paused": func(r *outcomeRig) {
 			r.setPaused(true)
 			r.endWakeTurn("…")
