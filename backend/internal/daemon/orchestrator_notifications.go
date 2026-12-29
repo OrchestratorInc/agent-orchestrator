@@ -44,6 +44,8 @@ func (o orchestratorNotifications) waiting(ctx context.Context, id, source domai
 			}
 		} else if own || o.v2Worker(ctx, rec) {
 			question = orchestratorevent.QuestionLine(last)
+		} else {
+			question = domain.PlainText(last.Summary)
 		}
 	}
 	if !own {
