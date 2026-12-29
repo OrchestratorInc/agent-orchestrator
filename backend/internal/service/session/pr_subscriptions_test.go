@@ -225,7 +225,7 @@ func TestReviewAddressedWatchOnAPRTheSessionHasNotAttached(t *testing.T) {
 	if _, err := svc.CancelPRSubscription(ctx, rec.ID, again.ID); err != nil {
 		t.Fatal(err)
 	}
-	if subs := report(theirs); len(subs) != 0 {
-		t.Fatalf("a canceled watch came back: %+v", subs)
+	if subs := report(theirs); len(subs) != 1 || subs[0].Baseline.Review.DeclinedAt.IsZero() {
+		t.Fatalf("a report after a canceled watch must wait for a later review: %+v", subs)
 	}
 }

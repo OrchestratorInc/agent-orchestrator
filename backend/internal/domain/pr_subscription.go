@@ -139,6 +139,8 @@ type PRSubscriptionBaseline struct {
 type PRReviewBaseline struct {
 	// Automatic marks a watch Orchestrator set itself, which lasts only while the account's review requests changes.
 	Automatic bool `json:"automatic,omitempty"`
+	// DeclinedAt is when the session last canceled its watch: an automatic one waits only for a later review.
+	DeclinedAt time.Time `json:"declinedAt,omitzero"`
 	// ReviewID is the account's review that waits for the author, submitted at ReviewAt.
 	ReviewID string    `json:"reviewId,omitempty"`
 	ReviewAt time.Time `json:"reviewAt,omitzero"`

@@ -909,4 +909,28 @@ func TestAutomaticReviewWatchBelongsOnlyToAWaitingReviewSession(t *testing.T) {
 	if r.look(time.Hour, "c3"); open(r) != 0 {
 		t.Fatal("a watch the session canceled must not come back for the same review")
 	}
+
+	declined := watch("sub_declined", domain.PREventReviewAddressed)
+	declined.Baseline.Review = domain.PRReviewBaseline{Automatic: true, DeclinedAt: r.now}
+	if _, err := r.st.CreatePRSubscription(ctx, declined); err != nil {
+		t.Fatal(err)
+	}
+	if r.look(time.Minute, "c3"); open(r) != 0 {
+		t.Fatal("reporting the review the session declined must not bring its watch back")
+	}
+	r.own.Standing = &ports.SCMReviewSummaryObservation{ID: "r3", State: string(domain.ReviewChangesRequest), SubmittedAt: r.now}
+	if r.look(time.Minute, "c3"); open(r) != 1 {
+		t.Fatal("a review after the canceled one needs a watch")
+	}
+
+	for id, sub := range r.st.subs {
+		sub.Baseline.Review.Automatic = false
+		r.st.subs[id] = sub
+	}
+	rec := r.st.sessions["mer-1"]
+	rec.AutoInjectCI = true
+	r.st.sessions["mer-1"] = rec
+	if r.look(time.Minute, "c3"); open(r) != 0 {
+		t.Fatal("a session that took the PR over must not keep its own review watch either")
+	}
 }

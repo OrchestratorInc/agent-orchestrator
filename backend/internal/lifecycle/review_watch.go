@@ -54,7 +54,8 @@ func (m *Manager) watchOwnReview(ctx context.Context, store prSubscriptionStore,
 		if sub.ClosedAt.IsZero() {
 			return nil
 		}
-		if sub.Baseline.Review.ReviewID == review.ID && (sub.FiredEvent == domain.PREventReviewAddressed || sub.FiredSummary == domain.PRSubscriptionDeclined) {
+		if (sub.Baseline.Review.ReviewID == review.ID && sub.FiredEvent == domain.PREventReviewAddressed) ||
+			(sub.FiredSummary == domain.PRSubscriptionDeclined && review.SubmittedAt.Before(sub.ClosedAt)) {
 			return nil
 		}
 	}
@@ -87,6 +88,11 @@ func withdrawn(own *ports.SCMOwnReview) bool {
 	return own.Approved || (!own.ReviewsPartial && !requestsChanges(own))
 }
 
+// automaticWatchOver reports that an automatic watch has no change request to wait for, or one the session declined.
+func automaticWatchOver(b domain.PRReviewBaseline, own *ports.SCMOwnReview) bool {
+	return withdrawn(own) || (own.Standing != nil && own.Standing.SubmittedAt.Before(b.DeclinedAt))
+}
+
 // trackReview brings what a review_addressed watch knows up to date with an observation.
 func trackReview(b domain.PRReviewBaseline, scm *ports.SCMObservation, head string, details *domain.PullRequestDetails, now time.Time) domain.PRReviewBaseline {
 	if head != "" && head != b.Head {
@@ -104,6 +110,7 @@ func trackReview(b domain.PRReviewBaseline, scm *ports.SCMObservation, head stri
 	}
 	b.Request, b.Threads, b.ThreadsAt = own.RequestID, own.Threads, now
 	if review := own.Standing; review != nil && review.ID != b.ReviewID && review.SubmittedAt.After(b.ReviewAt) &&
+		(b.ReviewID == "" || !own.ReviewsPartial || requestsChanges(own)) &&
 		(review.TargetSHA == "" || review.TargetSHA == b.Head || lastCommit(details).SHA == b.Head) {
 		b.ReviewID, b.ReviewAt, b.KnownRequest = review.ID, review.SubmittedAt, own.RequestID
 		b.SinceHead = b.Head

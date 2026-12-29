@@ -146,7 +146,12 @@ func (m *Manager) collectPRSubscriptionNudges(
 		if err != nil {
 			return ownerNudges, otherNudges, err
 		}
-		if !found || rec.IsTerminated || (sub.Baseline.Review.Automatic && sub.SessionID == ownerID && !rec.ReviewsOnly()) {
+		// A session that took the PR over as its own work is no longer its reviewer.
+		ownWork := sub.SessionID == ownerID && !rec.ReviewsOnly() && sub.WantsEvent(domain.PREventReviewAddressed)
+		if ownWork {
+			sub.Events = slices.DeleteFunc(slices.Clone(sub.Events), func(e domain.PRSubscriptionEvent) bool { return e == domain.PREventReviewAddressed })
+		}
+		if !found || rec.IsTerminated || (ownWork && len(sub.Events) == 0) {
 			if _, closeErr := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); closeErr != nil {
 				slog.Default().Warn("lifecycle: cancel PR subscription its session no longer needs", "subscription", sub.ID, "session", sub.SessionID, "err", closeErr)
 			}
@@ -258,7 +263,7 @@ func evaluatePRSubscription(
 	now time.Time,
 ) (domain.PRSubscriptionEvent, string, *domain.PRSubscriptionBaseline, bool) {
 	prLabel := prIdentity(o)
-	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && withdrawn(scm.Review.Own))) {
+	if sub.Baseline.Review.Automatic && (o.Merged || o.Closed || (scm != nil && scm.Review.Own != nil && automaticWatchOver(sub.Baseline.Review, scm.Review.Own))) {
 		return "", "", nil, true
 	}
 	if o.Merged || o.Closed {
