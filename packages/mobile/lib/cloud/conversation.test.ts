@@ -182,10 +182,10 @@ describe("cloud conversation projection", () => {
 		const requested = [
 			event("chat.user_message", { turnId: "t1", text: "Deploy" }),
 			event("chat.turn_started", { turnId: "t1" }),
-			event("chat.approval_requested", { turnId: "t1", requestId: "r1", summary: "Run deploy.sh", decisions: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }, { bogus: true }] }),
+			event("chat.approval_requested", { turnId: "t1", requestId: "r1", summary: "Run deploy.sh", toolKind: "switch_mode", input: { plan: "1. Deploy" }, decisions: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }, { bogus: true }] }),
 		];
 		const pending = cloudConversationSnapshot(session(), requested);
-		expect(pending.items[1]).toMatchObject({ activityKind: "approval", status: "pending", requestId: "r1", decisions: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] });
+		expect(pending.items[1]).toMatchObject({ activityKind: "approval", status: "pending", requestId: "r1", detail: { toolKind: "switch_mode", input: { plan: "1. Deploy" } }, decisions: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] });
 		const decided = cloudConversationSnapshot(session(), [...requested, event("chat.approval_decided", { requestId: "r1", decision: "allow" })]);
 		expect(decided.items[1]).toMatchObject({ status: "resolved" });
 		const ended = cloudConversationSnapshot(session(), [...requested, event("chat.turn_interrupted", { turnId: "t1" })]);

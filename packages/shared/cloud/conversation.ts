@@ -1020,6 +1020,7 @@ export function cloudConversationSnapshot(
 						method: "ACP session/request_permission",
 						toolKind: typeof payload.toolKind === "string" ? payload.toolKind : undefined,
 						subjectKind: APPROVAL_SUBJECT_KINDS.find((kind) => kind === payload.subjectKind),
+						input: payload.input,
 					},
 					createdAt: event.createdAt,
 				};

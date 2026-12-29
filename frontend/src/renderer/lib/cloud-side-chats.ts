@@ -163,7 +163,7 @@ export function foldSideChatEvents(base: SideChatSide, events: readonly CloudCpS
 				const activity: SideActivity = {
 					id: `cloud-side-approval-${requestId}`, sideId: side.id, turnId: turnId ?? "", kind: "approval", status: "pending",
 					summary: text(payload.summary) ?? "Permission required", requestId, decisions,
-					detail: { method: "ACP session/request_permission", toolKind: text(payload.toolKind), subjectKind: text(payload.subjectKind) },
+					detail: { method: "ACP session/request_permission", toolKind: text(payload.toolKind), subjectKind: text(payload.subjectKind), input: payload.input },
 					createdAt: event.createdAt,
 				};
 				approvals.set(requestId, activity);
