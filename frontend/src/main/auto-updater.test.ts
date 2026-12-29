@@ -6134,6 +6134,7 @@ describe("release candidate channel", () => {
       [() => Promise.reject(new Error("net::ERR_CONNECTION_RESET")), "unreachable"],
       [() => Promise.resolve(new Response("unavailable", { status: 503 })), "unavailable"],
       [() => Promise.resolve(Response.json({ message: "invalid list" })), "unreadable-feed"],
+      [() => Promise.resolve(new Response("{invalid json")), "unreadable-feed"],
     ] as const) {
       fetchMock.mockImplementation(response);
       await h.module.checkForUpdatesNow(stateDir, { requestId: "rc-check" });

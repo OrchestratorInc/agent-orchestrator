@@ -1043,7 +1043,10 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
       },
     );
     if (response.status !== 304 && !response.ok) throw Object.assign(new Error(`Release discovery failed: HTTP ${response.status}`), { statusCode: response.status });
-    const releases = response.status === 304 ? cached?.releases : (await response.json()) as GitHubReleaseSummary[];
+    const releases = response.status === 304 ? cached?.releases : (await response.json().catch((err: unknown) => {
+      if (err instanceof SyntaxError) throw Object.assign(err, { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
+      throw err;
+    })) as GitHubReleaseSummary[];
     if (!Array.isArray(releases)) throw Object.assign(new Error("Release discovery returned an invalid releases list"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
     if (response.status !== 304) {
       const etag = response.headers.get("etag");
