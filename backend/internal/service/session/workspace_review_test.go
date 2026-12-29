@@ -891,3 +891,64 @@ func TestScopedReadsKeepToTheirScopeWhenBaseHeadIndexAndWorktreeDiffer(t *testin
 		}
 	})
 }
+
+func TestUntrackedLargeTextFileCountsAllLines(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	var b strings.Builder
+	line := strings.Repeat("a", 96) + "é\n"
+	for range 3071 {
+		b.WriteString(line)
+	}
+	b.WriteString("final line without newline")
+	writeWorkspaceFile(t, repo, "large.txt", b.String())
+	writeWorkspaceFile(t, repo, "late-binary.dat", strings.Repeat("text line\n", 27000)+"\x00tail\n")
+
+	if lines, ok := countWorkspaceTextLines(filepath.Join(repo, "large.txt"), 1024); ok || lines != 0 {
+		t.Fatalf("capped count = (%d, %v), want (0, false)", lines, ok)
+	}
+
+	svc := workspaceReviewService(t, repo)
+	ctx := context.Background()
+
+	find := func(files []WorkspaceFileSummary, path string) WorkspaceFileSummary {
+		t.Helper()
+		for _, f := range files {
+			if f.Path == path {
+				return f
+			}
+		}
+		t.Fatalf("%s missing from %+v", path, files)
+		return WorkspaceFileSummary{}
+	}
+
+	manifest, err := svc.GetWorkspaceManifest(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := find(manifest.Sections.Untracked, "large.txt"); got.Additions != 3072 {
+		t.Fatalf("manifest untracked large.txt additions = %d, want 3072", got.Additions)
+	}
+	if got := find(manifest.Files, "large.txt"); got.Additions != 3072 {
+		t.Fatalf("manifest files large.txt additions = %d, want 3072", got.Additions)
+	}
+	if got := find(manifest.Sections.Untracked, "late-binary.dat"); got.Additions != 0 {
+		t.Fatalf("manifest untracked late-binary.dat additions = %d, want 0", got.Additions)
+	}
+
+	files, err := svc.ListWorkspaceFiles(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := find(files.Files, "large.txt"); got.Additions != 3072 {
+		t.Fatalf("files list large.txt additions = %d, want 3072", got.Additions)
+	}
+
+	runGit(t, repo, "add", "large.txt")
+	stagedManifest, err := svc.GetWorkspaceManifest(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := find(stagedManifest.Sections.Staged, "large.txt"); got.Additions != 3072 {
+		t.Fatalf("staged large.txt additions = %d, want 3072", got.Additions)
+	}
+}

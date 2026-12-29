@@ -33,9 +33,11 @@ import (
 )
 
 const (
-	maxWorkspaceFiles     = 5000
-	maxWorkspaceFileBytes = 256 * 1024
-	maxWorkspaceDiffBytes = 512 * 1024
+	maxWorkspaceFiles            = 5000
+	maxWorkspaceFileBytes        = 256 * 1024
+	maxWorkspaceDiffBytes        = 512 * 1024
+	maxUntrackedLineCountBytes   = 4 * 1024 * 1024
+	untrackedLineCountChunkBytes = 32 * 1024
 	// AO's agent adapters write this marker into self-ignoring .gitignore
 	// files beside their workspace-local control files. Scratch workspaces have
 	// no Git index to hide that infrastructure from the review surfaces, so the
@@ -2556,18 +2558,65 @@ func isBinary(data []byte) bool {
 }
 
 func countUntrackedTextLines(root, rel string) (int, bool) {
-	file, _, err := confinedWorkspaceFile(root, rel)
+	file, info, err := confinedWorkspaceFile(root, rel)
+	if err != nil || info.Size() > maxUntrackedLineCountBytes {
+		return 0, false
+	}
+	return countWorkspaceTextLines(file, maxUntrackedLineCountBytes)
+}
+
+func countWorkspaceTextLines(file string, maxBytes int64) (int, bool) {
+	handle, err := os.Open(file)
 	if err != nil {
 		return 0, false
 	}
-	content, binary, _, err := readWorkspaceTextFile(file, maxWorkspaceFileBytes)
-	if err != nil || binary {
-		return 0, false
+	defer func() { _ = handle.Close() }()
+	buf := make([]byte, untrackedLineCountChunkBytes+utf8.UTFMax)
+	carryLen := 0
+	var totalBytes int64
+	newlines := 0
+	var lastByte byte
+	for {
+		n, err := handle.Read(buf[carryLen:])
+		if n > 0 {
+			totalBytes += int64(n)
+			if totalBytes > maxBytes {
+				return 0, false
+			}
+			added := buf[carryLen : carryLen+n]
+			if bytes.IndexByte(added, 0) >= 0 {
+				return 0, false
+			}
+			newlines += bytes.Count(added, []byte{'\n'})
+			lastByte = added[len(added)-1]
+		}
+		chunk := buf[:carryLen+n]
+		if err == io.EOF {
+			if !utf8.Valid(chunk) {
+				return 0, false
+			}
+			if totalBytes == 0 {
+				return 0, true
+			}
+			return newlines + btoi(lastByte != '\n'), true
+		}
+		if err != nil {
+			return 0, false
+		}
+		validEnd := len(chunk)
+		for trim := 1; trim < utf8.UTFMax && trim <= len(chunk); trim++ {
+			if utf8.RuneStart(chunk[len(chunk)-trim]) {
+				if !utf8.FullRune(chunk[len(chunk)-trim:]) {
+					validEnd = len(chunk) - trim
+				}
+				break
+			}
+		}
+		if !utf8.Valid(chunk[:validEnd]) {
+			return 0, false
+		}
+		carryLen = copy(buf[:], chunk[validEnd:])
 	}
-	if content == "" {
-		return 0, true
-	}
-	return textLineCount(content), true
 }
 
 func textLineCount(content string) int {
