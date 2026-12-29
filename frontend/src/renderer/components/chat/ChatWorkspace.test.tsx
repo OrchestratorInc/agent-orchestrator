@@ -8100,7 +8100,7 @@ describe("a quote note whose source scrolls away (#10230)", () => {
 		await jumpTo(20);
 		await waitFor(() => expect(toolbar()).not.toHaveClass("invisible"));
 		expect(box()).toHaveValue("Ask about the lantern");
-		expect(box()).toHaveFocus();
+		await waitFor(() => expect(box()).toHaveFocus());
 		// Escape closes it: the row is no longer held and unmounts once off screen.
 		await user.type(box()!, "{Escape}");
 		expect(box()).not.toBeInTheDocument();

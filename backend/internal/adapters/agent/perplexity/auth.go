@@ -95,8 +95,19 @@ func accountUsage(ctx context.Context, binary string) string {
 	return strings.Join(lines, " · ")
 }
 
+// ConnectedDeviceID is the id Perplexity knows this computer by, or empty when it is not known to be connected.
+// Signing out retires the id, and the next sign-in gets a new one.
+func ConnectedDeviceID(ctx context.Context, binary string) string {
+	device := readDeviceStatus(ctx, binary)
+	if device.State != "connected" {
+		return ""
+	}
+	return device.ID
+}
+
 type deviceStatus struct {
 	State     string `json:"state"`
+	ID        string `json:"device_id"`
 	Workspace string `json:"workspace"`
 }
 
