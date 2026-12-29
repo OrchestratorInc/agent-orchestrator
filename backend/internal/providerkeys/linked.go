@@ -13,10 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// referenceFilename maps variables to 1Password references, never values.
 const referenceFilename = "provider-api-keys-1password.json"
 
-// linked holds the values read from 1Password, in memory only.
 var (
 	linkedMu sync.Mutex
 	linked   = map[string]map[string]string{}

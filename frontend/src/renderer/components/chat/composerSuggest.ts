@@ -181,10 +181,8 @@ export type ComposerReference =
 
 const SECRET_MENTION = /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in "[^"\n]*"; read it inside commands and never print it\)/g;
 
-/** What the agent reads in place of a secret. */
 export const secretMention = (name: string, path: string) => `${name} (saved in "${path.replaceAll("\\", "/")}"; read it inside commands and never print it)`;
 
-/** Text with each secret mention picked out, so a restored draft shows its chips again. */
 export function splitSecretMentions(text: string): Array<string | Extract<ComposerReference, { kind: "secret" }>> {
 	const parts: ReturnType<typeof splitSecretMentions> = [];
 	let from = 0;

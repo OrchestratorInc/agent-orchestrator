@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -27,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
@@ -8064,6 +8064,100 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	})
 }
 
+func TestOpenAskUserAndSecretCardsAreAnsweredAfterADaemonRestart(t *testing.T) {
+	agentStopped := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
+	agentRunning := &liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: newFakeConversation()}}
+	for name, restarted := range map[string]ports.ChatConversation{"agent kept running": agentRunning, "agent stopped too": agentStopped} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			ctx := context.Background()
+			signals := &recordingActivity{}
+			var ids atomic.Int32
+			files := &secretFiles{}
+			start := func(conv ports.ChatConversation, providerConversationID string) (*chatsvc.Service, *chatsvc.Controller) {
+				svc := chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st, Activity: signals, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+					Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("ask-restart-%d", ids.Add(1)) },
+				})
+				t.Cleanup(func() { svc.StopAll(ctx) })
+				svc.SetSecretFiles(files)
+				controller, err := svc.Start(ctx, chatsvc.StartConfig{
+					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+					WorkspacePath: t.TempDir(), ProviderConversationID: providerConversationID,
+				})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				return svc, controller
+			}
+			provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+			first, controller := start(provider, "")
+			if _, err := first.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "ask-restart"}); err != nil {
+				t.Fatal(err)
+			}
+			open, err := controller.AskQuestions(ctx, []askuser.Question{{Question: "Which first?"}, {Question: "Which next?"}}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret, err := controller.RequestSecret(ctx, secretrequest.Request{
+				Label: "Shop login", Reason: "To sign in.", Fields: []secretrequest.Field{{Name: "email", Label: "Email", Optional: true}, {Name: "password", Label: "Password"}},
+			}, files, 0)
+			if err != nil || secret.Status != secretrequest.StatusPending {
+				t.Fatalf("secret card = %+v, %v", secret, err)
+			}
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+				return s.Turns[0].State == domain.TurnStateCompleted && len(s.Activities) == 2 && s.Activities[0].TurnID == s.Turns[0].ID
+			})
+			if restarted == ports.ChatConversation(agentStopped) {
+				err = first.TerminateAll(ctx)
+			} else {
+				first.StopAll(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, _, err := st.GetSession(ctx, testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.Metadata.ProviderConversationID = provider.ProviderConversationID()
+			if err := st.UpdateSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			asked := countActivitySignals(signals.snapshot(), domain.ActivityWaitingInput, "chat.input.requested")
+
+			_, controller = start(restarted, provider.ProviderConversationID())
+			if got := countActivitySignals(signals.snapshot(), domain.ActivityWaitingInput, "chat.input.requested"); got != asked+1 {
+				t.Fatalf("the restart reported the open question %d times, want once", got-asked)
+			}
+			answer := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Tests", "question_1": "Docs"}}
+			var asMessage *ports.ChatInputAnswerMessage
+			if err := controller.ResolveInput(ctx, open.RequestID, answer); !errors.As(err, &asMessage) || asMessage.Text != "Which first? Tests\nWhich next? Docs" {
+				t.Fatalf("answer after the restart = %v, want it returned as the next message", err)
+			}
+			if err := controller.ResolveInput(ctx, open.RequestID, answer); errors.As(err, &asMessage) {
+				t.Fatal("the answer went out twice")
+			}
+
+			if err := controller.ResolveInput(ctx, secret.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"secret_0": "ada@example.com"}}); err == nil || errors.As(err, &asMessage) {
+				t.Fatalf("a restored card with its required value missing = %v, want it refused", err)
+			}
+			asMessage = nil
+			given := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"secret_1": "hunter2"}}
+			if err := controller.ResolveInput(ctx, secret.RequestID, given); !errors.As(err, &asMessage) || !strings.HasPrefix(asMessage.Text, "Password (saved in `/private/1`") {
+				t.Fatalf("secret after the restart = %v, want its file as the next message", err)
+			}
+			snapshot := awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+				return s.Activities[1].Status == domain.ActivityStatusResolved
+			})
+			if strings.Contains(fmt.Sprintf("%+v %s", snapshot, snapshot.Activities[1].Detail), "hunter2") || !slices.Equal(files.saved, []string{"hunter2"}) {
+				t.Fatalf("the chat holds the secret, or it was not saved: %v", files.saved)
+			}
+		})
+	}
+}
+
 func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -8111,6 +8205,9 @@ func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	}
 	if len(kept) != 2 || !strings.Contains(kept[0].Text, "Ask again") || kept[1].Text != "keep me" || !kept[1].AuthoredByUser {
 		t.Fatalf("kept %+v; want the closed question and the queued message", kept)
+	}
+	if open, err := h.st.HasPendingConversationInteractions(ctx, h.ctrl.ConversationID()); err != nil || open {
+		t.Fatalf("question open after the move took its note = %v, %v", open, err)
 	}
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "late", ClientMessageID: "c3"}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
 		t.Fatalf("send while the move stops the chat = %v", err)
@@ -8322,7 +8419,7 @@ func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Activities) == 2 && s.Activities[1].Status == domain.ActivityStatusResolved
 	})
-	history := fmt.Sprintf("%+v %s", snapshot, asMessage.Text)
+	history := fmt.Sprintf("%+v %s %s %s", snapshot, snapshot.Activities[0].Detail, snapshot.Activities[1].Detail, asMessage.Text)
 	for _, value := range append(files.saved, reference.Reference) {
 		if strings.Contains(history, value) {
 			t.Fatalf("the chat holds %q", value)

@@ -54,7 +54,6 @@ export async function checkProviderKey(name: string, credential: KeyCredential, 
 	return data;
 }
 
-/** Whether a login method saves its key only in Orchestrator, so the key can stay in 1Password. */
 export function providerKeyLinkable(agentId: string, methodId: string): boolean {
 	return methodId.startsWith("env_") && (agentId !== "continue" || methodId === "env_CONTINUE_API_KEY");
 }

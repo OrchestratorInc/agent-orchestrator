@@ -413,10 +413,57 @@ models (Claude Code, Codex). A running Chat agent only takes a model from its
 own list, and the refusal names them.
 
 A switch that has to stop the agent is refused while it is working or waiting
-on an approval. `--force` stops the current turn, cancels queued messages and
+on an approval. Wait for it with `ao session wait`, or use `--force`, which stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. Use it when the agent is stuck. On a
 Chat settings change, `--force` stops the current turn so the next one runs on
 the new settings.
+
+`--resume` is for a worker stopped at its usage limit. The new agent gets the
+stopped request in its handoff note and runs it first, on its own. The messages
+queued behind it run after it, whoever sent them. A `-m` message comes last; the
+agent can get it together with messages still in the queue. If an earlier resume is still waiting in the queue, that
+one is sent, so the request runs once. If the request already ran again, or its
+resume was cancelled, the switch is refused and nothing changes. `--resume` does
+not go with `--force` or `--from`. With no agent or setting named, it runs the
+stopped request again where the session is. That is refused while the session is
+moving: rerun it once the move ends.
+
+If the agent changed and the resume then failed, the command fails and says
+which of these happened:
+
+- "was not resumed" (`CHAT_RESUME_QUEUED`, `CHAT_RETRY_BUSY`): the request was
+  not sent. Run `ao session switch <id> --resume` to send it.
+- "unconfirmed": the new agent may have the request. Check the chat before you
+  resume it or send it again.
+
+In both cases a `-m` message is not sent and the queue waits. If the new agent
+stopped, messages queued by other agents fail, as after any agent stop: send them
+again.
+
+With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
+the change and runs the stopped request on it once, ahead of the messages queued
+behind it. If either cannot be done, neither is, unless the daemon stops in
+between: then the new settings can stay with the request still stopped. They also
+stay if the request is left in the queue (`CHAT_RESUME_QUEUED`), so that it runs
+on them: run `--resume` again to send it. The chat can show a message queued
+before the resume above it, although the request runs first. A model outside the agent's
+list is refused, and so is a session that has ended: restore it first. Running
+the same command again after it worked is refused and changes nothing.
+
+Without `--resume`, changing the settings does not run the stopped request. On
+this machine it keeps waiting for its limit to reset, with the messages behind
+it. A Cloud worker moved to another model loses that scheduled retry, and the
+messages behind it run.
+
+To keep the agent and change its account, use
+`ao account switch <id> <account-id> --resume` ([account.md](account.md)).
+
+If a switch times out or its answer is lost, it may still complete. Check
+`ao session get <id>` before you run it or send its message again. With
+`--resume`, check the chat too: the request may be running.
+
+In Orchestrator V2 an agent can switch only itself and the workers it started.
+Any other session is refused with `NOT_YOUR_WORKER`, and `--from` skips it.
 
 `--from <agent>` makes the same change to every session on that agent,
 orchestrators included, except the agent session running the command. It runs
@@ -439,6 +486,7 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--resume` | Also resume the request a usage limit stopped, keeping the queue | - |
 | `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
 
 After a switch attempt, check `outcome` separately from `messageSent`.
@@ -474,6 +522,16 @@ ao session switch mer-3 --model opus --effort high
 ```bash
 # Move to Codex on a chosen model, effort, and permission mode
 ao session switch mer-3 codex --model gpt-6.1-sol --effort low --permission accept-edits
+```
+
+```bash
+# mer-3 hit its Claude limit: carry on in Codex
+ao session switch mer-3 codex --resume
+```
+
+```bash
+# mer-3 hit one model's limit: run the stopped request on another model
+ao session switch mer-3 --model sonnet --resume
 ```
 
 ```bash

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -735,6 +736,29 @@ func (m *memorySideStore) SettleSideTurn(_ context.Context, sideID, turnID, gene
 		turn.ProviderTurnID = providerID
 		turn.ErrorMessage = message
 		turn.CompletedAt = &now
+		return nil
+	}
+	return ErrSideClosed
+}
+func (m *memorySideStore) SetSideTurnArtifacts(_ context.Context, sideID, turnID, generation string, files []domain.ConversationTurnArtifact) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if side, ok := m.sides[sideID]; !ok || side.Generation != generation {
+		return ErrSideClosed
+	}
+	for i := range m.turns[sideID] {
+		turn := &m.turns[sideID][i]
+		if turn.ID != turnID {
+			continue
+		}
+		// A retry reuses the turn, so files from its earlier attempt stay on it.
+		merged := slices.Clone(turn.Artifacts)
+		for _, file := range files {
+			if !slices.ContainsFunc(merged, func(kept domain.ConversationTurnArtifact) bool { return kept.Path == file.Path }) {
+				merged = append(merged, file)
+			}
+		}
+		turn.Artifacts = merged
 		return nil
 	}
 	return ErrSideClosed

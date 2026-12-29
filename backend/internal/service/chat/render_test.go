@@ -480,6 +480,7 @@ func TestSaveRenderAsArtifactKeepsNamesWritable(t *testing.T) {
 		"console": "console.html",
 		"aux.v2":  "_aux.v2.html",
 		"auxv2":   "auxv2.html",
+		"._Shot":  "_._Shot.html",
 	} {
 		got, err := h.svc.SaveRenderAsArtifact(ctx, testSession, "r1", title)
 		if err != nil || got.Path != want {

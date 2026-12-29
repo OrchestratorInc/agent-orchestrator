@@ -73,7 +73,6 @@ func (c *Controller) RequestSecret(ctx context.Context, request secretrequest.Re
 	return response, nil
 }
 
-// The card stays open until its values are saved, so a locked 1Password can be retried.
 func (c *Controller) resolveSecretCard(ctx context.Context, requestID string, question *askQuestion, response ports.ChatInputResponse) error {
 	if caller := access.CallerFrom(ctx).Kind; response.Action == ports.ChatInputActionAccept && (caller == access.CallerSession || caller == access.CallerToken) {
 		return apierr.Forbidden("SECRET_ANSWER_FORBIDDEN", "Only the user can fill in a secret card. Tell them it waits in that session's chat, and never ask for the value. "+

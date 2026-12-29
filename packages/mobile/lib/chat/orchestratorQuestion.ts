@@ -82,14 +82,6 @@ export function questionInChat(snapshot: ConversationSnapshot | undefined, orche
 	return input?.requestId && cardQuestions(input, snapshot?.harness) ? input : undefined;
 }
 
-/** Whether the person wrote something after a question: that is not an answer to it, and the card stops taking one. */
-export function questionSuperseded(items: readonly ConversationItem[], questionId: string): boolean {
-	const at = items.findIndex((item) => item.id === questionId);
-	return at >= 0 && items.slice(at + 1).some((item) => item.kind === "message"
-		? item.role === "user" && item.origin === "human"
-		: item.activityKind === "system" && item.detail?.event === "steer" && (item.detail.origin ?? "human") === "human" && !item.detail.senderSessionId);
-}
-
 export type InputAnswers = Record<string, unknown>;
 
 export const isBlank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);

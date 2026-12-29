@@ -274,7 +274,6 @@ func SubscriptionKeys(harness string) []string {
 	return names
 }
 
-// yieldsToSignIn reports whether harness's own sign-in wins over a saved name.
 func yieldsToSignIn(claims map[string][]string, name, harness string) bool {
 	owner, ok := subscriptionKeys[name]
 	return ok && harness != "" && owner == harness && !claimed(claims[name], harness)

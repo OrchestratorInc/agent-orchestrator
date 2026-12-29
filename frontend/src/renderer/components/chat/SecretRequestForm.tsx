@@ -9,7 +9,6 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import type { InputAction } from "./ElicitationDock";
 
-/** An agent's request_secret card. Nothing typed here is kept as a draft. */
 export function SecretRequestForm({ activity, hostId, submitting, disabled, onResolve }: {
 	activity: ConversationActivity;
 	hostId?: string;
@@ -90,7 +89,6 @@ export function SecretRequestForm({ activity, hostId, submitting, disabled, onRe
 	);
 }
 
-/** How a request_secret card ended. The value was never in the chat. */
 export function SecretRequestHistory({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const action = activity.status === "resolved" ? activity.inputResponse?.action : undefined;

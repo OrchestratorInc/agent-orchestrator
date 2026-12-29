@@ -1437,7 +1437,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 
 const listLiveSubagents = `-- name: ListLiveSubagents :many
 SELECT id, parent_session_id, activity_state, provision_state FROM sessions
-WHERE kind = 'subagent' AND is_terminated = 0
+WHERE kind = 'subagent' AND is_terminated = 0 AND started_by_user = 0
 `
 
 type ListLiveSubagentsRow struct {

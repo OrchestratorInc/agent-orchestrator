@@ -66,7 +66,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 	hostId?: string;
 	/** Saved provider keys, without values, for this host. Undefined while loading or after a failed load. */
 	providerKeys?: ProviderKey[];
-	/** The 1Password accounts a provider key can be read from. */
 	secretAccounts?: SecretAccount[];
 	/** Why the saved provider keys could not be loaded. */
 	providerKeysError?: string;
@@ -90,7 +89,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 	// own; opening it or a method closes the other.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	const [secret, setSecret] = useState("");
-	// The 1Password account the key is read from; secret then holds its op:// reference.
 	const [source, setSource] = useState("");
 	// The label of a new account added with a key or token.
 	const [accountName, setAccountName] = useState("");
@@ -162,7 +160,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 		if (!savedReference || secret) return;
 		setSource(savedReference.accountId);
 		setSecret(savedReference.reference);
-	// Only when the saved link itself changes, never while the field is edited.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selectedKey?.name, savedReference?.accountId, savedReference?.reference]);
 	const needsModel = providerKeyNeedsModel(agentId, selectedMethodId);
@@ -414,10 +411,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 	// while, say so and make the terminal login the main action.
 	useEffect(() => {
 		setStalled(false);
-		if (operation?.status !== "running" || operation.method !== "native" || operation.nativePrompt !== "waiting") return;
+		if (operation?.status !== "running" || operation.method !== "native" || operation.nativePrompt !== "waiting" || operation.loginUrl) return;
 		const timer = window.setTimeout(() => setStalled(true), NATIVE_STALL_MS);
 		return () => window.clearTimeout(timer);
-	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
+	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt, operation?.loginUrl]);
+	const approvesInBrowser = operation?.method === "native" && Boolean(operation.loginUrl);
+	const connecting = operation?.nativePrompt === "connecting";
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
 	const toggleEndpoint = () => {
 		if (locked) return;
@@ -556,6 +555,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 		: operation?.status === "failed" ? t("settings.harness.loginUi.failed")
 		: operation?.status === "timed_out" ? t("settings.harness.loginUi.timedOut")
 		: operation?.status === "cancelled" ? t("settings.harness.loginUi.cancelled")
+		: running && connecting ? t("settings.harness.perplexityConnecting")
+		: running && approvesInBrowser ? t(operation?.deviceCode ? "settings.harness.loginUi.matchCode" : "settings.harness.loginUi.waiting")
 		: running ? selectedMethodId === "native" ? t(operation?.nativePrompt === "terminal_required" ? "settings.harness.loginUi.nativeFallback" : operation?.nativePrompt === "menu" ? "settings.harness.loginUi.nativeMenu" : stalled ? "settings.harness.loginUi.nativeStalled" : "settings.harness.loginUi.nativeWaiting") : t(method?.secret ? "settings.harness.loginUi.saving" : operation?.deviceCode ? "settings.harness.loginUi.waitingForCode" : "settings.harness.loginUi.waiting") : "";
 
 	const secretPlaceholder = (id: string) => id === "setup_token" ? t("settings.harness.loginUi.setupTokenPlaceholder")
@@ -765,7 +766,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 			{!onTerminal && documentationUrl && !connected && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => act(() => aoBridge.app.openExternal(documentationUrl))}><ExternalLink aria-hidden="true" />{t("settings.harness.viewDocumentation")}</Button>}
 			<div className="flex flex-wrap items-center justify-end gap-2">
 				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
-				{running && operation?.method === "native" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
+				{running && operation?.method === "native" && agentId !== "perplexity" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
 				{needsTerminal && onTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 				<Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>
 			</div>

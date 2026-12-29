@@ -2602,6 +2602,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Starts AO reviews of the session's open pull requests with its saved
+         *     reviewer. The optional body narrows or changes one pass; a choice that
+         *     cannot be honored is refused before any review starts. Send a body only
+         *     when SessionReviewState.scopedReviews is true: an older control plane
+         *     ignores it and reviews every open pull request.
+         *      */
         post: operations["triggerSessionReviews"];
         delete?: never;
         options?: never;
@@ -8217,6 +8223,8 @@ export interface components {
             sessionName?: string;
             sharedByEmail?: string;
             sharedByName?: string;
+            /** @description Profile photo from the sign-in provider. Omitted when unavailable. */
+            sharedByAvatarUrl?: string;
             /**
              * Format: uuid
              * @description The team this reaches the caller through, when not shared with them directly.
@@ -8667,6 +8675,11 @@ export interface components {
             cancelRequested: boolean;
             /** @description Provider-native conversation identity to resume when present. */
             agentSessionId?: string;
+            /** @description The project's current repositories, on an Orchestrator V2 orchestrator's turn that carries the note that its identity changed, sent only to a worker that reports the workspace.project-repositories capability. That worker checks out each one its workspace lacks beside its main checkout. Absent on any other turn. */
+            projectRepositories?: {
+                /** @description Repository URLs, the main repository first; empty when the project has none. */
+                urls: string[];
+            };
         };
         WorkerClaimTurnResponse: {
             turn: components["schemas"]["WorkerTurn"] | null;
@@ -10736,6 +10749,11 @@ export interface components {
              * @enum {string}
              */
             interfaceMode?: "chat";
+            /** @description The model the review was started on; empty is the agent's default. */
+            reviewerModel?: string;
+            reviewerEffort?: string;
+            /** @description What this pass was asked to focus on. */
+            instructions?: string;
         };
         AOPullRequestReviewState: {
             pullRequestUrl: string;
@@ -10747,6 +10765,18 @@ export interface components {
             staleTargetSha?: string;
             latestRun?: components["schemas"]["AOReviewRun"];
             previousRun?: components["schemas"]["AOReviewRun"];
+        };
+        /** @description Choices for one review pass. They are not saved, and an absent one keeps the session's reviewer. */
+        TriggerSessionReviewsRequest: {
+            /** @description Review only this open pull request of the session. */
+            pullRequestUrl?: string;
+            harness?: components["schemas"]["CloudReviewerHarness"];
+            model?: string;
+            effort?: string;
+            /** @description What this pass should focus on. It is added to the review task and cannot change the reviewer's rules, verdict or limits. */
+            instructions?: string;
+            /** @description Review a commit that was already reviewed again. */
+            rerun?: boolean;
         };
         SessionReviewState: {
             sessionId: string;
@@ -10764,6 +10794,8 @@ export interface components {
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
             reviewerSurface?: components["schemas"]["ReviewerSurface"];
+            /** @description Whether triggerSessionReviews honors a request body. */
+            scopedReviews?: boolean;
         };
         /** @description The reviewer conversation the session shows, its newest review that runs in Chat. */
         ReviewerSurface: {
@@ -17960,7 +17992,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TriggerSessionReviewsRequest"];
+            };
+        };
         responses: {
             /** @description The current commit was already reviewed or is ineligible. */
             200: {

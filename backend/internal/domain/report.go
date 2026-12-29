@@ -219,8 +219,7 @@ type PendingInteraction struct {
 	ID      string
 	Kind    ActivityKind
 	Summary string
-	// Secret marks a request_secret card: only the user may fill it in.
-	Secret bool
+	Secret  bool
 }
 
 // ReportFilterDecision is what the V2 wake filter did with a report.
