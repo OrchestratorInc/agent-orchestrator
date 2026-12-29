@@ -69,7 +69,7 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { registerChatSurface } from "../../lib/chat-context-bus";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -4532,6 +4532,8 @@ const TRANSCRIPT_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageD
 const MINIMAP_DRAG_SLOP_PX = 3;
 // A tick click's re-aim gives up after about half a second of rows still moving.
 const MARKER_REAIM_MAX_FRAMES = 30;
+/** Renders a windowed tick click may take before paint to measure the rows it lands on. */
+const MARKER_SETTLE_PASSES = 5;
 
 /**
  * Whether the minimap, in the timeline's gutter, would sit over the
@@ -6387,7 +6389,8 @@ export function Timeline({
 										data-chat-scroll-marker=""
 										data-scroll-target={marker.scrollTop}
 										data-marker-index={index}
-										onPointerEnter={() => setHoveredMarker(index)}
+										// Releasing a press re-enters the hit box under the pointer: keep the pressed tick.
+										onPointerEnter={() => setHoveredMarker((current) => current ?? index)}
 										className="chat-scroll-marker-hit"
 										style={{ top: marker.top }}
 									>
@@ -7385,6 +7388,7 @@ export function Timeline({
 	// Where a tick click parked the view. Landing near the end is not the reader
 	// going there, so it must not pin the chat; any other position clears it.
 	const markerParkedAt = useRef<number | undefined>(undefined);
+	const renderMarkerJump = useReducer((count: number) => count + 1, 0)[1];
 	const cancelMarkerReaim = useCallback(() => {
 		if (markerReaim.current === undefined) return;
 		window.cancelAnimationFrame(markerReaim.current);
@@ -7578,6 +7582,15 @@ export function Timeline({
 			return row ? Math.min(maxScroll, Math.max(0, row.start - promptTopInset(node.clientHeight))) : marker.scrollTop;
 		};
 		park(target());
+		// The virtualizer hears of the jump a frame late, which would paint an empty view first.
+		for (let pass = 0; pass < MARKER_SETTLE_PASSES; pass += 1) {
+			virtualizer.scrollOffset = node.scrollTop;
+			virtualizer.isScrolling = false;
+			flushSync(renderMarkerJump);
+			const next = target();
+			if (Math.abs(node.scrollTop - next) <= 1) break;
+			park(next);
+		}
 		let frames = 0;
 		let still = 0;
 		const reaim = () => {
