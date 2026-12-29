@@ -79,17 +79,23 @@ func New(binary string, run Runner) *Resolver {
 	return &Resolver{binary: binary, run: run, lookPath: exec.LookPath}
 }
 
-// UnbornCloneBranch returns the source branch while it and the tracking refs are absent, ignoring other local branches.
+// UnbornCloneBranch returns an unborn source branch when only other checked-out branches have history.
 func (r *Resolver) UnbornCloneBranch(ctx context.Context, repo string) string {
 	head, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "HEAD")
 	ref := strings.TrimSpace(string(head))
 	branch, ok := strings.CutPrefix(ref, "refs/heads/")
-	if err != nil || !ok || branch == "" {
+	if err != nil || !ok || branch == "" || r.refExists(ctx, repo, ref) {
 		return ""
 	}
-	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", ref, "refs/remotes")
-	if err != nil || len(refs) != 0 {
+	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--format=%(refname)%09%(worktreepath)")
+	if err != nil {
 		return ""
+	}
+	for _, line := range nonEmptyLines(string(refs)) {
+		name, path, _ := strings.Cut(line, "\t")
+		if name == ref || !strings.HasPrefix(name, "refs/heads/") || path == "" {
+			return ""
+		}
 	}
 	origin, err := r.run(ctx, r.binary, "-C", repo, "remote", "get-url", "origin")
 	if err != nil || strings.TrimSpace(string(origin)) == "" {
@@ -105,10 +111,20 @@ func (r *Resolver) CheckUnbornClone(ctx context.Context, repo string) error {
 		return err
 	}
 	if len(refs) != 0 {
-		return nil
+		remote, _, err := r.selectRemote(ctx, repo)
+		if err != nil {
+			return err
+		}
+		if _, ok := r.cachedRemoteHead(ctx, repo, remote); ok {
+			return nil
+		}
+		if _, ok := r.fallbackRemoteBranch(ctx, repo, remote); ok {
+			return nil
+		}
+		return errors.New("cannot resolve the default branch from the fetched branches")
 	}
 	if r.UnbornCloneBranch(ctx, repo) == "" {
-		return errors.New("cannot resolve the unborn branch and origin")
+		return errors.New("cannot resolve a starting branch for this checkout")
 	}
 	help, _ := r.run(ctx, r.binary, "-C", repo, "worktree", "add", "-h")
 	if !strings.Contains(string(help), "--orphan") && !strings.Contains(string(help), "--[no-]orphan") {

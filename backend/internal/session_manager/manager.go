@@ -6984,6 +6984,7 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 			RepoPath:     repoPath,
 			Path:         row.WorktreePath,
 			Branch:       firstNonEmptyString(row.Branch, rec.Metadata.Branch),
+			Unborn:       row.RepoName != domain.RootWorkspaceRepoName && row.RepoPath != "" && row.BaseSHA == "" && row.BaseRef == "" && row.CreationSHA == "",
 			BaseSHA:      row.BaseSHA,
 			BaseRef:      row.BaseRef,
 			CreationSHA:  row.CreationSHA,
@@ -7118,12 +7119,13 @@ func (m *Manager) restoreWorkspaceProjectRows(ctx context.Context, rows []ports.
 	var root ports.WorkspaceRepoInfo
 	for _, row := range rows {
 		restored, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
-			ProjectID: row.ProjectID,
-			SessionID: row.SessionID,
-			Branch:    row.Branch,
-			BaseRef:   row.BaseRef,
-			RepoPath:  row.RepoPath,
-			Path:      row.Path,
+			ProjectID:     row.ProjectID,
+			SessionID:     row.SessionID,
+			Branch:        row.Branch,
+			RestoreUnborn: row.Unborn,
+			BaseRef:       row.BaseRef,
+			RepoPath:      row.RepoPath,
+			Path:          row.Path,
 		})
 		if err != nil {
 			return ports.WorkspaceRepoInfo{}, errors.Errorf("repo %s: %w", row.RepoName, err)

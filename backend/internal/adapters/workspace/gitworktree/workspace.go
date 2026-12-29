@@ -628,7 +628,7 @@ func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.Works
 	}
 	add := workspaceProjectAdd{info: ports.WorkspaceRepoInfo{
 		RepoName: repo.name, RepoPath: repo.repoPath, Path: repo.outputPath,
-		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
+		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef, Unborn: repo.unbornBranch != "",
 		SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
 	}}
 	if repo.unbornBranch == "" {
@@ -1573,10 +1573,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	refs := worktreeRefs{baseRef: cfg.BaseRef}
-	if cfg.BaseRef == "" && cfg.BaseBranch == "" && cfg.Path != "" {
-		refs.unbornBranch = gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo)
-	}
+	refs := worktreeRefs{baseRef: cfg.BaseRef, restoreUnborn: cfg.RestoreUnborn}
 	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, refs, false, fresh)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -1762,8 +1759,8 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		}
 		return baseRef, nil
 	}
-	if refs.unbornBranch != "" {
-		if gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo) != refs.unbornBranch {
+	if refs.restoreUnborn || refs.unbornBranch != "" {
+		if !refs.restoreUnborn && gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo) != refs.unbornBranch {
 			return "", errors.New("gitworktree: empty repository changed before worktree creation")
 		}
 		args := []string{"-C", repo, "worktree", "add", "--orphan", "-b", branch}
@@ -2196,9 +2193,10 @@ var errNoBaseRef = errors.New("gitworktree: no base ref found")
 // repository-default ref used for diffs. A fetched session branch may be ahead
 // of the default; returning it as the diff base would hide all of those commits.
 type worktreeRefs struct {
-	unbornBranch string
-	seedRef      string
-	baseRef      string
+	restoreUnborn bool
+	unbornBranch  string
+	seedRef       string
+	baseRef       string
 }
 
 func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, branch, baseBranch string, fetchBase bool) (worktreeRefs, error) {

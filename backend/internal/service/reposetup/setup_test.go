@@ -717,7 +717,15 @@ func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
 	seed := t.TempDir()
 	runGit(t, seed, "init", "-b", "trunk")
 	runGit(t, seed, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Existing history")
-	runGit(t, path, "fetch", seed, "trunk:refs/remotes/origin/trunk")
+	runGit(t, path, "fetch", seed, "trunk:refs/tags/v1")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
+		t.Errorf("tag-only history = %+v, %v", check, err)
+	}
+	runGit(t, path, "fetch", seed, "trunk:refs/remotes/origin/trunk", "trunk:refs/remotes/origin/other")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
+		t.Errorf("ambiguous branches = %+v, %v", check, err)
+	}
+	runGit(t, path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready || len(check.Gaps) != 0 {
 		t.Fatalf("after fetching = %+v, %v", check, err)
 	}

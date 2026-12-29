@@ -706,7 +706,8 @@ type WorkspaceConfig struct {
 	BaseBranch string
 	// BaseRef is the exact canonical ref selected before any best-effort fetch.
 	// Restore carries it forward without re-resolving repository defaults.
-	BaseRef string
+	BaseRef       string
+	RestoreUnborn bool
 	// StartRef starts a FreshBranch at exactly this commit instead of the
 	// repository default. Only session import sets it.
 	StartRef string
@@ -790,6 +791,7 @@ type WorkspaceRepoInfo struct {
 	RepoPath string
 	Path     string
 	Branch   string
+	Unborn   bool
 	BaseSHA  string
 	// CreationSHA pins a speculative branch's initial tip for safe cleanup.
 	// BaseSHA stays the comparison base and may be a different commit.
