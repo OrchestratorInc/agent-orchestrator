@@ -734,5 +734,13 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		cloud.context({ comments: { on: true, picking: false, select: true, pending: null, marks: [] } });
 		cloud.emitDocument("keyup", { target: secondTextNode, key: "Shift", isTrusted: true });
 		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 3);
+
+		// A control-origin press that receives pending: null before mouseup must still suppress reopening on modifier release.
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: "Release", marks: [] } });
+		cloud.emitDocument("mousedown", { target: button, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: null, marks: [] } });
+		cloud.emitDocument("mouseup", { target: button, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		cloud.emitDocument("keyup", { target: secondTextNode, key: "Shift", isTrusted: true });
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 3);
 	});
 });
