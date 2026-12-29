@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -72,6 +73,8 @@ type runtimeInterrupter interface {
 type interfaceTransitionRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	// carriesWork is set for an orchestrator whose terminal work goes on in Chat.
+	carriesWork bool
 }
 
 // InterfaceTransitionStatus is the controller-facing view used by desktop and
@@ -182,6 +185,25 @@ func (m *Manager) StartInterfaceTransition(
 	target domain.SessionMode,
 	policy domain.SessionInterfaceTransitionPolicy,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
+) (domain.SessionInterfaceTransition, error) {
+	return m.startInterfaceTransition(ctx, id, target, policy, historyPolicy, "", "")
+}
+
+// MoveWorkToChat moves an orchestrator's terminal to Chat without waiting for its turn, and has note be the first
+// thing its agent reads there. The note waits in the durable outbox, so the agent gets it once, however the move ends.
+func (m *Manager) MoveWorkToChat(ctx context.Context, id domain.SessionID, kind domain.OrchestratorMoveNoteKind, note string) (domain.SessionInterfaceTransition, error) {
+	return m.startInterfaceTransition(ctx, id, domain.SessionModeChat, domain.SessionInterfaceTransitionInterrupt,
+		domain.SessionInterfaceTransitionHistoryStrict, kind, note)
+}
+
+func (m *Manager) startInterfaceTransition(
+	ctx context.Context,
+	id domain.SessionID,
+	target domain.SessionMode,
+	policy domain.SessionInterfaceTransitionPolicy,
+	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
+	noteKind domain.OrchestratorMoveNoteKind,
+	note string,
 ) (domain.SessionInterfaceTransition, error) {
 	if !target.Valid() {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("target mode %q is invalid", target)
@@ -295,7 +317,14 @@ func (m *Manager) StartInterfaceTransition(
 	if !created {
 		return transition, ErrInterfaceTransitionInProgress
 	}
-	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
+	if note != "" {
+		if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID,
+			domain.OrchestratorMoveNoteMessageID(noteKind, transition.ID), note, now, ports.MessageDeliveryOptions{}); err != nil {
+			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, "TRANSITION_STATE_FAILED", err.Error())
+			return domain.SessionInterfaceTransition{}, err
+		}
+	}
+	if err := m.launchInterfaceTransition(ctx, transition, note != ""); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	return transition, nil
@@ -303,7 +332,7 @@ func (m *Manager) StartInterfaceTransition(
 
 // launchInterfaceTransition fences a Chat source and starts the handoff worker
 // for a freshly claimed transition.
-func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition) error {
+func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition, carriesWork bool) error {
 	if transition.SourceMode == domain.SessionModeChat {
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
@@ -335,7 +364,7 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
+	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{}), carriesWork: carriesWork}
 	m.transitionMu.Lock()
 	m.transitions[transition.SessionID] = run
 	m.transitionMu.Unlock()
@@ -537,7 +566,14 @@ func (m *Manager) runInterfaceTransition(
 		fail("TRANSITION_STATE_FAILED", err)
 		return
 	}
-	if err := m.prepareSourceHandoff(ctx, rec, transition.Policy, lastTerminalInputAt); err != nil {
+	var queued []ports.QueuedTerminalMessage
+	if err := func() (err error) {
+		if run.carriesWork {
+			queued, err = m.stopTerminalWork(ctx, rec, lastTerminalInputAt)
+			return err
+		}
+		return m.prepareSourceHandoff(ctx, rec, transition.Policy, lastTerminalInputAt)
+	}(); err != nil {
 		code := "SOURCE_QUIESCE_FAILED"
 		switch {
 		case errors.Is(err, errDrainQuiescenceUnverified):
@@ -612,6 +648,7 @@ func (m *Manager) runInterfaceTransition(
 	// Retry the idempotent stop under fresh bounded contexts. If it still cannot
 	// be proven stopped, do not launch either controller: recovery is safer than
 	// two writers racing on one native conversation.
+	m.saveTerminalHistory(rec)
 	if err := m.stopSourceControllerConclusive(rec); err != nil {
 		detail := "Orchestrator could not prove that the old controller stopped. Restart Orchestrator to reconcile this session before sending more work: " + err.Error()
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
@@ -619,6 +656,10 @@ func (m *Manager) runInterfaceTransition(
 		return
 	}
 	sourceStopped = true
+	if err := m.carryQueuedMessages(transition, queued); err != nil {
+		fail("TRANSITION_STATE_FAILED", err)
+		return
+	}
 	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionSourceStopped, "", ""); err != nil {
 		fail("TRANSITION_STATE_FAILED", err)
 		return
@@ -747,6 +788,9 @@ func (m *Manager) runInterfaceTransition(
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
 			"TRANSITION_STATE_FAILED", err.Error())
 		return
+	}
+	if m.movedToChat != nil && transition.SourceMode == domain.SessionModeTUI && transition.TargetMode == domain.SessionModeChat {
+		m.movedToChat(ctx, transition.SessionID, run.carriesWork)
 	}
 	if err := m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionCompleted, "", ""); err != nil {
 		m.logger.Error("interface transition completed but durable completion failed",
@@ -1751,8 +1795,11 @@ func (m *Manager) deliverTransitionMessages(
 	ctx context.Context,
 	transition domain.SessionInterfaceTransition,
 ) (err error) {
-	m.transitionDeliveryAttemptMu.Lock()
-	defer m.transitionDeliveryAttemptMu.Unlock()
+	attempt, _ := m.transitionDeliveryAttempts.LoadOrStore(transition.SessionID, &sync.Mutex{})
+	if one, ok := attempt.(*sync.Mutex); ok {
+		one.Lock()
+		defer one.Unlock()
+	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
 		return errors.WithStack(ports.ErrChatUnsupported)
@@ -1779,11 +1826,17 @@ func (m *Manager) deliverTransitionMessages(
 	}()
 	var messages []domain.SessionInterfaceTransitionMessage
 	for _, message := range pending {
-		if message.ClientMessageID != boundaryID {
+		switch {
+		case message.ClientMessageID == boundaryID:
+			boundaryErr = m.deliverTransitionBoundary(ctx, store, transition, message)
+		case strings.HasPrefix(message.ClientMessageID, domain.OrchestratorGreetingMessagePrefix) && transition.Phase != domain.SessionInterfaceTransitionCompleted:
+			// The move failed, so the terminal is back: the next move writes a note of its own.
+			if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
+				return errors.Errorf("drop transition %s note: %w", transition.ID, err)
+			}
+		default:
 			messages = append(messages, message)
-			continue
 		}
-		boundaryErr = m.deliverTransitionBoundary(ctx, store, transition, message)
 	}
 	if len(messages) == 0 {
 		return nil
@@ -1926,6 +1979,8 @@ func (m *Manager) queueDuringInterfaceTransition(
 	); err != nil {
 		return true, err
 	}
+	// The move may have ended since it was read, after its last look at what is queued.
+	m.wakeTransitionMessageDispatcher()
 	return true, nil
 }
 
@@ -1968,11 +2023,23 @@ func (m *Manager) deliverAllTransitionMessages(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var failures []error
+	bySession := make(map[domain.SessionID][]domain.SessionInterfaceTransition)
 	for _, transition := range transitions {
-		if err := m.deliverTransitionMessages(ctx, transition); err != nil {
-			failures = append(failures, err)
-		}
+		bySession[transition.SessionID] = append(bySession[transition.SessionID], transition)
+	}
+	results := make(chan error, len(bySession))
+	for _, own := range bySession {
+		go func() {
+			var failures []error
+			for _, transition := range own {
+				failures = append(failures, m.deliverTransitionMessages(ctx, transition))
+			}
+			results <- errors.Join(failures...)
+		}()
+	}
+	var failures []error
+	for range bySession {
+		failures = append(failures, <-results)
 	}
 	return errors.Join(failures...)
 }

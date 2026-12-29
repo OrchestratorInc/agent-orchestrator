@@ -778,6 +778,18 @@ type TranscriptTurnFailureDetector interface {
 	LastTurnFailure(ctx context.Context, transcriptPath string) (failure TurnFailure, ok bool, err error)
 }
 
+// QueuedTerminalMessage is a message sent while a turn ran, which the agent has not taken up yet.
+type QueuedTerminalMessage struct {
+	// ID is the same each time the message is read.
+	ID   string
+	Text string
+}
+
+// TerminalMessageQueueReader is implemented by adapters whose transcript records the messages waiting behind a turn.
+type TerminalMessageQueueReader interface {
+	QueuedTerminalMessages(ctx context.Context, transcriptPath string) ([]QueuedTerminalMessage, error)
+}
+
 // NativeMessage is one message a harness recorded: a user prompt, or an
 // assistant reply when Assistant is set.
 type NativeMessage struct {

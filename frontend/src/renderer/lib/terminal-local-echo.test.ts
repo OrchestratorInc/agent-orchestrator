@@ -4,6 +4,7 @@ import type { MuxConnectionState, TerminalMux } from "./terminal-mux";
 import {
 	LOCAL_ECHO_PREDICTION_TIMEOUT_MS,
 	TerminalLocalEchoController,
+	clearPromptText,
 	unsentTerminalText,
 	withLineBufferedLocalInput,
 } from "./terminal-local-echo";
@@ -278,7 +279,7 @@ describe("withLineBufferedLocalInput", () => {
 		expect(writes).toEqual(["\x1b[Ka", "b"]);
 	});
 
-	it("reports text only this window holds until it is sent or the terminal is gone", () => {
+	it("reports text only this window holds until it is sent", () => {
 		const { inner, wrapped } = createWrapped();
 		inner.emitConnection("open");
 		expect(unsentTerminalText("s")).toBe("");
@@ -286,8 +287,22 @@ describe("withLineBufferedLocalInput", () => {
 		expect(unsentTerminalText("s")).toBe("a");
 		wrapped.sendInput("h", "\r");
 		expect(unsentTerminalText("s")).toBe("");
-		wrapped.sendInput("h", "b");
-		wrapped.dispose();
+	});
+
+	it("keeps a pasted text that waits in the prompt until it is sent, edited out or cleared", () => {
+		const { inner, wrapped } = createWrapped();
+		inner.emitConnection("open");
+		wrapped.sendInput("h", "a");
+		wrapped.sendInput("h", "\x1b[200~one\r\ntwo\x1b[201~");
+		wrapped.sendInput("h", "\x1b[I");
+		expect(unsentTerminalText("s")).toBe("aone\ntwo");
+		wrapped.sendInput("h", DEL);
+		expect(unsentTerminalText("s")).toBe("aone\ntw");
+		clearPromptText("s");
+		expect(inner.inputs.at(-1)).toBe("\x15");
+		expect(unsentTerminalText("s")).toBe("");
+		wrapped.sendInput("h", "\x1b[200~three\x1b[201~");
+		wrapped.sendInput("h", "\r");
 		expect(unsentTerminalText("s")).toBe("");
 	});
 

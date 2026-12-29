@@ -822,7 +822,7 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 	const { t } = useTranslation();
 	const bot = useContext(ChatBotIdentity);
 	const pending = useContext(PendingV2Marker) === activity.id;
-	const label = pending ? t("projectBots.switchMarker.pending") : bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label");
+	const label = pending ? t("projectBots.switchMarker.pending") : bot && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name: bot.name }) : bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label");
 	const reducedMotion = useReducedMotion();
 	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
 		const age = Date.now() - Date.parse(activity.createdAt);

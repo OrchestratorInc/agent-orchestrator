@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"testing"
@@ -29,7 +30,10 @@ type ensureChatCommander struct {
 	readinessErr error
 	busy         bool
 	draft        string
-	asking       bool
+	work         sessionmanager.TerminalWork
+	noteKind     domain.OrchestratorMoveNoteKind
+	note         string
+	cancelled    int
 	store        *fakeStore
 }
 
@@ -37,8 +41,13 @@ func (c *ensureChatCommander) TerminalDraft(context.Context, domain.SessionID) (
 	return c.draft, c.draft != "", nil
 }
 
-func (c *ensureChatCommander) TerminalAwaitsAnswer(context.Context, domain.SessionID) (bool, error) {
-	return c.asking, nil
+func (c *ensureChatCommander) TerminalWork(context.Context, domain.SessionID) (sessionmanager.TerminalWork, error) {
+	return cmp.Or(c.work, sessionmanager.TerminalIdle), nil
+}
+
+func (c *ensureChatCommander) MoveWorkToChat(ctx context.Context, id domain.SessionID, kind domain.OrchestratorMoveNoteKind, note string) (domain.SessionInterfaceTransition, error) {
+	c.noteKind, c.note = kind, note
+	return c.StartInterfaceTransition(ctx, id, domain.SessionModeChat, domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
 }
 
 func (c *ensureChatCommander) InterfaceTransitionStatus(context.Context, domain.SessionID) (sessionmanager.InterfaceTransitionStatus, error) {
@@ -54,6 +63,7 @@ func (c *ensureChatCommander) StartInterfaceTransition(_ context.Context, id dom
 }
 
 func (c *ensureChatCommander) CancelInterfaceTransition(context.Context, domain.SessionID) error {
+	c.cancelled++
 	return nil
 }
 
@@ -122,7 +132,8 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 		startErr  error
 		draft     string
 		kept      string
-		asking    bool
+		work      sessionmanager.TerminalWork
+		cancels   bool
 		want      EnsureChatState
 		wantStart bool
 		wantSpawn bool
@@ -156,12 +167,19 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"}, want: EnsureChatWaiting},
 		{name: "kept unsent text no longer holds the switch", seed: terminal, draft: "ship it", kept: "ship it",
 			status: sessionmanager.InterfaceTransitionStatus{Supported: true}, want: EnsureChatSwitching, wantStart: true},
-		{name: "a waiting question moves to chat", seed: terminal, asking: true,
+		{name: "a waiting question moves to chat", seed: terminal, work: sessionmanager.TerminalAsking,
 			status: sessionmanager.InterfaceTransitionStatus{Supported: true, Transition: &domain.SessionInterfaceTransition{TargetMode: domain.SessionModeChat,
 				Phase: domain.SessionInterfaceTransitionFailed, ErrorCode: "DRAIN_DECISION_PENDING", UpdatedAt: time.Now()}}, want: EnsureChatSwitching, wantStart: true},
-		{name: "a terminal on its startup question is replaced", seed: terminal, asking: true,
+		{name: "a running turn is stopped and goes on in chat", seed: terminal, work: sessionmanager.TerminalWorking,
+			status: sessionmanager.InterfaceTransitionStatus{Supported: true}, want: EnsureChatSwitching, wantStart: true},
+		{name: "a move that waits for the turn gives way to the user", seed: terminal, work: sessionmanager.TerminalWorking, cancels: true,
+			status: sessionmanager.InterfaceTransitionStatus{Supported: true, Transition: &domain.SessionInterfaceTransition{SourceMode: domain.SessionModeTUI,
+				Policy: domain.SessionInterfaceTransitionDrain, Phase: domain.SessionInterfaceTransitionDraining}}, want: EnsureChatSwitching},
+		{name: "a running turn whose agent has no chat is left alone", seed: terminal, work: sessionmanager.TerminalWorking,
+			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, want: EnsureChatFailed},
+		{name: "a terminal on its startup question is replaced", seed: terminal, work: sessionmanager.TerminalAsking,
 			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"}, want: EnsureChatReady, wantSpawn: true, replaced: true},
-		{name: "a terminal on its startup question that reported no conversation is replaced", seed: terminal, asking: true,
+		{name: "a terminal on its startup question that reported no conversation is replaced", seed: terminal, work: sessionmanager.TerminalAsking,
 			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_UNVERIFIED"}, want: EnsureChatReady, wantSpawn: true, replaced: true},
 		{name: "a terminal still starting up waits", seed: terminal,
 			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"}, want: EnsureChatWaiting},
@@ -176,7 +194,7 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			tc.seed(st)
-			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, draft: tc.draft, asking: tc.asking, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, draft: tc.draft, work: tc.work, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
 			fc.store = st
 			store := &settingsSavingStore{fakeStore: st}
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
@@ -198,11 +216,18 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 				t.Fatalf("switch started = %v, want %v", fc.started, tc.wantStart)
 			}
 			wantPolicy := domain.SessionInterfaceTransitionDrain
-			if tc.asking {
+			if tc.work != "" {
 				wantPolicy = domain.SessionInterfaceTransitionInterrupt
 			}
+			if wantKind := map[sessionmanager.TerminalWork]domain.OrchestratorMoveNoteKind{sessionmanager.TerminalAsking: domain.OrchestratorMoveAsksAgain,
+				sessionmanager.TerminalWorking: domain.OrchestratorMoveContinues}[tc.work]; tc.wantStart && fc.noteKind != wantKind {
+				t.Fatalf("note kind = %q, want %q", fc.noteKind, wantKind)
+			}
+			if tc.cancels != (fc.cancelled == 1) {
+				t.Fatalf("cancelled %d moves, want %v", fc.cancelled, tc.cancels)
+			}
 			if tc.wantStart && (fc.policy != wantPolicy || fc.history != domain.SessionInterfaceTransitionHistoryStrict) {
-				t.Fatalf("switch policy %q history %q; only a waiting question is interrupted, and a first switch uses strict history", fc.policy, fc.history)
+				t.Fatalf("switch policy %q history %q; only work in progress is interrupted, and a first switch uses strict history", fc.policy, fc.history)
 			}
 			if fc.spawned != tc.wantSpawn {
 				t.Fatalf("spawned = %v, want %v", fc.spawned, tc.wantSpawn)
@@ -729,9 +754,9 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 	expect("opened again", "")
 
 	svc.MarkOrchestratorsV1(ctx)
-	svc.asksAgain.Store(domain.SessionID("mer-1"), true)
+	svc.OrchestratorMovedToChat(ctx, "mer-1", true)
 	open()
-	expect("moved while it asked something", "ask it again now")
+	expect("moved with its work", "")
 
 	svc.MarkOrchestratorsV1(ctx)
 	store.conversation = &domain.ConversationRecord{ID: "c2"}

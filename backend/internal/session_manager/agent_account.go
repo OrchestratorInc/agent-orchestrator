@@ -93,7 +93,7 @@ func (m *Manager) StartAccountTransition(
 	if !created {
 		return transition, ErrInterfaceTransitionInProgress
 	}
-	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
+	if err := m.launchInterfaceTransition(ctx, transition, false); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	return transition, nil

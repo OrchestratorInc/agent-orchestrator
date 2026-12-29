@@ -64,3 +64,32 @@ export function botChatItems(items: ConversationItem[], tailBot = true): Convers
 export function orchestratorChatItems(items: ConversationItem[]): ConversationItem[] {
 	return botChatItems(items, false);
 }
+
+function moveIndex(items: ConversationItem[], movedAt: string): number {
+	const moved = Date.parse(movedAt);
+	return items.findIndex((item) => isOrchestratorV2Marker(item) && Date.parse(item.createdAt) >= moved);
+}
+
+/** What chatSinceMove leaves out; nothing while the point it moved at is not among the items. */
+export function itemsBeforeMove(items: ConversationItem[], movedAt: string): ConversationItem[] {
+	return items.slice(0, Math.max(0, moveIndex(items, movedAt)));
+}
+
+const CONTINUE_NOTE_PREFIX = "orchestrator-greeting:continue:";
+const continued = new WeakMap<ConversationItem, ConversationItem>();
+
+/**
+ * A chat moved out of its terminal at movedAt starts where it switched to Orchestrator V2; what came before is behind
+ * View V1 terminal. Undefined while that point is not among the items. The switch line stays only where the
+ * orchestrator was stopped mid-task and picks it up here.
+ */
+export function chatSinceMove(items: ConversationItem[], movedAt: string): ConversationItem[] | undefined {
+	const start = moveIndex(items, movedAt);
+	const marker = items[start];
+	if (marker?.kind !== "activity") return undefined;
+	const since = items.slice(start + 1);
+	if (!since.some((item) => item.kind === "message" && item.clientMessageId?.startsWith(CONTINUE_NOTE_PREFIX))) return since;
+	const line = continued.get(marker) ?? { ...marker, detail: { ...marker.detail, continues: true } };
+	continued.set(marker, line);
+	return [line, ...since];
+}

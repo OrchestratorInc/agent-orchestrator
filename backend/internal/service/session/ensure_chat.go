@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // EnsureChatState is where a project's orchestrator stands on its way to Chat.
@@ -76,10 +77,15 @@ func chatUnsupported(old *domain.Session, harness domain.AgentHarness) EnsureCha
 		Reason: string(harness) + " does not support Chat UI, so this project stays a project in Orchestrator V2."}
 }
 
-// terminalReader reads what only the user can settle in a terminal: text not sent, and a waiting question.
+// terminalReader reads what the user left in a terminal: text not sent, and work not finished.
 type terminalReader interface {
 	TerminalDraft(ctx context.Context, id domain.SessionID) (draft string, held bool, err error)
-	TerminalAwaitsAnswer(ctx context.Context, id domain.SessionID) (bool, error)
+	TerminalWork(ctx context.Context, id domain.SessionID) (sessionmanager.TerminalWork, error)
+}
+
+// workMover moves a terminal to Chat without waiting for its turn.
+type workMover interface {
+	MoveWorkToChat(ctx context.Context, id domain.SessionID, kind domain.OrchestratorMoveNoteKind, note string) (domain.SessionInterfaceTransition, error)
 }
 
 func (s *Service) terminalDraft(ctx context.Context, id domain.SessionID) (string, bool) {
@@ -91,13 +97,16 @@ func (s *Service) terminalDraft(ctx context.Context, id domain.SessionID) (strin
 	return draft, err == nil && held
 }
 
-func (s *Service) terminalAwaitsAnswer(ctx context.Context, id domain.SessionID) bool {
+func (s *Service) terminalWork(ctx context.Context, id domain.SessionID) sessionmanager.TerminalWork {
 	reader, ok := s.manager.(terminalReader)
 	if !ok {
-		return false
+		return sessionmanager.TerminalIdle
 	}
-	awaits, err := reader.TerminalAwaitsAnswer(ctx, id)
-	return err == nil && awaits
+	work, err := reader.TerminalWork(ctx, id)
+	if err != nil {
+		return sessionmanager.TerminalIdle
+	}
+	return work
 }
 
 // idleRetirer retires an orchestrator only while no turn runs in it.
@@ -140,8 +149,8 @@ func (s *Service) ensureOrchestratorID(ctx context.Context, projectID string) {
 }
 
 // EnsureChatOrchestrator makes sure a project has one orchestrator and that it
-// runs in Chat, restoring, starting or switching it as needed. It never interrupts a
-// turn and never falls back to a terminal. The whole decision holds the
+// runs in Chat, restoring, starting or switching it as needed. A turn in its
+// terminal is stopped and goes on in Chat; it never falls back to a terminal. The whole decision holds the
 // project's orchestrator lock, so a second caller sees what the first did and
 // joins it.
 func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in EnsureChatInput) (EnsureChatResult, error) {
@@ -175,9 +184,63 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 	}
 }
 
+// OrchestratorMovedToChat marks where an orchestrator that just left its terminal starts in V2, before anything is sent
+// to its chat. One whose work goes on there got a note for that, so it gets no greeting.
+func (s *Service) OrchestratorMovedToChat(ctx context.Context, id domain.SessionID, carriesWork bool) {
+	sess, err := s.Get(ctx, id)
+	if err != nil || sess.Kind != domain.KindOrchestrator || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return
+	}
+	if carriesWork {
+		s.greetedInV2.Store(string(sess.ProjectID), true)
+	}
+	s.markOrchestratorV2(ctx, sess.ProjectID, sess)
+}
+
+// SavedTerminal is the V1 terminal chat of an orchestrator that moved to Chat.
+type SavedTerminal struct {
+	// MovedAt is when the terminal closed for Chat, zero for a session that never ran in one.
+	MovedAt time.Time
+	// Output is what the terminal held as it closed, if it was kept.
+	Output *sessionmanager.SavedTerminal
+}
+
+// SavedTerminal returns the terminal chat a session had before it moved to Chat.
+func (s *Service) SavedTerminal(ctx context.Context, id domain.SessionID) (SavedTerminal, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return SavedTerminal{}, err
+	}
+	reader, ok := s.manager.(interface {
+		SavedTerminal(id domain.SessionID) (sessionmanager.SavedTerminal, bool, error)
+	})
+	if ok {
+		output, found, err := reader.SavedTerminal(id)
+		if err != nil {
+			return SavedTerminal{}, err
+		}
+		if found {
+			return SavedTerminal{MovedAt: output.SavedAt, Output: &output}, nil
+		}
+	}
+	status, err := s.InterfaceTransitionStatus(ctx, id)
+	if err != nil {
+		return SavedTerminal{}, err
+	}
+	last := status.Transition
+	if last == nil || last.Phase != domain.SessionInterfaceTransitionCompleted || last.SourceMode != domain.SessionModeTUI || last.TargetMode != domain.SessionModeChat {
+		return SavedTerminal{}, nil
+	}
+	return SavedTerminal{MovedAt: last.CreatedAt}, nil
+}
+
 // writeOrchestratorV2Marker writes the line unless the project has it. It reports whether the chat was
 // empty, and whether this stay in V2 still owes its greeting.
 func (s *Service) writeOrchestratorV2Marker(ctx context.Context, project domain.ProjectRecord, sess domain.Session) (empty, due bool) {
+	s.v2MarkMu.Lock()
+	defer s.v2MarkMu.Unlock()
+	if latest, err := s.requireProject(ctx, domain.ProjectID(project.ID)); err == nil {
+		project = latest
+	}
 	marker, ok := s.store.(orchestratorV2Marker)
 	if !ok || project.Config.Identity != nil && project.Config.Identity.V2Marked {
 		return false, false
@@ -309,11 +372,27 @@ func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1M
 // switch brings its history over, so its chat still looks empty until this is nil.
 func (s *Service) movingToChat(ctx context.Context, id domain.SessionID) *domain.SessionInterfaceTransition {
 	status, err := s.InterfaceTransitionStatus(ctx, id)
-	if err != nil || status.Transition == nil || !status.Transition.Active() || status.Transition.Phase == domain.SessionInterfaceTransitionRecovery ||
-		status.Transition.SourceMode != domain.SessionModeTUI || status.Transition.TargetMode != domain.SessionModeChat {
+	if err != nil || status.Transition == nil || status.Transition.SourceMode != domain.SessionModeTUI || status.Transition.TargetMode != domain.SessionModeChat {
 		return nil
 	}
-	return status.Transition
+	if status.Transition.Active() && status.Transition.Phase != domain.SessionInterfaceTransitionRecovery || s.moveNotePending(ctx, *status.Transition) {
+		return status.Transition
+	}
+	return nil
+}
+
+// moveNoteWait is how long a finished move waits for its note to reach the agent, so what the user typed follows it.
+const moveNoteWait = 30 * time.Second
+
+func (s *Service) moveNotePending(ctx context.Context, move domain.SessionInterfaceTransition) bool {
+	reader, ok := s.manager.(interface {
+		MoveNotePending(ctx context.Context, transitionID string) (bool, error)
+	})
+	if !ok || move.Phase != domain.SessionInterfaceTransitionCompleted || s.now().Sub(move.UpdatedAt) > moveNoteWait {
+		return false
+	}
+	pending, err := reader.MoveNotePending(ctx, move.ID)
+	return err == nil && pending
 }
 
 func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in EnsureChatInput) (EnsureChatResult, error) {
@@ -354,6 +433,13 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	result := EnsureChatResult{Session: &home, Transition: status.Transition}
 	if status.Transition != nil && status.Transition.Active() {
 		result.State = EnsureChatSwitching
+		if status.Transition.Policy == domain.SessionInterfaceTransitionDrain && status.Transition.SourceMode == domain.SessionModeTUI &&
+			s.terminalWork(ctx, home.ID) != sessionmanager.TerminalIdle {
+			// Orchestrator began this move itself and waits for the turn. The user is here now, so the next ask moves it with its work.
+			if err := s.CancelInterfaceTransition(ctx, home.ID); err != nil && s.logger != nil {
+				s.logger.Info("ensure-chat: the move did not wait any longer", "session", home.ID, "err", err)
+			}
+		}
 		return result, nil
 	}
 	if last := status.Transition; last != nil && last.TargetMode == domain.SessionModeChat && last.Phase == domain.SessionInterfaceTransitionFailed &&
@@ -372,14 +458,17 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		result.Reason = "The orchestrator's terminal has text you have not sent. Send or clear it, and the orchestrator moves to Chat."
 		return result, nil
 	}
-	asking := (status.Supported || unused) && s.terminalAwaitsAnswer(ctx, home.ID)
+	work := sessionmanager.TerminalIdle
+	if status.Supported || unused || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED" {
+		work = s.terminalWork(ctx, home.ID)
+	}
 	if !status.Supported {
 		switch {
 		case status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
 			// Its agent runs Chat but cannot take a live session over: a new
 			// orchestrator replaces it on the same agent.
-			return s.startChatOrchestrator(ctx, project, &home)
-		case unused && (home.Activity.State == domain.ActivityExited || drafted || asking):
+			return s.startChatOrchestratorWith(ctx, project, &home, work)
+		case unused && (home.Activity.State == domain.ActivityExited || drafted || work == sessionmanager.TerminalAsking):
 			// Its agent stopped, or stands on a startup question or unsent text, before any conversation began, so
 			// waiting would never end and there is nothing to move.
 			return s.startChatOrchestrator(ctx, project, &home)
@@ -391,15 +480,8 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		result.ReasonCode, result.Reason = status.ReasonCode, status.Reason
 		return result, nil
 	}
-	policy := domain.SessionInterfaceTransitionDrain
-	if asking {
-		// The question ends with the terminal, so the orchestrator asks it again in its chat.
-		policy = domain.SessionInterfaceTransitionInterrupt
-		s.asksAgain.Store(home.ID, true)
-	}
-	transition, err := s.StartInterfaceTransition(ctx, home.ID, domain.SessionModeChat, policy, domain.SessionInterfaceTransitionHistoryStrict)
+	transition, err := s.moveToChat(ctx, project, home.ID, work)
 	if err != nil {
-		s.asksAgain.Delete(home.ID)
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) {
 			return EnsureChatResult{}, err
@@ -417,6 +499,21 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	result.State, result.Transition = EnsureChatSwitching, &transition
 	return result, nil
+}
+
+// moveToChat starts the move. An idle terminal just moves; one in the middle of something has its agent pick that up in Chat.
+func (s *Service) moveToChat(ctx context.Context, project domain.ProjectRecord, id domain.SessionID, work sessionmanager.TerminalWork) (domain.SessionInterfaceTransition, error) {
+	mover, ok := s.manager.(workMover)
+	if !ok || work == sessionmanager.TerminalIdle {
+		return s.StartInterfaceTransition(ctx, id, domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
+	}
+	kind, note := domain.OrchestratorMoveContinues, orchestratorv2.ContinueTask(project.ID)
+	if work == sessionmanager.TerminalAsking {
+		// The question ends with the terminal, so the orchestrator asks it again in its chat.
+		kind, note = domain.OrchestratorMoveAsksAgain, orchestratorv2.AskAgain
+	}
+	transition, err := mover.MoveWorkToChat(ctx, id, kind, note)
+	return transition, toAPIError(err)
 }
 
 // restoreEndedOrchestrator brings back the project's most recently ended
@@ -463,6 +560,12 @@ func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.P
 // orchestrator ends first, but only while no turn runs in it. Nothing is saved
 // or ended until a usable agent is found.
 func (s *Service) startChatOrchestrator(ctx context.Context, project domain.ProjectRecord, old *domain.Session) (EnsureChatResult, error) {
+	return s.startChatOrchestratorWith(ctx, project, old, sessionmanager.TerminalIdle)
+}
+
+// startChatOrchestratorWith is startChatOrchestrator for an old one that may be in the middle of something: its turn is
+// stopped and the new one gets the request it had not finished.
+func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.ProjectRecord, old *domain.Session, work sessionmanager.TerminalWork) (EnsureChatResult, error) {
 	harness := project.Config.Orchestrator.Harness
 	current := harness
 	if current == "" && old != nil {
@@ -505,7 +608,11 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 		}
 		retireCtx := context.WithoutCancel(ctx)
 		before, live := s.liveSessionBeforeEnd(retireCtx, old.ID)
-		err := retirer.RetireIdleForReplacement(ports.WithStopReport(retireCtx), old.ID)
+		retire := retirer.RetireIdleForReplacement
+		if work != sessionmanager.TerminalIdle {
+			retire = s.manager.RetireForReplacement
+		}
+		err := retire(ports.WithStopReport(retireCtx), old.ID)
 		if errors.Is(err, sessionmanager.ErrSessionTurnActive) {
 			return EnsureChatResult{State: EnsureChatWaiting, Session: old, ReasonCode: "SESSION_TURN_ACTIVE",
 				Reason: "Waiting for the orchestrator to finish its turn before replacing it with one that runs in Chat."}, nil
@@ -527,12 +634,46 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
+	// The user may have answered the first-open setup while this orchestrator started.
+	if latest, err := s.requireProject(ctx, domain.ProjectID(project.ID)); err == nil {
+		project = latest
+	}
+	if domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat && s.startsInV2(ctx, project.ID) && unfinishedRequest(old, work) == "" {
+		s.greetMovedOrchestrator(ctx, project, sess, true)
+	}
+	if request := unfinishedRequest(old, work); request != "" && domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat {
+		s.greetedInV2.Store(project.ID, true)
+		s.sendOrchestratorNote(ctx, project.ID, sess.ID, orchestratorv2.ContinueRequest(request),
+			domain.OrchestratorMoveNoteMessageID(domain.OrchestratorMoveContinues, string(old.ID)))
+	}
 	// Another live orchestrator may still be the newest; the next call
 	// handles it the same way.
 	if domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat {
 		return EnsureChatResult{State: EnsureChatSwitching, Session: &sess}, nil
 	}
 	return EnsureChatResult{State: EnsureChatReady, Session: &sess, Replaced: old != nil}, nil
+}
+
+// startsInV2 records a new orchestrator's chat as V2 from its first message, so no switch line lands in it later.
+func (s *Service) startsInV2(ctx context.Context, projectID string) bool {
+	marker, ok := s.store.(orchestratorV2Marker)
+	if !ok || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return false
+	}
+	if _, err := marker.MarkProjectOrchestratorV2(ctx, projectID); err != nil {
+		if s.logger != nil {
+			s.logger.Warn("ensure-chat: record a new orchestrator as V2", "project", projectID, "err", err)
+		}
+		return false
+	}
+	return true
+}
+
+func unfinishedRequest(old *domain.Session, work sessionmanager.TerminalWork) string {
+	if old == nil || work == sessionmanager.TerminalIdle {
+		return ""
+	}
+	return strings.TrimSpace(old.Metadata.LatestUserPrompt)
 }
 
 // saveOrchestratorAgent saves harness as the project's orchestrator agent and

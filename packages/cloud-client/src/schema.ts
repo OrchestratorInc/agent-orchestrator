@@ -1978,6 +1978,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getSavedTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition": {
         parameters: {
             query?: never;
@@ -9439,6 +9458,20 @@ export interface components {
             /** Format: date-time */
             completedAt?: string;
         };
+        SavedTerminal: {
+            /**
+             * Format: date-time
+             * @description When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+             */
+            movedAt?: string;
+            /** @description The terminal's output was kept. */
+            kept: boolean;
+            /** @description The width the output was drawn for, when known. */
+            cols?: number;
+            rows?: number;
+            /** @description The terminal's output, base64. Only with output=true. */
+            data?: string;
+        };
         SessionInterfaceTransitionStatus: {
             supported: boolean;
             targetMode: components["schemas"]["SessionInterfaceMode"];
@@ -16849,6 +16882,33 @@ export interface operations {
                     "application/json": {
                         transition: components["schemas"]["SessionInterfaceTransition"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSavedTerminal: {
+        parameters: {
+            query?: {
+                /** @description Include the terminal's output. */
+                output?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The terminal chat the session had before it moved to Chat, if any. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTerminal"];
                 };
             };
             default: components["responses"]["Error"];

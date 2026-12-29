@@ -66,7 +66,26 @@ func Greeting(in GreetingInput) string {
 // AskAgain has an orchestrator that was moved from its terminal while it waited on the user bring that question to its chat.
 const AskAgain = "This note is hidden from the user. You were moved from a terminal to this chat while you waited for the user, and that closed your question or approval request. They neither answered nor refused it, whatever the history says. " +
 	"If it was a question, ask it again now with your ask-the-user question tool, with the same choices. If it was an approval, try that same step again now, so the approval shows here. " +
-	"If you were waiting for neither, say in one short line that you are ready. Do not mention the move, and start nothing else."
+	"If that step is refused, ask the user whether to give it to a worker. If you were waiting for neither, say in one short line that you are ready. Do not mention the move, and start nothing else."
+
+const workerFinishes = "In this chat you cannot change repo files, commit, push or publish yourself, and nobody can allow it. " +
+	"If the rest needs that, start a worker for it now without asking, and tell it what is already done and where, such as unfinished files in your own folder. "
+
+// ContinueTask has an orchestrator whose terminal was closed during a task go on with it in its chat.
+func ContinueTask(id string) string {
+	return "This note is hidden from the user. You were moved from a terminal to this chat in the middle of a task, and that stopped your turn and anything it was running. The user did not stop you, whatever the history says. " +
+		"Go on with that task now. Before each step that may already have run, check what is really there, such as the files, branches, commits, PRs and sessions, and do only what is missing. Never start over or do anything twice. " + workerFinishes +
+		"The user does not see your earlier messages here, so open with one short line on what you are finishing. Do not mention this note or the move. Any message the user sent while you worked follows this one: leave it until then.\n\n" +
+		"If the task was already finished, do none of it again: give its result in one or two lines, then do this instead. " + StartupSummary(id)
+}
+
+// ContinueRequest hands an unfinished request to the new orchestrator that replaces one whose agent cannot bring its
+// conversation to Chat.
+func ContinueRequest(request string) string {
+	return "This note is hidden from the user. You take over from an orchestrator that ran in a terminal and was stopped before it finished the request below. You do not have its conversation. " +
+		"Finish that request now. It may be partly done: first check what is really there, such as the files, branches, commits, PRs and sessions, and do only what is missing. " + workerFinishes +
+		"Open with one short line on what you are finishing. Do not mention this note. If the request leaves out something you need, ask the user. The request:\n\n" + strings.TrimSpace(request)
+}
 
 // StartupSummary has a returning orchestrator tell the user what they will get from it, after reading its schedule and
 // watched PRs so it says only what is true.

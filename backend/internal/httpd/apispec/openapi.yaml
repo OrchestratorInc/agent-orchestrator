@@ -21458,6 +21458,58 @@ paths:
         output exists)
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/saved-terminal:
+    get:
+      operationId: getSavedTerminal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include the terminal's output.
+        in: query
+        name: output
+        schema:
+          description: Include the terminal's output.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedTerminalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the terminal chat an orchestrator had before Orchestrator V2 moved
+        it to Chat
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/send:
     post:
       operationId: sendSessionMessage
@@ -38987,6 +39039,29 @@ components:
       required:
       - path
       - name
+      type: object
+    SavedTerminalResponse:
+      properties:
+        cols:
+          description: The width the output was drawn for, when known.
+          type: integer
+        data:
+          description: The terminal's output as it closed, base64. Only with output=true.
+          type: string
+        kept:
+          description: The terminal's output was kept as it closed.
+          type: boolean
+        movedAt:
+          description: When the session left its terminal for Chat. Absent for one
+            that never ran in a terminal.
+          format: date-time
+          type:
+          - "null"
+          - string
+        rows:
+          type: integer
+      required:
+      - kept
       type: object
     SendConversationMessageRequest:
       properties:

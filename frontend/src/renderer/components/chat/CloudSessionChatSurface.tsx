@@ -1,3 +1,4 @@
+import { chatSinceMove } from "../../lib/bot-chat";
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
@@ -1400,6 +1401,8 @@ export function CloudSessionChatSurface({
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
 	itemFilter,
+	arrival,
+	movedAt,
 	welcomeHeading,
 	welcomeLead,
 	welcomePrompts,
@@ -1424,6 +1427,10 @@ export function CloudSessionChatSurface({
 	 * the ordinary session chat.
 	 */
 	itemFilter?: (items: ConversationItem[]) => ConversationItem[];
+	/** The chat is still moving out of its terminal: what is sent waits for this and goes once it is here. */
+	arrival?: () => Promise<void>;
+	/** When this chat left its terminal: it shows only what came after. */
+	movedAt?: string;
 	welcomeHeading?: string;
 	welcomeLead?: ReactNode;
 	welcomePrompts?: boolean;
@@ -2544,10 +2551,12 @@ export function CloudSessionChatSurface({
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	// A reply with quotes steers as a message steered in from the queue, which needs queued-steer.
+	const sinceMove = useMemo(() => (movedAt ? chatSinceMove(snapshot.items, movedAt) : undefined), [movedAt, snapshot.items]);
 	const shownSnapshot = useMemo(() => {
 		const steerable = queuedSteerOffered ? { ...snapshot, supportsSteerExcerpts: true } : snapshot;
-		return itemFilter ? { ...steerable, items: itemFilter(steerable.items) } : steerable;
-	}, [itemFilter, queuedSteerOffered, snapshot]);
+		if (arrival) return { ...steerable, items: [] };
+		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
+	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
 	// Read before the filter drops the prompts that mark them.
 	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot, cloud?.orchestratorV2 === true) : undefined), [cloud?.orchestratorV2, itemFilter, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
@@ -3458,7 +3467,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
-			hasOlder={history?.hasOlder}
+			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
@@ -3551,10 +3560,10 @@ export function CloudSessionChatSurface({
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
 			busy={send.isPending}
-			controllerTransitioning={controllerTransitioning}
+			controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 			newWorkDisabled={newWorkDisabled}
 			accountMoving={accountMoving}
-			accountMoveQueues={accountMoveQueues}
+			accountMoveQueues={accountMoveQueues || Boolean(arrival)}
 			commandError={commandFailure ? commandFailure.summary : modelsError}
 			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
@@ -3794,7 +3803,8 @@ export function CloudSessionChatSurface({
 				};
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
-				const deliver = () => {
+				const deliver = async () => {
+					if (arrival) await arrival();
 					if (!pendingSwitch) {
 						return sendMessage().then((sent) => {
 							const gate = retryGate.current;

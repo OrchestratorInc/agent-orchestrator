@@ -614,6 +614,8 @@ export interface ArtifactRef {
  * text and tool prose never promote an attempt into one of these.
  */
 export interface AOActionDetail {
+	/** On the V2 switch line: the orchestrator was stopped mid-task and picks it up below. */
+	continues?: boolean;
 	action?: string;
 	operationId?: string;
 	sourceSessionId?: string;

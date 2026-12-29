@@ -15,9 +15,8 @@ import (
 )
 
 // OrchestratorGreetingMessagePrefix starts the client message id of the note
-// that asks a new orchestrator for its first message. The chat hides the note,
-// so the orchestrator's own greeting is the first thing the user sees.
-const OrchestratorGreetingMessagePrefix = "orchestrator-greeting:"
+// that asks a new orchestrator for its first message.
+const OrchestratorGreetingMessagePrefix = domain.OrchestratorGreetingMessagePrefix
 
 // orchestratorGreetingBudget bounds the background send of the greeting note:
 // it waits for the new session's agent to come up.
@@ -194,17 +193,18 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 	if s.leftV2(ctx, project.ID) {
 		return
 	}
-	id := sess.ID
 	text := orchestratorStartupSummary(project)
 	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID
 	if first {
 		text = orchestratorGreetingPrompt(project)
 	} else {
 		clientMessageID += ":" + uuid.NewString()
-		if _, asks := s.asksAgain.LoadAndDelete(sess.ID); asks {
-			text = orchestratorv2.AskAgain
-		}
 	}
+	s.sendOrchestratorNote(ctx, project.ID, sess.ID, text, clientMessageID)
+}
+
+// sendOrchestratorNote sends a hidden note in the background, once the orchestrator's chat is up.
+func (s *Service) sendOrchestratorNote(ctx context.Context, projectID string, id domain.SessionID, text, clientMessageID string) {
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
@@ -224,7 +224,7 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 			}
 		}
 		if err != nil && s.logger != nil {
-			s.logger.Warn("session: greet new orchestrator", "projectID", project.ID, "sessionID", id, "error", err)
+			s.logger.Warn("session: greet new orchestrator", "projectID", projectID, "sessionID", id, "error", err)
 		}
 	}()
 }

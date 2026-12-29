@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage } from "../types/conversation";
-import { botChatItems, botEras, isBotChatItemVisible, orchestratorChatItems } from "./bot-chat";
+import { botChatItems, botEras, chatSinceMove, itemsBeforeMove, isBotChatItemVisible, orchestratorChatItems } from "./bot-chat";
 
 const message = (over: Partial<ConversationMessage>): ConversationMessage => ({
 	kind: "message",
@@ -74,5 +74,27 @@ describe("bot chat filter", () => {
 		expect(tagged.at(-1)).toMatchObject({ id: "late", text: "Two merged." });
 		// A plain orchestrator chat, never a bot, is untouched.
 		expect(orchestratorChatItems([report("r", 1)]).map((item) => item.id)).toEqual(["r"]);
+	});
+});
+
+describe("a chat moved out of its terminal", () => {
+	const system = (id: string, sequence: number, event: string, createdAt: string) =>
+		({ kind: "activity", id, sequence, revision: 1, activityKind: "system", status: "completed", summary: event, detail: { event }, createdAt }) as unknown as ConversationActivity;
+	const items = [
+		message({ id: "v1", sequence: 1, text: "in the terminal", createdAt: "2026-12-29T10:00:00Z" }),
+		system("switch", 2, "orchestrator.v2", "2026-12-29T10:00:05Z"),
+		message({ id: "note", sequence: 3, origin: "automation", clientMessageId: "orchestrator-greeting:continue:move-1", createdAt: "2026-12-29T10:00:06Z" }),
+		message({ id: "v2", sequence: 4, role: "assistant", origin: "provider", text: "Picking it up.", createdAt: "2026-12-29T10:00:07Z" }),
+	];
+
+	it("starts at the switch, whose line stays only where a task goes on", () => {
+		const moved = "2026-12-29T10:00:03Z";
+		expect(chatSinceMove(items, moved)?.map((item) => item.id)).toEqual(["switch", "note", "v2"]);
+		expect(chatSinceMove(items.filter((item) => item.id !== "note"), moved)?.map((item) => item.id)).toEqual(["v2"]);
+		expect(itemsBeforeMove(items, moved).map((item) => item.id)).toEqual(["v1"]);
+	});
+
+	it("hides nothing until the switch is loaded", () => {
+		expect(chatSinceMove(items, "2026-12-29T11:00:00Z")).toBeUndefined();
 	});
 });

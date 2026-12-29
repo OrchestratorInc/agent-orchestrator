@@ -540,6 +540,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SessionMoveRepository":                               "MoveRepository",
 	"DomainSessionMove":                                   "SessionMove",
 	"ControllersResumeAgentResponse":                      "ResumeAgentResponse",
+	"ControllersSavedTerminalQuery":                       "SavedTerminalQuery",
+	"ControllersSavedTerminalResponse":                    "SavedTerminalResponse",
 	"ControllersStartSessionInterfaceTransitionRequest":   "StartSessionInterfaceTransitionRequest",
 	"ControllersSessionInterfaceTransitionView":           "SessionInterfaceTransition",
 	"ControllersSessionInterfaceTransitionStatusResponse": "SessionInterfaceTransitionStatusResponse",
@@ -6608,6 +6610,18 @@ func sessionOperations() []operation {
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/saved-terminal", id: "getSavedTerminal", tag: "sessions",
+			summary:    "Read the terminal chat an orchestrator had before Orchestrator V2 moved it to Chat",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.SavedTerminalQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SavedTerminalResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 		{

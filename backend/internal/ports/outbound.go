@@ -379,6 +379,18 @@ type Attacher interface {
 	Attach(ctx context.Context, handle RuntimeHandle, rows, cols uint16) (Stream, error)
 }
 
+// TerminalReplay is the output a terminal still holds, with the grid it was drawn for (0 when unknown).
+type TerminalReplay struct {
+	Data []byte
+	Cols int
+	Rows int
+}
+
+// TerminalReplayReader is an optional runtime capability: read a terminal's whole replay without viewing it.
+type TerminalReplayReader interface {
+	TerminalReplay(ctx context.Context, handle RuntimeHandle) (TerminalReplay, error)
+}
+
 // The Agent port and its supporting types live in agent.go.
 
 // WorkspaceReclaim distinguishes a teardown that actually released disk from

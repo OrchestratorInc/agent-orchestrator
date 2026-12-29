@@ -1673,6 +1673,20 @@ type SessionInterfaceTransitionStatusResponse struct {
 	Transition *SessionInterfaceTransitionView `json:"transition,omitempty"`
 }
 
+// SavedTerminalQuery is the query of GET /api/v1/sessions/{sessionId}/saved-terminal.
+type SavedTerminalQuery struct {
+	Output bool `query:"output" description:"Include the terminal's output."`
+}
+
+// SavedTerminalResponse is the body of GET /api/v1/sessions/{sessionId}/saved-terminal.
+type SavedTerminalResponse struct {
+	MovedAt *time.Time `json:"movedAt,omitempty" description:"When the session left its terminal for Chat. Absent for one that never ran in a terminal."`
+	Kept    bool       `json:"kept" description:"The terminal's output was kept as it closed."`
+	Cols    int        `json:"cols,omitempty" description:"The width the output was drawn for, when known."`
+	Rows    int        `json:"rows,omitempty"`
+	Data    string     `json:"data,omitempty" description:"The terminal's output as it closed, base64. Only with output=true."`
+}
+
 // StartSessionInterfaceTransitionResponse acknowledges an asynchronous handoff.
 type StartSessionInterfaceTransitionResponse struct {
 	OK         bool                           `json:"ok"`

@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { state, navigate, setBot, refetch, ensureEnabled, ensureSwitches } = vi.hoisted(() => ({
+const { saved, state, navigate, setBot, refetch, ensureEnabled, ensureSwitches } = vi.hoisted(() => ({
+	saved: vi.fn((_sessionId?: string): object => ({ kept: false })),
 	ensureEnabled: vi.fn(),
 	ensureSwitches: vi.fn(),
 	state: {
@@ -21,6 +22,10 @@ const { state, navigate, setBot, refetch, ensureEnabled, ensureSwitches } = vi.h
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("../../hooks/useSavedTerminal", () => ({
+	useSavedTerminal: (sessionId?: string) => ({ data: sessionId ? saved(sessionId) : undefined, isLoading: false, isPending: !sessionId, isSuccess: Boolean(sessionId), error: null }),
+	useTerminalTranscript: () => ({ lines: [{ key: "1", kind: "user", text: "Fix the build" }, { key: "2", kind: "agent", text: "Fixed." }], reading: false, error: null, loadingEarlier: false }),
+}));
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ isSuccess: true, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }) }));
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => state.cloudUserId }));
@@ -47,6 +52,7 @@ vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
 	},
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
+	useOrchestratorArrival: () => async () => undefined,
 }));
 vi.mock("../bots/bot-ops", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../bots/bot-ops")>()),
@@ -55,11 +61,12 @@ vi.mock("../bots/bot-ops", async (importOriginal) => ({
 // The page itself is the bots' page; here it shows what it was given.
 vi.mock("../bots/BotChatSurface", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../bots/BotChatSurface")>()),
-	BotChatSurface: ({ bot, notice, noHome }: { bot: { name: string; homeSessionId?: string }; notice: ReactNode; noHome: ReactNode }) => (
+	BotChatSurface: ({ bot, headerAction, cover, arrival, noHome }: { bot: { name: string; homeSessionId?: string }; headerAction: ReactNode; cover?: { title: string; content: ReactNode }; arrival?: object; noHome: ReactNode }) => (
 		<div data-testid="surface">
-			<h1>{bot.name}</h1>
-			{notice}
-			{bot.homeSessionId ? <p>chat {bot.homeSessionId}</p> : noHome}
+			<h1>{cover?.title ?? bot.name}</h1>
+			{headerAction}
+			{cover?.content}
+			{bot.homeSessionId ? <p>{arrival ? "arriving" : "chat"} {bot.homeSessionId}</p> : noHome}
 		</div>
 	),
 }));
@@ -144,6 +151,7 @@ describe("ProjectBotView", () => {
 			act(() => void vi.advanceTimersByTime(29_000));
 			expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 			// Polls that swing between waiting and draining are the same wait.
+			state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "tui", activity: { state: "active" } }], identity: bot };
 			state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining" } };
 			rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 			act(() => void vi.advanceTimersByTime(2_000));
@@ -158,7 +166,7 @@ describe("ProjectBotView", () => {
 	});
 
 	it("shows the terminal it waits for, with all it said and does", () => {
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "tui" }], identity: bot };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "tui", activity: { state: "active" } }], identity: bot };
 		state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining" } };
 		show();
 		expect(screen.getByRole("status")).toHaveTextContent("Ops is still working in its terminal.");
@@ -168,21 +176,35 @@ describe("ProjectBotView", () => {
 		expect(screen.getAllByRole("status")[1]).toHaveTextContent("Ops is waiting for your answer in its terminal.");
 	});
 
-	it("says the terminal chat it replaced is saved, until dismissed", async () => {
+	it("opens the chat while the orchestrator leaves its terminal", () => {
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "tui", activity: { state: "active" } }], identity: bot };
+		state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining", policy: "interrupt" } };
+		show();
+		expect(screen.getByText("arriving ao-1")).toBeInTheDocument();
+		expect(screen.queryByText("terminal ao-1")).toBeNull();
+	});
+
+	it("shows the V1 terminal chat to read, its own or the one this chat took over from", async () => {
 		const old = { id: "ao-1", kind: "orchestrator", mode: "tui", createdAt: "2026-01-01T00:00:00Z", isTerminated: true };
 		const home = { id: "ao-2", kind: "orchestrator", mode: "chat", createdAt: "2026-01-02T00:00:00Z" };
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [home], identity: bot };
 		state.ensure.data = { state: "ready", session: { id: "ao-2" } };
 		const alone = show();
-		expect(screen.queryByText(/Your V1 terminal chat is saved/)).toBeNull();
+		expect(screen.queryByRole("button", { name: "View V1 terminal" })).toBeNull();
 		alone.unmount();
 		state.workspace = { ...state.workspace, sessions: [old, home] };
-		const first = show();
-		expect(screen.getByRole("status")).toHaveTextContent("Your V1 terminal chat is saved. To see it, turn off Orchestrator V2 in Settings");
-		await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-		first.unmount();
+		const replaced = show();
+		await userEvent.click(screen.getByRole("button", { name: "View V1 terminal" }));
+		expect(screen.getByRole("heading")).toHaveTextContent("Ops · V1 terminal");
+		expect(screen.getByText("Fixed.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+		expect(screen.getByRole("heading")).toHaveTextContent("Ops");
+		replaced.unmount();
+		saved.mockReturnValue({ kept: false, movedAt: "2026-01-03T00:00:00Z" });
+		state.workspace = { ...state.workspace, sessions: [home] };
 		show();
-		expect(screen.queryByText(/Your V1 terminal chat is saved/)).toBeNull();
+		expect(screen.getByRole("button", { name: "View V1 terminal" })).toBeInTheDocument();
+		saved.mockReturnValue({ kept: false });
 	});
 
 	it("asks for the terminal's unsent text to be sent or cleared before Chat opens", () => {
@@ -206,6 +228,9 @@ describe("ProjectBotView", () => {
 		state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining" } };
 		const { rerender } = show();
 		expect(screen.getByRole("status")).toHaveTextContent("Ops is still working in its terminal.");
+		state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining", policy: "interrupt" } };
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.queryByRole("status")).toBeNull();
 		state.ensure.data = { state: "failed", reasonCode: "SOURCE_DRAIN_FAILED", session: { id: "ao-1" } };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("still running and nothing was changed");

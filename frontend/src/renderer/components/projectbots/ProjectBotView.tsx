@@ -1,14 +1,15 @@
-import { X } from "@/components/app-icons";
+import { SquareTerminal } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useOrchestratorArrival, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { useConnectedHosts, useHostConnection } from "../../hooks/useHostConnection";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useSavedTerminal } from "../../hooks/useSavedTerminal";
 import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
 import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
@@ -27,6 +28,7 @@ import { CloudMark } from "../CloudMark";
 import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { SplitPaneTerminal } from "../SplitView";
 import { Button } from "../ui/button";
+import { SavedTerminalPane } from "./SavedTerminalPane";
 import { FirstOpenSetup } from "./FirstOpenSetup";
 import { type BotWorkspace, isOwnOrchestrator } from "./ProjectBotsSidebar";
 
@@ -163,10 +165,18 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const heldSinceDrop = errorsAtDrop?.key === ensureKey;
 	if (offline && !heldSinceDrop) setErrorsAtDrop({ key: ensureKey, count: ensure.errorUpdateCount });
 	else if (!offline && errorsAtDrop && heldSinceDrop && (ensure.data !== undefined || ensure.errorUpdateCount > errorsAtDrop.count)) setErrorsAtDrop(undefined);
+	const terminalId = ensure.data?.session?.id;
+	const terminalSession = workspace?.sessions.find((session) => session.id === terminalId && session.mode !== "chat" && !session.isTerminated);
+	const terminalAsks = ["waiting_input", "blocked"].includes(terminalSession?.activity?.state ?? "");
+	// A host on an older version lets the terminal's turn end first; otherwise the move is a matter of seconds.
+	const drains = ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining" && ensure.data.transition.policy !== "interrupt" &&
+		(Boolean(target.cloudOrgId) || terminalAsks || terminalSession?.activity?.state === "active");
+	// Its chat is on screen while it leaves its terminal, so a message can be written at once.
+	const moving = ensure.data?.state === "switching" && !drains && !offline && (!target.cloudOrgId || ensure.data.transition?.policy === "interrupt");
 	const homeId = guest
 		? guestHomeId
-		: ensure.data?.state === "ready"
-			? ensure.data.session?.id ?? ""
+		: ensure.data?.state === "ready" || moving
+			? ensure.data?.session?.id ?? ""
 			: offline || (ensure.data === undefined && (!ensure.error || heldSinceDrop)) ? listedHomeId : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
@@ -210,10 +220,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
-	const terminalId = ensure.data?.session?.id;
 	const terminalDraft = ensure.data?.reasonCode === "TERMINAL_DRAFT";
-	// A switch that drains waits for the terminal's turn to end, as "waiting" does.
-	const working = ((terminalDraft || !target.cloudOrgId) && ensure.data?.state === "waiting") || (ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining");
+	const working = ((terminalDraft || !target.cloudOrgId) && ensure.data?.state === "waiting") || drains;
 	const stuck = useStuck(!homeId && !offline && working, ensureKey);
 	const readinessUnknown = ensure.data?.reasonCode === "AGENT_READINESS_UNKNOWN";
 	const terminalBusy = ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? "");
@@ -235,8 +243,6 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const openTerminal = terminalId ? (
 		<Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button>
 	) : null;
-	const terminalSession = workspace.sessions.find((session) => session.id === terminalId && session.mode !== "chat" && !session.isTerminated);
-	const terminalAsks = ["waiting_input", "blocked"].includes(terminalSession?.activity?.state ?? "");
 	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : terminalBusy ? (
@@ -273,6 +279,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				target={target}
 				hostLabel={hostLabel}
 				homeId={homeId}
+				moving={moving}
 				// Shown only without a home chat: passed with one, every ensure-chat refetch would redraw the whole chat.
 				noHome={homeId ? undefined : noHome}
 				noHomeFailed={noHomeFailed}
@@ -285,12 +292,13 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, moving, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
 	hostLabel?: string;
 	homeId: string;
+	moving: boolean;
 	noHome: React.ReactNode;
 	noHomeFailed: boolean;
 	noHomeSettingUp: boolean;
@@ -302,7 +310,18 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	const repos = useProjectRepos(workspace.id, target, !workspace.shared).data;
 	const view = projectBotView(workspace, bot, repos, homeId || undefined);
 	const home = workspace.sessions.find((session) => session.id === homeId);
-	const savedTerminal = home && !workspace.shared ? earlierTerminalOrchestrator(workspace.sessions, home) : undefined;
+	const { hostId, cloudOrgId } = target;
+	const arrival = useOrchestratorArrival(workspace.id, homeId, target);
+	const moved = useSavedTerminal(home && !workspace.shared && !moving ? home.id : undefined, { hostId, cloudOrgId });
+	// The chat that arrives stays as it is until it is known where it starts.
+	const [arrivingId, setArrivingId] = useState("");
+	if (moving && arrivingId !== homeId) setArrivingId(homeId);
+	else if (!moving && arrivingId && (arrivingId !== homeId || !moved.isLoading)) setArrivingId("");
+	const reading = Boolean(home) && !workspace.shared && !moving && moved.isLoading && arrivingId !== homeId;
+	const earlier = home && !workspace.shared && !moving ? earlierTerminalOrchestrator(workspace.sessions, home) : undefined;
+	const terminalChatId = moved.data?.movedAt ? homeId : earlier?.id;
+	const [viewingTerminal, setViewingTerminal] = useState("");
+	const showsTerminal = Boolean(terminalChatId) && viewingTerminal === terminalChatId;
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface
@@ -315,7 +334,19 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 						{t("projectBots.cloudBadge")}
 					</span>
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
-				notice={savedTerminal ? <SavedTerminalNotice key={savedTerminal.id} sessionId={savedTerminal.id} /> : null}
+				headerAction={terminalChatId ? (
+					<Button size="sm" variant="quiet" onClick={() => setViewingTerminal(showsTerminal ? "" : terminalChatId)}>
+						{showsTerminal ? null : <SquareTerminal aria-hidden="true" className="size-icon-sm" />}
+						{t(showsTerminal ? "projectBots.chat.backToChat" : "projectBots.chat.viewTerminal")}
+					</Button>
+				) : null}
+				cover={showsTerminal && terminalChatId ? {
+					title: t("projectBots.chat.terminalTitle", { name: view.name }),
+					content: <SavedTerminalPane key={terminalChatId} sessionId={terminalChatId} hostId={hostId} cloudOrgId={cloudOrgId} continued={terminalChatId === homeId} note={t("projectBots.chat.savedTerminalReadOnly")} />,
+				} : undefined}
+				arrival={moving || arrivingId === homeId && arrivingId ? arrival : undefined}
+				held={reading}
+				movedAt={moved.data?.movedAt ?? undefined}
 				noHome={noHome}
 				noHomeFailed={noHomeFailed}
 				noHomeSettingUp={noHomeSettingUp}
@@ -345,30 +376,6 @@ function TerminalNotice({ session, alert, action, children }: { session?: Worksp
 			<div className="min-h-0 flex-1">
 				<SplitPaneTerminal createMux={createMux} daemonReady focusRequested={false} session={session} target={WORKER_TARGET} theme={theme} />
 			</div>
-		</div>
-	);
-}
-
-/** The terminal chat this one took over from is kept, but only V1 shows it. */
-function SavedTerminalNotice({ sessionId }: { sessionId: string }) {
-	const { t } = useTranslation();
-	const storageKey = `ao.savedTerminalNotice.${sessionId}`;
-	const [dismissed, setDismissed] = useState(() => window.localStorage.getItem(storageKey) !== null);
-	if (dismissed) return null;
-	return (
-		<div className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-2">
-			<p role="status" className="text-sm text-muted-foreground">{t("projectBots.chat.terminalSaved")}</p>
-			<Button
-				size="icon-sm"
-				variant="quiet"
-				aria-label={t("chat.goal.dismiss")}
-				onClick={() => {
-					window.localStorage.setItem(storageKey, "1");
-					setDismissed(true);
-				}}
-			>
-				<X aria-hidden="true" />
-			</Button>
 		</div>
 	);
 }
