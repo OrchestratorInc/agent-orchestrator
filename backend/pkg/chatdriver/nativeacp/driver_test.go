@@ -41,9 +41,14 @@ func TestBindingLaunchesExactUserInstalledBinary(t *testing.T) {
 	var configured acpdriver.LaunchConfig
 	type contextKey struct{}
 	launchCtx := context.WithValue(context.Background(), contextKey{}, "launch-context")
+	finalFailure := errors.New("inline provider failure")
+	finalChunkFailure := &acpdriver.FinalChunkFailure{
+		Match: func(string) error { return finalFailure },
+	}
 	cfg := buildConfig(fakePlugin{binary: userBinary, status: ports.AgentAuthStatusAuthorized}, Config{
-		Harness:        domain.HarnessOpenCode,
-		FixedAgentMode: true,
+		Harness:           domain.HarnessOpenCode,
+		FixedAgentMode:    true,
+		FinalChunkFailure: finalChunkFailure,
 		Configure: func(ctx context.Context, in acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 			if ctx.Value(contextKey{}) != "launch-context" {
 				t.Fatal("Configure did not receive the launch context")
@@ -53,6 +58,9 @@ func TestBindingLaunchesExactUserInstalledBinary(t *testing.T) {
 		},
 	}, nil)
 
+	if cfg.FinalChunkFailure != finalChunkFailure || !errors.Is(cfg.FinalChunkFailure.Match("text"), finalFailure) {
+		t.Fatal("native binding dropped FinalChunkFailure hook")
+	}
 	if !cfg.FixedAgentMode {
 		t.Fatal("native binding dropped fixed-agent policy")
 	}
