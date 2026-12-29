@@ -614,11 +614,18 @@ func bindConnToContext(ctx context.Context, conn net.Conn) func(error) error {
 // accounting of runtime-less Chat sessions. The host may have exited: the
 // caller looks the pid up in a process table, which leaves out dead ones.
 func HostPID(dataDir, sessionID string) (int, bool) {
+	pid, _, ok := HostPIDWithStart(dataDir, sessionID)
+	return pid, ok
+}
+
+// HostPIDWithStart returns the provider host pid and descriptor start time
+// recorded for sessionID so callers can reject reused PIDs.
+func HostPIDWithStart(dataDir, sessionID string) (int, time.Time, bool) {
 	d, err := readDescriptor(dataDir, sessionID)
 	if err != nil || d.PID <= 0 {
-		return 0, false
+		return 0, time.Time{}, false
 	}
-	return d.PID, true
+	return d.PID, d.StartedAt, true
 }
 
 // Shutdown terminates current session ownership and waits for it to end.
