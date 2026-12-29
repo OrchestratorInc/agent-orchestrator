@@ -170,7 +170,7 @@ describe("CloudAgentAccountsPanel", () => {
 		}
 	});
 
-	it("keeps measured Codex zeroes across token renewal and drops only the unqualified empty bucket", async () => {
+	it("keeps measured Codex zeroes across token renewal even without a duration or reset", async () => {
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ validatedAt: new Date().toISOString() })] });
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
 			accountId: "a-1", agent: "codex", observedAt: new Date(Date.now() - 60_000).toISOString(), windows: [
@@ -180,7 +180,8 @@ describe("CloudAgentAccountsPanel", () => {
 		}] });
 		renderPanel();
 		expect(await screen.findByRole("progressbar", { name: "Weekly, 0% used" })).toHaveAttribute("aria-valuenow", "0");
-		expect(screen.queryByText("Limit")).toBeNull();
+		expect(screen.getByRole("progressbar", { name: "Limit, 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(within(row("a-1")).getAllByText("Reset time unknown")).toHaveLength(2);
 	});
 
 	it("keeps AGY model names and treats expired or invalid reset dates as unavailable", async () => {

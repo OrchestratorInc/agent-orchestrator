@@ -80,9 +80,7 @@ export function staleReading(at: string, now: Date) {
 	return !Number.isFinite(age) || age > HOUR_MS;
 }
 
-type WindowReading = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt" | "durationMinutes">;
-
-export function limitWindowState(window: WindowReading, now: Date) {
+export function limitWindowState(window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt">, now: Date) {
 	if (window.resetsAt != null) {
 		const reset = Date.parse(window.resetsAt);
 		if (!Number.isFinite(reset)) return "unknown";
@@ -90,8 +88,4 @@ export function limitWindowState(window: WindowReading, now: Date) {
 	}
 	if (!Number.isFinite(window.usedPercent)) return "unknown";
 	return "reported";
-}
-
-export function reportedWindows<T extends WindowReading>(windows: readonly T[], harness: string) {
-	return windows.filter((window) => !(harness === "codex" && window.id === "codex:Limit" && window.label === "Limit" && window.usedPercent === 0 && !window.durationMinutes && !window.resetsAt));
 }

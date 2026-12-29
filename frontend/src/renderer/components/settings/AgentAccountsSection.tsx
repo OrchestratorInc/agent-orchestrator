@@ -1,6 +1,6 @@
 import { accountBadges, HarnessAccounts, useAccountOperation } from "./harness/HarnessAccounts";
 import { useNow } from "../../hooks/useNow";
-import { limitWindowState, reportedWindows, staleReading } from "../../lib/usage-limits";
+import { limitWindowState, staleReading } from "../../lib/usage-limits";
 import { Info, RotateCcw, TriangleAlert, X } from "@/components/app-icons";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -530,7 +530,7 @@ export function AccountLimits({ account }: { account: AgentAccount }) {
 	const stale = staleReading(limits.fetchedAt, now);
 	return <>
 		{stale && !account.problem && !account.problemKind ? <p className="mt-2 text-xs text-warning">{t("usage.limits.staleFrom", { value: formatRelativeTime(limits.fetchedAt, now, i18n.language) })}</p> : null}
-		<LimitMeters windows={reportedWindows(limits.windows, account.provider)} extra={limits.extraUsage} now={now} />
+		<LimitMeters windows={limits.windows} extra={limits.extraUsage} now={now} />
 	</>;
 }
 

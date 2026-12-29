@@ -35,6 +35,16 @@ function reading(overrides: Partial<CloudCpAgentAccountLimits>): CloudCpAgentAcc
 const resets = (iso: string) => `Resets ${formatResetTime(iso, now, "en")}`;
 
 describe("CloudUsageLimits", () => {
+	it("shows a measured Codex zero without a duration or reset", () => {
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ agent: "codex", credentialType: "auth_json" })]}
+			limits={[reading({ agent: "codex", source: "usage_endpoint", windows: [{ id: "codex:Limit", label: "Limit", usedPercent: 0 }] })]}
+		/>);
+		expect(screen.getByRole("progressbar", { name: "Limit: 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.getByText("Reset time unknown")).toBeInTheDocument();
+	});
+
 	it("excludes a replaced Claude login from the displayed age and refresh snapshot but keeps renewed Codex observations", () => {
 		const validatedAt = "2026-11-30T11:58:00Z";
 		const claude = account({ validatedAt });

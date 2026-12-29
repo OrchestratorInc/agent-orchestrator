@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, LoaderCircle } from "@/components/app-icons";
 import { agentAccountProviderFor, useAgentAccounts } from "../hooks/useAgentAccounts";
 import { useNow } from "../hooks/useNow";
-import { limitWindowState, reportedWindows, staleReading } from "../lib/usage-limits";
+import { limitWindowState, staleReading } from "../lib/usage-limits";
 import { formatRelativeTime } from "../lib/usage-format";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
@@ -73,7 +73,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 		if (session.cloud) return cloudLimits.readingFor(accountId);
 		const account = localAccounts.data?.find((row) => row.id === accountId);
 		if (!account?.limits) return;
-		return { observedAt: account.limits.fetchedAt, windows: reportedWindows(account.limits.windows, account.provider) };
+		return { observedAt: account.limits.fetchedAt, windows: account.limits.windows };
 	};
 	const age = (at?: string) => at && staleReading(at, now)
 		? t("usage.limits.staleFrom", { value: formatRelativeTime(at, now, i18n.language) }) : undefined;

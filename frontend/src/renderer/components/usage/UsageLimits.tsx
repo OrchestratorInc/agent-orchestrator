@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, limitWindowState, reportedWindows, staleReading, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { formatCountdown, groupAccounts, limitWindowPace, limitWindowState, staleReading, usedPercent, type LimitPace } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -78,7 +78,7 @@ export function LimitProviderSection({ id, heading: Heading, agent, name, count,
 
 function AccountLimitRows({ account, peers, harness, first, now }: { account: AgentAccount; peers: readonly AgentAccount[]; harness: string; first: boolean; now: Date }) {
 	const { t, i18n } = useTranslation();
-	const windows = reportedWindows(account.limits?.windows ?? [], harness);
+	const windows = account.limits?.windows ?? [];
 	const plan = formatPlanName(account.plan);
 	const resetCredits = account.limits?.resetCredits ?? 0;
 	const meta = [

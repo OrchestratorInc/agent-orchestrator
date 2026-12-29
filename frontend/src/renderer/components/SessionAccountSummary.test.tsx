@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
@@ -76,6 +76,25 @@ it("asks a remote session's own host about its account", async () => {
 
 	await waitFor(() => expect(hostsAsked.filter((host) => host === "box-a").length).toBeGreaterThanOrEqual(3));
 	expect(hostsAsked.every((host) => host === "box-a")).toBe(true);
+});
+
+it.each([undefined, "box-a"])("shows a measured Codex zero without reset metadata in the summary and picker on host %s", async (hostId) => {
+	const user = userEvent.setup();
+	const limits = { fetchedAt: new Date().toISOString(), windows: [{ id: "codex:Limit", label: "Limit", usedPercent: 0 }] };
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [{ id: "work", provider: "codex", name: "Work", signedIn: true, limits }] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { codex: "work" } : {} }));
+	const value = session("s-codex", { provider: "codex", hostId });
+	render(<QueryClientProvider client={new QueryClient()}>
+		<QuickAccountRow session={value} />
+		<SessionAccountSummary session={value} />
+	</QueryClientProvider>);
+	const trigger = await screen.findByTestId("quick-details-account-row");
+	expect(trigger).toHaveTextContent("Limit 0%");
+	expect(trigger).toHaveAccessibleDescription(/Limit: 0% used.*Reset time unknown/);
+	expect(screen.getByRole("progressbar", { name: "Limit, 0% used" })).toHaveAttribute("aria-valuenow", "0");
+	await user.click(trigger);
+	expect(within(screen.getByRole("menu")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 });
 
 it("lists a session on the CLI login once, not beside the saved account holding the same login", async () => {

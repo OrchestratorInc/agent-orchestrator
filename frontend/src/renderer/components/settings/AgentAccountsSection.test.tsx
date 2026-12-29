@@ -349,6 +349,22 @@ it.each([undefined, "remote"])("announces initial account loading once and stays
 	}
 });
 
+it.each([undefined, "remote"])("keeps a Codex zero with no duration or reset on host %s", async (hostId) => {
+	const limits = { fetchedAt: new Date().toISOString(), windows: [{ id: "codex:Limit", label: "Limit", usedPercent: 0 }] };
+	const account = { ...device, id: "device-codex", provider: "codex", limits };
+	const get = hostId ? vi.fn() : getMock;
+	get.mockImplementation((path: string) => Promise.resolve({ data: path.endsWith("usage") ? { usage: [] } : { accounts: [account] } }));
+	const original = hostClients.clientForSessionHost;
+	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
+	try {
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AgentAccountsPanel provider="codex" hostId={hostId} /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByRole("progressbar", { name: "Limit, 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.getByText("Reset time unknown")).toBeInTheDocument();
+	} finally {
+		host.mockRestore();
+	}
+});
+
 it("keeps a late remote refresh and an open edit dialog off the Local row with the same id", async () => {
 	const late = Promise.withResolvers<unknown>();
 	const get = vi.fn().mockImplementation((path: string, options: { params: { query: { refresh?: boolean } } }) => {

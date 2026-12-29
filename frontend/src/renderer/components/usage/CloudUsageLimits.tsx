@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 import { cloudAgentAccountName, hasCloudPlanLimits } from "../../hooks/useCloudAgentAccounts";
 import { agentLabel } from "../../lib/agent-options";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimitWindow, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
-import { formatResetTime, reportedWindows, staleReading } from "../../lib/usage-limits";
+import { formatResetTime, staleReading } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { EmptyState } from "../EmptyState";
@@ -33,7 +33,7 @@ export function cloudReadingFor(account: CloudCpAgentAccount, reading?: CloudCpA
 		const validated = Date.parse(account.validatedAt);
 		if (!Number.isFinite(validated) || observed < validated) return;
 	}
-	return { ...reading, windows: reportedWindows(reading.windows, account.agent) };
+	return reading;
 }
 
 /** Keep a missing observation in the snapshot so another login cannot stand in for it. */

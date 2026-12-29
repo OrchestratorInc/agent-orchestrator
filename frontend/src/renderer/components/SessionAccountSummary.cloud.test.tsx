@@ -100,10 +100,10 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		const other = { ...current, id: "a-2", email: "other@example.test", isDefault: false };
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [current, other] });
 		cloud.getSessionAgentAccount.mockResolvedValue({ agent, accountId: current.id });
-		const weekly = { id: "weekly", label: "Weekly", usedPercent: claude ? 89 : 0 };
+		const window = claude ? { id: "weekly", label: "Weekly", usedPercent: 89 } : { id: "codex:Limit", label: "Limit", usedPercent: 0 };
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
-			{ agent, accountId: current.id, observedAt, windows: [weekly] },
-			{ agent, accountId: other.id, observedAt: validatedAt, windows: [{ ...weekly, usedPercent: 23 }] },
+			{ agent, accountId: current.id, observedAt, windows: [window] },
+			{ agent, accountId: other.id, observedAt: validatedAt, windows: [{ ...window, usedPercent: 23 }] },
 		] });
 		const value = session({ provider: agent });
 		render(<QueryClientProvider client={new QueryClient()}>
@@ -119,9 +119,9 @@ describe("SessionAccountSummary on a Cloud session", () => {
 			expect(trigger).not.toHaveAttribute("aria-description");
 			expect(within(summary).queryByRole("progressbar")).toBeNull();
 		} else {
-			expect(trigger).toHaveTextContent("Weekly 0%");
+			expect(trigger).toHaveTextContent("Limit 0%");
 			expect(trigger.title).toContain("Reset time unknown");
-			expect(trigger).toHaveAccessibleDescription(/Weekly: 0% used/);
+			expect(trigger).toHaveAccessibleDescription(/Limit: 0% used/);
 			expect(within(summary).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 		}
 		await user.click(trigger);
@@ -135,7 +135,6 @@ describe("SessionAccountSummary on a Cloud session", () => {
 			agent: "codex", accountId: "a-1", observedAt: new Date().toISOString(), windows: [
 				{ id: "week", label: "Weekly", usedPercent: 89, resetsAt: "2000-01-01T00:00:00Z" },
 				{ id: "session", label: "Session", usedPercent: 99, resetsAt: "invalid" },
-				{ id: "codex:Limit", label: "Limit", usedPercent: 0 },
 			],
 		}] });
 		render(<QueryClientProvider client={new QueryClient()}><QuickAccountRow session={session()} /></QueryClientProvider>);
