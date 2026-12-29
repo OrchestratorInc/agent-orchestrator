@@ -66,46 +66,74 @@ func (m *Maker) Make(ctx context.Context, key string, edge int, src io.ReadSeeke
 	if thumb, ok := m.lookup(key); ok {
 		return thumb, true, nil
 	}
-	config, ok := scalableConfig(src, edge)
-	if !ok {
+	if !scalable(src, edge) {
 		return Thumbnail{}, false, nil
-	}
-	if _, err := src.Seek(0, io.SeekStart); err != nil {
-		return Thumbnail{}, false, err
 	}
 	select {
 	case m.slots <- struct{}{}:
 	case <-ctx.Done():
 		return Thumbnail{}, false, ctx.Err()
 	}
-	thumb, ok := scale(src, config.Width, config.Height, edge)
+	thumb, ok, err := scaleFrom(src, edge)
 	<-m.slots
-	if !ok {
-		return Thumbnail{}, false, nil
+	if err != nil || !ok {
+		return Thumbnail{}, false, err
 	}
 	m.store(key, thumb)
 	return thumb, true, nil
 }
 
-func scalableConfig(src io.Reader, edge int) (image.Config, bool) {
-	config, _, err := image.DecodeConfig(src)
-	if err != nil {
-		return image.Config{}, false
+// scaleFrom checks src again after the wait for a slot and decodes it, sizing
+// the result from the decoded pixels, so a file rewritten meanwhile is never distorted.
+func scaleFrom(src io.ReadSeeker, edge int) (Thumbnail, bool, error) {
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return Thumbnail{}, false, err
 	}
-	return config, max(config.Width, config.Height) > edge && config.Width*config.Height <= maxPixels
+	if !scalable(src, edge) {
+		return Thumbnail{}, false, nil
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return Thumbnail{}, false, err
+	}
+	head := &prefix{limit: exifSearchBytes}
+	decoded, format, ok := decode(io.TeeReader(src, head))
+	if !ok {
+		return Thumbnail{}, false, nil
+	}
+	orientation := 1
+	if format == "jpeg" {
+		orientation = jpegOrientation(head.data)
+	}
+	thumb, ok := scale(decoded, edge, orientation)
+	return thumb, ok, nil
 }
 
-func scale(src io.Reader, width, height, edge int) (Thumbnail, bool) {
-	decoded, _, err := image.Decode(src)
-	if err != nil {
+func decode(src io.Reader) (image.Image, string, bool) {
+	decoded, format, err := image.Decode(src)
+	return decoded, format, err == nil
+}
+
+func scalable(src io.Reader, edge int) bool {
+	config, _, err := image.DecodeConfig(src)
+	return err == nil && fitsLimits(config.Width, config.Height, edge)
+}
+
+func fitsLimits(width, height, edge int) bool {
+	return max(width, height) > edge && width*height <= maxPixels
+}
+
+func scale(decoded image.Image, edge, orientation int) (Thumbnail, bool) {
+	width, height := decoded.Bounds().Dx(), decoded.Bounds().Dy()
+	if !fitsLimits(width, height, edge) {
 		return Thumbnail{}, false
 	}
 	w, h := edge, max(1, height*edge/width)
 	if height > width {
 		w, h = max(1, width*edge/height), edge
 	}
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.BiLinear.Scale(dst, dst.Bounds(), decoded, decoded.Bounds(), draw.Src, nil)
+	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.BiLinear.Scale(scaled, scaled.Bounds(), decoded, decoded.Bounds(), draw.Src, nil)
+	dst := orient(scaled, orientation)
 	var out bytes.Buffer
 	if dst.Opaque() {
 		if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: jpegQuality}); err != nil {
