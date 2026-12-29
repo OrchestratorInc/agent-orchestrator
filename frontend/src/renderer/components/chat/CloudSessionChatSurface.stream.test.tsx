@@ -188,6 +188,20 @@ describe("CloudSessionChatSurface event stream", () => {
 		view.unmount();
 	});
 
+	it("shows a live reply at once when a read after the opening one hangs", async () => {
+		const view = renderView(<CloudSessionChatSurface session={session} />);
+		await waitFor(() => expect(chatStream()?.emit).toBeDefined());
+		const queryKey = ["cloud-chat-events", "org-1", session.id];
+		await waitFor(() => expect(view.queryClient.getQueryState(queryKey)).toMatchObject({ status: "success", fetchStatus: "idle" }));
+		cloudMocks.listChatEvents.mockReturnValue(new Promise(() => undefined));
+		act(() => { void view.queryClient.invalidateQueries({ queryKey }); });
+		expect(view.queryClient.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
+		const event = { sessionId: session.id, sequence: 4, type: "chat.assistant_delta", payload: { text: "hello", turnId: "t", itemId: "i" }, createdAt: "2026-11-01T00:00:00Z" };
+		act(() => chatStream()?.emit?.({ type: "chunk", data: `data: ${JSON.stringify(event)}\n\n` }));
+		await waitFor(() => expect(view.queryClient.getQueryData<Array<{ sequence: number }>>(queryKey)?.at(-1)?.sequence).toBe(4));
+		view.unmount();
+	});
+
 	it("streams events into the chat's list", async () => {
 		const view = renderView(<CloudSessionChatSurface session={session} />);
 		await waitFor(() => expect(chatStream()?.emit).toBeDefined());

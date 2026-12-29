@@ -4,7 +4,7 @@ export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } 
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { SessionOpenOptions } from "../../lib/session-panel";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -664,7 +664,13 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		startedLate.current = false;
 		reconnectedAt.current = undefined;
 		openedAfter.current = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId])?.at(-1)?.sequence;
+		// The hold ends with the opening or reconnect read, so a later read does not bring it back.
+		const queryHash = hashKey(["cloud-chat-events", orgId ?? "", sessionId]);
+		const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+			if (event.type === "updated" && event.query.queryHash === queryHash && event.action.type === "success" && !event.action.manual) catchUpUntil.current = 0;
+		});
 		return () => {
+			unsubscribe();
 			if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
 			batch.current = { key: "", events: [] };
 		};

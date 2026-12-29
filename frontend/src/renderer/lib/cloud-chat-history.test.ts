@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";
+import { CloudCpError, type CloudCpChatEventsResponse, type CloudCpClientEvent } from "./cloud-cp";
 import {
 	CLOUD_CHAT_NEWEST,
 	CLOUD_CHAT_READ_BACK_PAGES,
@@ -101,7 +101,7 @@ describe("loadCloudChatHistory", () => {
 		["takes a slow read's answer when it lands before the next one's", [20_000, 20_000], 20_000, 2],
 		["takes the first answer when every read is slow", [180_000, 180_000, 180_000, 180_000, 180_000], 180_000, 5],
 		["keeps a slow read when the one beside it fails", [20_000, -1_000, Infinity], 20_000, 3],
-		["asks again soon when later reads fail beside one that hangs", [Infinity, -500, -500, 200], 18_200, 4],
+		["asks again soon when later reads fail beside one that hangs", [Infinity, -500, -500, 200], 19_200, 4],
 	])("%s", async (_, answers, takes, asks) => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });
@@ -117,6 +117,21 @@ describe("loadCloudChatHistory", () => {
 		const { events, took } = await read;
 		expect(sequences(events)).toEqual([40]);
 		expect(took).toBe(takes);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(asks);
+	});
+
+	it.each([
+		["does not ask again after a refusal", 403, 2],
+		["asks less and less often after other failures", 503, 10],
+	])("%s beside a read still running, and takes that read's answer", async (_, status, asks) => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		cp.listChatEvents.mockImplementation(async () => { throw new CloudCpError("no", { status }); });
+		cp.listChatEvents.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve(back([event(40)], true)), 100_000); }));
+		const read = loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION);
+		await vi.advanceTimersByTimeAsync(100_000);
+		expect(sequences(await read)).toEqual([40]);
 		expect(cp.listChatEvents).toHaveBeenCalledTimes(asks);
 	});
 
