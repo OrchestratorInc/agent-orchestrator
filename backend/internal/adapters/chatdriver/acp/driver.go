@@ -58,9 +58,7 @@ type LaunchConfig struct {
 	DisableTools   bool
 	ReadOnly       bool // a review-owned session; see Config.ReadOnly
 	// NoFileEdits: see ports.ChatStartConfig.NoFileEdits.
-	NoFileEdits bool
-	// ApprovalRefusal: see ports.ChatStartConfig.ApprovalRefusal.
-	ApprovalRefusal func() string
+	NoFileEdits     bool
 	ProviderScopeID string
 	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
@@ -890,7 +888,6 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		DisableTools:      cfg.DisableTools,
 		ReadOnly:          cfg.ReadOnly,
 		NoFileEdits:       cfg.NoFileEdits,
-		ApprovalRefusal:   cfg.ApprovalRefusal,
 		ProviderScopeID:   cfg.ProviderScopeID,
 		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 		PromptSuggestions: cfg.PromptSuggestions,
@@ -1071,7 +1068,6 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		ReadOnly:        cfg.ReadOnly,
 		NoFileEdits:     cfg.NoFileEdits,
-		ApprovalRefusal: cfg.ApprovalRefusal,
 		ProviderScopeID: cfg.ProviderScopeID,
 		ReconnectOnly:   cfg.ReconnectOnly,
 		// The connect below spawns a fresh process, so a resumed conversation's
@@ -1449,7 +1445,6 @@ func (d *Driver) initialize(
 	conv.backgroundObserved.Log = d.log
 	conv.harness = d.cfg.Harness
 	conv.noFileEdits = cfg.NoFileEdits
-	conv.approvalRefusal = cfg.ApprovalRefusal
 	conv.workDir = cfg.WorkspacePath
 	if cfg.NoFileEdits {
 		conv.writableDir = sessionartifacts.Dir(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))

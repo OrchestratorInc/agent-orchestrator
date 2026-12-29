@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -507,39 +507,6 @@ describe("ProjectSettingsForm", () => {
 			params: { path: { id: "shop" } },
 			body: expect.objectContaining({ config: expect.objectContaining({ digest: { enabled: true } }) }),
 		});
-	});
-
-	it("in Orchestrator V2 lets the orchestrator approve pull requests until it is turned off, and says which it is", async () => {
-		const project = (extra: object, config: object = {}) => mockProject({
-			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "git@github.com:acme/shop.git", defaultBranch: "main",
-			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, ...config }, ...extra,
-		} as unknown as Parameters<typeof mockProject>[0]);
-		const name = "Let the orchestrator approve pull requests";
-		project({ orchestratorMayApprovePullRequests: true });
-		renderSettings("shop", undefined, "pullRequests", true);
-		const row = await screen.findByRole("switch", { name });
-		expect(row).toBeChecked();
-		expect(screen.getByText("Allowed by default.", { exact: false })).toBeInTheDocument();
-		await userEvent.click(row);
-		submitSettings();
-		await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", {
-			params: { path: { id: "shop" } },
-			body: expect.objectContaining({ config: expect.objectContaining({ allowOrchestratorPullRequestApproval: false }) }),
-		}));
-		cleanup();
-
-		// A daemon from before the setting reads none, so none is shown.
-		project({});
-		renderSettings("shop", undefined, "pullRequests", true);
-		await screen.findByRole("switch", { name: "Auto review PRs" });
-		expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
-		cleanup();
-
-		// Nor is it a project's own setting, outside Orchestrator V2.
-		project({ orchestratorMayApprovePullRequests: false }, { allowOrchestratorPullRequestApproval: false });
-		renderSettings("shop", undefined, "pullRequests");
-		await screen.findByRole("switch", { name: "Auto review PRs" });
-		expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
 	});
 
 	it("in Orchestrator V2 names the orchestrator and leaves project-only rows off General", async () => {

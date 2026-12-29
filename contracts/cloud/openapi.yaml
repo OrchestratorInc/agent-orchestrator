@@ -13780,9 +13780,7 @@ components:
             prWatch, prWatchLimit and morningBrief; without it a client sends
             none of them. orchestrator.objective-template when
             setOrchestratorIdentity also takes objectiveTemplate; without it a
-            client sends none. orchestrator.pullRequestApproval when a project's
-            allowOrchestratorPullRequestApproval is read; without it a client
-            shows no such setting. orchestrator.follow-ups when
+            client sends none. orchestrator.follow-ups when
             listProjectFollowUps and cancelProjectFollowUp answer; without it a
             client lists no reminders or watches.
             shared-composers when everyone who can write in a shared Chat
@@ -14766,8 +14764,6 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
-        allowOrchestratorPullRequestApproval:
-          $ref: "#/components/schemas/ProjectAllowOrchestratorPullRequestApproval"
         paused:
           $ref: "#/components/schemas/ProjectOrchestratorPaused"
         digest:
@@ -15256,8 +15252,6 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
-        allowOrchestratorPullRequestApproval:
-          $ref: "#/components/schemas/ProjectAllowOrchestratorPullRequestApproval"
         paused:
           $ref: "#/components/schemas/ProjectOrchestratorPaused"
         digest:
@@ -15346,19 +15340,6 @@ components:
         Commits a session's agent makes carry a Co-authored-by trailer naming
         the AO GitHub App's bot account, so GitHub shows the App as a
         co-author beside the person the commit is authored as. Defaults to on.
-    ProjectAllowOrchestratorPullRequestApproval:
-      type: boolean
-      description: >-
-        Whether the project's Orchestrator V2 orchestrator may approve pull
-        requests, and dismiss reviews, on GitHub. It covers that orchestrator
-        only: workers and V1 orchestrators don't read it. Absent, the
-        orchestrator may, unless the project's setting for every agent
-        (allowPullRequestApproval) was set to false; true or false decides
-        for the orchestrator alone. Allowing it lifts no other check:
-        a person who can write in the session still has to ask for the
-        approval. Only organization owners and admins may change it (403
-        otherwise), and an API key can't (403 SERVICE_KEY_FORBIDDEN). Sent
-        only while the offering lists orchestrator.pullRequestApproval.
     ProjectSandboxDocker:
       type: boolean
       description: >-

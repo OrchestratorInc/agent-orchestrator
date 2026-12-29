@@ -477,60 +477,6 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { digest: { enabled: true } } }));
 	});
 
-	describe("whether a V2 orchestrator may approve pull requests", () => {
-		const NAME = "Let the orchestrator approve pull requests";
-		const as = (role: string, features = ["orchestrator.pullRequestApproval"]) => mocks.me.mockResolvedValue({ organizations: [
-			{ id: "org", name: "Org", role, offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "contract", kind: "b2b", features } },
-		], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "contract", kind: "b2b", features } });
-		beforeEach(() => {
-			project.orchestratorMode = "v2";
-			mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
-		});
-
-		it.each([
-			["on by default", {}, true, /Allowed by default/],
-			["off with the project's agents", { allowPullRequestApproval: false }, false, /Off now because/],
-			["off on its own", { allowPullRequestApproval: true, allowOrchestratorPullRequestApproval: false }, false, undefined],
-			["on on its own", { allowPullRequestApproval: false, allowOrchestratorPullRequestApproval: true }, true, undefined],
-		] as const)("is %s", async (_name, config, on, why) => {
-			as("admin");
-			Object.assign(project.config, config);
-			mount("pullRequests", vi.fn(), true);
-			const row = await screen.findByRole("switch", { name: NAME });
-			expect(row).toBeEnabled();
-			if (on) expect(row).toBeChecked(); else expect(row).not.toBeChecked();
-			if (why) expect(screen.getByText(why)).toBeInTheDocument();
-			else expect(screen.queryByText(/now because|by default/)).not.toBeInTheDocument();
-		});
-
-		it("saves only the orchestrator's own setting", async () => {
-			as("owner");
-			mount("pullRequests", vi.fn(), true);
-			await userEvent.click(await screen.findByRole("switch", { name: NAME }));
-			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowOrchestratorPullRequestApproval: false } }));
-		});
-
-		it("shows a member the setting without letting them change it", async () => {
-			as("member");
-			mount("pullRequests", vi.fn(), true);
-			const row = await screen.findByRole("switch", { name: NAME });
-			await waitFor(() => expect(row).toBeDisabled());
-			expect(screen.getByText("Only an organization owner or admin can change this.", { exact: false })).toBeInTheDocument();
-		});
-
-		it("is left out for a project's own settings and a control plane without it", async () => {
-			as("owner");
-			const view = mount("pullRequests");
-			expect(await screen.findByRole("switch", { name: "Auto review PRs" })).toBeInTheDocument();
-			expect(screen.queryByRole("switch", { name: NAME })).not.toBeInTheDocument();
-			view.unmount();
-			as("owner", []);
-			mount("pullRequests", vi.fn(), true);
-			expect(await screen.findByRole("switch", { name: "Auto review PRs" })).toBeInTheDocument();
-			expect(screen.queryByRole("switch", { name: NAME })).not.toBeInTheDocument();
-		});
-	});
-
 	it("shows a V2 orchestrator's new name even when the rest of the save fails", async () => {
 		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
 		mocks.identity.mockImplementation(async (_org: string, _id: string, { name }: { name: string }) => ({ project: { ...project, identity: { ...project.identity!, name } } }));

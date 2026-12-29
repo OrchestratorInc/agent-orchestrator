@@ -12910,7 +12910,6 @@ export interface components {
             /** @enum {string} */
             kind: "single_repo" | "workspace" | "scratch";
             name: string;
-            orchestratorMayApprovePullRequests?: null | boolean;
             path: string;
             repo: string;
             rootManaged?: boolean;
@@ -12925,7 +12924,6 @@ export interface components {
             agentConfig?: components["schemas"]["AgentConfig"];
             agentRules?: string;
             agentRulesFile?: string;
-            allowOrchestratorPullRequestApproval?: null | boolean;
             attribution?: components["schemas"]["AttributionConfig"];
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;

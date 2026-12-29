@@ -47,15 +47,4 @@ describe("cloud project settings draft", () => {
 		expect(cloudProjectSettingsDraft(project({ coAuthorCommits: false })).coAuthorCommits).toBe(false);
 		expect(cloudProjectSettingsPatch(before, { ...before, coAuthorCommits: false })).toEqual({ config: { coAuthorCommits: false } });
 	});
-
-	it("shows whether the orchestrator may approve as it stands, and sends its own setting only when it changed", () => {
-		const effective = (config: CloudCpProject["config"]) => cloudProjectSettingsDraft(project(config)).orchestratorApproval;
-		expect(effective({})).toBe(true);
-		expect(effective({ allowPullRequestApproval: false })).toBe(false);
-		expect(effective({ allowPullRequestApproval: true, allowOrchestratorPullRequestApproval: false })).toBe(false);
-		expect(effective({ allowPullRequestApproval: false, allowOrchestratorPullRequestApproval: true })).toBe(true);
-		const before = cloudProjectSettingsDraft(project({ allowPullRequestApproval: true }));
-		expect(cloudProjectSettingsPatch(before, before)).toEqual({});
-		expect(cloudProjectSettingsPatch(before, { ...before, orchestratorApproval: false })).toEqual({ config: { allowOrchestratorPullRequestApproval: false } });
-	});
 });

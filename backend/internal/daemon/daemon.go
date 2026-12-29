@@ -604,16 +604,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			mode, err := settingsSvc.LoadOrchestratorMode(ctx)
 			return mode == domain.OrchestratorModeV2, err
 		},
-		OrchestratorMayApprove: func(ctx context.Context, id domain.ProjectID) (bool, error) {
-			project, found, err := store.GetProject(ctx, string(id))
-			if err != nil {
-				return false, err
-			}
-			if !found {
-				return false, errors.Errorf("project %s not found", id)
-			}
-			return project.Config.OrchestratorMayApprove(), nil
-		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},

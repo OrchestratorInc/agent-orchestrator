@@ -250,7 +250,6 @@ type conversation struct {
 	// mode, it may not change a repo or workDir, or publish (localshell.Policy).
 	// writableDir is its artifacts folder.
 	noFileEdits       bool
-	approvalRefusal   func() string // set before the conversation is used
 	writableDir       string
 	workDir           string
 	initialPermission ports.PermissionMode

@@ -417,15 +417,3 @@ func TestRedactRepoURL(t *testing.T) {
 		}
 	}
 }
-
-func TestOrchestratorMayApproveUnlessTurnedOff(t *testing.T) {
-	on, off := true, false
-	for _, tc := range []struct {
-		setting *bool
-		want    bool
-	}{{nil, true}, {&on, true}, {&off, false}} {
-		if got := (ProjectConfig{AllowOrchestratorPullRequestApproval: tc.setting}).OrchestratorMayApprove(); got != tc.want {
-			t.Errorf("setting %v: may approve = %v, want %v", tc.setting, got, tc.want)
-		}
-	}
-}

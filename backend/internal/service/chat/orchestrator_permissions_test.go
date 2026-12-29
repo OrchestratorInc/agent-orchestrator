@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +32,7 @@ func resumeWithSavedAuto(t *testing.T, kind domain.SessionKind, v2 bool) (*chats
 
 // resumeChildWithSavedAuto is resumeWithSavedAuto for a session started by a
 // session of parentKind (none when empty).
-func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind, v2 bool, options ...func(*chatsvc.Options)) (*chatsvc.Service, domain.SessionID, ports.ChatResumeConfig, *[]domain.SessionID) {
+func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind, v2 bool) (*chatsvc.Service, domain.SessionID, ports.ChatResumeConfig, *[]domain.SessionID) {
 	t.Helper()
 	ctx := context.Background()
 	st := openStore(t)
@@ -71,7 +70,7 @@ func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind,
 	conv.providerConversationID = "claude-thread"
 	var resumed ports.ChatResumeConfig
 	var stopped []domain.SessionID
-	opts := chatsvc.Options{
+	svc := chatsvc.New(chatsvc.Options{
 		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
 		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed, caps: orchestratorPermissionCaps}},
 		Log:                          slog.New(slog.DiscardHandler),
@@ -81,11 +80,7 @@ func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind,
 			stopped = append(stopped, id)
 			return nil
 		},
-	}
-	for _, option := range options {
-		option(&opts)
-	}
-	svc := chatsvc.New(opts)
+	})
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
 	if _, err := svc.Start(ctx, chatsvc.StartConfig{
 		SessionID: created.ID, ProjectID: testProject, Kind: kind, Harness: domain.HarnessClaudeCode,
@@ -792,47 +787,5 @@ func TestConfigChangeWhenTheOrchestratorModeIsUnknown(t *testing.T) {
 	}
 	if got := controller.Settings(); got.ApprovalMode != domain.PermissionModeAuto || got.ReasoningEffort != "high" {
 		t.Fatalf("settings = %+v, want auto kept and effort high", got)
-	}
-}
-
-// The project's setting is read before each command, so a change counts without a restart.
-func TestV2OrchestratorApprovalFollowsTheProjectSetting(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		kind domain.SessionKind
-		v2   bool
-		asks bool
-	}{
-		{"V2 orchestrator", domain.KindOrchestrator, true, true},
-		{"V1 orchestrator", domain.KindOrchestrator, false, false},
-		{"worker", domain.KindWorker, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			allowed, readErr := true, error(nil)
-			var asked domain.ProjectID
-			_, _, resumed, _ := resumeChildWithSavedAuto(t, tc.kind, "", tc.v2, func(opts *chatsvc.Options) {
-				opts.OrchestratorMayApprove = func(_ context.Context, id domain.ProjectID) (bool, error) {
-					asked = id
-					return allowed, readErr
-				}
-			})
-			if !tc.asks {
-				if resumed.ApprovalRefusal != nil {
-					t.Fatal("the orchestrator's approval setting reached another session")
-				}
-				return
-			}
-			if reason := resumed.ApprovalRefusal(); reason != "" || asked != testProject {
-				t.Fatalf("allowed: reason = %q for %q", reason, asked)
-			}
-			allowed = false
-			if reason := resumed.ApprovalRefusal(); reason != domain.OrchestratorApprovalOff {
-				t.Fatalf("turned off: reason = %q", reason)
-			}
-			allowed, readErr = true, errors.New("database is locked")
-			if reason := resumed.ApprovalRefusal(); !strings.Contains(reason, "couldn't read") {
-				t.Fatalf("unreadable: reason = %q", reason)
-			}
-		})
 	}
 }

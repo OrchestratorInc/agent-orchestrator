@@ -37185,10 +37185,6 @@ components:
           type: string
         name:
           type: string
-        orchestratorMayApprovePullRequests:
-          type:
-          - "null"
-          - boolean
         path:
           type: string
         repo:
@@ -37230,10 +37226,6 @@ components:
           type: string
         agentRulesFile:
           type: string
-        allowOrchestratorPullRequestApproval:
-          type:
-          - "null"
-          - boolean
         attribution:
           $ref: '#/components/schemas/AttributionConfig'
         autoInjectCI:

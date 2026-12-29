@@ -334,17 +334,6 @@ export function OrchestratorSummaryToggle({ checked, onCheckedChange }: { checke
 	return <ProjectToggleRow id="orchestrator-summary" label={t("settings.orchestrator.summary")} description={t("settings.orchestrator.summaryDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
-/** Orchestrator V2: whether the orchestrator itself, not its workers, may approve pull requests. `status` says where its value comes from. */
-export function OrchestratorApprovalToggle({ checked, status, disabled, onCheckedChange }: { checked: boolean; status?: string; disabled?: boolean; onCheckedChange: (checked: boolean) => void }) {
-	const { t } = useTranslation();
-	return <ProjectToggleRow id="orchestrator-approval" label={t("settings.orchestrator.approval")} disabled={disabled} checked={checked} onCheckedChange={onCheckedChange}
-		description={<>
-			{t("settings.orchestrator.approvalDescription")}
-			{status ? <span className="block">{status}</span> : null}
-			{disabled ? <span className="block">{t("settings.orchestrator.approvalReadOnly")}</span> : null}
-		</>} />;
-}
-
 /** Where this project's sessions start: the default browser profile or a temporary browser. */
 export function ProjectBrowserStartSelect({ temporary, onChange }: { temporary: boolean; onChange: (temporary: boolean) => void }) {
 	const { t } = useTranslation();
@@ -378,13 +367,12 @@ export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }:
 	</>;
 }
 
-function ProjectToggleRow({ id, label, description, checked, disabled, onCheckedChange }: { id: string; label: string; description: ReactNode; checked: boolean; disabled?: boolean; onCheckedChange: (checked: boolean) => void }) {
+function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	return (
 		<SettingsRow label={label} description={description}>
 			<Switch
 				aria-label={label}
 				checked={checked}
-				disabled={disabled}
 				id={id}
 				onCheckedChange={onCheckedChange}
 			/>

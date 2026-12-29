@@ -115,11 +115,6 @@ type ProjectConfig struct {
 	// Read at spawn, when the worker prompt is built.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
 
-	// AllowOrchestratorPullRequestApproval says whether the project's Orchestrator
-	// V2 orchestrator may approve pull requests on GitHub. Nil allows it. Workers
-	// and V1 orchestrators don't read it. Only the user changes it (agent_access.go).
-	AllowOrchestratorPullRequestApproval *bool `json:"allowOrchestratorPullRequestApproval,omitempty"`
-
 	// BrowserTemporary opens every session's desktop browser in a Temporary,
 	// signed-out profile that is cleared when the session ends, instead of the
 	// user's persistent default profile. A profile the user picks for one
@@ -146,16 +141,6 @@ type ProjectConfig struct {
 	// Digest and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
 	Digest    DigestConfig    `json:"digest,omitzero"`
 	Retention RetentionConfig `json:"retention,omitzero"`
-}
-
-// OrchestratorApprovalOff tells a V2 orchestrator why its approval was refused.
-const OrchestratorApprovalOff = "approving pull requests is turned off for the orchestrator, in its settings under Pull requests; " +
-	"tell the user and link the pull request, and don't have a worker, a subagent or another account approve it"
-
-// OrchestratorMayApprove reports whether the project's V2 orchestrator may
-// approve pull requests.
-func (c ProjectConfig) OrchestratorMayApprove() bool {
-	return c.AllowOrchestratorPullRequestApproval == nil || *c.AllowOrchestratorPullRequestApproval
 }
 
 // SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.

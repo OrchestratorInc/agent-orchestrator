@@ -21,16 +21,3 @@ func TestOrchestratorPolicyCases(t *testing.T) {
 		}
 	}
 }
-
-func TestOrchestratorApprovalSettingCountsForTheNextCommand(t *testing.T) {
-	fixture, refusal := policytest.New(t), ""
-	conv := &conversation{noFileEdits: true, workspace: fixture.WorkDir, writableDir: fixture.Artifacts, approvalRefusal: func() string { return refusal }}
-	params, _ := json.Marshal(map[string]any{"itemId": "cmd-1", "command": policytest.ShellCommand("gh pr review 4 --approve")})
-	for _, off := range []string{"", "approving is off", ""} {
-		refusal = off
-		decision, reason := conv.orchestratorDecision(codexproto.MethodItemCommandExecutionRequestApproval, params)
-		if want := map[bool]string{true: "accept", false: "decline"}[off == ""]; decision != want || reason != off {
-			t.Fatalf("refusal %q: %s (%s), want %s", off, decision, reason, want)
-		}
-	}
-}

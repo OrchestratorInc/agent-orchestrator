@@ -192,7 +192,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
 		intakeLabel: intake.label ?? "",
-		...(asOrchestrator ? { digestEnabled: config.digest?.enabled ?? false, orchestratorApproval: project.orchestratorMayApprovePullRequests ?? undefined } : {}),
+		...(asOrchestrator ? { digestEnabled: config.digest?.enabled ?? false } : {}),
 	};
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
@@ -286,8 +286,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 					}),
 				};
 		next.browserTemporary = values.browserTemporary || undefined;
-		// Written only when the user changes it, so an untouched project keeps the default and an older daemon never sees the key.
-		if (asOrchestrator && values.orchestratorApproval !== baseline.orchestratorApproval) next.allowOrchestratorPullRequestApproval = values.orchestratorApproval;
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
 		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
@@ -352,7 +350,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			onOpenChange={(open) => { if (!open) stopPrompt?.answer(false); }}
 		/>
 		<ProjectSettingsEditor refreshOrchestratorDefaults defaultPermissions={(agent) => settings?.harnessDefaults?.[agent]?.permissions} initialValues={initialValues} section={section} disabled={!hostConnected}
-		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, sessionPrefixPlaceholder: "orchestrator", intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject, browserTemporary: !hostId, orchestrator: asOrchestrator, orchestratorApproval: project.orchestratorMayApprovePullRequests == null ? undefined : { status: config.allowOrchestratorPullRequestApproval == null ? t("settings.orchestrator.approvalDefault") : undefined }, attribution: !isScratchProject && !hostId && !!settings?.commitAttribution }}
+		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, sessionPrefixPlaceholder: "orchestrator", intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject, browserTemporary: !hostId, orchestrator: asOrchestrator, attribution: !isScratchProject && !hostId && !!settings?.commitAttribution }}
 		details={[{ label: t(asOrchestrator ? "settings.orchestrator.path" : "settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo}
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}

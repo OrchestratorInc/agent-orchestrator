@@ -11,8 +11,8 @@ import (
 )
 
 // refuseAgentAccessChange keeps an Orchestrator V2 agent from widening its own
-// access through the config: permission modes, env, hook commands and whether it
-// may approve pull requests are the user's. The rest of the config stays open to it. Callers hold addMu.
+// access through the config: permission modes, env and hook commands are the
+// user's. The rest of the config stays open to it. Callers hold addMu.
 func (m *Service) refuseAgentAccessChange(ctx context.Context, id string, next domain.ProjectConfig) error {
 	if caller.From(ctx) == "" || m.mode == nil {
 		return nil
@@ -40,14 +40,13 @@ func (m *Service) refuseAgentAccessChange(ctx context.Context, id string, next d
 		return nil
 	}
 	return apierr.Forbidden("ORCHESTRATOR_ACCESS_USER_ONLY",
-		"Permission modes, environment variables, hook commands and pull request approval are not available to agents in Orchestrator V2. Ask the user to change them in the app.")
+		"Permission modes, environment variables and hook commands are not available to agents in Orchestrator V2. Ask the user to change them in the app.")
 }
 
 func sameAccess(a, b domain.ProjectConfig) bool {
 	return maps.Equal(a.Env, b.Env) &&
 		slices.Equal(a.PostCreate, b.PostCreate) &&
 		slices.Equal(a.PreRemove, b.PreRemove) &&
-		a.OrchestratorMayApprove() == b.OrchestratorMayApprove() &&
 		a.AgentConfig.Permissions == b.AgentConfig.Permissions &&
 		a.Worker.AgentConfig.Permissions == b.Worker.AgentConfig.Permissions &&
 		a.Orchestrator.AgentConfig.Permissions == b.Orchestrator.AgentConfig.Permissions &&

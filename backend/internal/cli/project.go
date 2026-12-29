@@ -151,8 +151,6 @@ type projectConfig struct {
 	// WorkersRequestReview must round-trip through set-config so a CLI edit
 	// of another field never silently turns it off.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
-	// AllowOrchestratorPullRequestApproval round-trips so a CLI edit keeps the user's choice.
-	AllowOrchestratorPullRequestApproval *bool `json:"allowOrchestratorPullRequestApproval,omitempty"`
 	// BrowserTemporary must round-trip through set-config like the other toggles.
 	BrowserTemporary bool             `json:"browserTemporary,omitempty"`
 	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
