@@ -1130,9 +1130,9 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	animation-range: exit-crossing 0% exit-crossing 100%;
 }
 
-/* The slid window still counts as scrollable overflow, so the list clips it. */
+/* Layout containment keeps the slid window out of the scroller's scrollable overflow without clipping the list. */
 html[data-window-translucent="true"] [data-orchestrators-list] {
-	overflow-y: clip;
+	contain: layout;
 }
 
 @keyframes orchestrator-workers-window {
