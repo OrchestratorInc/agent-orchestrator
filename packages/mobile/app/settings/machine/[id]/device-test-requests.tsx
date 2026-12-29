@@ -1,6 +1,6 @@
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Platform, StyleSheet, TextInput, View } from "react-native";
+import { Alert, StyleSheet, TextInput, View } from "react-native";
 import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
 import { haptics } from "../../../../lib/haptics";
@@ -124,25 +124,7 @@ export default function DeviceTestRequestsScreen() {
 		const deviceId = selectedDevice || manualDeviceId.trim();
 		const duration = Number(selectedDuration);
 		if (!deviceId) {
-			if (Platform.OS === "ios") {
-				Alert.prompt(
-					"Approve device test",
-					`Enter device ID for ${req.platform} test:`,
-					[
-						{ text: "Cancel", style: "cancel" },
-						{
-							text: "Approve",
-							onPress: async (typed) => {
-								if (!typed?.trim()) return;
-								await doAction(req, "approve", { deviceId: typed.trim(), durationSeconds: duration });
-							},
-						},
-					],
-					"plain-text",
-				);
-			} else {
-				Alert.alert("Device ID required", "Enter a device ID in the text field above, then approve.");
-			}
+			Alert.alert("Device ID required", "Enter a device ID in the field below, then approve.");
 			return;
 		}
 		void doAction(req, "approve", { deviceId, durationSeconds: duration });
@@ -168,7 +150,7 @@ export default function DeviceTestRequestsScreen() {
 			) : (
 				<SettingsForm>
 					<SettingsSection title="Device &amp; Duration">
-						{deviceOptions.length > 0 ? (
+						{deviceOptions.length > 0 && (
 							<SettingsPickerRow
 								icon="device"
 								label="Device"
@@ -176,19 +158,18 @@ export default function DeviceTestRequestsScreen() {
 								selectedValue={selectedDevice}
 								onValueChange={setSelectedDevice}
 							/>
-						) : (
-							<View style={styles.inputRow}>
-								<TextInput
-									style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
-									placeholder="Device ID (e.g. emulator-5554)"
-									placeholderTextColor={t.textSecondary}
-									value={manualDeviceId}
-									onChangeText={setManualDeviceId}
-									autoCapitalize="none"
-									autoCorrect={false}
-								/>
-							</View>
 						)}
+						<View style={styles.inputRow}>
+							<TextInput
+								style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
+								placeholder={deviceOptions.length > 0 ? "Or enter device ID manually" : "Device ID (e.g. emulator-5554)"}
+								placeholderTextColor={t.textSecondary}
+								value={manualDeviceId}
+								onChangeText={(text) => { setManualDeviceId(text); if (text.trim()) setSelectedDevice(""); }}
+								autoCapitalize="none"
+								autoCorrect={false}
+							/>
+						</View>
 						<SettingsPickerRow
 							icon="waiting"
 							label="Duration"
