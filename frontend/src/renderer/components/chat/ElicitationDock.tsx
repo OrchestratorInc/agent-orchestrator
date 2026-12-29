@@ -447,6 +447,7 @@ function FormRequest({
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
+	const { t } = useTranslation();
 	const schema = activity.detail?.schema;
 	const properties = useMemo(() => Object.entries(schema?.properties ?? {}), [schema?.properties]);
 	const form = useMemo(() => questionForm(properties, harness), [properties, harness]);
@@ -507,13 +508,11 @@ function FormRequest({
 				activeQuestion: nextDraft.activeQuestion,
 			});
 			setDraftError(
-				result.ok
-					? undefined
-					: "Could not save draft locally. Your answers stay here until storage recovers.",
+				result.ok ? undefined : t("bots.question.draftSaveFailed"),
 			);
 		}, DRAFT_SAVE_DEBOUNCE_MS);
 		return () => clearTimeout(timer);
-	}, [activeQuestion, draftScope, isPending, requestId, resolvedRef, values]);
+	}, [activeQuestion, draftScope, isPending, requestId, resolvedRef, t, values]);
 
 	useEffect(() => {
 		return () => {
@@ -1142,10 +1141,14 @@ export function questionForm(properties: PropertyEntry[], harness?: string): Que
 }
 
 /** The question a pending request opens on, to read aloud: a half-answered form opens on a later one. */
-export function questionAnnouncement(activity: ConversationActivity, harness?: string): string {
+export function questionAnnouncement(activity: ConversationActivity, harness?: string, draftScope?: ChatDraftScope): string {
 	const schema = activity.detail?.schema;
 	const form = questionForm(Object.entries(schema?.properties ?? {}), harness);
-	const shown = form?.groups[Math.min(questionDraft(activity.id)?.step ?? 0, form.groups.length - 1)]?.[0];
+	const step =
+		questionDraft(activity.id)?.step ??
+		(draftScope && activity.requestId ? readChatElicitationDraft(draftScope, activity.requestId)?.activeQuestion : undefined) ??
+		0;
+	const shown = form?.groups[Math.min(step, form.groups.length - 1)]?.[0];
 	return form && shown ? questionFormPrompt(form, shown, activity.detail?.message) : activity.detail?.message ?? schema?.title ?? activity.summary;
 }
 
@@ -1198,7 +1201,7 @@ export function otherAnswerFields(properties: PropertyEntry[]): Map<string, stri
 	return fields;
 }
 
-function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
+export function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
 	const values: Record<string, InputValue> = {};
 	for (const [name, property] of properties) {
 		if (

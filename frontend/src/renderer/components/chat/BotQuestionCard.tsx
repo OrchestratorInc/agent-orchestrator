@@ -1,6 +1,7 @@
 import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
+import { readChatElicitationDraft, type ChatDraftScope } from "../../lib/chat-drafts";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
@@ -10,7 +11,7 @@ import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
-import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, initialValues, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
@@ -18,6 +19,7 @@ type Resolve = (requestId: string, action: InputAction, content?: Record<string,
 export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
+	draftScope?: ChatDraftScope;
 	onResolve?: Resolve;
 	/** A message was sent after the question: it can no longer be answered from the card. */
 	superseded?: boolean;
@@ -65,14 +67,25 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 
 /** A bot's question as a card: one question at a time, options as rows, then "Something else". */
-export function BotQuestionCard({ activity, harness, onResolve, superseded = false }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve; superseded?: boolean }) {
+export function BotQuestionCard({ activity, harness, draftScope, onResolve, superseded = false }: { activity: ConversationActivity; harness?: string; draftScope?: ChatDraftScope; onResolve?: Resolve; superseded?: boolean }) {
 	const { t } = useTranslation();
+	const properties = useMemo(() => Object.entries(activity.detail?.schema?.properties ?? {}) as PropertyEntry[], [activity.detail?.schema?.properties]);
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
 	const requestId = activity.requestId;
 	// Answers given so far, here or in the dock, come back with the card.
 	const [saved] = useState(() => questionDraft(activity.id));
-	const [values, setValues] = useState<Record<string, unknown>>(() => saved?.values ?? {});
-	const [step, setStep] = useState(() => Math.min(saved?.step ?? 0, Math.max(questions.length - 1, 0)));
+	const [initialDraft] = useState(() =>
+		draftScope && requestId ? readChatElicitationDraft(draftScope, requestId) : undefined,
+	);
+	const [values, setValues] = useState<Record<string, unknown>>(() => {
+		if (saved) return saved.values;
+		if (initialDraft) return initialDraft.values;
+		return initialValues(properties);
+	});
+	const [step, setStep] = useState(() => {
+		const initial = saved ? saved.step : (initialDraft?.activeQuestion ?? 0);
+		return Math.min(initial, Math.max(questions.length - 1, 0));
+	});
 	const [draft, setDraft] = useState(() => {
 		const other = questions[step]?.other;
 		if (saved?.written && saved.written.field === other) return saved.written.text;
@@ -83,10 +96,12 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
 	const otherField = questions[step]?.other;
-	useEffect(
-		() => keepQuestionDraft(activity.id, { values, step, written: otherField && draft !== undefined ? { field: otherField, text: draft } : undefined }),
-		[activity.id, values, step, otherField, draft],
-	);
+	const opened = useRef({ values, step, draft });
+	useEffect(() => {
+		const untouched = values === opened.current.values && step === opened.current.step && draft === opened.current.draft;
+		if (untouched && !questionDraft(activity.id) && !initialDraft) return;
+		keepQuestionDraft(activity.id, { values, step, written: otherField && draft !== undefined ? { field: otherField, text: draft } : undefined });
+	}, [activity.id, values, step, otherField, draft, initialDraft]);
 	const disabled = sending || !requestId || !onResolve;
 	const groupRef = useRef<HTMLDivElement>(null);
 	const shownStep = useRef(step);
