@@ -3136,6 +3136,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (offersClearCommand && textRef.current.trim() === "/clear") {
 			clearEditorView();
 			persistComposerText("");
+			draftCaretRef.current = 0;
+			onDraftInput?.("", 0);
 			stageReset();
 			return Promise.resolve();
 		}

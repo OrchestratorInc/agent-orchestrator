@@ -5187,10 +5187,13 @@ describe("queue hint while a send waits for its turn", () => {
 
 describe("fresh sessions", () => {
 	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
-		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
+		const onDraftInput = vi.fn();
+		const { field, onSend } = renderComposer({ onDraftInput, freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
 		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Escape" });
 		fireEvent.keyDown(field, { key: "Enter" });
 		await screen.findByText("Your next message starts a fresh session.");
+		expect(onDraftInput).toHaveBeenLastCalledWith("", 0);
 		expect(onSend).not.toHaveBeenCalled();
 		expect(screen.queryByText("Remember the old secret")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));

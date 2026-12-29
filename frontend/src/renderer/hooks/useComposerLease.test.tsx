@@ -184,12 +184,36 @@ describe("useComposerLease", () => {
 		expect(client.publishComposerDraft).not.toHaveBeenCalled();
 	});
 
+	it("publishes the new session's draft when a previous session's publish fails late", async () => {
+		const client = fakeClient();
+		let fail!: (cause: Error) => void;
+		client.publishComposerDraft.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+		const { result, rerender } = renderHook(
+			({ sessionId, epoch }) => useComposerLease({
+				client, orgId: "org-1", sessionId, userId: ME, live: live([me, aliceEditor], { holder: me, epoch }), canWrite: true,
+			}),
+			{ initialProps: { sessionId: "first", epoch: 7 } },
+		);
+		act(() => result.current.noteDraft("a"));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		rerender({ sessionId: "second", epoch: 8 });
+		act(() => result.current.noteDraft("b"));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		await act(async () => { fail(new Error("first failed")); });
+		expect(result.current.error).toBeUndefined();
+		expect(result.current.epoch).toBe(8);
+		expect(client.publishComposerDraft).toHaveBeenLastCalledWith("org-1", "second", 8, "b", 1);
+	});
+
 	it("forgets the grant once a send used it", async () => {
 		const client = fakeClient();
 		const { result } = render(client, live([me, aliceEditor]));
 		act(() => result.current.noteDraft("h"));
 		await waitFor(() => expect(result.current.epoch).toBe(7));
+		act(() => result.current.clearDraft());
+		expect(result.current.epoch).toBe(7);
 		act(() => result.current.sent());
+		expect(client.releaseComposer).not.toHaveBeenCalled();
 		expect(result.current.epoch).toBeUndefined();
 	});
 

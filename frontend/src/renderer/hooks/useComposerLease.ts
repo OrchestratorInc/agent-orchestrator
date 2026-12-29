@@ -65,10 +65,10 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	const shownSession = useRef(sessionId);
 	const caretRef = useRef<number | undefined>(undefined);
 	const typedRef = useRef(false);
-	const pendingRef = useRef(false);
+	const pendingRef = useRef<string | undefined>(undefined);
 	const publishTimerRef = useRef<number | undefined>(undefined);
 	const publishingRef = useRef(false);
-	const publishAgainRef = useRef(false);
+	const publishAgainRef = useRef<(() => void) | undefined>(undefined);
 	const epochRef = useRef<number | undefined>(undefined);
 
 	const composer = live?.composer;
@@ -101,17 +101,17 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	// Automatic calls (taking the lease on a keystroke, renewing) skip while
 	// another is in flight; a person's own click always goes through.
 	const run = useCallback(async (call: () => Promise<CloudCpComposerAnswer>, automatic = false) => {
-		if (!orgId || (automatic && pendingRef.current)) return;
-		if (automatic) pendingRef.current = true;
+		if (!orgId || (automatic && pendingRef.current === sessionId)) return;
+		if (automatic) pendingRef.current = sessionId;
 		try {
 			const answer = await call();
 			if (shownSession.current !== sessionId) return;
 			setGrant(answer.granted ? { sessionId, epoch: answer.composer.epoch } : undefined);
 			setError(undefined);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			if (shownSession.current === sessionId) setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
-			if (automatic) pendingRef.current = false;
+			if (automatic && pendingRef.current === sessionId) pendingRef.current = undefined;
 		}
 	}, [orgId, sessionId]);
 
@@ -127,7 +127,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		if (shownSession.current !== sessionId || privateDrafts.current.has(sessionId)) return;
 		if (!orgId || grantEpoch === undefined || !draftRef.current?.trim()) return;
 		if (publishingRef.current) {
-			publishAgainRef.current = true;
+			publishAgainRef.current = () => void publishDraft();
 			return;
 		}
 		publishingRef.current = true;
@@ -139,13 +139,12 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 			typedRef.current = false;
 			if (!answer.granted) setGrant(undefined);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			if (shownSession.current === sessionId) setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
 			publishingRef.current = false;
-			if (publishAgainRef.current) {
-				publishAgainRef.current = false;
-				void publishDraft();
-			}
+			const next = publishAgainRef.current;
+			publishAgainRef.current = undefined;
+			next?.();
 		}
 	}, [client, orgId, sessionId]);
 	// Throttled, not debounced: steady typing still reaches the others every
@@ -159,6 +158,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	}, [publishDraft]);
 	useEffect(() => () => {
 		if (publishTimerRef.current !== undefined) window.clearTimeout(publishTimerRef.current);
+		publishAgainRef.current = undefined;
 	}, []);
 
 	const clearDraft = useCallback(() => {
