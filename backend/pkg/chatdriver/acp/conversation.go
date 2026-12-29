@@ -768,6 +768,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		c.followRecordsOnReattachLocked()
 	}
 	c.mu.Unlock()
+	if durableBusy && c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && c.promptErrorTracker != nil {
+		c.promptErrorTracker.PromptStarted()
+	}
 	c.pollSubagentRecords()
 	for _, event := range c.reopenRestoredRuns() {
 		c.emit(event)
