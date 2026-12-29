@@ -543,32 +543,35 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 	) : null;
 	return (
 		<div className="min-w-0">
-			{/* Give the host actions their own row so the page can use every pixel of the iframe. */}
-			<div className="flex flex-wrap justify-end gap-1 px-1 pb-1">
-				{wrapAction}
-				{browserPanelAction}
-				<RenderAction
-					label={t("chat.render.expand")}
-					onClick={() => {
-						setShowSource(false);
-						// The dialog frames the page anew, so a cloud render's from a path that has not expired.
-						if (!cloudRender) {
-							setExpanded(true);
-							return;
-						}
-						cloudRender.fresh().then(
-							() => setExpanded(true),
-							(error: unknown) => {
-								console.error("expand render", error);
-								useUiStore.getState().showGlobalToast(t("chat.render.cloudError"), undefined, "error");
-							},
-						);
-					}}
-				>
-					<Maximize2 className="size-icon-sm" />
-				</RenderAction>
+			<div className="overflow-hidden rounded-(--radius-chat-bubble) border border-border">
+				{/* Give the host actions their own row so the page can use every pixel of the iframe. */}
+				<div className="flex h-9 items-center gap-1 border-b border-border ps-3 pe-1">
+					<span className="min-w-0 flex-1 truncate pe-1 text-xs font-medium text-foreground">{page.title}</span>
+					{wrapAction}
+					{browserPanelAction}
+					<RenderAction
+						label={t("chat.render.expand")}
+						onClick={() => {
+							setShowSource(false);
+							// The dialog frames the page anew, so a cloud render's from a path that has not expired.
+							if (!cloudRender) {
+								setExpanded(true);
+								return;
+							}
+							cloudRender.fresh().then(
+								() => setExpanded(true),
+								(error: unknown) => {
+									console.error("expand render", error);
+									useUiStore.getState().showGlobalToast(t("chat.render.cloudError"), undefined, "error");
+								},
+							);
+						}}
+					>
+						<Maximize2 className="size-icon-sm" />
+					</RenderAction>
+				</div>
+				<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
 			</div>
-			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
 			<Dialog open={expanded} onOpenChange={setExpanded}>
 				<DialogContent
 					aria-describedby={undefined}
