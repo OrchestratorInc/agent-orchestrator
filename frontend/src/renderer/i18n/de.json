@@ -6421,6 +6421,7 @@
 	"settings.commitAttributionSaveFailed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
 	"bots.name": "Name",
 	"bots.color": "Farbe",
+	"bots.color.lime": "Limette",
 	"bots.saveFailed": "Speichern fehlgeschlagen. Versuche es erneut.",
 	"bots.setup.ready": "Legen wir los. Woran soll ich arbeiten?",
 	"bots.repos.title": "Repos",

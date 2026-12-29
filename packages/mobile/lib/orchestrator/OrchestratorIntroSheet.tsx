@@ -6,7 +6,7 @@ import { space, type } from "../tokens";
 import { Button, SheetScreen } from "../ui";
 import { OrchestratorFace } from "./OrchestratorFace";
 
-const SAMPLE_LOOKS = ["violet.listener", "teal.tuner", "orange.drummer"] as const;
+const SAMPLE_LOOKS = ["violet.listener", "teal.tuner", "lime.drummer"] as const;
 
 /**
  * Asks before Orchestrator V2 turns on: offered once by itself
