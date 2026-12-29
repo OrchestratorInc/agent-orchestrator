@@ -7963,6 +7963,54 @@ describe("SessionInspector Cloud reviews", () => {
       expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: Claude Code");
     });
 
+    it("keeps Review now off after a reviewer save until the server's reviewer is read again", async () => {
+      const both = { ...state("needs_review"), availableReviewerHarnesses: ["codex", "claude-code"] };
+      cloudCpMock.getSessionReviewState.mockResolvedValue(both);
+      cloudCpMock.updateSessionPreferences.mockResolvedValue({ session: { harness: "claude-code", reviewerHarness: "" } });
+      await open();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
+      let failRead = (_error: Error) => {};
+      cloudCpMock.getSessionReviewState.mockImplementation(() => new Promise((_resolve, reject) => { failRead = reject; }));
+      await pickReviewerAgent(/^Claude Code/);
+      await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "" }));
+      await waitFor(() => expect(cloudCpMock.getSessionReviewState).toHaveBeenCalledTimes(2));
+      expect(screen.getByRole("button", { name: "Review now" })).toBeDisabled();
+      cloudCpMock.getSessionReviewState.mockRejectedValue(new Error("offline"));
+      failRead(new Error("offline"));
+      expect(await screen.findByRole("alert", {}, { timeout: 5_000 })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Review now" })).toBeDisabled();
+
+      cloudCpMock.getSessionReviewState.mockResolvedValue(both);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled(), { timeout: 8_000 });
+      expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: Codex");
+    }, 15_000);
+
+    it("drops a pick that waits for Install when the VM goes off, so it can be picked again", async () => {
+      const both = { ...state("needs_review"), reviewerHarness: "claude-code", availableReviewerHarnesses: ["codex", "claude-code"] };
+      cloudCpMock.getSessionReviewState.mockResolvedValue(both);
+      cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({ harnesses: [{ harness: "claude-code", status: "ready" }, { harness: "codex", status: "missing" }] });
+      cloudCpMock.updateSessionPreferences.mockResolvedValue({ session: { harness: "claude-code", reviewerHarness: "codex" } });
+      const view = await open(true);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
+      await pickReviewerAgent(/^Codex/);
+      expect(await screen.findByRole("button", { name: "Install" })).toBeEnabled();
+      expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
+
+      view.rerender(
+        <QueryClientProvider client={view.queryClient}>
+          <TooltipProvider><SessionInspector session={session([], { cloud: { orgId: "org-1" }, runtimeConnected: false })} /></TooltipProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
+      expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: Claude Code");
+      expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
+
+      cloudCpMock.getSessionReviewState.mockResolvedValue({ ...both, reviewerHarness: "codex" });
+      await pickReviewerAgent(/^Codex/);
+      await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "codex" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
+    });
+
     describe("with two open pull requests", () => {
       const urls = [url, `${url}1`];
       const reviews = (runs: Array<Record<string, unknown> | undefined>) => {

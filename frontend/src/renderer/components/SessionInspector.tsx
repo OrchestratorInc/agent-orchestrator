@@ -3370,10 +3370,10 @@ function CloudReviewsSection({
 	const reviewsQuery = useQuery({
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
 		enabled: ready,
-		queryFn: () => client.getSessionReviewState(orgId, session.id),
+		queryFn: (): Promise<CloudReviewState> => client.getSessionReviewState(orgId, session.id),
 		retry: 1,
 		refetchInterval: (query) =>
-			query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
+			query.state.data?.reviewerUnread || query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
 	});
 	const harnessesKey = ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id];
 	const harnessesQuery = useQuery({
@@ -3436,22 +3436,25 @@ function CloudReviewsSection({
 	// would bring back the old pick, so it is cancelled first. A newly saved agent's
 	// inherited model and effort are unknown until the review state is read again,
 	// so they are dropped, which hides the Model and Effort rows meanwhile.
-	const applySavedReviewer = async (saved: CloudCpSession, agentChanged: boolean) => {
+	const applySavedReviewer = async (agentChanged: boolean, saved?: CloudCpSession) => {
 		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
 		await queryClient.cancelQueries({ queryKey: reviewsKey });
-		queryClient.setQueryData(reviewsKey, (current: CloudCpSessionReviewState | undefined) =>
+		const applied = queryClient.setQueryData<CloudReviewState>(reviewsKey, (current) =>
 			current
 				? {
 						...current,
-						reviewerHarness: saved.reviewerHarness || defaultReviewer,
-						reviewerModel: saved.reviewerModel ?? "",
-						reviewerEffort: saved.reviewerEffort ?? "",
-						...(agentChanged ? { inheritedReviewerModel: undefined, inheritedReviewerEffort: undefined } : {}),
+						...(saved ? {
+							reviewerHarness: saved.reviewerHarness || (agentChanged ? defaultReviewer : current.reviewerHarness),
+							reviewerModel: saved.reviewerModel ?? "",
+							reviewerEffort: saved.reviewerEffort ?? "",
+							...(agentChanged ? { inheritedReviewerModel: undefined, inheritedReviewerEffort: undefined } : {}),
+						} : {}),
+						...(agentChanged ? { reviewerUnread: true } : {}),
 					}
 				: current,
 		);
-		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-		if (agentChanged) void queryClient.invalidateQueries({ queryKey: reviewsKey });
+		if (saved) void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+		if (agentChanged || applied?.reviewerUnread) void queryClient.invalidateQueries({ queryKey: reviewsKey });
 	};
 	const updateReviewer = useMutation({
 		// An empty model or effort clears the session's own pick, so the reviewer inherits again.
@@ -3460,12 +3463,11 @@ function CloudReviewsSection({
 				...(harness !== undefined ? { reviewerHarness: harness } : {}),
 				...(config ? { reviewerModel: config.model ?? "", reviewerEffort: config.effort ?? "" } : {}),
 			}),
-		onSuccess: (data, { harness }) => applySavedReviewer(data.session, harness !== undefined),
+		onSuccess: (data, { harness }) => applySavedReviewer(harness !== undefined, data.session),
 		onError: (_error, { harness }) => {
 			if (harness === undefined) return;
 			setSelectedReviewerHarness(effectiveReviewerHarness);
-			// The save may have landed, so Review now waits for the saved reviewer to be read again.
-			return queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
+			return applySavedReviewer(true);
 		},
 	});
 	const savingConfig = updateReviewer.isPending ? updateReviewer.variables.config : undefined;
@@ -3494,6 +3496,10 @@ function CloudReviewsSection({
 	});
 	// A VM that is off cannot be inspected: the review waits for it instead.
 	const vmOff = session.runtimeConnected === false || isCloudWorkerNotReady(harnessesQuery.failureReason);
+	const dropUnsavedPick = useEffectEvent(() => setSelectedReviewerHarness(effectiveReviewerHarness));
+	useEffect(() => {
+		if (vmOff) dropUnsavedPick();
+	}, [vmOff]);
 	const harnessStatuses = vmOff ? [] : harnessesQuery.data?.harnesses ?? [];
 	const selectedHarnessStatus = harnessStatuses.find((entry) => entry.harness === selectedReviewerHarness);
 	// The currently running worker proves its own harness binary exists. Keep
@@ -3590,7 +3596,7 @@ function CloudReviewsSection({
 				// model and effort; an older one picks only the agent.
 				cloudReviewerAgentOnly={reviewsQuery.data?.inheritedReviewerModel === undefined}
 				cloudHarnessStatuses={harnessStatuses}
-				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady && !reviewerPending}
+				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady && !reviewerPending && !reviewsQuery.data?.reviewerUnread}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
 				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
 				onCloudReviewerChange={(harness, config) => {
@@ -3734,6 +3740,9 @@ function unstartedCloudReview(states: PRReviewState[], runs: CloudCpAOReviewRun[
 	});
 	return { ...(all ? {} : { prUrl: run.pullRequestUrl }), focus: run.instructions };
 }
+
+/** A review state changed here by a reviewer save. The server may run another agent, so Review now waits for its next answer. */
+type CloudReviewState = CloudCpSessionReviewState & { reviewerUnread?: boolean };
 
 /** What the running reviews wait for, unless one of them is already reviewing. */
 function cloudReviewStartState(data: CloudCpSessionReviewState | undefined): string | undefined {
