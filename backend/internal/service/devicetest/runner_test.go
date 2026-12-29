@@ -49,14 +49,14 @@ func digestOf(data []byte) string {
 }
 
 type fakePlatform struct {
-	available    error
-	buildPaths   BuildPaths
-	buildErr     error
-	installErr   error
-	runResult    Result
-	runErr       error
-	installedIDs []string
-	testedIDs    []string
+	available      error
+	buildPaths     BuildPaths
+	buildErr       error
+	installErr     error
+	runResult      Result
+	runErr         error
+	installedIDs   []string
+	testedIDs      []string
 	installedPaths []BuildPaths
 }
 
@@ -2646,7 +2646,7 @@ func TestZipNonArtifactFilesSkipped(t *testing.T) {
 	zipContent := makeTestZip(t, map[string][]byte{
 		"app.apk":    []byte("real-app"),
 		"test.apk":   []byte("real-test"),
-		"README.txt":  []byte("should be skipped"),
+		"README.txt": []byte("should be skipped"),
 		"malware.sh": []byte("should be skipped"),
 	})
 
@@ -2675,11 +2675,11 @@ func TestZipNonArtifactFilesSkipped(t *testing.T) {
 
 func TestZipIOSBundlePreservesNestedPaths(t *testing.T) {
 	zipContent := makeTestZip(t, map[string][]byte{
-		"App.app/Info.plist": []byte("<plist/>"),
-		"App.app/App":        []byte("binary"),
+		"App.app/Info.plist":                   []byte("<plist/>"),
+		"App.app/App":                          []byte("binary"),
 		"App.app/Frameworks/Lib.framework/Lib": []byte("dylib"),
-		"App.xctestrun":      []byte("xctestrun"),
-		"README.txt":         []byte("skipped"),
+		"App.xctestrun":                        []byte("xctestrun"),
+		"README.txt":                           []byte("skipped"),
 	})
 
 	dir := t.TempDir()
@@ -2706,7 +2706,10 @@ func TestZipIOSBundlePreservesNestedPaths(t *testing.T) {
 	}
 }
 
-func makeTestZipWithMode(t *testing.T, files map[string]struct{ content []byte; mode os.FileMode }) []byte {
+func makeTestZipWithMode(t *testing.T, files map[string]struct {
+	content []byte
+	mode    os.FileMode
+}) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
@@ -2724,7 +2727,10 @@ func makeTestZipWithMode(t *testing.T, files map[string]struct{ content []byte; 
 }
 
 func TestExtractZipPreservesExecutablePermissions(t *testing.T) {
-	zipData := makeTestZipWithMode(t, map[string]struct{ content []byte; mode os.FileMode }{
+	zipData := makeTestZipWithMode(t, map[string]struct {
+		content []byte
+		mode    os.FileMode
+	}{
 		"App.app/App":        {[]byte("binary"), 0o755},
 		"App.app/Info.plist": {[]byte("<plist/>"), 0o644},
 		"App.xctestrun":      {[]byte("xctestrun"), 0o644},
@@ -2760,20 +2766,33 @@ func TestExtractZipPreservesExecutablePermissions(t *testing.T) {
 
 func TestIOSDevicectlDefaultCommandFixture(t *testing.T) {
 	var commands []string
+	xcresultJSON := `{
+		"actions": [{
+			"actionResult": {
+				"status": "succeeded",
+				"testsRef": {"id": "0~ref-id-placeholder"},
+				"metrics": {
+					"testsCount": 5,
+					"testsFailedCount": 0,
+					"testsSkippedCount": 0
+				}
+			}
+		}]
+	}`
 	ios := &IOSPhysicalPlatform{
 		BuildDir: t.TempDir(),
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			cmd := name + " " + strings.Join(args, " ")
 			commands = append(commands, cmd)
 			switch {
-			case name == "xcrun" && len(args) > 0 && args[0] == "list":
-				return []byte("-- Available Devices --"), nil
-			case name == "xcrun" && len(args) > 1 && args[0] == "device" && args[1] == "install":
+			case name == "xcrun" && len(args) > 1 && args[0] == "devicectl" && args[1] == "list":
+				return []byte("-- Available Devices --\nUDID-TEST  iPhone 15 Pro"), nil
+			case name == "xcrun" && len(args) > 2 && args[0] == "devicectl" && args[1] == "device" && args[2] == "install":
 				return []byte("Install succeeded"), nil
 			case name == "xcodebuild":
 				return []byte("xcodebuild output"), nil
 			case name == "xcresulttool":
-				return []byte(`{"actions":[{"actionResult":{"status":"succeeded","metrics":{"testsCount":5,"testsFailedCount":0,"testsSkippedCount":0}}}]}`), nil
+				return []byte(xcresultJSON), nil
 			}
 			return nil, fmt.Errorf("unexpected: %s %v", name, args)
 		},
@@ -2782,8 +2801,8 @@ func TestIOSDevicectlDefaultCommandFixture(t *testing.T) {
 	if err := ios.Available(context.Background()); err != nil {
 		t.Fatalf("Available failed: %v", err)
 	}
-	if len(commands) != 1 || !strings.Contains(commands[0], "xcrun list devices") {
-		t.Fatalf("Available should call xcrun list devices, got: %v", commands)
+	if len(commands) != 1 || !strings.Contains(commands[0], "xcrun devicectl list devices") {
+		t.Fatalf("Available should call xcrun devicectl list devices, got: %v", commands)
 	}
 
 	stageExtractedIOS(t, ios.BuildDir, "build-test")
@@ -2799,7 +2818,7 @@ func TestIOSDevicectlDefaultCommandFixture(t *testing.T) {
 	if err := ios.Install(context.Background(), "UDID-TEST", paths); err != nil {
 		t.Fatal(err)
 	}
-	if len(commands) != 1 || !strings.Contains(commands[0], "xcrun device install app --device UDID-TEST") {
+	if len(commands) != 1 || !strings.Contains(commands[0], "xcrun devicectl device install app --device UDID-TEST") {
 		t.Fatalf("Install command = %v", commands)
 	}
 
@@ -2829,7 +2848,7 @@ func TestAndroidVerifyBuildRequiresMatchingPair(t *testing.T) {
 	buildDir := t.TempDir()
 	localName := "build-pair-test"
 
-	t.Run("app only", func(t *testing.T) {
+	t.Run("app only no instrumentation", func(t *testing.T) {
 		extractDir := filepath.Join(buildDir, localName+"-app")
 		os.MkdirAll(extractDir, 0o755)
 		os.WriteFile(filepath.Join(extractDir, "app.apk"), []byte("app"), 0o644)
@@ -2840,7 +2859,7 @@ func TestAndroidVerifyBuildRequiresMatchingPair(t *testing.T) {
 		}
 	})
 
-	t.Run("test only", func(t *testing.T) {
+	t.Run("test only no app", func(t *testing.T) {
 		extractDir := filepath.Join(buildDir, localName+"-test")
 		os.MkdirAll(extractDir, 0o755)
 		os.WriteFile(filepath.Join(extractDir, "test.apk"), []byte("test"), 0o644)
@@ -2848,6 +2867,18 @@ func TestAndroidVerifyBuildRequiresMatchingPair(t *testing.T) {
 		_, err := android.VerifyBuild(context.Background(), localName+"-test")
 		if err == nil || !strings.Contains(err.Error(), "no app APK") {
 			t.Fatalf("expected app APK error, got: %v", err)
+		}
+	})
+
+	t.Run("two app APKs no test keyword", func(t *testing.T) {
+		extractDir := filepath.Join(buildDir, localName+"-notest")
+		os.MkdirAll(extractDir, 0o755)
+		os.WriteFile(filepath.Join(extractDir, "app-release.apk"), []byte("app"), 0o644)
+		os.WriteFile(filepath.Join(extractDir, "app-debug.apk"), []byte("debug"), 0o644)
+		android := &AndroidPlatform{BuildDir: buildDir}
+		_, err := android.VerifyBuild(context.Background(), localName+"-notest")
+		if err == nil || !strings.Contains(err.Error(), "no instrumentation test APK") {
+			t.Fatalf("two app APKs without test keyword should fail: %v", err)
 		}
 	})
 
@@ -2909,5 +2940,78 @@ func TestCachedExtractionMatchesPinnedArchive(t *testing.T) {
 	wrongDigest := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	if err := verifyDigest(archivePath, wrongDigest); err == nil {
 		t.Fatal("wrong digest should fail verification")
+	}
+}
+
+func TestStartTestInstallsPinnedArchiveContent(t *testing.T) {
+	zipContent := makeTestZip(t, map[string][]byte{
+		"app.apk":  []byte("pinned-app-bytes"),
+		"test.apk": []byte("pinned-test-bytes"),
+	})
+	digest := digestOf(zipContent)
+
+	var installedPaths []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for i, a := range args {
+				if a == "install" && i+3 < len(args) {
+					installedPaths = append(installedPaths, args[i+3])
+					return []byte("Success"), nil
+				}
+				if a == "version" {
+					return []byte("Android Debug Bridge version 1.0.41"), nil
+				}
+				if a == "instrument" {
+					return []byte("OK (1 test)\n\nINSTRUMENTATION_CODE: -1"), nil
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, android, nil)
+
+	reqID := "00000000-0000-0000-0000-0000000000f1"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   reqID,
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForResult(t, runner, reqID)
+
+	if len(installedPaths) < 2 {
+		t.Fatalf("expected 2 install calls (app + test), got %d", len(installedPaths))
+	}
+	appContent, err := os.ReadFile(installedPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(appContent) != "pinned-app-bytes" {
+		t.Fatalf("installed app content = %q, want pinned-app-bytes", string(appContent))
+	}
+	testContent, err := os.ReadFile(installedPaths[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(testContent) != "pinned-test-bytes" {
+		t.Fatalf("installed test content = %q, want pinned-test-bytes", string(testContent))
+	}
+
+	archivePath := filepath.Join(buildDir, "build-"+reqID+".zip")
+	if err := verifyDigest(archivePath, digest); err != nil {
+		t.Fatalf("archive digest should still match after install: %v", err)
 	}
 }

@@ -68,6 +68,7 @@ export default function DeviceTestRequestsScreen() {
 				if (seq !== refreshSeqRef.current) return;
 				setDevices(status.devices ?? []);
 			} catch {
+				if (seq !== refreshSeqRef.current) return;
 				setDevices([]);
 			}
 		}

@@ -775,7 +775,7 @@ type IOSPhysicalPlatform struct {
 }
 
 func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
-	out, err := i.exec(ctx, i.devicectlPath(), "list", "devices")
+	out, err := i.exec(ctx, i.devicectlPath(), "devicectl", "list", "devices")
 	if err != nil {
 		return fmt.Errorf("devicectl not available (Xcode 15+ required): %w", err)
 	}
@@ -816,7 +816,7 @@ func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (
 func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID string, paths BuildPaths) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	out, err := i.exec(ctx, i.devicectlPath(), "device", "install", "app", "--device", deviceID, paths.AppPath)
+	out, err := i.exec(ctx, i.devicectlPath(), "devicectl", "device", "install", "app", "--device", deviceID, paths.AppPath)
 	if err != nil {
 		return fmt.Errorf("devicectl install failed on %s: %s: %w", deviceID, string(out), err)
 	}

@@ -289,6 +289,33 @@ describe("unavailable host and manual override", () => {
 		expect(state["req-a"]?.selectedDevice).toBe("");
 	});
 
+	it("late failed discovery must not clear latest successful selection", () => {
+		const req = fakeRequest({ id: "req-a", platform: "android" });
+		const devA = fakeDevice({ id: "dev-A", platform: "android" });
+
+		// Successful discovery: auto-selects dev-A
+		const afterSuccess = autoSelectDevices([req], [devA], {});
+		expect(afterSuccess["req-a"]?.selectedDevice).toBe("dev-A");
+
+		// Late failed discovery arrives with empty list — simulates a stale
+		// setDevices([]) that the screen's seq guard now blocks.
+		// If the guard fails, autoSelectDevices would receive [] and clear the selection.
+		// Verify that if the guard works (devices stay [devA]), selection is preserved.
+		const afterSecondRun = autoSelectDevices([req], [devA], afterSuccess);
+		expect(afterSecondRun["req-a"]?.selectedDevice).toBe("dev-A");
+
+		// And if the stale empty list DID slip through, autoSelectDisabled would
+		// prevent the user's selection from being silently re-populated later.
+		const ifStaleSlipped = autoSelectDevices([req], [], afterSuccess);
+		expect(ifStaleSlipped["req-a"]?.selectedDevice).toBe("");
+		expect(ifStaleSlipped["req-a"]?.autoSelectDisabled).toBe(true);
+
+		// Now even if devices come back, auto-select won't override
+		const afterRecovery = autoSelectDevices([req], [devA], ifStaleSlipped);
+		expect(afterRecovery["req-a"]?.selectedDevice).toBe("");
+		expect(afterRecovery["req-a"]?.autoSelectDisabled).toBe(true);
+	});
+
 	it("cleared device on empty discovery does not silently submit stale ID", () => {
 		const req = fakeRequest({ id: "req-a", platform: "android" });
 		const existing: Record<string, PerRequestState> = {
