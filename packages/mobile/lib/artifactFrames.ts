@@ -362,6 +362,11 @@ export function retryFrame(key: string, start: Start) {
 	pump();
 }
 
+function hasPendingRefresh(display: Display) {
+	for (const requested of display.mounted.values()) if (requested) return true;
+	return false;
+}
+
 export function refreshFrame(key: string, file: File, start: Start, options?: { previous?: string; deferWarm?: boolean }) {
 	const cached = frames.get(key);
 	if (cached) {
@@ -373,13 +378,13 @@ export function refreshFrame(key: string, file: File, start: Start, options?: { 
 		const source = cachedFrame(key, options?.previous);
 		display = { ...file, image: source?.image, borrowed: !!source && !cached, dependencies: new Set(source?.dependencies), mounted: new Map(), live: new Map() };
 		displays.set(key, display);
-		if (cached && options?.deferWarm) {
-			const pending = display;
-			pending.delay = setTimeout(() => {
-				pending.delay = undefined;
-				pump();
-			}, 180);
-		}
+	}
+	if (cached && options?.deferWarm && !hasPendingRefresh(display)) {
+		const pending = display;
+		pending.delay = setTimeout(() => {
+			pending.delay = undefined;
+			pump();
+		}, 180);
 	}
 	display.mounted.set(start, true);
 	pump();
@@ -387,9 +392,11 @@ export function refreshFrame(key: string, file: File, start: Start, options?: { 
 		if (displays.get(key) !== display) return;
 		display.mounted.delete(start);
 		dropLive(display, start);
-		if (!display.mounted.size) {
+		if (display.delay !== undefined && !hasPendingRefresh(display)) {
 			clearTimeout(display.delay);
 			display.delay = undefined;
+		}
+		if (!display.mounted.size) {
 			if (display.image && !display.image.uniform && !frames.has(key)) {
 				// Keep the visible frame through the next keyed layout effect in this commit.
 				queueMicrotask(() => {
