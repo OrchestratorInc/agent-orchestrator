@@ -4,6 +4,8 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
+	"strings"
 	"sync"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
@@ -16,7 +18,25 @@ const (
 	diskFullMessage      = "Antigravity stopped because the disk is full. Free some disk space and try again."
 )
 
-var diskFullPattern = regexp.MustCompile(`(?i)(no space left on device|\benospc\b|disk quota exceeded|\bedquot\b|not enough space on the disk|\berror_disk_full\b|\bdisk full\b|out of disk space|\b(?:win32|os) error 112\b|\berrno\s*[:=]?\s*112\b|0x80070070)`)
+var diskFullPattern = compileDiskFullPattern(runtime.GOOS)
+
+func compileDiskFullPattern(goos string) *regexp.Regexp {
+	parts := []string{
+		`no space left on device`,
+		`\benospc\b`,
+		`disk quota exceeded`,
+		`\bedquot\b`,
+		`not enough space on the disk`,
+		`\berror_disk_full\b`,
+		`out of disk space`,
+		`\bwin32 error 112\b`,
+		`0x80070070`,
+	}
+	if goos == "windows" {
+		parts = append(parts, `\bos error 112\b`, `\berrno\s*[:=]?\s*112\b`)
+	}
+	return regexp.MustCompile(`(?i)(` + strings.Join(parts, "|") + `)`)
+}
 
 type promptErrorTracker struct {
 	logPath   string

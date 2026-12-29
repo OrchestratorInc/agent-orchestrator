@@ -148,3 +148,28 @@ func TestResolveLaunchLogPathReattachedAndExplicitEmpty(t *testing.T) {
 		t.Fatalf("explicit non-CLI launch log path = %q, want empty", got)
 	}
 }
+
+func TestCompileDiskFullPatternRejectsUnixErrno112AndBareProse(t *testing.T) {
+	linux := compileDiskFullPattern("linux")
+	for _, line := range []string{
+		"Host is down (os error 112)",
+		"[Errno 112] Host is down",
+		"user asked why the disk full alert fired",
+	} {
+		if linux.MatchString(line) {
+			t.Fatalf("linux pattern unexpectedly matched %q", line)
+		}
+	}
+	win := compileDiskFullPattern("windows")
+	for _, line := range []string{
+		"write failed (os error 112)",
+		"[Errno 112] not enough space",
+		"win32 error 112",
+		"ERROR_DISK_FULL",
+		"0x80070070",
+	} {
+		if !win.MatchString(line) {
+			t.Fatalf("windows pattern did not match %q", line)
+		}
+	}
+}
