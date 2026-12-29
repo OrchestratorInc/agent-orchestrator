@@ -1962,13 +1962,15 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
 	});
 
-	it("draws no bubble or working row for Cloud wakes and feedback that end in an ellipsis, live or replayed", () => {
+	it("draws no bubble or working row for Cloud wakes and feedback that end in an ellipsis, or for one before a reply, live or replayed", () => {
 		const session = { id: "s1", workspaceId: "p1", workspaceName: "p", title: "Nova", provider: "claude-code", kind: "orchestrator", mode: "chat", status: "working", updatedAt: at(1), prs: [], cloud: { orgId: "o1", orchestratorV2: true } } as unknown as WorkspaceSession;
 		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: at(sequence) });
 		const events = [
 			event(1, "chat.user_message", { turnId: "you", text: "Watch CI for me." }),
 			event(2, "chat.turn_started", { turnId: "you" }),
-			event(3, "chat.assistant_delta", { turnId: "you", itemId: "a", text: "Watching it…" }),
+			event(2.1, "chat.assistant_delta", { turnId: "you", itemId: "dots", text: "…", attempt: 1 }),
+			event(2.2, "chat.activity", { turnId: "you", activity: { id: "thought", kind: "reasoning", status: "completed", summary: "Reasoning", detail: { text: "Which checks?" } } }),
+			event(3, "chat.assistant_delta", { turnId: "you", itemId: "a", text: "Watching it…", attempt: 1 }),
 			event(4, "chat.turn_completed", { turnId: "you" }),
 			event(5, "chat.user_message", { turnId: "ci", origin: "automation", senderLabel: "GitHub", text: "CI passed on o/r#7" }),
 			event(6, "chat.turn_started", { turnId: "ci" }),
@@ -1980,6 +1982,7 @@ describe("Orchestrator V2 chat", () => {
 			event(12, "chat.assistant_delta", { turnId: "wake", itemId: "c", text: "…", attempt: 1 }),
 			event(13, "chat.turn_completed", { turnId: "wake" }),
 			event(14, "chat.activity", { turnId: "wake", activity: { id: "t", kind: "system", status: "completed", summary: "…", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…", wakeKey: "w" } } } }),
+			event(15, "chat.activity", { turnId: "wake", activity: { id: "t2", kind: "system", status: "completed", summary: "…", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…", detail: "Audit is clean.", wakeKey: "w2" } } } }),
 		];
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		queryClient.setQueryData(workspaceQueryKey, []);
@@ -1997,7 +2000,7 @@ describe("Orchestrator V2 chat", () => {
 		};
 		const replies = () => [...document.querySelectorAll("[data-chat-message-role='assistant']")].map((row) => row.textContent);
 		const settled = () => {
-			expect(replies()).toEqual([expect.stringContaining("Watching it…")]);
+			expect(replies()[0]).toMatch(/^Watching it…/);
 			expect(screen.queryByTestId("live-working-label")).not.toBeInTheDocument();
 		};
 		const live = render(chat(events.slice(0, 2)));
@@ -2006,11 +2009,17 @@ describe("Orchestrator V2 chat", () => {
 			live.rerender(chat(events.slice(0, seen)));
 			expect(screen.queryByText(/^[.…]+$/)).not.toBeInTheDocument();
 			if (events[seen - 1]!.type === "chat.turn_completed") settled();
+			if (events[seen - 1]!.sequence < 3) expect(screen.getByTestId("live-working-label")).toBeInTheDocument();
 		}
-		settled();
+		const all = () => {
+			settled();
+			expect(document.body.textContent).toContain("Audit is clean.");
+			expect(document.body.textContent).not.toMatch(/…\s*Audit/);
+		};
+		all();
 		live.unmount();
 		render(chat(events));
-		settled();
+		all();
 	});
 
 	it("shows a wake turn that told the user, as the message alone, and keeps silent wakes hidden", () => {

@@ -144,6 +144,20 @@ describe("orchestratorV2Items", () => {
 		const asked = activity("system", { event: "steer", text: "How is it going?" }, "t4");
 		expect(ids(orchestratorV2Items([steered, before, asked, message("assistant", "provider", "…", "t4")], [turn("t4")]))).toEqual(ids([before, asked]));
 	});
+	it("leaves out an ellipsis written before the reply", () => {
+		const ask = message("user", "human", "Which database?", "t1");
+		const dots = message("assistant", "provider", "…", "t1");
+		const reply = message("assistant", "provider", "...\n\nUse Postgres.", "t1");
+		const shown = orchestratorV2Items([ask, dots, reply], [turn("t1")]);
+		expect(ids(shown)).toEqual(ids([ask, reply]));
+		expect(shown.at(-1)).toMatchObject({ text: "Use Postgres." });
+		expect(ids(orchestratorV2Items([ask, { ...dots, streaming: true }], [turn("t1", { state: "running" })]))).toEqual(ids([ask]));
+		const told = (text: string, detail: string) => activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } }, "t2");
+		const wake = message("user", "daemon", "Why you woke", "t2");
+		const recorded = told("…", "Nightly is green.");
+		expect(ids(orchestratorV2Items([wake, recorded, told("…", "[silent] Nothing new.")], [turn("t2")]))).toEqual(ids([recorded]));
+		expect(orchestratorMessageOf(recorded)).toEqual({ kind: "tell", text: "Nightly is green.", items: [] });
+	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const work = activity("command", { command: "ao status" }, "t1");

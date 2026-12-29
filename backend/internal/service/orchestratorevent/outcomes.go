@@ -1342,6 +1342,7 @@ const DigestMarker = orchestratorv2.DigestMarker
 // reason is logged with a tell.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
+	reply = withoutLeadingDots(reply)
 	tag, text := splitTag(reply)
 	switch {
 	case isPlaceholder(text) && (len(w.RoutineResults) == 0 || tag == DigestMarker || tag == orchestratorv2.SilentTag):
@@ -1424,14 +1425,23 @@ func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hi
 	return res, nil
 }
 
-func splitTag(reply string) (string, string) {
-	return orchestratorv2.SplitReplyTag(reply)
+func splitTag(reply string) (tag, text string) {
+	tag, text = orchestratorv2.SplitReplyTag(withoutLeadingDots(reply))
+	return tag, withoutLeadingDots(text)
 }
 
 func repeatsCard(text, card string) bool { return orchestratorv2.RepeatsCard(text, card) }
 
-// placeholder is a reply of only an ellipsis, with any Markdown marks around it.
-var placeholder = regexp.MustCompile("^[\\s*_>#~`-]*(?:\\.{3}|…)[.…]*[\\s*_~`]*$")
+// placeholder is a reply of only an ellipsis, with any emphasis around it.
+var placeholder = regexp.MustCompile(`^[\s*_]*(?:\.{3}|…)[.…]*[\s*_]*$`)
+
+var leadingDots = regexp.MustCompile(`^(?:\s*[*_]*(?:\.{3}|…)[.…]*[*_]*[ \t]*\r?\n(?:[ \t]*\r?\n)+)+`)
+
+// withoutLeadingDots is what a reply says after paragraphs of only an ellipsis, which an agent can write as a block of its own first.
+func withoutLeadingDots(reply string) string {
+	reply = strings.TrimSpace(reply)
+	return strings.TrimSpace(leadingDots.ReplaceAllString(reply, ""))
+}
 
 // isPlaceholder reports text an agent writes to end a wake it has nothing to say in, though no tag says so.
 func isPlaceholder(text string) bool {

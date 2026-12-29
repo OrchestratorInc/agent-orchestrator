@@ -1,5 +1,5 @@
-import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
-import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -51,19 +51,26 @@ export const isOrchestratorMessage = (item: ConversationItem) =>
 export const isDigestReply = (item: ConversationItem) =>
 	item.kind === "message" && item.role === "assistant" && opensWithHiddenTag(item.text, item.streaming);
 
-/** A reply that is only an ellipsis: how an agent ends a turn nobody waits on. In a turn the user wrote, it is their answer. */
+/** A reply that is only an ellipsis: how an agent ends a turn nobody waits on, or what it writes before its reply. */
 const isPlaceholderReply = (item: ConversationItem) =>
 	item.kind === "message" && item.role === "assistant" && isPlaceholderText(item.text, item.streaming);
 
 /** A tell AO recorded from such a reply, before it learned to leave one out. */
-export const isPlaceholderTell = (item: ConversationItem) =>
-	item.kind === "activity" && item.detail?.event === "orchestrator_message" && item.detail.orchestratorMessage !== undefined &&
-	isPlaceholderText(orchestratorMessageText(item.detail.orchestratorMessage));
+export function isPlaceholderTell(item: ConversationItem): boolean {
+	const told = item.kind === "activity" && item.detail?.event === "orchestrator_message" ? item.detail.orchestratorMessage : undefined;
+	return told !== undefined && isEmptyTell(told.kind === "digest" ? orchestratorMessageText(told) : orchestratorTellText(told.text, told.detail));
+}
 
-/** The replies Orchestrator V2 hides in `turnItems`: one tagged for the digest or as silent, and in a turn the user did not write, a placeholder. */
+/**
+ * The replies Orchestrator V2 hides in `turnItems`: one tagged for the digest or as silent, and a placeholder, unless
+ * the user wrote its turn and it ended with nothing said after it: then it is their answer.
+ */
 export function hidesReply(turnItems: readonly ConversationItem[], daemonTurns: ReadonlySet<string>): (item: ConversationItem) => boolean {
 	const written = new Set(turnItems.flatMap((item) => (isUserQueuePrompt(item) && item.turnId && !daemonTurns.has(item.turnId) ? [item.turnId] : [])));
-	return (item) => isDigestReply(item) || (item.turnId !== undefined && !written.has(item.turnId) && isPlaceholderReply(item));
+	const lastSaid = new Map<string, number>();
+	for (const item of turnItems) if (item.turnId && saysSomething(item)) lastSaid.set(item.turnId, Math.max(item.sequence, lastSaid.get(item.turnId) ?? -1));
+	return (item) => isDigestReply(item) || (item.kind === "message" && item.turnId !== undefined && isPlaceholderReply(item) &&
+		(item.streaming || !written.has(item.turnId) || (lastSaid.get(item.turnId) ?? -1) > item.sequence));
 }
 
 const untagged = new WeakMap<ConversationItem, ConversationItem>();
@@ -194,6 +201,10 @@ export const isHumanSteer = (item: ConversationItem): item is ConversationActivi
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 
+/** A reply or tell with something in it for the user. */
+const saysSomething = (item: ConversationItem) =>
+	(isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || (isOrchestratorMessage(item) && !isPlaceholderTell(item));
+
 /** A question card the user answered, rather than skipped or let lapse. */
 const isAnsweredQuestion = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "user_input" && item.inputResponse?.action === "accept";
@@ -240,7 +251,7 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * the user's account still shows whole, less what its tell repeats of its reply.
  * One the user's message joined shows what it says from that message on.
  * A reply tagged for the digest or as silent never shows, whoever opened its turn, nor does any tag.
- * A reply or tell that is only an ellipsis shows only as the answer in a turn the user wrote.
+ * A reply or tell that is only an ellipsis shows only as the whole answer in a turn the user wrote.
  * `answered`: the user answered a question while the turn ran, which the items may leave out.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false): readonly ConversationItem[] {
