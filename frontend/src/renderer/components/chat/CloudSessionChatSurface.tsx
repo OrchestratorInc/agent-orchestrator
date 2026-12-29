@@ -2107,17 +2107,17 @@ export function CloudSessionChatSurface({
 			blockedReason: modelBlockedReason, workerKey, catalog: effortCatalog,
 		};
 	}, [session.id, modelScopeKey, selectedId, settings.reasoningEffort, modelBlockedReason, effortPending, effortCatalog, workerKey]);
-	const modelCheckError = () => new Error(appI18n.t("newTask.modelCheckUnavailable", { agent: agentLabel(session.provider) }));
+	const modelCheckError = () => new AoError("CLOUD_MODEL_CHECK_UNAVAILABLE", appI18n.t("newTask.modelCheckUnavailable", { agent: agentLabel(session.provider) }));
 	function checkEffort(check: CloudModelCheck | undefined, choice: CloudTurnSettings, scope: string | undefined) {
 		if (!choice.reasoningEffort) return;
 		if (!check || check.scope !== scope || check.effortPending) throw modelCheckError();
 		const current = queryClient.getQueryData<CloudCpChatModelsResponse>(check.workerKey) ?? check.catalog;
 		const reason = unavailableEffortReason(current, choice);
-		if (reason) throw new Error(reason);
+		if (reason) throw new AoError("CLOUD_EFFORT_UNSUPPORTED", reason);
 	}
 	const checkModel = (agent: typeof agentBefore) => {
 		const check = agent?.modelCheck;
-		if (check?.blockedReason) throw new Error(check.blockedReason);
+		if (check?.blockedReason) throw new AoError("CLOUD_MODEL_SELECTION_BLOCKED", check.blockedReason);
 		if (agentsRef.current.get(session.id) !== agent || check?.scope !== modelScopeKey || check.model !== selectedId || check.effort !== settings.reasoningEffort) {
 			throw modelCheckError();
 		}
@@ -2444,7 +2444,7 @@ export function CloudSessionChatSurface({
 			const listed = stillShown ? listedModelsRef.current : { models: listedModels, pendingModel };
 			if (shown && !afterSwitch) {
 				if (!stillShown) await verifySavedModel(agent);
-				else if (listedModelsRef.current.blockedReason) throw new Error(listedModelsRef.current.blockedReason);
+				else if (listedModelsRef.current.blockedReason) throw new AoError("CLOUD_MODEL_SELECTION_BLOCKED", listedModelsRef.current.blockedReason);
 				checkEffort(agent?.modelCheck, selectedSettings, modelScopeKey);
 			}
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
@@ -3980,7 +3980,7 @@ export function CloudSessionChatSurface({
 					}
 					return SENT_OUTSIDE_TRANSCRIPT;
 				}
-				if (!pendingSwitch && modelBlockedReason) throw new Error(modelBlockedReason);
+				if (!pendingSwitch && modelBlockedReason) throw new AoError("CLOUD_MODEL_SELECTION_BLOCKED", modelBlockedReason);
 				// Staged cloud files travel as the message's attachment ids, and the
 				// worker writes the real paths: no reference reaches the agent or the
 				// transcript. New attachments share one numbered reference section;

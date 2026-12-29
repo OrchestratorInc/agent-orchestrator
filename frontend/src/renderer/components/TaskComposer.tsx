@@ -10,6 +10,7 @@ import {
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
@@ -497,7 +498,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					});
 					const catalog = queryClient.getQueryData(queryKey);
 					if (catalog && cloudEffortUnavailable(cloudCatalogModel(catalog.models, input.model), input.effort)) {
-						throw new Error(t("newTask.selectedEffortUnsupported"));
+						throw new AoError("CLOUD_EFFORT_UNSUPPORTED", t("newTask.selectedEffortUnsupported"));
 					}
 				}
 				const sentAt = new Date().toISOString();
