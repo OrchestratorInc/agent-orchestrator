@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AgentModelPicker } from "../components/chat/AgentSwitchPicker";
 import { ReviewerPicker } from "../components/ReviewerPicker";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
+import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog, useWarmCloudModelCatalogs } from "./useCloudModelCatalog";
 import { useCloudCustomModels } from "./useCloudCustomModels";
 import { providerConnectionsKey } from "./useProviderConnections";
@@ -143,17 +144,19 @@ it.each(["Reviewer", "Agent Switch"])("%s offers the bound Cloud list on a first
 	const page = render(<QueryClientProvider client={cache}>
 		{reviewer
 			? <ReviewerPicker ariaLabel="Reviewer" value="codex" defaultHarness="codex" projectId="p" cloudOrgId="org"
-				model="" mode="" effort="" onAgentChange={vi.fn()} onConfigChange={pick} />
+				agents={[agentReadiness("codex", "Codex")]} inheritedFor={() => ({})}
+				model="" mode="" effort="" onChange={(_agent, config) => pick(config)} />
 			: <AgentModelPicker currentHarness="claude-code"
 				current={{ models: [], modelId: "", modelLabel: "", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
 				agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [{ id: "codex", label: "Codex" }], pending: { harness: "codex" }, onPendingChange: pick }} />}
 	</QueryClientProvider>);
 	await waitFor(() => expect(cache.getQueryState(providerConnectionsKey(renderer.baseUrl, "A"))?.status).toBe("error"));
 	const trigger = screen.getByRole("button", { name: reviewer ? /^Reviewer:/ : /Agent, model and reasoning effort/ });
+	// Reviewer names its current model before opening. The pending switch loads only on open.
+	if (reviewer) await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
 	await userEvent.hover(trigger);
-	expect(request).toHaveBeenCalledOnce();
+	expect(request).toHaveBeenCalledTimes(reviewer ? 2 : 1);
 	await userEvent.click(trigger);
-	if (reviewer) await userEvent.click(await screen.findByRole("menuitem", { name: /^Model/ }));
 	await userEvent.click(await screen.findByRole("menuitemradio", { name: /Available/ }));
 	expect(pick).toHaveBeenCalledWith(expect.objectContaining({ model: "Available" }));
 	expect(request.mock.calls.map(([r]) => [r.account, r.path.endsWith("/models")])).toEqual([["A", false], ["A", true]]);
