@@ -809,6 +809,9 @@ export function OrchestratorV1Marker() {
 /** Switch lines that opened in this window, so a remount (a windowed chat scrolling) does not open one again. */
 const openedSwitchLines = new Set<string>();
 
+/** The id of the switch line whose orchestrator is still on the turn it had before the switch. */
+export const PendingV2Marker = createContext<string | undefined>(undefined);
+
 /**
  * Where a project's orchestrator became a bot (Orchestrator V2): one line across
  * the chat, like a harness switch, with the chat above it as it was and the bot's
@@ -818,6 +821,8 @@ const openedSwitchLines = new Set<string>();
 export function OrchestratorV2Marker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const bot = useContext(ChatBotIdentity);
+	const pending = useContext(PendingV2Marker) === activity.id;
+	const label = pending ? t("projectBots.switchMarker.pending") : bot && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name: bot.name }) : bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label");
 	const reducedMotion = useReducedMotion();
 	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
 		const age = Date.now() - Date.parse(activity.createdAt);
@@ -837,12 +842,12 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 	return (
 		<div
 			role="separator"
-			aria-label={bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label")}
+			aria-label={label}
 			className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
 		>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
-				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
+				{bot && !pending ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
 				{bot ? (
 					<div
 						className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", reveal === "closed" ? "grid-cols-[0fr]" : "grid-cols-[1fr]")}
@@ -850,11 +855,11 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 					>
 						<div className="min-w-0 overflow-hidden">
 							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
-							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{t("projectBots.switchMarker.named", { name: bot.name })}</span>
+							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{label}</span>
 						</div>
 					</div>
 				) : (
-					<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
+					<span className="shrink-0">{label}</span>
 				)}
 			</div>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
@@ -1653,6 +1658,7 @@ export type QueuedPromptAction = {
 	error?: string;
 	busy: boolean;
 };
+export const ShowMessageAuthors = createContext(true);
 export const QueuedPromptActions = createContext<ReadonlyMap<string, QueuedPromptAction> | undefined>(undefined);
 
 /** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
@@ -2036,6 +2042,7 @@ export function HumanMessage({
 	compactGapAbove?: boolean;
 	joinedBelow?: boolean;
 }) {
+	const authorName = useContext(ShowMessageAuthors) ? message.authorName : undefined;
 	const { t } = useTranslation();
 	const {
 		carried,
@@ -2109,7 +2116,7 @@ export function HumanMessage({
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			// Messages in a row read as one group (styles.css); one under a day stamp starts its own.
 			data-bubble-user={besideBubble ? "" : undefined}
-			data-bubble-starts={besideBubble && !timeStamped && !carried && !message.authorName ? "" : undefined}
+			data-bubble-starts={besideBubble && !timeStamped && !carried && !authorName ? "" : undefined}
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
 			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
@@ -2118,9 +2125,9 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || (message.authorName && !aside && (!joinedAbove || bubbleChat)) ? (
+			{waits || (authorName && !aside && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-					{message.authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{message.authorName}</span> : null}
+					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
 					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
@@ -3973,6 +3980,7 @@ function CommandOutputView({
 	/** The output as read once by the caller, which may also copy it. */
 	state: CommandOutputState;
 }) {
+	const { t } = useTranslation();
 	const pre = useRef<HTMLPreElement>(null);
 	const detail = activity.detail;
 	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
@@ -4032,8 +4040,9 @@ function CommandOutputView({
 			) : null}
 			{detail?.outputTruncated ? (
 				<p className="text-xs leading-relaxed text-warning">
-					This command printed more than Orchestrator stores, so the output above stops early. Open a shell in
-					the worktree to see the rest.
+					{detail.outputSource === "tool"
+						? t("chat.toolOutput.truncated")
+						: t("chat.commandOutput.truncated")}
 				</p>
 			) : null}
 		</>
@@ -4628,8 +4637,26 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 		present(mcpToolArguments(activity)) ||
 		present(detail?.result) ||
 		present(detail?.content) ||
+		detail?.outputSource === "tool" ||
 		detail?.error ||
 		detail?.progress,
+	);
+}
+
+/** A tool result kept as text: a page carries its head and tail, and the whole is read on request. */
+function StoredToolOutput({ activity }: { activity: ConversationActivity }) {
+	const { t } = useTranslation();
+	const state = useCommandOutput(activity);
+	return (
+		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+			<ChatBoxHeader
+				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+				label={t("chat.toolOutput.result")}
+				copyText={() => state.text}
+				copyLabel={t("chat.toolOutput.copy")}
+			/>
+			<CommandOutputView activity={activity} embedded state={state} />
+		</div>
 	);
 }
 
@@ -4658,6 +4685,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			{present(detail?.result) ? (
 				<ToolContent result value={detail?.result} />
 			) : null}
+			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
 			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
 			{detail?.progress ? (
 				<StepBox data-tool-box="progress">
@@ -5649,6 +5677,7 @@ export function SteerMessage({
 	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
+	const authorName = useContext(ShowMessageAuthors) ? activity.detail?.authorName : undefined;
 	const steerDelete = useContext(PendingSteerDelete);
 	const [deleteError, setDeleteError] = useState<string>();
 	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
@@ -5738,7 +5767,7 @@ export function SteerMessage({
 				</AutomationMessageFrame>
 			) : (
 				<>
-					{activity.detail?.authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{activity.detail.authorName}</span> : null}
+					{authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{authorName}</span> : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (

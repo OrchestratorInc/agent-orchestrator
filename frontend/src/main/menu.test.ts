@@ -20,6 +20,19 @@ function viewSubmenu(template: MenuItem[] = buildWindowsAppMenuTemplate()): read
 }
 
 describe("buildWindowsAppMenuTemplate", () => {
+	it("keeps Minimize in the Window menu without advertising Ctrl+M", () => {
+		const windowMenu = buildWindowsAppMenuTemplate().find((item) => item.label === "Window");
+		const submenu = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
+		const minimizeItem = submenu.find((item) => item.label === "Minimize");
+		const minimize = vi.fn();
+
+		expect(minimizeItem).toBeDefined();
+		expect(minimizeItem?.role).toBeUndefined();
+		expect(minimizeItem?.accelerator).toBeUndefined();
+		minimizeItem?.click?.({} as never, { minimize } as never, {} as never);
+		expect(minimize).toHaveBeenCalledOnce();
+	});
+
 	it("registers both plus key forms for zoom in", () => {
 		const zoomInItems = viewSubmenu().filter((item) => item.role === "zoomIn");
 

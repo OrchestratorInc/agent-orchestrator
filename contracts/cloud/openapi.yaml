@@ -411,7 +411,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -498,7 +498,7 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -552,7 +552,7 @@ paths:
         each model response reports as it forwards it, so an account appears
         once a session has used it, and an account removed since is still
         listed. Counting is by the hour: since is rounded down and until up
-        to the hour. Cursor accounts never appear: Cursor's model traffic
+        to the hour. Cursor and Grok accounts never appear: their model traffic
         does not pass through the control plane. Present only on a control
         plane whose CurrentAccount reports agentAccounts. The window is
         validated, not clamped: since must be before until (after rounding),
@@ -609,7 +609,7 @@ paths:
         usage by period and session. The window is read as
         listAgentAccountTokenUsage reads it: since is rounded down and until
         up to the hour, 30 days by default, at most 400, and an invalid
-        window is refused with 400 invalid_request. Cursor sessions never
+        window is refused with 400 invalid_request. Cursor and Grok sessions never
         appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
       parameters:
         - name: since
@@ -1611,7 +1611,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -4208,6 +4208,28 @@ paths:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSavedTerminal
+      tags: [Sessions]
+      parameters:
+        - name: output
+          in: query
+          description: Include the terminal's output.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The terminal chat the session had before it moved to Chat, if any.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedTerminal"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -5121,7 +5143,7 @@ paths:
         The model tokens the session's coding agent used, in total and by
         model, its reviews included. The control plane counts the usage each
         model response reports as it forwards it; metered is false for a
-        coding agent whose model traffic does not pass through it (Cursor),
+        coding agent whose model traffic does not pass through it (Cursor, Grok),
         whose usage is then not counted. Available to anyone who can see the
         session. An older control plane answers 404.
       responses:
@@ -6248,8 +6270,13 @@ paths:
             open the session), `outside_session` (a guest named someone who
             isn't in the session, or a team), `too_many` (more than 20), or
             `team_too_large` (the teams named, with the people named, reach
-            more than 100 people, counted before access is checked). Nothing
-            is appended.
+            more than 100 people, counted before access is checked). For an
+            orchestrator: `orchestrator_unavailable` (no such orchestrator, or
+            the caller can't write in its chat), `orchestrator_paused`,
+            `orchestrator_self` (this chat's own), `too_many_orchestrators`
+            (more than 5) or `orchestrator_not_here` (a steer, a comment, a
+            message with attachments or a continuation, or a service key).
+            Nothing is appended.
           $ref: "#/components/responses/ValidationError"
         "429":
           description: >-
@@ -8714,7 +8741,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -13749,7 +13776,11 @@ components:
             Without mentions, those operations answer 501 not_implemented and
             a message's or steer's mentions are ignored (it goes to the agent
             as plain text and notifies nobody); a client shows none of the
-            feature. byo_compute when the organization may run sessions on
+            feature. mentions.orchestrators, sent only with mentions, when a
+            message may also name Orchestrator V2 orchestrators of the
+            organization (OrchestratorMentionToken,
+            MentionCandidates.orchestrators); without it a client sends no such
+            token. byo_compute when the organization may run sessions on
             its own compute accounts (the Compute operations, a session's
             computeConnectionId and a project's defaultComputeConnectionId):
             the deployment has bring-your-own compute on, the organization
@@ -14573,7 +14604,7 @@ components:
           type: boolean
           description: >-
             False when the session's coding agent sends its model traffic
-            straight to its vendor (Cursor), so its usage is not counted.
+            straight to its vendor (Cursor, Grok), so its usage is not counted.
         total:
           $ref: "#/components/schemas/CloudTokenCounts"
         byModel:
@@ -14666,7 +14697,10 @@ components:
           minimum: 0
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode, agy]
+      description: >-
+        grok is Grok Unified (v2). A control plane that runs it lists grok in
+        CurrentAccount chatHarnesses; a client offers Grok only then.
+      enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -14680,8 +14714,8 @@ components:
           description: Cursor CLI mode. Omit or use an empty string for the agent default.
         effort:
           type: string
-          enum: ["", low, medium, high, xhigh, max]
-          description: Reasoning effort for Codex or Claude Code. Claude Code does not accept xhigh.
+          enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
+          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
@@ -14709,7 +14743,9 @@ components:
       required: [harness]
       properties:
         harness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          type: string
+          description: Grok does not run as a Cloud reviewer.
+          enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
     ProjectConfig:
@@ -14731,7 +14767,7 @@ components:
           maxItems: 1
           items:
             $ref: "#/components/schemas/ProjectReviewer"
-          description: Empty or absent uses the session agent for reviews.
+          description: Empty or absent uses the session agent when it is Claude Code or Codex, and Claude Code for any other agent.
         autoReview:
           type: boolean
           description: Defaults to enabled when absent. Independent of session autoInjectReview feedback delivery.
@@ -18589,6 +18625,72 @@ components:
       oneOf:
         - $ref: "#/components/schemas/PersonMentionToken"
         - $ref: "#/components/schemas/TeamMentionToken"
+        - $ref: "#/components/schemas/OrchestratorMentionToken"
+    OrchestratorMentionToken:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId]
+      description: >-
+        The Orchestrator V2 orchestrator of another project in the session's
+        organization, named in a message (sendMessage only; steers, comments
+        and reruns refuse it). The control plane passes the message's text to
+        that orchestrator as an automated message, never as the sender's own
+        instruction, so it can't authorize anything that needs a person's
+        direct request, such as approving a pull request. That copy is a
+        chat.user_message without authorUserId, whose origin is `automation`
+        and whose clientMessageId starts with `orchestrator-mention:`; a client
+        shows it, and its reply, under its senderLabel. The sender must be
+        able to write in that orchestrator's chat, both now and when the
+        message is delivered and run. The session it was sent from gets the
+        outcome as a chat.activity whose detail.event is `bot_reply`
+        (BotReply). The other chat is told which chat asked only when everyone
+        who can open it can open this session too, and an answer's text comes
+        back only when everyone who can open this session can open the other
+        chat. It opens no aside and notifies nobody. At most 5 in one message,
+        and not together with attachments or a continuation.
+      properties:
+        kind:
+          type: string
+          const: orchestrator
+        projectId:
+          type: string
+          format: uuid
+    BotReply:
+      type: object
+      required: [name, projectId, sessionId, status, text, mention]
+      description: >-
+        What became of an orchestrator mention: detail.botReply of a
+        chat.activity (kind system, detail.event `bot_reply`) in the session
+        the message was sent from. The newest one of a mention replaces its
+        earlier ones.
+      properties:
+        name:
+          type: string
+          description: The orchestrator's name.
+        projectId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          description: The orchestrator's chat, by id. Empty when the message never reached one.
+        status:
+          type: string
+          enum: [answered, needs_input, failed]
+        text:
+          type: string
+          description: The answer; empty when it failed or is private.
+        private:
+          type: boolean
+          description: >-
+            The orchestrator answered, but someone who can open this session
+            can't open its chat, so the answer stays there and text is empty.
+        mention:
+          type: string
+          description: Ties the notices of one mention together.
+        reason:
+          type: string
+          enum: [not_delivered]
+          description: With failed, that the orchestrator never got the message.
     PersonMentionToken:
       type: object
       additionalProperties: false
@@ -18616,17 +18718,17 @@ components:
       additionalProperties: false
       required: [kind, id, name]
       description: >-
-        A person or team a message or steer named, as recorded on its event,
+        A person, team or orchestrator a message or steer named, as recorded on its event,
         so a transcript can draw it as a chip. name is the name it had when
         the message was sent and never an email address.
       properties:
         kind:
           type: string
-          enum: [person, team]
+          enum: [person, team, orchestrator]
         id:
           type: string
           format: uuid
-          description: The person's userId or the team's teamId.
+          description: The person's userId, the team's teamId or the orchestrator's projectId.
         name:
           type: string
     MentionCandidates:
@@ -18668,6 +18770,26 @@ components:
                 format: uuid
               name:
                 type: string
+        orchestrators:
+          type: array
+          description: >-
+            Orchestrator V2 orchestrators of the organization's other projects
+            whose chat the caller can write in, by name. Only members of the
+            organization get any, and only while the offering lists
+            mentions.orchestrators.
+          items:
+            type: object
+            additionalProperties: false
+            required: [projectId, name, look]
+            properties:
+              projectId:
+                type: string
+                format: uuid
+              name:
+                type: string
+              look:
+                type: string
+                description: The orchestrator's look (its identity's color); may be empty.
     Aside:
       type: object
       additionalProperties: false
@@ -19737,6 +19859,26 @@ components:
         completedAt:
           type: string
           format: date-time
+    SavedTerminal:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        movedAt:
+          type: string
+          format: date-time
+          description: When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+        kept:
+          type: boolean
+          description: The terminal's output was kept.
+        cols:
+          type: integer
+          description: The width the output was drawn for, when known.
+        rows:
+          type: integer
+        data:
+          type: string
+          description: The terminal's output, base64. Only with output=true.
     SessionInterfaceTransitionStatus:
       type: object
       additionalProperties: false
@@ -25510,7 +25652,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false

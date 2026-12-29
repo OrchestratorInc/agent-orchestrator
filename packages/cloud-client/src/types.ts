@@ -176,6 +176,7 @@ export type SessionInterfaceTransitionPhase =
   Schemas["SessionInterfaceTransitionPhase"];
 export type SessionInterfaceTransition =
   Schemas["SessionInterfaceTransition"];
+export type SavedTerminal = Schemas["SavedTerminal"];
 export type SessionInterfaceTransitionStatus =
   Schemas["SessionInterfaceTransitionStatus"];
 export type StartSessionInterfaceTransitionInput =

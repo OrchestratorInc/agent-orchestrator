@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -60,15 +61,13 @@ func parseQwenQuestionsSlice(raw any) []qwenQuestion {
 		return nil
 	}
 	var questions []qwenQuestion
-	for i, m := range items {
+	for _, m := range items {
 		qText := strings.TrimSpace(fmt.Sprint(m["question"]))
 		if m["question"] == nil || qText == "" {
 			continue
 		}
-		header := strings.TrimSpace(fmt.Sprint(m["header"]))
-		if m["header"] == nil || header == "" {
-			header = fmt.Sprintf("Question %d", i+1)
-		}
+		header, _ := m["header"].(string)
+		header = strings.TrimSpace(header)
 		multiSelect, _ := m["multiSelect"].(bool)
 
 		var options []qwenOption
@@ -123,10 +122,7 @@ func qwenQuestionsToChatInputRequest(tool acpsdk.ToolCallUpdate, questions []qwe
 			choices = append(choices, item)
 		}
 
-		prop := map[string]any{"title": q.Question}
-		if q.Header != "" {
-			prop["description"] = q.Header
-		}
+		prop := map[string]any{"title": cmp.Or(q.Header, q.Question), "description": q.Question}
 		if q.MultiSelect {
 			prop["type"] = "array"
 			prop["items"] = map[string]any{"anyOf": choices}

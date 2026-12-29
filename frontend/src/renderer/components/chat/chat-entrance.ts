@@ -42,6 +42,8 @@ export interface ChatEntranceGate {
 	returnedAt: number;
 	/** A bot's working rows on screen, the newest last: one fading out can outlive its replacement (useBotWords). */
 	readonly botRows: Set<BotRow>;
+	/** Takes each live row that is fading out off the screen, for when a bot's next row shows. */
+	readonly leavingRows: Set<() => void>;
 	/** The words a send keeps, and when they give way, in epoch ms. */
 	botHold?: { words: BotRowWords; until: number };
 }
@@ -90,7 +92,7 @@ export function resetComposerTyping(): void {
 }
 
 export function createChatEntranceGate(): ChatEntranceGate {
-	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity, botRows: new Set() };
+	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity, botRows: new Set(), leavingRows: new Set() };
 }
 
 /**

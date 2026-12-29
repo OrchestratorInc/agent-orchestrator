@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -519,6 +520,15 @@ func (s *Store) EnqueueSessionInterfaceTransitionMessage(
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTxDB(ctx, "queue interface transition message", func(q *gen.Queries, db gen.DBTX) error {
+		pending, err := q.ListPendingSessionInterfaceTransitionMessages(ctx, transitionID)
+		if err != nil {
+			return err
+		}
+		if clientMessageID != "" && slices.ContainsFunc(pending, func(row gen.ListPendingSessionInterfaceTransitionMessagesRow) bool {
+			return row.ClientMessageID == clientMessageID
+		}) {
+			return nil
+		}
 		if err := q.EnqueueSessionInterfaceTransitionMessage(ctx, gen.EnqueueSessionInterfaceTransitionMessageParams{
 			SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
 			SenderHostID: opts.SenderHost.HostID, SenderHostSessionID: opts.SenderHost.SessionID, SenderHostProjectID: opts.SenderHost.ProjectID,
