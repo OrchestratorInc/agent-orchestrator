@@ -90,15 +90,19 @@ export function startConversationEventTransport(cfg: ServerConfig, deps?: Partia
 			controller?.abort();
 		}, CHAT_ROWS_REOPEN_DEBOUNCE_MS);
 	};
-	const unwatch = events.watch(hostId, () => {
-		planFollow();
-		// A closed chat stops being followed once its grace ends.
+	// A closed chat stops being followed once its grace ends, also one closed before this transport started.
+	const followAfterGrace = () => {
 		if (graceTimer !== undefined) clearTimeout(graceTimer);
 		graceTimer = setTimeout(() => {
 			graceTimer = undefined;
 			planFollow();
 		}, CHAT_ROWS_FOLLOW_GRACE_MS + 1);
+	};
+	const unwatch = events.watch(hostId, () => {
+		planFollow();
+		followAfterGrace();
 	});
+	followAfterGrace();
 
 	const run = async () => {
 		// Missing or unusable starts at head, not zero: a fresh client has no

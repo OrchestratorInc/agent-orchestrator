@@ -163,3 +163,19 @@ it("does not take pushed rows for a review chat, which reads its own page", asyn
 	expect(fixture.subscribed).toBe(true);
 	expect(fixture.onRows).toBeUndefined();
 });
+
+it("reads the chat when a pushed frame finds nothing loaded after the first read failed", async () => {
+	fixture.request.mockImplementation(async (_cfg: unknown, path: string) => {
+		if (reads() === 1 && /\/conversation(\?|$)/.test(String(path))) throw new Error("unreachable");
+		return { json: async () => page };
+	});
+	await act(async () => { renderer = create(<Harness />); });
+	await settle();
+	expect(shown?.snapshot).toBeUndefined();
+	fixture.pushed = true;
+	await push(sync, undefined);
+	await act(async () => { vi.advanceTimersByTime(1_000); });
+	await settle();
+	expect(reads()).toBe(2);
+	expect(text("r1")).toBe("Hel");
+});

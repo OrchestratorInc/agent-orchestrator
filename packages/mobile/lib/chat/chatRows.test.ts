@@ -211,6 +211,21 @@ describe("chat rows", () => {
 		expect(mismatch.rereads).toEqual([false, true]);
 	});
 
+	it("stops showing a returned steer and still counts it in the digest", () => {
+		const returned = { ...wireTool("a2", "t2", 15, "completed", 2), detail: { event: "steer_returned" } };
+		const { pages, rereads } = applyAll(
+			held,
+			sync(),
+			frame({ from: 13, activities: [returned] as never, rowsDigest: referenceDigest([["m2", 14, 1], ["a2", 15, 2], ["r2", 16, 1]]) }),
+			frame({ from: 13, messages: [wireMessage("r2", "t2", 16, "partial and more", 2)] as never, rowsDigest: referenceDigest([["m2", 14, 1], ["a2", 15, 2], ["r2", 16, 2]]) }),
+		);
+		expect(rereads).toEqual([false, false, false]);
+		expect(find(pages, "a2")).toBeUndefined();
+		expect(find(pages, "r2")).toMatchObject({ text: "partial and more" });
+		const resynced = applyAll(pages, sync({ activities: [returned] as never, rowsDigest: referenceDigest([["m2", 14, 1], ["a2", 15, 2], ["r2", 16, 1]]) }));
+		expect(resynced.rereads).toEqual([false]);
+	});
+
 	it("reads the chat itself once the daemon stops following it, and builds nothing on the old fields", () => {
 		const { rereads, envelope: after } = applyAll(held, sync(), frame({ mode: "error", code: "CONVERSATION_READ_FAILED" }));
 		expect(rereads).toEqual([false, true]);

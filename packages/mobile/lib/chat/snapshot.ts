@@ -267,7 +267,7 @@ export function olderPageFits(pages: ConversationPage[], older: ConversationPage
 }
 
 /** Pages oldest first: each names only the links its own rows need. */
-function joinedDeliveries(pages: ConversationPage[]): Pick<ConversationPage, "batchedDeliveries"> {
+export function joinedDeliveries(pages: ConversationPage[]): Pick<ConversationPage, "batchedDeliveries"> {
 	const links = new Map<string, BatchedDelivery>();
 	for (const page of pages) for (const link of page.batchedDeliveries ?? []) links.set(link.turnId, link);
 	return links.size ? { batchedDeliveries: [...links.values()] } : {};

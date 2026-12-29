@@ -797,7 +797,8 @@ export function useMobileConversation(
 			showPages(old, next, (state) => state === shownPages.current ? next : applyConversationRows(state, frame, prior).pages ?? state);
 			setError(undefined);
 		}
-		if (applied.reread) scheduleRefresh();
+		// With no read in flight and nothing to build on (a first read that failed), a read loads the chat.
+		if (applied.reread || (old.length === 0 && !savedShownNow.current)) scheduleRefresh();
 	};
 
 	useEffect(() => {

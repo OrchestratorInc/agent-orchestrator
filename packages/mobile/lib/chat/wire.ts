@@ -28,7 +28,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	// row twice, and every read compared and saved both copies.
 	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
 	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wireActivities ?? []).filter((activity) => activity.detail?.event !== "steer_returned").map((activity): ConversationActivity => {
+	const hiddenRows = (wireActivities ?? []).filter(isHiddenActivity).map(({ id, sequence, revision }) => ({ id, sequence, revision }));
+	const activities = (wireActivities ?? []).filter((activity) => !isHiddenActivity(activity)).map((activity): ConversationActivity => {
 		const detail = (activity.detail ?? {}) as ActivityDetail;
 		return {
 			...activity,
@@ -59,7 +60,12 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		},
 		turns: (wire.turns ?? []).map(toTurn),
 		items: [...messages, ...activities].sort((a, b) => a.sequence - b.sequence),
+		...(hiddenRows.length ? { hiddenRows } : {}),
 	};
+}
+
+function isHiddenActivity(activity: NonNullable<WireSnapshot["activities"]>[number]): boolean {
+	return activity.detail?.event === "steer_returned";
 }
 
 function toTurn({ artifacts, ...turn }: WireTurn): ConversationTurn {

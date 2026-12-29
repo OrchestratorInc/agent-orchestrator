@@ -1,5 +1,5 @@
 import { sameJson } from "../keepUnchanged";
-import { reuseUnchangedRows, withLivePage, type ConversationPage } from "./snapshot";
+import { joinedDeliveries, reuseUnchangedRows, withLivePage, type ConversationPage } from "./snapshot";
 import type { ConversationItem, ConversationTurn } from "./types";
 import { toSnapshot, type WireSnapshot, type WireTurn } from "./wire";
 
@@ -68,10 +68,11 @@ export function fnv1a64Hex(text: string): string {
  * of `id:sequence:revision;` for each message and activity in sequence order.
  */
 export function conversationRowsDigest(pages: readonly ConversationPage[], from: number): string {
-	const rows = new Map<string, ConversationItem>();
+	const rows = new Map<string, { id: string; sequence: number; revision: number }>();
 	// The live page's copy of a row wins, as it does when the pages are merged.
 	for (let index = pages.length - 1; index >= 0; index -= 1) {
 		for (const item of pages[index]!.items) if (item.sequence > from) rows.set(itemKey(item), item);
+		for (const row of pages[index]!.hiddenRows ?? []) if (row.sequence > from) rows.set(`activity:${row.id}`, row);
 	}
 	const sorted = [...rows.values()].sort((a, b) => a.sequence - b.sequence);
 	return `${sorted.length}-${fnv1a64Hex(sorted.map((item) => `${item.id}:${item.sequence}:${item.revision};`).join(""))}`;
@@ -175,9 +176,11 @@ export function applyConversationRows(
 	const stale = frame.mode === "sync" && conversationRowsFloor(live) < from && !(frame.oldest !== undefined && from < frame.oldest);
 	const rows = new Map(incoming.items.map((item) => [itemKey(item), item]));
 	const turns = new Map(incoming.turns.map((turn) => [turn.id, turn]));
+	// A row the chat stopped showing leaves the pages it was shown on.
 	const removedRows = new Set([
 		...(frame.removed?.messages ?? []).map((id) => `message:${id}`),
 		...(frame.removed?.activities ?? []).map((id) => `activity:${id}`),
+		...(incoming.hiddenRows ?? []).map((row) => `activity:${row.id}`),
 	]);
 	const removedTurns = new Set(frame.removed?.turns ?? []);
 	// A sync names every row above its floor, unless the daemon left them out
@@ -200,7 +203,14 @@ export function applyConversationRows(
 			liveTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 		}
 	}
-	const page: ConversationPage = { ...incoming, items, turns: liveTurns, oldestSequence: live.oldestSequence, hasMoreBefore: live.hasMoreBefore };
+	const hiddenRows = [
+		...(live.hiddenRows ?? []).filter((row) => !rows.has(`activity:${row.id}`) && !removedRows.has(`activity:${row.id}`) && row.sequence <= dropAbove),
+		...(incoming.hiddenRows ?? []),
+	];
+	// The daemon links only the deliveries its tail reads, so the held page's links stay.
+	const page: ConversationPage = { ...incoming, items, turns: liveTurns, oldestSequence: live.oldestSequence, hasMoreBefore: live.hasMoreBefore, ...joinedDeliveries([live, incoming]) };
+	if (hiddenRows.length) page.hiddenRows = hiddenRows;
+	else delete page.hiddenRows;
 	// Page fields that did not change keep the held objects, so their readers do not re-render.
 	const fields = page as unknown as Record<string, unknown>;
 	const held = live as unknown as Record<string, unknown>;
