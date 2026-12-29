@@ -724,6 +724,15 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		cloud.emitDocument("keyup", { target: textNode, key: "Shift", isTrusted: true });
 		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 1);
 		cloud.emitDocument("mouseup", { target: textNode, button: 0, isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		// A delayed dismissal of one occurrence must not suppress a newer equal-text occurrence.
 		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 2);
+		cloud.page.body.append(Object.assign(cloud.page.createElement("p"), { textContent: "Release notes" }));
+		const secondTextNode = cloud.page.body.children[2]!.firstChild!;
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: "Release", marks: [] } });
+		cloud.page.getSelection()!.setBaseAndExtent(secondTextNode, 0, secondTextNode, 7);
+		cloud.emitDocument("selectionchange", { target: cloud.page });
+		cloud.context({ comments: { on: true, picking: false, select: true, pending: null, marks: [] } });
+		cloud.emitDocument("keyup", { target: secondTextNode, key: "Shift", isTrusted: true });
+		expect(sent("ao/commentPick")).toHaveLength(picksBeforeDismissedKeyup + 3);
 	});
 });
