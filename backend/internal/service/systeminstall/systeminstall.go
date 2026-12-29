@@ -1619,7 +1619,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		// also when its local source data is stale. Suggest refreshing the
 		// sources first; if it still fails, the package is gone from the catalog.
 		if plan.Method == "winget" && wingetPackageNotFound(runErr) {
-			message = fmt.Sprintf("winget could not find package %s. Run `winget source update` and retry. If it still fails, the package is no longer in the winget catalog, so install it another way, then choose Verify again. (%v)", plan.Package, runErr)
+			message = fmt.Sprintf("winget could not find package %s. Run `winget source update` and retry. If it still fails, the package is no longer in the winget catalog, so install it another way, then check the installation again. (%v)", plan.Package, runErr)
 		}
 		s.finishAgentJob(job, StatusFailed, out.String(), message, "")
 		return

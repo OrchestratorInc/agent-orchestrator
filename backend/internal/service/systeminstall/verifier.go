@@ -74,7 +74,7 @@ func (v *Verifier) Verify(ctx context.Context, target Target) (VerifyResult, err
 	path, err := v.Resolve(probeCtx, target)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			return VerifyResult{}, errors.Errorf("%s binary identity check timed out after %s (a newly installed CLI can be slow on its first launch; choose Verify again): %w", target, v.timeout, context.DeadlineExceeded)
+			return VerifyResult{}, errors.Errorf("%s binary identity check timed out after %s (a newly installed CLI can be slow on its first launch; check the installation again): %w", target, v.timeout, context.DeadlineExceeded)
 		}
 		return VerifyResult{}, err
 	}
@@ -84,7 +84,7 @@ func (v *Verifier) Verify(ctx context.Context, target Target) (VerifyResult, err
 		// The runner kills the probe at the deadline, so err alone only says
 		// "signal: killed". Name the timeout so the failure is actionable.
 		if ctx.Err() == nil && errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			return result, errors.Errorf("run %s version probe: timed out after %s (a newly installed CLI can be slow on its first launch; choose Verify again): %w", target, v.timeout, context.DeadlineExceeded)
+			return result, errors.Errorf("run %s version probe: timed out after %s (a newly installed CLI can be slow on its first launch; check the installation again): %w", target, v.timeout, context.DeadlineExceeded)
 		}
 		return result, errors.Errorf("run %s version probe: %w", target, err)
 	}

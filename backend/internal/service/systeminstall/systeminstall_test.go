@@ -835,7 +835,7 @@ func TestWingetPackageNotFoundExplainsRecovery(t *testing.T) {
 				t.Fatalf("job = %+v, want failure with original diagnostics", job)
 			}
 			if tc.wantHint {
-				for _, want := range []string{"SST.opencode", "winget source update", "retry", "no longer in the winget catalog", "install it another way", "Verify again", "exit status 0x8a150014"} {
+				for _, want := range []string{"SST.opencode", "winget source update", "retry", "no longer in the winget catalog", "install it another way", "check the installation again", "exit status 0x8a150014"} {
 					if !strings.Contains(job.Error, want) {
 						t.Fatalf("error = %q, want %q", job.Error, want)
 					}

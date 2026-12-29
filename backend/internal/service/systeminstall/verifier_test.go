@@ -113,7 +113,7 @@ func TestVerifierBoundsVersionProbe(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Verify error = %v, want deadline exceeded", err)
 	}
-	for _, want := range []string{"codex version probe", "timed out after 20ms", "Verify again"} {
+	for _, want := range []string{"codex version probe", "timed out after 20ms", "check the installation again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("Verify error = %q, want it to contain %q", err, want)
 		}
@@ -138,7 +138,7 @@ func TestVerifierReportsIdentityResolutionTimeout(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Verify error = %v, want deadline exceeded", err)
 		}
-		for _, want := range []string{"goose binary identity check", "timed out after 20ms", "Verify again"} {
+		for _, want := range []string{"goose binary identity check", "timed out after 20ms", "check the installation again"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("Verify error = %q, want %q", err, want)
 			}
