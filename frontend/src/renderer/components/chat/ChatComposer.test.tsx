@@ -173,7 +173,7 @@ it("never saves what follows /secret in the draft or shares it with others in th
 	const onDraftInput = vi.fn();
 	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-draft", onDraftInput });
 	await typeInLexicalEditor(field, "/secret sk-live-1");
-	expect(onDraftInput).toHaveBeenLastCalledWith("/secret ", expect.any(Number));
+	expect(onDraftInput).toHaveBeenLastCalledWith("/secret ", expect.any(Number), false);
 	expect(JSON.stringify(onDraftInput.mock.calls)).not.toContain("sk-live-1");
 	fireEvent(window, new Event("blur"));
 	expect(readChatSessionDraft("secret-draft").composer.text).toBe("/secret ");
@@ -1065,8 +1065,9 @@ describe("send keys", () => {
 	it("persists a trailing-whitespace edit made after restoring a session draft", async () => {
 		const sessionId = "composer-trailing-whitespace";
 		writeChatComposerText(sessionId, "restored draft");
+		const onDraftInput = vi.fn();
 		const firstView = render(
-			<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} />,
+			<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} draftSessionId={sessionId} />,
 		);
 		const field = screen.getByLabelText("Message the agent");
 		await waitFor(() => expect(composerWireText(field)).toBe("restored draft"));
@@ -1075,6 +1076,7 @@ describe("send keys", () => {
 		await waitFor(() =>
 			expect(readChatSessionDraft(sessionId).composer.text).toBe("restored draft "),
 		);
+		expect(onDraftInput).toHaveBeenCalledWith("restored draft ", expect.anything(), true);
 		firstView.unmount();
 
 		render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} />);
@@ -4864,6 +4866,8 @@ describe("sending a dictated message", () => {
 		const view = render(<ChatComposer onSend={vi.fn()} />);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			expect(screen.getByText("Starting…")).toBeInTheDocument();
+			expect(screen.queryByText("Start speaking")).not.toBeInTheDocument();
 			act(() => { for (const listener of listeners) listener({ type: "listening" }); });
 			expect(screen.getByText("Start speaking")).toBeInTheDocument();
 			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
@@ -5239,10 +5243,13 @@ describe("queue hint while a send waits for its turn", () => {
 
 describe("fresh sessions", () => {
 	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
-		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
+		const onDraftInput = vi.fn();
+		const { field, onSend } = renderComposer({ onDraftInput, freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
 		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Escape" });
 		fireEvent.keyDown(field, { key: "Enter" });
 		await screen.findByText("Your next message starts a fresh session.");
+		expect(onDraftInput).toHaveBeenLastCalledWith("", 0);
 		expect(onSend).not.toHaveBeenCalled();
 		expect(screen.queryByText("Remember the old secret")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));
@@ -5879,7 +5886,7 @@ describe("post-paint snapshot deferral", () => {
 				vi.advanceTimersByTime(0);
 			});
 			expect(onDraftInput).toHaveBeenCalledTimes(1);
-			expect(onDraftInput).toHaveBeenCalledWith("hi", 2);
+			expect(onDraftInput).toHaveBeenCalledWith("hi", 2, false);
 		} finally {
 			rafSpy.mockRestore();
 			cancelSpy.mockRestore();
@@ -5909,7 +5916,7 @@ describe("post-paint snapshot deferral", () => {
 			await act(async () => {
 				fireEvent.keyDown(field, { key: "Enter" });
 			});
-			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length);
+			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length, false);
 			expect(onSend).toHaveBeenCalledTimes(1);
 			expect(onSend.mock.calls[0]?.[0]).toBe("instant send");
 		} finally {
