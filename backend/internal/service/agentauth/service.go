@@ -229,9 +229,12 @@ type Service struct {
 	// signedOutBefore reports, per harness that needs connecting, whether a
 	// fresh check found it signed out when its latest login started.
 	signedOutBefore map[string]bool
-	closed          bool
-	commandContext  func(context.Context, string, ...string) *exec.Cmd
-	loginTimeout    time.Duration
+	// terminalLogins reports, per harness that needs connecting, whether its
+	// latest visible login itself ended signed in.
+	terminalLogins map[string]terminalLogin
+	closed         bool
+	commandContext func(context.Context, string, ...string) *exec.Cmd
+	loginTimeout   time.Duration
 	// loginCommands caches hasLoginCommand's answer per binary file, so a
 	// sign-in does not wait for the CLI's help each time it starts.
 	loginCommandsMu sync.Mutex
@@ -273,7 +276,7 @@ func NewWithAgentResolver(executables ExecutableFinder, agents AgentBinaryResolv
 		// never delays daemon startup. A value the user set there since is
 		// left in place.
 	}
-	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), unclosedConnects: make(map[string]string), signedOutBefore: make(map[string]bool), commandContext: process.CommandContext, loginTimeout: loginLifetime}
+	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), unclosedConnects: make(map[string]string), signedOutBefore: make(map[string]bool), terminalLogins: make(map[string]terminalLogin), commandContext: process.CommandContext, loginTimeout: loginLifetime}
 	if len(republish) > 0 {
 		go s.republishProviderKeys(republish)
 	}
@@ -327,7 +330,11 @@ func (s *Service) Start(ctx context.Context, agentID string) (StartResult, error
 	if !ok {
 		return StartResult{}, apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
 	}
-	return s.start(ctx, plan)
+	result, err := s.start(ctx, plan)
+	if err == nil && plan.Action == ActionLogin && plan.ConnectCommand != "" {
+		s.watchTerminalLogin(ctx, agentID, result.Terminal.HandleID)
+	}
+	return result, err
 }
 
 // Logout opens the fixed native logout flow using the binary sessions launch.
@@ -387,6 +394,8 @@ var (
 const (
 	deviceConnectChecks   = 4
 	signedOutCheckTimeout = 5 * time.Second
+	terminalLoginChecks   = 4
+	terminalLoginWait     = 10 * time.Second
 )
 
 // noteSignedOut records whether agentID is signed out as its login starts. A
@@ -396,6 +405,12 @@ const (
 func (s *Service) noteSignedOut(ctx context.Context, agentID string) {
 	probeCtx, cancel := context.WithTimeout(ctx, signedOutCheckTimeout)
 	defer cancel()
+	s.mu.Lock()
+	if previous, ok := s.terminalLogins[agentID]; ok {
+		previous.stop()
+		delete(s.terminalLogins, agentID)
+	}
+	s.mu.Unlock()
 	auth, ok := s.settledSignInObservation(probeCtx, agentID)
 	signedOut := ok && auth.State == domain.AgentAuthenticationUnauthorized
 	s.mu.Lock()
@@ -410,6 +425,60 @@ func (s *Service) wasSignedOut(agentID string) bool {
 	signedOut := s.signedOutBefore[agentID]
 	delete(s.signedOutBefore, agentID)
 	return signedOut
+}
+
+type terminalLogin struct {
+	signedIn chan bool
+	stop     context.CancelFunc
+}
+
+// watchTerminalLogin checks the sign-in as the visible login ends, so one made elsewhere later does not count.
+func (s *Service) watchTerminalLogin(ctx context.Context, agentID, handleID string) {
+	result := make(chan bool, 1)
+	watchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.loginTimeout+time.Minute)
+	s.mu.Lock()
+	s.terminalLogins[agentID] = terminalLogin{signedIn: result, stop: cancel}
+	s.mu.Unlock()
+	// #nosec G118 -- The bounded login continues after its HTTP request returns.
+	go func() {
+		defer cancel()
+		for alive := true; alive; {
+			if !sleepCtx(watchCtx, deviceConnectPoll) {
+				result <- false
+				return
+			}
+			running, err := s.terminals.IsShellTerminalChildAlive(watchCtx, handleID)
+			alive = err != nil || running
+		}
+		for range terminalLoginChecks {
+			if auth, ok := s.nativeSignInObservation(watchCtx, agentID); ok {
+				result <- auth.State == domain.AgentAuthenticationAuthorized
+				return
+			}
+			sleepCtx(watchCtx, deviceConnectPoll)
+		}
+		result <- false
+	}()
+}
+
+// terminalLoginSignedIn consumes watchTerminalLogin's answer; without one it is false.
+func (s *Service) terminalLoginSignedIn(ctx context.Context, agentID string) bool {
+	s.mu.Lock()
+	login, ok := s.terminalLogins[agentID]
+	delete(s.terminalLogins, agentID)
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	defer login.stop()
+	ctx, cancel := context.WithTimeout(ctx, terminalLoginWait)
+	defer cancel()
+	select {
+	case signedIn := <-login.signedIn:
+		return signedIn
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // connectAfterSignIn connects this computer in the background when the login

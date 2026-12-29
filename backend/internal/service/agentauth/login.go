@@ -1782,8 +1782,8 @@ func (s *Service) recordCompletedLogin(agentID, method string, withdrawFailed bo
 // stops passing the harness an API key saved from its own panel, which would
 // override the new sign-in, and for Claude Code it removes an earlier setup
 // token. The key stays saved for other harnesses. A harness that also needs
-// this computer connected is connected here. It returns the variable whose
-// claim it withdrew, or "".
+// this computer connected is connected here if that login signed the user in.
+// It returns the variable whose claim it withdrew, or "".
 func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, error) {
 	if _, ok := planByAgentID[agentID]; !ok {
 		return "", apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
@@ -1797,7 +1797,7 @@ func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, err
 			return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO could not remove the earlier Claude Code setup token.")
 		}
 	}
-	if planByAgentID[agentID].ConnectCommand != "" {
+	if planByAgentID[agentID].ConnectCommand != "" && s.terminalLoginSignedIn(ctx, agentID) {
 		if release, err := s.reserveLogin(ctx, agentID); err == nil {
 			defer release()
 			s.connectAfterSignIn(ctx, agentID, func() {})

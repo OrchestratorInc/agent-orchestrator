@@ -32,8 +32,8 @@ Settings (in the panel or its terminal) or during first-run setup, AO confirms
 the sign-in and, if the computer is offline, runs it in the background; both
 screens state the access while signing in, and so does Perplexity's own login
 screen. AO does this only when a fresh check found the account signed out as the
-login started: a login can end without approval while an older sign-in still
-passes the check. AO never runs it at any other time unasked, so a
+login started and signed in as it ended: a login can end without approval while
+a sign-in made earlier or elsewhere passes a later check. AO never runs it at any other time unasked, so a
 computer you disconnected stays disconnected: **Connect** in Settings explains
 the access and asks first. Both pass the home folder as `--cwd`, the default
 folder for web sessions, because login terminals run in a folder AO deletes.
