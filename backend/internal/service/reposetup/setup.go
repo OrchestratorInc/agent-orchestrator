@@ -70,9 +70,10 @@ type RepoGap struct {
 type RepoCheck struct {
 	Path string `json:"path"`
 	// Name is the name the repo gets in the bot, and the default GitHub name.
-	Name  string    `json:"name"`
-	Ready bool      `json:"ready"`
-	Gaps  []RepoGap `json:"gaps,omitempty"`
+	Name                string    `json:"name"`
+	Ready               bool      `json:"ready"`
+	HasUncommittedFiles bool      `json:"hasUncommittedFiles,omitempty"`
+	Gaps                []RepoGap `json:"gaps,omitempty"`
 	// Owners are the GitHub accounts a new repository can go under (the
 	// signed-in user first, then their organizations). Empty when GitHub could
 	// not be asked; the app then asks for the owner as text.
@@ -380,6 +381,16 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 		if facts.Kind == FolderUnborn && facts.OriginURL != "" {
 			if err := gitdefault.New("git", nil).CheckUnbornClone(ctx, facts.Path); err != nil {
 				return RepoCheck{}, facts, errors.Errorf("%w: %w", ErrFolderNotInitable, err)
+			}
+			files, err := gitOutput(ctx, facts.Path, "ls-files", "-z", "--cached", "--others", "--directory", "--no-empty-directory")
+			if err != nil {
+				return RepoCheck{}, facts, err
+			}
+			for file := range strings.SplitSeq(files, "\x00") {
+				if file != "" && !osClutter[file] {
+					check.HasUncommittedFiles = true
+					break
+				}
 			}
 			check.Ready = true
 			return check, facts, nil

@@ -703,19 +703,29 @@ func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
 		t.Fatalf("inspect returned an unsafe origin or failed: %v", err)
 	}
 	check, err := svc.CheckRepo(ctx, path)
-	if err != nil || !check.Ready || len(check.Gaps) != 0 || check.Owners != nil {
+	if err != nil || !check.Ready || !check.HasUncommittedFiles || len(check.Gaps) != 0 || check.Owners != nil {
 		t.Fatalf("check = %+v, %v", check, err)
 	}
 	if _, err := svc.PlanRepoSetup(ctx, create); !errors.Is(err, ErrRepoOptionInvalid) {
 		t.Fatalf("plan = %v", err)
 	}
 	result, err := svc.ApplyRepoSetup(ctx, create)
-	if err != nil || !result.Check.Ready || len(result.Steps) != 0 || result.Repository != "" || result.URL != "" {
+	if err != nil || !result.Check.Ready || !result.Check.HasUncommittedFiles || len(result.Steps) != 0 || result.Repository != "" || result.URL != "" {
 		t.Fatalf("stale create = %+v, %v", result, err)
 	}
 	assertStagingUntouched(t, path)
 	if runGit(t, path, "remote", "get-url", "origin") != origin || runGit(t, path, "for-each-ref") != "" {
 		t.Fatal("setup changed origin or created a ref")
+	}
+	empty := t.TempDir()
+	runGit(t, empty, "init", "-b", "trunk")
+	runGit(t, empty, "remote", "add", "origin", origin)
+	if check, err := svc.CheckRepo(ctx, empty); err != nil || !check.Ready || check.HasUncommittedFiles {
+		t.Fatalf("empty clone = %+v, %v", check, err)
+	}
+	writeFile(t, filepath.Join(empty, "local.txt"), "untracked")
+	if check, err := svc.CheckRepo(ctx, empty); err != nil || !check.Ready || !check.HasUncommittedFiles {
+		t.Fatalf("untracked file = %+v, %v", check, err)
 	}
 	seed := t.TempDir()
 	runGit(t, seed, "init", "-b", "trunk")
