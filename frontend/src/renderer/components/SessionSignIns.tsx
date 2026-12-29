@@ -255,7 +255,7 @@ function SignInCard({ signIn, busy, failure, openedInBrowser, onAuthorize, onCon
 				{signIn.problem && !started && !openedInBrowser ? <p className="text-pretty text-foreground">{problemText(signIn.problem, t)}</p> : null}
 				{possible ? (
 					<>
-						<p className="text-pretty text-muted-foreground">{openedInBrowser ? t("signIns.card.inBrowser") : started ? t("signIns.card.started") : t("signIns.card.note", { name: shortName(signIn) })}</p>
+						<p className="text-pretty text-muted-foreground">{openedInBrowser ? t("signIns.card.inBrowser") : started ? t("signIns.card.started") : t(signIn.warnings.includes("untrusted_program") ? "signIns.card.noteUntrusted" : "signIns.card.note", { name: shortName(signIn) })}</p>
 						<SignInWarnings warnings={signIn.warnings} />
 					</>
 				) : null}
@@ -371,7 +371,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onGiveUp, 
 								</div>
 							</div>
 						)}
-						<p>{t("signIns.window.actsAsYou", { name })} {t("signIns.window.passwordHint")}</p>
+						<p>{t("signIns.window.actsAsYou", { name })}{untrusted ? "" : ` ${t("signIns.window.passwordHint")}`}</p>
 						{signIn.kind === "website" ? <p>{t("signIns.window.passkeys")}</p> : null}
 						<SignInWarnings warnings={signIn.warnings.filter((warning) => warning !== "untrusted_program")} />
 						{signIn.problem && !busy ? (

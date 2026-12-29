@@ -53,7 +53,7 @@ export function SignInNeededBanner({ client, inBrowser, orgId, sessionId, versio
 	const name = signInShortName(signIn);
 	const started = OPEN_STATES.includes(signIn.state);
 	const latest = opening?.id === id && (started || opening.updatedAt === updatedAt) ? opening : undefined;
-	const problem = signIn.problem && !started ? PROBLEMS[signIn.problem] ?? "The private window could not open." : undefined;
+	const problem = signIn.problem && !started ? PROBLEMS[signIn.problem] ?? "The sign-in window could not open." : undefined;
 	const authorize = () => {
 		setOpening({ id, updatedAt, state: "busy" });
 		void (async () => {

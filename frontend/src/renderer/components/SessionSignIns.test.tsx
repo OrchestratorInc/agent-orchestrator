@@ -219,15 +219,16 @@ describe("SessionSignIns", () => {
 	});
 
 	it("never calls the window of a program the agent could change private, and shows it only after a yes", async () => {
-		renderSignIns({ state: "open", kind: "app", warnings: ["untrusted_program"] });
-		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		renderSignIns({ state: "asked", kind: "app", warnings: ["untrusted_program"] }, { open: { state: "open" } });
+		expect(await screen.findByTestId("sign-in-card")).not.toHaveTextContent(/private/i);
+		await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 		const dialog = await screen.findByRole("dialog");
 		expect(dialog).toHaveTextContent("it can read what you type into it");
 		expect(screen.queryByTestId("sign-in-screen")).toBeNull();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
 		expect(await screen.findByTestId("sign-in-screen")).toBeVisible();
 		expect(dialog).toHaveTextContent("it can read what you type into it");
-		expect(dialog).not.toHaveTextContent("Private.");
+		expect(dialog).not.toHaveTextContent(/private|Type a password only here/i);
 		expect(within(dialog).queryByRole("checkbox")).toBeNull();
 	});
 
