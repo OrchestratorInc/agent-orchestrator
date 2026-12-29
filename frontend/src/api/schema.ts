@@ -3180,6 +3180,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/needs-you": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what waits for the user in an orchestrator's project, without what they already answered in its chat */
+        get: operations["listProjectNeedsYou"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/orchestrator/ensure-chat": {
         parameters: {
             query?: never;
@@ -5148,6 +5165,23 @@ export interface paths {
         };
         /** List the models the provider offers for a chat session */
         get: operations["listSessionConversationModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/conversation/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the whole output of one activity a page cut to its head and tail */
+        get: operations["getSessionConversationOutput"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7545,6 +7579,23 @@ export interface paths {
         head?: never;
         /** Turn Background CI on or off for this machine */
         patch: operations["updateBackgroundCI"];
+        trace?: never;
+    };
+    "/api/v1/settings/browser-scripts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn agents' browser scripts on or off */
+        patch: operations["updateBrowserScripts"];
         trace?: never;
     };
     "/api/v1/settings/chat-hibernation": {
@@ -11265,6 +11316,14 @@ export interface components {
             models: components["schemas"]["ConversationModelResponse"][];
             selected: components["schemas"]["ConversationTurnSettingsPayload"];
         };
+        ConversationOutputResponse: {
+            /** @description The activity at that sequence. A client checks it is the row it asked about. */
+            id: string;
+            /** @description The whole output. Absent when the activity has no text output. */
+            output?: string;
+            /** Format: int64 */
+            revision: number;
+        };
         ConversationPlanResponse: {
             explanation?: string;
             spansTurns?: boolean;
@@ -11414,6 +11473,7 @@ export interface components {
             state: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
             switchTo?: string;
             usageLimit?: components["schemas"]["ConversationUsageLimitResponse"];
+            userPrompted?: boolean;
         };
         ConversationTurnSettingsPayload: {
             /** @enum {string} */
@@ -12317,6 +12377,9 @@ export interface components {
         ListFollowUpsResponse: {
             followUps: components["schemas"]["FollowUpResponse"][];
         };
+        ListNeedsYouResponse: {
+            items: components["schemas"]["NeedsYouItem"][];
+        };
         ListNotificationsResponse: {
             nextCursor?: string;
             notifications: components["schemas"]["NotificationResponse"][];
@@ -12731,6 +12794,27 @@ export interface components {
         };
         MoveRequestResponse: {
             request: components["schemas"]["MoveRequest"];
+        };
+        NeedsYouItem: {
+            /** @description The chat item that shows a question or permission request. */
+            activityId?: string;
+            id: string;
+            /** @enum {string} */
+            kind: "permission" | "question" | "review" | "merge" | "failed" | "stuck";
+            /** @description How many further questions the question card has. */
+            more?: number;
+            prUrl?: string;
+            sessionId: string;
+            sessionName: string;
+            /**
+             * Format: date-time
+             * @description When it began to wait for the user. Missing when that is not known.
+             */
+            since?: null | string;
+            /** @description The whole text the title is taken from, without a question's choices. */
+            text?: string;
+            /** @description One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind. */
+            title?: string;
         };
         NotificationEnvelope: {
             notification: components["schemas"]["NotificationResponse"];
@@ -14709,6 +14793,8 @@ export interface components {
             archiveOnMerge: boolean;
             /** @description Allow PR event subscriptions and mid-turn CI feedback on this machine. */
             backgroundCi: boolean;
+            /** @description Absent when the connected desktop app has no script engine. Agents can run a whole script in the Browser panel with browser_run (Settings, Browser). Off refuses it and puts every browser command back on agent-browser, from the next command. */
+            browserScripts?: null | boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
             /**
@@ -15476,6 +15562,9 @@ export interface components {
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
         };
         UpdateBackgroundCIRequest: {
+            enabled: null | boolean;
+        };
+        UpdateBrowserScriptsRequest: {
             enabled: null | boolean;
         };
         UpdateChatHibernationRequest: {
@@ -21803,6 +21892,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -21895,6 +21993,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27531,6 +27638,65 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectNeedsYou: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListNeedsYouResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -35477,6 +35643,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationModelsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionConversationOutput: {
+        parameters: {
+            query: {
+                /** @description The activity's conversation sequence, as its page row carries it. */
+                sequence: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOutputResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */
@@ -45487,6 +45724,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateBackgroundCIRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateBrowserScripts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBrowserScriptsRequest"];
             };
         };
         responses: {

@@ -31,7 +31,7 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
-import { OrchestratorModeRow } from "./OrchestratorModeRow";
+import { OrchestratorModeSection } from "./OrchestratorModeSection";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { labelForHost } from "../../lib/host-clients";
 import { cloudHostOrg, LOCAL_HOST } from "../../lib/hosts";
@@ -515,6 +515,8 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 			</SettingsSection>
 
+			<OrchestratorModeSection />
+
 			<SettingsSection title={t("settings.navigation")} grouped>
 				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
 					<Switch
@@ -612,7 +614,6 @@ export function GeneralSettingsSection({
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
-				{developerMode && <OrchestratorModeRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}

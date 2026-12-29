@@ -204,6 +204,18 @@ func FormRequest(schema []byte) (Request, bool) {
 	return request, true
 }
 
+// IsCard reports whether a chat request's stored detail is a secret card.
+func IsCard(detail []byte) bool {
+	var card struct {
+		Schema json.RawMessage `json:"schema"`
+	}
+	if json.Unmarshal(detail, &card) != nil {
+		return false
+	}
+	_, ok := FormRequest(card.Schema)
+	return ok
+}
+
 // Value is one value the user gave, or a 1Password reference to read it from.
 // Shown marks one the card showed while it was typed, such as an email.
 type Value struct {

@@ -56,7 +56,7 @@ func (s *Service) RequestSecret(ctx context.Context, id domain.SessionID, reques
 // that stays in the chat, and its files reach the agent in the user's next message.
 func (c *Controller) RequestSecret(ctx context.Context, request secretrequest.Request, files SecretFiles, wait time.Duration) (secretrequest.Response, error) {
 	message, schema := secretrequest.Form(request)
-	answer, err := c.showQuestion(ctx, &askQuestion{secret: &secretCard{request: request, files: files}}, message, schema, wait)
+	answer, err := c.askAndWait(ctx, &askQuestion{secret: &secretCard{request: request, files: files}}, message, schema, wait)
 	if err != nil {
 		return secretrequest.Response{}, err
 	}

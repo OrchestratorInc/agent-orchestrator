@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 const (
@@ -400,7 +401,8 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 		}
 	}
 	for _, item := range pending {
-		if chat && !hidden && (item.Kind == domain.ActivityKindApproval || item.Secret) {
+		secret := secretrequest.IsCard(item.Detail)
+		if chat && !hidden && (item.Kind == domain.ActivityKindApproval || secret) {
 			continue
 		}
 		note := "It asks: " + item.Summary + "\nRead the question with pending_list and sessionId " + string(rec.ID) +
@@ -409,7 +411,7 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 			note = "It waits for an approval: " + item.Summary + "\nThe user does not see it. Read it with pending_list and sessionId " + string(rec.ID) +
 				". Approve it with pending_respond only when the task or the user's words clearly cover it and this session has full access; otherwise ask the user, or report it to your own parent."
 		}
-		if item.Secret {
+		if secret {
 			note = "It asks for a secret: " + item.Summary + "\nThe user does not see the card. Decline it with pending_respond and sessionId " + string(rec.ID) +
 				", call request_secret yourself, then send it the file's path with session_send. Never ask for the value in chat."
 		}
@@ -419,7 +421,7 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 			if item.Kind == domain.ActivityKindApproval {
 				note = "It waits for an approval: " + item.Summary + "\nTell the user to switch this session to Chat and answer it in the Subagents tab."
 			}
-			if item.Secret {
+			if secret {
 				note = "It asks for a secret: " + item.Summary + "\nTell the user to switch this session to Chat and fill in the card in the Subagents tab. Never ask for the value here."
 			}
 		}

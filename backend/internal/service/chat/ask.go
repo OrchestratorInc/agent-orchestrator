@@ -48,37 +48,15 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 		return askuser.Response{}, err
 	}
 	message, schema := askuser.Form(questions)
-	return c.showQuestion(ctx, &askQuestion{questions: questions}, message, schema, wait)
+	return c.askAndWait(ctx, &askQuestion{questions: questions}, message, schema, wait)
 }
 
-func (c *Controller) showQuestion(ctx context.Context, question *askQuestion, message string, schema map[string]any, wait time.Duration) (askuser.Response, error) {
+func (c *Controller) askAndWait(ctx context.Context, question *askQuestion, message string, schema map[string]any, wait time.Duration) (askuser.Response, error) {
 	requestID := askRequestPrefix + c.newID()
 	question.answered, question.waiting = make(chan askuser.Response, 1), true
-	c.mu.Lock()
-	if c.state == ports.ChatControllerStopped {
-		c.mu.Unlock()
-		return askuser.Response{}, errors.New("the chat is not running")
+	if err := c.showAskQuestion(ctx, requestID, question, message, schema); err != nil {
+		return askuser.Response{}, err
 	}
-	if c.askQuestions == nil {
-		c.askQuestions = map[string]*askQuestion{}
-	}
-	c.askQuestions[requestID] = question
-	providerTurnID := c.pendingTurnID
-	c.mu.Unlock()
-
-	event := ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
-		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
-	}
-	projected, _, err := c.projectEvent(ctx, event)
-	if err != nil || !projected {
-		c.mu.Lock()
-		delete(c.askQuestions, requestID)
-		c.mu.Unlock()
-		return askuser.Response{}, errors.Errorf("show question: %w", cmp.Or(err, errors.New("the chat did not take it")))
-	}
-	c.afterProject(ctx, event, false)
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -97,6 +75,49 @@ func (c *Controller) showQuestion(ctx context.Context, question *askQuestion, me
 	}
 	question.waiting = false
 	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
+}
+
+// AskReport asks the user, in a worker's chat, what its blocked report says. The answer is the worker's next message.
+func (s *Service) AskReport(ctx context.Context, id domain.SessionID, reportID, text string) error {
+	if _, err := s.requireChatSession(ctx, id); err != nil {
+		return err
+	}
+	controller, err := s.Controller(id)
+	if err != nil {
+		return err
+	}
+	questions := []askuser.Question{{Question: text}}
+	message, schema := askuser.Form(questions)
+	return controller.showAskQuestion(ctx, domain.ReportQuestionPrefix+reportID, &askQuestion{questions: questions, announced: true}, message, schema)
+}
+
+func (c *Controller) showAskQuestion(ctx context.Context, requestID string, question *askQuestion, message string, schema map[string]any) error {
+	c.mu.Lock()
+	if c.state == ports.ChatControllerStopped {
+		c.mu.Unlock()
+		return errors.New("the chat is not running")
+	}
+	if c.askQuestions == nil {
+		c.askQuestions = map[string]*askQuestion{}
+	}
+	c.askQuestions[requestID] = question
+	providerTurnID := c.pendingTurnID
+	c.mu.Unlock()
+
+	event := ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
+	}
+	projected, _, err := c.projectEvent(ctx, event)
+	if err != nil || !projected {
+		c.mu.Lock()
+		delete(c.askQuestions, requestID)
+		c.mu.Unlock()
+		return errors.Errorf("show question: %w", cmp.Or(err, errors.New("the chat did not take it")))
+	}
+	c.afterProject(ctx, event, false)
+	return nil
 }
 
 // restoreAskQuestions takes over the ask_user questions left open by an earlier
@@ -188,15 +209,18 @@ func anyAnswerGiven(answers []askuser.Answer) bool {
 
 // closeAskQuestions closes the open ask_user questions when the user sends a
 // message of their own instead of answering. A call still waiting is told the
-// user skipped.
+// user skipped. Any message settles a question about a blocked report.
 func (c *Controller) closeAskQuestions(ctx context.Context, msg ports.ChatUserMessage) {
-	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) ||
-		strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
+	if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
 		return
 	}
+	fromUser := domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser)
 	c.mu.Lock()
 	closed := make([]string, 0, len(c.askQuestions))
 	for requestID, question := range c.askQuestions {
+		if !fromUser && !strings.HasPrefix(requestID, domain.ReportQuestionPrefix) {
+			continue
+		}
 		closed = append(closed, requestID)
 		delete(c.askQuestions, requestID)
 		if question.waiting {
