@@ -49,8 +49,8 @@ export function OrchestratorV2Intro({ open, saving, failed, onTurnOn, onNotNow, 
 				<BotCast />
 				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0")}>
 					<DialogTitle>{t("projectBots.intro.title")}</DialogTitle>
-					<DialogDescription className="text-settings-muted">{t("projectBots.intro.description")}</DialogDescription>
-					<p className="text-control text-settings-muted">{t("projectBots.intro.alsoSwitches")}</p>
+					<DialogDescription className="text-muted-foreground">{t("projectBots.intro.description")}</DialogDescription>
+					<p className="text-control text-muted-foreground">{t("projectBots.intro.alsoSwitches")}</p>
 					{failed ? <p className="text-xs text-error" role="alert">{t("settings.orchestratorModeSaveFailed")}</p> : null}
 				</div>
 				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "border-t-0")}>

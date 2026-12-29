@@ -144,6 +144,18 @@ describe("the Orchestrator V2 offer", () => {
 		expect(fixtures.push).not.toHaveBeenCalled();
 	});
 
+	it("tries again to save the experiment's choice after a failed save", async () => {
+		fixtures.saved.set("ao.experiments", JSON.stringify({ enabled: true, chosen: { "orchestrator-v2": true } }));
+		fixtures.failSaves = true;
+		await launch();
+		expect(shown).toBe(true);
+		fixtures.failSaves = false;
+		await act(async () => { trees.push(create(<Board />)); });
+		fixtures.saved.delete("ao.experiments");
+		await launch();
+		expect(shown).toBe(true);
+	});
+
 	it("keeps V2 off when the experiments' master switch was off", async () => {
 		fixtures.saved.set("ao.experiments", JSON.stringify({ enabled: false, chosen: { "orchestrator-v2": true } }));
 		await launch();

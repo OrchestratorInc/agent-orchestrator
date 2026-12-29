@@ -36,14 +36,16 @@ function experimentWasOn(raw: string | null): boolean {
 
 async function readSaved(): Promise<void> {
 	const saved = await AsyncStorage.getItem(STORAGE_KEY);
-	const next = saved === null ? experimentWasOn(await AsyncStorage.getItem(EXPERIMENTS_KEY)) : saved === "1";
-	if (on !== undefined) return;
-	publish(next);
+	if (saved !== null) {
+		if (on === undefined) publish(saved === "1");
+		return;
+	}
+	if (on === undefined) publish(experimentWasOn(await AsyncStorage.getItem(EXPERIMENTS_KEY)));
 	// The experiments store drops an id it no longer lists the next time it saves.
-	if (saved === null) void AsyncStorage.setItem(STORAGE_KEY, next ? "1" : "0").catch(() => {});
+	await AsyncStorage.setItem(STORAGE_KEY, on ? "1" : "0");
 }
 
-/** Reads the saved choice once; a failed read is tried again next time. */
+/** Reads the saved choice once; a failed read, or a failed save of the old one, is tried again next time. */
 export function loadOrchestratorV2(): Promise<void> {
 	loading ??= readSaved().catch(() => { loading = undefined; });
 	return loading;
