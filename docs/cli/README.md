@@ -790,7 +790,10 @@ branch, issue, or PR-claim options.
 A spawned session's permission mode is `--permission` when given, otherwise
 the project's setting for the role (`<role>.agentConfig.permissions`, then
 `agentConfig.permissions`). `--review` refuses `--permission` and uses an
-Orchestrator-managed mode. A spawn from another session in the same project
+Orchestrator-managed mode. It refuses harnesses that cannot enforce an approval
+gate on reviews (`unreal`, `amp`, `pi`, `prime-agent`, `tau`, `freebuff`,
+`perplexity`, `opencode`, and `opencode-v2`); pass `--harness` with another
+agent instead. A spawn from another session in the same project
 may request an equal or stricter mode, but cannot exceed the project setting.
 When the project sets none, an orchestrator's own approval mode is its worker's
 ceiling and default.
