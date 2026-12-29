@@ -212,6 +212,38 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText("Found it.")).toBeInTheDocument();
 	});
 
+	it("says a mentioned bot answered in a chat not everyone here can open, or that it never got the message", () => {
+		const settled = (extra: object): ConversationActivity => ({
+			kind: "activity", id: "bot", turnId: "t1", sequence: 13, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),
+			summary: "", detail: { event: "bot_reply", botReply: { name: "Nova", projectId: "p-nova", sessionId: "", status: "answered", text: "", mention: "m1", ...extra } },
+		});
+		renderOrchestrator([human("t1", 1, "@Nova ready?"), reply("t1", 1, "Passed on."), settled({ sessionId: "s-nova", private: true })], vi.fn(), [], "worker");
+		expect(screen.getByText("Nova answered in its own chat, which not everyone here can open")).toBeInTheDocument();
+		cleanup();
+		renderOrchestrator([human("t1", 1, "@Nova ready?"), reply("t1", 1, "Passed on."), settled({ status: "failed", reason: "not_delivered" })], vi.fn(), [], "worker");
+		expect(screen.getByText("Not delivered to Nova")).toBeInTheDocument();
+	});
+
+	it("draws a message relayed from another chat, and its answer, as a turn someone asked for", () => {
+		const relayed = { ...automation("t1", 1, "@Nova ready?"), clientMessageId: "orchestrator-mention:1", senderLabel: "Another chat" };
+		renderOrchestrator([relayed, reply("t1", 1, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Another chat")).toBeInTheDocument();
+		expect(screen.getByText("Ready.")).toBeInTheDocument();
+		expect(daemonTurnIds(snapshot([relayed, reply("t1", 1, "Ready.")]))).toEqual(new Set());
+		cleanup();
+		// Named by the chat it came from, it still isn't a worker's message to fold away.
+		const named = { ...relayed, senderLabel: "Ann · Web", senderDisplayName: "Ann · Web", senderSessionId: "s-web", senderProjectId: "p-web" };
+		renderOrchestrator([named, reply("t1", 1, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Ann · Web")).toBeInTheDocument();
+		expect(screen.getByText("Ready.")).toBeInTheDocument();
+		expect(screen.queryByText(/background update/)).not.toBeInTheDocument();
+		cleanup();
+		renderOrchestrator([{ ...relayed, text: "AO TASK TITLE UPDATE @Nova" }, command("t1", 1, 'ao session rename w-1 "Hidden"'), reply("t1", 2, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Another chat")).toBeInTheDocument();
+		// Only AO Cloud's own copy: a person's message can't take the form, and any other automated prompt stays a wake.
+		expect(daemonTurnIds(snapshot([{ ...relayed, clientMessageId: "wake:1" }, reply("t1", 1, "Ready.")]))).toEqual(new Set(["t1"]));
+	});
+
 	it("names a worker the session list does not have from its spawn record", () => {
 		const record = { ...spawnRecord(), detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288", displayName: "Audit usage", harness: "codex", href: "ao://sessions/proj/proj-288" } };
 		renderOrchestrator([automation("t1", 1, "Check current usage."), record, startedReply]);

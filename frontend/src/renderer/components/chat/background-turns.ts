@@ -2,6 +2,7 @@ import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, or
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
+import { isRelayedMention } from "./relayedMention";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
 
 /** The sender AO Cloud names on a pull request's feedback. */
@@ -156,6 +157,7 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	if (lead?.kind !== "message" || lead.role !== "user") return false;
 	// A new orchestrator's kickoff opens a turn whose replies are its hello, meant to show.
 	if (isOrchestratorGreetingNote(lead)) return false;
+	if (isRelayedMention(lead)) return false;
 	// AO Cloud sends all pull request feedback as GitHub, some without the
 	// event it reports (CI passing): it shows as it is, as the event does.
 	if (lead.origin === "automation" && lead.senderLabel === CLOUD_PULL_REQUEST_SENDER) return false;
