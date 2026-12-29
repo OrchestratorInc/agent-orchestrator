@@ -161,6 +161,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const sharedReadAt = useRef(0);
 	const sharedReading = useRef<Promise<void> | null>(null);
 	const meRef = useRef<CloudMe | null>(null);
+	const meReads = useRef(0);
+	const appliedMeRead = useRef(0);
 	// Every async result checks it still belongs to the account and org that asked.
 	const generation = useRef(0);
 	const orgRef = useRef<CloudOrganization | null>(null);
@@ -371,18 +373,23 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 	}, [client, fail]);
 
+	const applyMe = useCallback((next: CloudMe, readId: number) => {
+		if (readId < appliedMeRead.current) return;
+		appliedMeRead.current = readId;
+		meRef.current = next;
+		setMe((current) => keepUnchanged(current, next));
+	}, []);
 	const refreshOffered = useCallback(async () => {
 		const own = generation.current;
 		if (!orgRef.current) return;
+		const readId = ++meReads.current;
 		try {
 			const next = await client.getMe();
-			if (own !== generation.current) return;
-			meRef.current = next;
-			setMe((current) => keepUnchanged(current, next));
+			if (own === generation.current) applyMe(next, readId);
 		} catch (cause) {
 			fail(cause, own);
 		}
-	}, [client, fail]);
+	}, [applyMe, client, fail]);
 	const refreshConnections = useCallback(async () => { await Promise.all([refreshOffered(), readConnections()]); }, [readConnections, refreshOffered]);
 
 	const refreshNotifications = useCallback(async () => {
@@ -441,6 +448,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const resolve = useCallback(async () => {
 		let own = generation.current;
 		setStatus((previous) => (previous === "ready" ? previous : "connecting"));
+		const readId = ++meReads.current;
 		try {
 			const nextMe = await client.getMe();
 			if (own !== generation.current) return;
@@ -467,8 +475,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				setShared(null);
 				setSharedError(null);
 			}
-			meRef.current = nextMe;
-			setMe(nextMe);
+			applyMe(nextMe, readId);
 			setOrg(nextOrg);
 			orgRef.current = nextOrg;
 			setError(null);
@@ -482,7 +489,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, readConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
+	}, [applyMe, client, readConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
 	resolveRef.current = resolve;
 
 	// The account's last board, shown while sign-in and the first reads are

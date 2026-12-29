@@ -706,4 +706,16 @@ describe("CloudProvider", () => {
 		await act(async () => { await latest?.refreshConnections(); });
 		expect(latest?.chatHarnesses).toEqual(["codex"]);
 	});
+
+	it("keeps the newest answer about what Cloud offers when an older read lands last", async () => {
+		await mount();
+		const answers: ((value: ReturnType<typeof me>) => void)[] = [];
+		fixtures.client.getMe.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+		await act(async () => { fixtures.options?.onForbidden?.(); void latest?.refreshConnections(); void latest?.refreshConnections(); await flush(); });
+		expect(answers).toHaveLength(3);
+		await act(async () => { answers[2](me("a", { chatHarnesses: ["codex"] })); await flush(); });
+		await act(async () => { answers[1](me("a", { chatHarnesses: ["codex", "grok"] })); await flush(); });
+		await act(async () => { answers[0](me("a", { chatHarnesses: ["codex", "grok"] })); await flush(); });
+		expect(latest?.chatHarnesses).toEqual(["codex"]);
+	});
 });
