@@ -5137,6 +5137,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/objective-suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the user, in an orchestrator's chat, whether to make a suggested objective its own */
+        post: operations["suggestOrchestratorObjective"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/output": {
         parameters: {
             query?: never;
@@ -6858,6 +6875,23 @@ export interface paths {
         put?: never;
         /** Undo a partially-completed spawn (delete seed row, or kill if spawn output exists) */
         post: operations["rollbackSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/saved-terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the terminal chat an orchestrator had before Orchestrator V2 moved it to Chat */
+        get: operations["getSavedTerminal"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11883,6 +11917,11 @@ export interface components {
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
         };
+        DomainStoppedOrchestratorWork: {
+            sessionId: string;
+            /** Format: date-time */
+            stoppedAt: string;
+        };
         EditConversationMessageRequest: {
             clientMessageId?: string;
             text: string;
@@ -11910,7 +11949,12 @@ export interface components {
             /** @enum {string} */
             purpose: "display" | "launch";
         };
+        EnsureChatOrchestratorInput: {
+            /** @description The terminal's unsent text, as this route returned it in draft, once the caller has saved it for the chat. */
+            keptDraft?: string;
+        };
         EnsureChatOrchestratorResult: {
+            draft?: string;
             reason?: string;
             reasonCode?: string;
             replaced?: boolean;
@@ -12844,6 +12888,7 @@ export interface components {
         };
         OrchestratorIdentity: {
             color?: string;
+            firstFocus?: string;
             name?: string;
             objective?: string;
             objectiveRules?: string;
@@ -12851,6 +12896,7 @@ export interface components {
             prWatch?: boolean;
             prWatchLimit?: number;
             setUp?: boolean;
+            stoppedWork?: components["schemas"]["DomainStoppedOrchestratorWork"];
             v2Marked?: boolean;
         };
         OrchestratorIdentityView: {
@@ -13802,6 +13848,20 @@ export interface components {
             name: string;
             /** @description The file, relative to the session's artifact directory. */
             path: string;
+        };
+        SavedTerminalResponse: {
+            /** @description The width the output was drawn for, when known. */
+            cols?: number;
+            /** @description The terminal's output as it closed, base64. Only with output=true. */
+            data?: string;
+            /** @description The terminal's output was kept as it closed. */
+            kept: boolean;
+            /**
+             * Format: date-time
+             * @description When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+             */
+            movedAt?: null | string;
+            rows?: number;
         };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
@@ -15270,6 +15330,10 @@ export interface components {
             runId: string;
             /** @description Review verdict: approved or changes_requested. */
             verdict: string;
+        };
+        SuggestObjectiveRequest: {
+            objective: string;
+            prWatch?: boolean;
         };
         SwitchSessionAgentAccountRequest: {
             accountId: string;
@@ -27733,7 +27797,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnsureChatOrchestratorInput"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -35277,6 +35345,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationModelsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    suggestOrchestratorObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestObjectiveRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */
@@ -43005,6 +43143,68 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSavedTerminal: {
+        parameters: {
+            query?: {
+                /** @description Include the terminal's output. */
+                output?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTerminalResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

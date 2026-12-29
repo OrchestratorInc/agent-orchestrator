@@ -1148,7 +1148,7 @@ describe("Sessions and orchestrators", () => {
 		expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-c"]);
 	});
 
-	it("lists every orchestrator on this computer and connected machines, however long ago or never messaged", () => {
+	it("lists every orchestrator on this computer and connected machines, however long ago, never messaged or never opened", () => {
 		const messaged = (id: string, at?: string, hostId?: string): WorkspaceSummary => ({
 			...botProject(id),
 			id,
@@ -1156,15 +1156,16 @@ describe("Sessions and orchestrators", () => {
 			...(hostId ? { hostId } : {}),
 			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", ...(at ? { lastUserMessageAt: at } : {}) }],
 		});
+		const unopened = (id: string): WorkspaceSummary => ({ ...botProject(id), id, path: `/tmp/${id}`, identity: { name: id, color: "blue", setUp: false, nameSet: false }, sessions: [] });
 		useSidebarViewStore.setState({ orchestratorProjectIds: null, orchestratorSort: "name", orchestratorActivityAt: { "cloud-mate": Date.parse("2026-03-21T00:00:00Z") } });
 		renderSidebar({
-			workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), { ...botProject("idle"), id: "proj-idle", path: "/tmp/proj-idle", identity: { name: "idle", color: "blue", setUp: false, nameSet: false }, sessions: [] }, { ...messaged("cloud-mate"), kind: "cloud", cloudCreatedByUserId: "teammate" }, { ...messaged("cloud-old"), kind: "cloud" }, { ...messaged("cloud-mine"), kind: "cloud", cloudCreatedByUserId: "user-me" }, adhoc],
+			workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), unopened("proj-idle"), { ...unopened("cloud-idle-mine"), kind: "cloud", cloudCreatedByUserId: "user-me" }, { ...unopened("cloud-idle-mate"), kind: "cloud", cloudCreatedByUserId: "teammate" }, { ...unopened("cloud-idle-nobody"), kind: "cloud" }, { ...unopened("terminal-only"), identity: { name: "terminal-only", color: "blue", setUp: false, nameSet: false, chatUnsupported: true } }, { ...messaged("cloud-mate"), kind: "cloud", cloudCreatedByUserId: "teammate" }, { ...messaged("cloud-old"), kind: "cloud" }, { ...messaged("cloud-mine"), kind: "cloud", cloudCreatedByUserId: "user-me" }, adhoc],
 			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
-			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b")],
+			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b"), { ...unopened("mac-idle"), hostId: "box-b" }, { ...unopened("mac-old-host"), hostId: "box-b", identity: undefined }],
 		});
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mine", "cloud-old", "proj-mac"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-idle", "proj-old", "cloud-idle-mine", "cloud-mine", "cloud-old", "mac-idle", "proj-mac"]);
 		act(() => useSidebarViewStore.getState().touchOrchestrator("cloud-mate", Date.now(), { ensureListed: true }));
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mate", "cloud-mine", "cloud-old", "proj-mac"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-idle", "proj-old", "cloud-idle-mine", "cloud-mate", "cloud-mine", "cloud-old", "mac-idle", "proj-mac"]);
 	});
 
 	it("labels where orchestrators run only once they run in more than one place, with Retry for an offline or unreachable machine", () => {

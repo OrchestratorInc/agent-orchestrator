@@ -385,6 +385,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/exit-agent", c.exitAgent)
 	r.Post("/sessions/{sessionId}/resume-agent", c.resumeAgent)
 	r.Get("/sessions/{sessionId}/interface-transition", c.interfaceTransitionStatus)
+	r.Get("/sessions/{sessionId}/saved-terminal", c.savedTerminal)
 	r.Post("/sessions/{sessionId}/interface-transition", c.startInterfaceTransition)
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
@@ -3518,7 +3519,7 @@ func capActivityText(v string, maxLen int) string {
 // It is separate from SessionService so services that predate V2 need not
 // implement it.
 type OrchestratorChatEnsurer interface {
-	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in sessionsvc.EnsureChatInput) (sessionsvc.EnsureChatResult, error)
 }
 
 // ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
@@ -3529,7 +3530,12 @@ func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *ht
 		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
 		return
 	}
-	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	var in sessionsvc.EnsureChatInput
+	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")), in)
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
 		return

@@ -603,6 +603,9 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
+	if err := os.Remove(m.terminalHistoryPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		m.logger.Warn("remove a deleted session's terminal output", "sessionID", id, "error", err)
+	}
 	m.cleanupChatHost(ctx, id)
 	m.cleanupWalledHome(rec)
 	m.destroyBrowserForceBestEffort(ctx, id)
