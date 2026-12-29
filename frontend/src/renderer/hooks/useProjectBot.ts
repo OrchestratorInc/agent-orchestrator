@@ -211,7 +211,7 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
 				const preferred = selectCloudOrchestratorHarness(connections);
 				const offered = preferred && (cloudAgentOffered(preferred, undefined) ||
-					cloudAgentOffered(preferred, await client.me().then((me) => me.chatHarnesses, () => undefined)));
+					cloudAgentOffered(preferred, (await client.me()).chatHarnesses));
 				const harness = offered ? preferred : undefined;
 				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
 					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
