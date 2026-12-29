@@ -1034,6 +1034,20 @@ func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 	}
 }
 
+func TestARoutinesResultIsToldWithoutTheEllipsisItsWakeEndedWith(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	r.reportAs(workers.started[0], domain.ReportDone, "One PR is failing CI.")
+	r.runDue()
+	r.endWakeTurn("…")
+	if len(r.shown) != 1 || strings.Contains(r.shown[0].Text, "…") || !strings.Contains(r.shown[0].Text+r.shown[0].Detail, "One PR is failing CI.") {
+		t.Fatalf("shown = %+v, want only the routine's result", r.shown)
+	}
+}
+
 func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.addWorkerRoutine("rt_brief", "Morning brief")
@@ -1235,6 +1249,8 @@ func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?", 0},
 		"question tagged ask":      {"[ask] Merge #12?", []string{"[ask] Merge #12?"}, "", 1},
 		"only answer is silent":    {"[silent] The deploy is still running.", []string{"[silent] The deploy is still running."}, "The deploy is still running.", 0},
+		"only answer is ellipsis":  {"…", []string{"…"}, "", 0},
+		"ellipsis, then silent":    {"[silent] The deploy is still running.", []string{"…", "[silent] The deploy is still running."}, "The deploy is still running.", 0},
 		"answered, wake silent":    {"[silent] Nothing else.", []string{"All green.", "[silent] Nothing else."}, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1338,6 +1354,11 @@ func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
 		"now":                      {"[now] The PR is ready.", "", "The PR is ready.", 0},
 		"ask notifies":             {"**[Ask]** Merge the PR?", "", "Merge the PR?", 1},
 		"silent":                   {"[silent] The user asked to hear only of a failure.", "", "", 0},
+		"only an ellipsis":         {"…", "", "", 0},
+		"only three dots":          {"**...**", "", "", 0},
+		"ask with an ellipsis":     {"[ask] …", "", "", 0},
+		"digest with an ellipsis":  {"[digest] ...", "", "", 0},
+		"text ends in an ellipsis": {"Still deploying…", "", "Still deploying…", 0},
 		"no tag is told":           {"The PR is ready.", "", "The PR is ready.", 0},
 		"unknown tag is told":      {"[later] The PR is ready.", "", "[later] The PR is ready.", 0},
 		"repeats an open question": {"**Merge PR #12 to staging or production?**", "Merge PR #12 to staging or production?\nStaging\nProduction", "", 0},

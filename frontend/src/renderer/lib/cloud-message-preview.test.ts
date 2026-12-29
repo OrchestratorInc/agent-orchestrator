@@ -55,4 +55,11 @@ describe("cloudPreviewMessages", () => {
 		const passed = prompt(1, "p", { origin: "automation", senderLabel: "GitHub", displayText: "CI passed on o/r#7" });
 		expect(latestBotMessagePreview(cloudPreviewMessages([passed, reply(2, "p", "Merging it.")], true))?.text).toBe("Merging it.");
 	});
+
+	it("in V2 leaves out a reply or tell of only an ellipsis, except where the user wrote the turn", () => {
+		const said = (events: CloudCpClientEvent[]) => cloudPreviewMessages(events, true).filter((message) => message.role === "assistant").map((message) => message.text);
+		const told = event(4, "chat.activity", { turnId: "w", activity: { detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…" } } } });
+		expect(said([prompt(1, "p", { origin: "automation", senderLabel: "GitHub" }), reply(2, "p", ".."), reply(3, "p", "."), told])).toEqual([]);
+		expect(said([prompt(1, "a"), reply(2, "a", "…")])).toEqual(["…"]);
+	});
 });

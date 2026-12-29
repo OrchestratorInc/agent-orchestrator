@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -605,6 +606,9 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 
 // tellParts splits a tell into its headline and the rest, with the routine results the wake passes on.
 func tellParts(wake openWake, message string) (text, detail string) {
+	if isPlaceholder(message) && len(wake.RoutineResults) > 0 {
+		return domain.SplitTell(strings.Join(wake.RoutineResults, "\n\n"))
+	}
 	text, detail = domain.SplitTell(message)
 	return text, strings.TrimSpace(strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n"))
 }
@@ -1304,8 +1308,8 @@ func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
 	o.mu.Unlock()
 	w.userJoined = joined
 	w.answeredUser = slices.ContainsFunc(said, func(text string) bool {
-		tag, _ := splitTag(text)
-		return tag != DigestMarker && tag != orchestratorv2.SilentTag
+		tag, answer := splitTag(text)
+		return tag != DigestMarker && tag != orchestratorv2.SilentTag && !isPlaceholder(answer)
 	})
 	w.openQuestion, err = o.d.Store.OpenQuestionText(ctx, endedIn)
 	return err
@@ -1340,6 +1344,10 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
 	tag, text := splitTag(reply)
 	switch {
+	case isPlaceholder(text) && (len(w.RoutineResults) == 0 || tag == DigestMarker || tag == orchestratorv2.SilentTag):
+		res.Reason = "ended with only an ellipsis"
+		o.log(w, res)
+		return res, nil
 	case tag == orchestratorv2.SilentTag && w.userJoined && !w.answeredUser && text != "":
 		return o.endUserWake(ctx, w, text, true)
 	case tag == orchestratorv2.SilentTag:
@@ -1422,11 +1430,22 @@ func splitTag(reply string) (string, string) {
 
 func repeatsCard(text, card string) bool { return orchestratorv2.RepeatsCard(text, card) }
 
-// digestLine reports a reply that starts with DigestMarker and the text after it.
+// placeholder is a reply of only an ellipsis, with any Markdown marks around it.
+var placeholder = regexp.MustCompile("^[\\s*_>#~`-]*(?:\\.{3}|…)[.…]*[\\s*_~`]*$")
+
+// isPlaceholder reports text an agent writes to end a wake it has nothing to say in, though no tag says so.
+func isPlaceholder(text string) bool {
+	return placeholder.MatchString(text)
+}
+
+// digestLine reports a reply that starts with DigestMarker and the text after it, or "" for a placeholder.
 func digestLine(reply string) (string, bool) {
 	tag, text := splitTag(reply)
 	if tag != DigestMarker {
 		return "", false
+	}
+	if isPlaceholder(text) {
+		return "", true
 	}
 	return text, true
 }

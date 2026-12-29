@@ -128,6 +128,22 @@ describe("orchestratorV2Items", () => {
 		const items = [ask, marked, review, passed, bare, streaming, ask2, merged];
 		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2"), turn("t3", { state: "running" }), turn("t4")]))).toEqual(ids([ask, ask2, merged]));
 	});
+	it("hides a reply or tell of only an ellipsis, except where the user wrote the turn", () => {
+		const wake = message("user", "daemon", "Why you woke", "t1");
+		const told = tell("t1", "…");
+		const feedback = message("user", "automation", "CI passed on o/r#7", "t2", { senderLabel: "GitHub" });
+		const dots = message("assistant", "provider", "...", "t2");
+		const ask = message("user", "human", "Reply with only an ellipsis.", "t3");
+		const answer = message("assistant", "provider", "…", "t3");
+		const shown = ids(orchestratorV2Items([wake, told, feedback, dots, ask, answer], [turn("t1"), turn("t2"), turn("t3")]));
+		expect(shown).not.toContain(told.id);
+		expect(shown).not.toContain(dots.id);
+		expect(shown.slice(-2)).toEqual(ids([ask, answer]));
+		const steered = message("user", "daemon", "Why you woke", "t4");
+		const before = message("assistant", "provider", "Two PRs are up.", "t4");
+		const asked = activity("system", { event: "steer", text: "How is it going?" }, "t4");
+		expect(ids(orchestratorV2Items([steered, before, asked, message("assistant", "provider", "…", "t4")], [turn("t4")]))).toEqual(ids([before, asked]));
+	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const work = activity("command", { command: "ao status" }, "t1");

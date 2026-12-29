@@ -11,7 +11,7 @@
  * Markdown, HTML or link targets, only its first sentence.
  */
 import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, isDigestReply, isOrchestratorMessage, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
+import { daemonTurnIds, hidesReply, isOrchestratorMessage, isPlaceholderTell, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { findBlocks } from "./chat-find";
@@ -56,11 +56,12 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
 	}
 	const replaced = replacedBotNotices(snapshot.items);
+	const hidden = hidesReply(snapshot.items, daemonTurns);
 	const messages: PreviewableMessage[] = [];
 	for (const recorded of snapshot.items) {
 		if (replaced.has(recorded.id)) continue;
 		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
-		if (!item || (hideWakes && isDigestReply(item))) continue;
+		if (!item || (hideWakes && (hidden(item) || isPlaceholderTell(item)))) continue;
 		if (item.kind === "message") messages.push(item);
 		else if (isOrchestratorMessage(item)) {
 			const tell = item.detail?.orchestratorMessage;

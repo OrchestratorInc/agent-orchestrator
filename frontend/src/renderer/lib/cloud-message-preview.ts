@@ -1,5 +1,5 @@
 import { cloudPullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
-import { opensWithHiddenTag } from "../../../../packages/shared/chat/wake-tags";
+import { isPlaceholderText, opensWithHiddenTag } from "../../../../packages/shared/chat/wake-tags";
 import { isDaemonLead } from "../components/chat/background-turns";
 import type { PreviewableMessage } from "./bot-message-preview";
 import type { CloudCpClientEvent } from "./cloud-cp";
@@ -51,10 +51,13 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 	const lead = new Map<string, boolean>();
 	const deleted = new Set<string>();
 	const tells = new Set<PreviewableMessage>();
+	const written = new Set<string>();
+	const unasked = new Set<PreviewableMessage>();
 	for (const event of events) {
 		const payload = payloadOf(event);
 		const turnId = str(payload.turnId);
 		if (event.type === "chat.user_message" && !lead.has(turnId)) lead.set(turnId, opensWake(event));
+		if (event.type === "chat.user_message" && payload.origin !== "automation") written.add(turnId);
 		if (event.type === "chat.turn_interrupted" && payload.reason === "deleted" && turnId) deleted.add(turnId);
 	}
 	for (const event of events) {
@@ -68,7 +71,7 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 		} else if (event.type === "chat.activity") {
 			const detail = ((payload.activity as Record<string, unknown> | undefined)?.detail ?? {}) as Record<string, unknown>;
 			const told = detail.event === "orchestrator_message" ? detail.orchestratorMessage as Record<string, unknown> | undefined : undefined;
-			if (!told) continue;
+			if (!told || (hideWakes && isPlaceholderText([told.text, told.detail].map(str).join("\n")))) continue;
 			const tell: PreviewableMessage = { role: "assistant", origin: "provider", text: str(told.text), ...at };
 			tells.add(tell);
 			messages.push(tell);
@@ -81,8 +84,9 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 			}
 			const started: PreviewableMessage = { role: "assistant", origin: "provider", text: str(payload.text), ...at };
 			replies.set(key, started);
+			if (!written.has(turnId)) unasked.add(started);
 			messages.push(started);
 		}
 	}
-	return hideWakes ? messages.filter((message) => message.role !== "assistant" || tells.has(message) || !opensWithHiddenTag(message.text, true)) : messages;
+	return hideWakes ? messages.filter((message) => message.role !== "assistant" || tells.has(message) || !(opensWithHiddenTag(message.text, true) || (unasked.has(message) && isPlaceholderText(message.text, true)))) : messages;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
-import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, shownWakeItems } from "./background-turns";
+import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { daemonTurnIds, shownWakeItems, userAwaits } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -102,6 +102,48 @@ describe("a wake the user's message joined", () => {
 	it("keeps the wake hidden when an agent's message joined it", () => {
 		const agent = { ...steer, detail: { ...steer.detail, senderSessionId: "proj-7" } };
 		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);
+	});
+});
+
+describe("a reply of only an ellipsis", () => {
+	const say = (turnId: string, text: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({ ...lead(turnId), id: `${turnId}-${text}`, sequence: 4, role: "assistant", origin: "provider", text, ...extra });
+	const steer: ConversationActivity = {
+		kind: "activity", id: "ask", turnId: "wake", sequence: 3, revision: 0, activityKind: "system", status: "completed",
+		summary: "Status?", createdAt: "2026-12-20T00:00:02Z", detail: { event: "steer", origin: "human", text: "Status?" },
+	};
+	const shown = (items: Parameters<typeof shownWakeItems>[0], state = "completed") =>
+		shownWakeItems(items, state === "running" ? undefined : { state }, daemonTurnIds({ items: [...items], turns: [] })).map((item) => item.id);
+
+	it("is told from text that only holds one, and from a stream that may still become one", () => {
+		for (const text of ["...", "…", " …\n", "**…**", "....", "……", "[now] …"]) expect(isPlaceholderText(text)).toBe(true);
+		for (const text of ["", ".", "..", "…and it passed.", "Wait...", "?", "[…](https://x.dev)", "...\n\nMerged."]) expect(isPlaceholderText(text)).toBe(false);
+		expect(isPlaceholderText("..", true)).toBe(true);
+		expect(isPlaceholderText("...and", true)).toBe(false);
+	});
+
+	it("never shows in a turn AO or GitHub opened, and stays the answer in one the user wrote", () => {
+		const feedback = lead("ci", { senderLabel: "GitHub", text: "CI passed on o/r#7" });
+		expect(shown([feedback, say("ci", "…")])).toEqual(["ci-lead"]);
+		expect(shown([say("ci", "..", { streaming: true })], "running")).toEqual([]);
+		expect(shown([feedback, say("ci", "Merging it…")])).toEqual(["ci-lead", "ci-Merging it…"]);
+		const typed = [lead("you", { origin: "human", text: "Reply with only an ellipsis." }), say("you", "…")];
+		expect(shownWakeItems(typed, { state: "completed" }, new Set())).toBe(typed);
+	});
+
+	it("does not answer the user's message that joined a wake, which keeps its working row until a real reply", () => {
+		const wake = [lead("wake"), say("wake", "Two PRs are up.", { sequence: 2 }), steer, say("wake", "…")];
+		expect(userAwaits(wake, true)).toBe(true);
+		expect(shown(wake, "running")).toEqual(["wake-lead", "ask"]);
+		expect(shown(wake)).toEqual(["wake-lead", "wake-Two PRs are up.", "ask"]);
+		const answered = [...wake, say("wake", "All green.", { sequence: 5 })];
+		expect(userAwaits(answered, true)).toBe(false);
+		expect(shown(answered)).toEqual(["wake-lead", "ask", "wake-All green."]);
+	});
+
+	it("is dropped from a tell recorded before AO left it out, unless the tell says more", () => {
+		const told = (text: string, detail?: string): ConversationActivity => ({ ...steer, id: "told", sequence: 9, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } } });
+		expect(shown([lead("wake"), told("…")])).toEqual([]);
+		expect(shown([lead("wake"), told("…", "Nightly is green.")])).toEqual(["told"]);
 	});
 });
 

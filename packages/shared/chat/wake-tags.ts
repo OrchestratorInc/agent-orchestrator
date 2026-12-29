@@ -2,6 +2,8 @@ const TAGS = ["[now]", "[ask]", "[digest]", "[silent]"];
 const HIDDEN_TAGS = ["[digest]", "[silent]"];
 const LEADING_MARKS = /^[\s*_>#~`-]+/;
 const LEADING_TAG = /^[\s*_>#~`-]*\[(?:now|ask|digest|silent)\](?!\()[*_~`]*\s*/i;
+const ONLY_DOTS = /^[\s*_>#~`-]*(?:\.{3}|…)[.…]*[\s*_~`]*$/;
+const MAY_BECOME_DOTS = /^\s*\.{1,2}$/;
 /** What ask_user returns when the user has not answered in time (backend/pkg/askuser). */
 const UNANSWERED = "The user has not answered yet.";
 
@@ -16,6 +18,12 @@ export function opensWithHiddenTag(text: string, streaming = false): boolean {
 
 export function withoutWakeTag(text: string): string {
 	return text.replace(LEADING_TAG, "");
+}
+
+/** Whether a reply is only an ellipsis, which an agent writes to end a turn it has nothing to say in. While it streams, a start that may still become one counts too. */
+export function isPlaceholderText(text: string, streaming = false): boolean {
+	const said = withoutWakeTag(text);
+	return ONLY_DOTS.test(said) || (streaming && MAY_BECOME_DOTS.test(said));
 }
 
 /** Where a turn left a question card unanswered; what the orchestrator writes after it only repeats the question. */
