@@ -18,7 +18,7 @@ export function readSession(config: ServerConfig, sessionId: string): Promise<Da
 	let request = reads.get(key);
 	if (!request) {
 		request = getSession(config, sessionId).catch(() => {
-			reads.delete(key);
+			if (reads.get(key) === request) reads.delete(key);
 			return null;
 		});
 		if (reads.size >= READS_LIMIT) reads.delete(reads.keys().next().value!);
