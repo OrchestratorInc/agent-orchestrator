@@ -35,6 +35,7 @@ export default function DeviceTestRequestsScreen() {
 	const [manualDeviceId, setManualDeviceId] = useState("");
 	const deviceSetRef = useRef(false);
 	const lastPlatformRef = useRef<string | undefined>(undefined);
+	const refreshSeqRef = useRef(0);
 
 	const refresh = useCallback(async () => {
 		if (!hostId) {
@@ -42,12 +43,15 @@ export default function DeviceTestRequestsScreen() {
 			setRequests([]);
 			return;
 		}
+		const seq = ++refreshSeqRef.current;
 		setLoading(true);
 		setLoadError(null);
 		try {
 			const items = await listHostDeviceTestRequests(hostId);
+			if (seq !== refreshSeqRef.current) return;
 			setRequests(items);
 		} catch {
+			if (seq !== refreshSeqRef.current) return;
 			setRequests([]);
 			setLoadError("Could not load device test requests.");
 		}
@@ -55,6 +59,7 @@ export default function DeviceTestRequestsScreen() {
 		if (cfg) {
 			try {
 				const status = await getDeviceStatus(cfg);
+				if (seq !== refreshSeqRef.current) return;
 				const deviceList = status.devices ?? [];
 				setDevices(deviceList);
 				if (deviceList.length && !deviceSetRef.current) {
@@ -65,6 +70,7 @@ export default function DeviceTestRequestsScreen() {
 				// Host unreachable; owner types the device ID.
 			}
 		}
+		if (seq !== refreshSeqRef.current) return;
 		setLoading(false);
 	}, [hostId, configForHost]);
 
