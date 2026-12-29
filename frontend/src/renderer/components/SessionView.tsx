@@ -854,6 +854,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			orchestratorMode: cloudSessionWorkspace?.cloudOrchestratorMode,
 		}, routeCloudOrgId))
 		: undefined;
+	// An older session's row carries no files; the lookup of it does.
+	const directArtifactFiles = listedSession?.artifactFilesPending ? directCloudSession?.artifactFiles : undefined;
+	const listedWithFiles = listedSession && directArtifactFiles
+		? { ...listedSession, artifactFiles: directArtifactFiles, artifactFilesPending: undefined }
+		: listedSession;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
 	// useWorkspaceSession can return a Cloud result even without a listed project.
@@ -867,7 +872,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const hostUnreachable = Boolean(hostId) && (!remoteBase || HOST_UNREACHABLE_CODES.has(remoteCode));
 	const hostRefused = remoteCode === "BAD_PASSWORD" || remoteCode === "HOST_API_INCOMPATIBLE";
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
-		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
+		: ambiguousRoute ? undefined : listedWithFiles ?? directCloudSession ?? scopedFallback;
 	useReportSessionRead(session, hostId);
 	// The Files review offers only what the session's kind of project has.
 	const remoteSessionProject = useRemoteSessionProject(sessionId, hostId);

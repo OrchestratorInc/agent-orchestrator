@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMemberOrgIds } from "../hooks/useCloudMeUserId";
 import { useRestoreSession } from "../hooks/useRestoreSession";
+import { useCloudSessionSearch, withFoundCloudSessions, type FoundCloudSessions } from "../hooks/useCloudSessionDiscovery";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
 import { apiClient, apiErrorCode } from "../lib/api-client";
@@ -305,11 +306,23 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
 	// snapshot without subscribing this hidden surface to streamed updates.
-	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? NO_WORKSPACES;
+	const loadedWorkspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? NO_WORKSPACES;
 
 	const [view, setView] = useState<PaletteView>({ mode: "root" });
 	const [query, setQuery] = useState("");
 	const [debouncedQuery, setDebouncedQuery] = useState("");
+	const cloudSessionSearch = useCloudSessionSearch(debouncedQuery, isOpen && view.mode === "root");
+	const { scope: cloudScope, sessions: searchedCloudSessions } = cloudSessionSearch;
+	// Kept while typing and while a found session's own actions are open.
+	const [foundCloudSessions, setFoundCloudSessions] = useState<FoundCloudSessions>();
+	useEffect(() => {
+		if (!isOpen) setFoundCloudSessions(undefined);
+		else if (searchedCloudSessions) setFoundCloudSessions({ scope: cloudScope, sessions: searchedCloudSessions });
+	}, [cloudScope, isOpen, searchedCloudSessions]);
+	const workspaces = useMemo(
+		() => withFoundCloudSessions(loadedWorkspaces, foundCloudSessions?.scope === cloudScope ? foundCloudSessions : undefined, cloudSessionSearch.orgId),
+		[cloudScope, cloudSessionSearch.orgId, foundCloudSessions, loadedWorkspaces],
+	);
 	const [debouncedSessionQuery, setDebouncedSessionQuery] = useState("");
 	const [selectedValue, setSelectedValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -800,14 +813,16 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			&& workspace.sessions.some((session) => session.id === sessionId && !session.hostId && !session.cloud)),
 		[workspaces],
 	);
+	// Cloud answers only with chats the person may read, so a session too old to be loaded still has its project.
 	const findCloudChatWorkspace = useCallback(
-		(sessionId: string | undefined) => workspaces.find((workspace) =>
-			workspace.kind === "cloud" && workspace.sessions.some((session) => session.id === sessionId && session.cloud)),
+		(sessionId: string | undefined, projectId: string | undefined) => workspaces.find((workspace) =>
+			workspace.kind === "cloud" && workspace.sessions.some((session) => session.id === sessionId && session.cloud))
+			?? workspaces.find((workspace) => workspace.kind === "cloud" && !workspace.shared && workspace.id === projectId),
 		[workspaces],
 	);
-	// A chat this machine or Cloud holds; Cloud's hits are kept only for sessions listed here.
+	// A chat this machine or Cloud holds; Cloud's hits are kept only for projects listed here.
 	const findChatWorkspace = useCallback(
-		(sessionId: string | undefined) => findLocalChatWorkspace(sessionId) ?? findCloudChatWorkspace(sessionId),
+		(sessionId: string | undefined, projectId: string | undefined) => findLocalChatWorkspace(sessionId) ?? findCloudChatWorkspace(sessionId, projectId),
 		[findCloudChatWorkspace, findLocalChatWorkspace],
 	);
 	const chatItems = useMemo(
@@ -815,10 +830,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			if (!chatSearchEnabled) return [];
 			const hits = [
 				...(chatSearchQuery.data?.results ?? []).filter((hit) => findLocalChatWorkspace(hit.sessionId)),
-				...(cloudReady ? cloudChatSearchQuery.data?.results ?? [] : []).filter((hit) => findCloudChatWorkspace(hit.sessionId)),
+				...(cloudReady ? cloudChatSearchQuery.data?.results ?? [] : []).filter((hit) => findCloudChatWorkspace(hit.sessionId, hit.projectId)),
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
-				const workspace = findChatWorkspace(hit.sessionId);
+				const workspace = findChatWorkspace(hit.sessionId, hit.projectId);
 				const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 				return {
 					title: session?.title,
@@ -1333,7 +1348,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					break;
 				}
 				case "open-chat-message": {
-					const workspace = findChatWorkspace(action.sessionId);
+					const workspace = findChatWorkspace(action.sessionId, action.projectId);
 					if (!workspace || !action.sessionId) {
 						setError(t("command.chatSessionUnavailable"));
 						break;
@@ -1510,7 +1525,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const searching = searchCatchingUp
 		|| (fileSearchEnabled && fileSearchQuery.isFetching)
 		|| (contentSearchEnabled && contentSearchQuery.isFetching)
-		|| (chatSearchEnabled && (chatSearchQuery.isFetching || cloudChatSearchQuery.isFetching));
+		|| (chatSearchEnabled && (chatSearchQuery.isFetching || cloudChatSearchQuery.isFetching))
+		|| cloudSessionSearch.searching;
 	const searchingPastSessions = sessionSearchEnabled && sessionSearchSettled && sessionSearchPending;
 	const fileSearchError = fileSearchActive && !searchCatchingUp && fileSearchQuery.error
 		? (fileSearchQuery.error instanceof Error ? fileSearchQuery.error.message : t("command.searchFilesError"))
@@ -1529,7 +1545,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionSearchError = sessionSearchEnabled && sessionSearchSettled && sessionSearchQuery.error
 		? (sessionSearchQuery.error instanceof Error ? sessionSearchQuery.error.message : t("command.searchSessionsError"))
 		: null;
-	const notices = [...new Set([error, fileSearchError, contentSearchError, chatSearchError, cloudChatSearchError, sessionSearchError].filter((message): message is string => Boolean(message)))];
+	const cloudSessionSearchError = cloudSessionSearch.failed && !searchCatchingUp ? t("command.searchCloudSessionsError") : null;
+	const notices = [...new Set([error, fileSearchError, contentSearchError, chatSearchError, cloudChatSearchError, cloudSessionSearchError, sessionSearchError].filter((message): message is string => Boolean(message)))];
 	const selectedItem = visibleItems.find((item) => item.id === value);
 	useEffect(() => {
 		highlightedRef.current = selectedItem ? { search: searchKey, item: selectedItem } : null;

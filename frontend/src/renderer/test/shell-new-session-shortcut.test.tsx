@@ -2294,6 +2294,23 @@ describe("shell session deep links", () => {
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenNthCalledWith(2, destination));
 	});
 
+	it("opens the exact artifact of an unlisted Cloud session, and only for someone who may read it", async () => {
+		const url = "ao://sessions/proj-cloud/sess-cloud/artifacts/reports/replay%20one.html";
+		const getSession = vi.fn()
+			.mockResolvedValueOnce({ session: { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1", isTerminated: true } })
+			.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
+		useUiStore.setState({ workspaceFileOpenRequest: null });
+		const click = await renderCloudChat(getSession, url);
+		await act(async () => { click(url); });
+		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "sess-cloud"));
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "sess-cloud", path: "reports/replay one.html", source: "artifact" });
+		act(() => useUiStore.setState({ workspaceFileOpenRequest: null }));
+		await act(async () => { click(url); });
+		expect(await screen.findByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps a pending Chat open when Electron delivers an unsupported session route", async () => {
 		const url = "ao://sessions/proj-cloud/sess-cloud";
 		const session = { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1" };

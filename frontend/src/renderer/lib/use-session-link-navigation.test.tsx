@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { noteSettingsNavigation } from "./app-links";
-import { useSessionLinkNavigation } from "./use-session-link-navigation";
+import { SessionLinkFallbackContext, useSessionLinkNavigation } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
 vi.mock("./navigate-to-session", async (original) => ({ ...await original<typeof import("./navigate-to-session")>(), useNavigateToSession: () => mocks.navigate }));
@@ -141,6 +141,19 @@ describe("useSessionLinkNavigation", () => {
 			dismissible: true,
 			dedupeKey: "session-link:error",
 		}));
+	});
+
+	it("hands an artifact link no loaded list resolves to the direct lookup, with its path", () => {
+		const fallback = { open: vi.fn(), cancel: vi.fn() };
+		mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [{ id: "cloud-project" }] });
+		const { result } = renderHook(() => useSessionLinkNavigation(undefined, "cloud"), {
+			wrapper: ({ children }: { children: ReactNode }) => wrapper({ children: <SessionLinkFallbackContext.Provider value={fallback}>{children}</SessionLinkFallbackContext.Provider> }),
+		});
+		const url = "ao://sessions/cloud-project/idle/artifacts/reports/replay.html";
+		act(() => expect(result.current(url)).toBe(true));
+		expect(fallback.open).toHaveBeenCalledExactlyOnceWith(url, true);
+		expect(mocks.restore).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
 	it("does not navigate when the workspace cannot be verified", () => {

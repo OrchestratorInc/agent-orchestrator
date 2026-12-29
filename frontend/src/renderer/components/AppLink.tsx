@@ -4,6 +4,7 @@ import { Copy, ExternalLink, FileText, } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../lib/bridge";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
+import { useCloudPullRequestSessions } from "../hooks/useCloudSessionDiscovery";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { ChatPROwners } from "../hooks/usePullRequestPreview";
 import { canonicalPRUrl } from "../lib/pr-display";
@@ -20,6 +21,14 @@ import { ChatPathMenuContext, ChatPathMenuItems } from "./ChatPathMenu";
 import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 
 export const AppBrowserLinkContext = createContext<((url: string) => void) | undefined>(undefined);
+
+/** Reads a pull request's Cloud sessions while the pointer rests on its link, so its card opens on them. */
+function PullRequestSessionsPreload({ url }: { url: string }) {
+	useCloudPullRequestSessions(url, NO_WORKSPACES);
+	return null;
+}
+
+const NO_WORKSPACES: [] = [];
 
 /** Shared web-link behavior; native fragments and special schemes retain their handlers. */
 export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, inAppOnly, filePath, menuPath, onFileOpen, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
@@ -57,7 +66,9 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	useImperativeHandle(ref, () => anchorRef.current as HTMLAnchorElement);
 	// Gaining or losing a card remounts the anchor, so that re-runs this too.
 	const prUrl = hoverPreview && href ? canonicalPRUrl(href) : undefined;
-	const tracked = Boolean(prUrl && use(ChatPROwners)?.findPR(prUrl));
+	const owners = prUrl ? use(ChatPROwners) : undefined;
+	const tracked = Boolean(prUrl && owners?.findPR(prUrl));
+	const [resting, setResting] = useState(false);
 	useEffect(() => (hasHoverPreview && !tracked ? observeLinkForPreload(anchorRef.current, href, Boolean(prUrl)) : undefined), [hasHoverPreview, href, prUrl, tracked]);
 	const anchor = (
 		<a
@@ -92,10 +103,14 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 		<ContextMenuTrigger asChild>
 			<HoverCardTrigger
 				asChild
+				onPointerEnter={() => setResting(true)}
+				onPointerLeave={() => setResting(false)}
+				onBlur={() => setResting(false)}
 				onFocus={(event) => {
 					// Keyboard focus opens the preview. Focus returning to a clicked
 					// link, as when the window regains focus, must not.
 					if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+					else setResting(true);
 				}}
 			>
 				{anchor}
@@ -140,6 +155,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	return (
 		<HoverCard onOpenChange={setPreviewOpen}>
 			{menu}
+			{resting && owners && prUrl ? <PullRequestSessionsPreload url={prUrl} /> : null}
 			{previewOpen && webLink && !hoverPreview && <LinkPreviewHoverCard url={href} query={previewQuery} onBrowserOpen={openBrowser} />}
 			{previewOpen && hoverPreview?.(previewOpen)}
 		</HoverCard>

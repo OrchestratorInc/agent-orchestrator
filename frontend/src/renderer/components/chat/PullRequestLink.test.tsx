@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { WorkspaceSession } from "../../types/workspace";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
@@ -20,12 +20,29 @@ vi.mock("../../lib/api-client", async (importOriginal) => ({
 	apiClient: { GET: getMock },
 }));
 
+const cloud = vi.hoisted(() => ({ listSessions: vi.fn(), ready: false, org: { id: "org" }, user: "user-a", navigate: vi.fn() }));
+vi.mock("../../hooks/useCloudCp", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useCloudCp")>(),
+	useCloudCp: () => ({ client: cloud, ready: cloud.ready, loading: false, baseUrl: "https://cp.test", userId: cloud.user }),
+}));
+vi.mock("../../hooks/useCloudOrg", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useCloudOrg")>(),
+	useCloudOrg: () => ({ org: cloud.ready ? cloud.org : undefined, ready: cloud.ready, isLoading: false }),
+}));
+vi.mock("../../lib/navigate-to-session", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../lib/navigate-to-session")>(),
+	useNavigateToSession: () => cloud.navigate,
+}));
+
 const PR = "https://github.com/acme/api/pull/12";
 
 afterEach(() => {
 	queryClient.clear();
 	getMock.mockReset();
 	connected.hosts = [];
+	Object.assign(cloud, { ready: false, user: "user-a" });
+	cloud.listSessions.mockReset();
+	cloud.navigate.mockReset();
 });
 
 function seed(url: string, preview: Partial<PullRequestPreview>) {
@@ -262,6 +279,88 @@ describe("pull request links in chat", () => {
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		const rows = within(card).getAllByRole("button").map((row) => row.getAttribute("aria-label"));
 		expect(rows).toEqual([expect.stringContaining("Agent task"), expect.stringContaining("Cloud task"), expect.stringContaining("Studio task")]);
+	});
+
+	describe("Cloud sessions no list has loaded", () => {
+		const cloudRow = (id: string, over: object = {}) => ({
+			id, orgId: "org", projectId: "cloud-project", displayName: id, kind: "worker", harness: "codex", status: "idle",
+			isTerminated: false, createdAt: updatedAt, updatedAt, prs: [fact], ...over,
+		});
+		const open = async () => {
+			seed(PR, {});
+			const view = render(<Chat sessions={[]} />, { wrapper: Wrapper });
+			await userEvent.setup().hover(screen.getByRole("link", { name: "#12, open" }));
+			return { ...view, card: await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 }) };
+		};
+
+		it("lists every live claimant by the pull request itself, and opens the one chosen from the keyboard", async () => {
+			cloud.ready = true;
+			cloud.listSessions.mockResolvedValue({ items: [
+				cloudRow("Idle owner"),
+				cloudRow("Second claimant", { projectId: "unlisted" }),
+				cloudRow("Orchestrator", { kind: "orchestrator" }),
+			] });
+			queryClient.setQueryData(["workspaces"], [{ id: "cloud-project", name: "api", path: "", kind: "cloud", cloudOrgId: "org", sessions: [] }]);
+			const { card } = await open();
+			const rows = await within(card).findAllByRole("button");
+			expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([expect.stringContaining("Idle owner"), expect.stringContaining("Second claimant")]);
+			expect(cloud.listSessions).toHaveBeenCalledExactlyOnceWith("org", { pullRequest: PR, archived: "exclude", limit: 100 }, expect.anything());
+			act(() => rows[1]!.focus());
+			await userEvent.setup().keyboard("{Enter}");
+			expect(cloud.navigate).toHaveBeenCalledWith("unlisted", "Second claimant", undefined);
+		});
+
+		it("asks while the pointer rests on the link, so the card opens on its rows", async () => {
+			cloud.ready = true;
+			cloud.listSessions.mockResolvedValue({ items: [cloudRow("Idle owner")] });
+			seed(PR, {});
+			render(<Chat sessions={[]} />, { wrapper: Wrapper });
+			fireEvent.pointerEnter(screen.getByRole("link", { name: "#12, open" }), { pointerType: "mouse" });
+			await waitFor(() => expect(cloud.listSessions).toHaveBeenCalledTimes(1));
+			expect(screen.queryByTestId("pr-preview-card")).toBeNull();
+			const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+			expect(within(card).getByRole("button", { name: /Idle owner/ })).toBeInTheDocument();
+			expect(cloud.listSessions).toHaveBeenCalledTimes(1);
+		});
+
+		it("takes nothing but the pull request's sessions from a control plane that ignores the filter", async () => {
+			cloud.ready = true;
+			cloud.listSessions.mockResolvedValue({ items: [
+				cloudRow("Other work", { prs: [] }),
+				cloudRow("Other number", { prs: [{ ...fact, url: "https://github.com/acme/api/pull/120", number: 120 }] }),
+				cloudRow("Other repository", { prs: [{ ...fact, url: "https://github.com/acme/api-two/pull/12" }] }),
+				cloudRow("Owner", { prs: [{ ...fact, url: "https://github.com/Acme/API/pull/12" }] }),
+			] });
+			const { card } = await open();
+			expect((await within(card).findAllByRole("button")).map((row) => row.getAttribute("aria-label"))).toEqual([expect.stringContaining("Owner")]);
+		});
+
+		it("says when they could not be checked, and finds them on Retry", async () => {
+			cloud.ready = true;
+			cloud.listSessions.mockRejectedValue(new Error("offline"));
+			queryClient.setQueryData(["workspaces"], [{ id: "project", name: "api", path: "/api", sessions: [worker] }]);
+			const { card } = await open();
+			expect(await within(card).findByText("Some Cloud sessions couldn't be checked.", undefined, { timeout: 3_000 })).toBeInTheDocument();
+			expect(within(card).getByRole("button", { name: /Agent task/ })).toBeInTheDocument();
+			cloud.listSessions.mockResolvedValue({ items: [cloudRow("Idle owner")] });
+			await userEvent.setup().click(within(card).getByRole("button", { name: "Retry" }));
+			expect(await within(card).findByRole("button", { name: /Idle owner/ })).toBeInTheDocument();
+			expect(within(card).queryByText("Some Cloud sessions couldn't be checked.")).toBeNull();
+		});
+
+		it("asks once and says nothing when the organization refuses, and drops them for another account", async () => {
+			cloud.ready = true;
+			cloud.listSessions.mockResolvedValue({ items: [cloudRow("Idle owner")] });
+			const { card, rerender } = await open();
+			await within(card).findByRole("button", { name: /Idle owner/ });
+			const { CloudCpError } = await import("../../lib/cloud-cp/errors");
+			cloud.listSessions.mockReset().mockRejectedValue(new CloudCpError("You do not have access to this organization.", { status: 403, code: "forbidden" }));
+			cloud.user = "user-b";
+			rerender(<Chat sessions={[]} current={{ ...worker, prs: [] }} />);
+			await waitFor(() => expect(cloud.listSessions).toHaveBeenCalledTimes(1));
+			await waitFor(() => expect(within(card).queryAllByRole("button")).toEqual([]));
+			expect(card).not.toHaveTextContent("couldn't be checked");
+		});
 	});
 
 	it("ignores a late standalone preload once the workspace supplies a merge", async () => {

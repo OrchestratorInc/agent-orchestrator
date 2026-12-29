@@ -1,6 +1,7 @@
 import { useContext, useMemo, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
+import { useCloudPullRequestSessions } from "../../hooks/useCloudSessionDiscovery";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
 import { ChatPROwners, usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -13,6 +14,7 @@ import { focusShownSessionPane } from "../../lib/session-pane-target";
 import { getSessionRowIndicator } from "../../lib/session-presentation";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
+import type { WorkspaceSummary } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
 import { CloudMark } from "../CloudMark";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
@@ -20,6 +22,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighligh
 import { prStateIcon } from "../PRPills";
 import { SessionStatusDot } from "../SessionRowStatus";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { HoverCardContent } from "../ui/hover-card";
 import { Pressable } from "../ui/pressable";
 
@@ -103,22 +106,26 @@ const CHECKS = {
 	pending: { icon: CircleDashed, className: "text-muted-foreground", labelKey: "pr.card.checksPending" },
 } as const;
 
+const NO_WORKSPACES: WorkspaceSummary[] = [];
+
 type ClaimantsOf = NonNullable<ContextType<typeof ChatPROwners>>["claimantsOf"];
 
 /**
  * The sessions that claimed the PR, from every list the sidebar keeps fresh
- * (this machine, other machines, Cloud), each a row that opens it.
+ * (this machine, other machines, Cloud) and from Cloud's own lookup of the PR,
+ * each a row that opens it.
  */
 function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: ClaimantsOf }) {
 	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
 	const workspaces = useWorkspaceQuery({ enabled: false }).data;
 	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false }).data;
+	const cloud = useCloudPullRequestSessions(url, workspaces ?? NO_WORKSPACES);
 	const sessions = useMemo(
-		() => claimantsOf(url, [...(workspaces ?? []), ...remoteWorkspaces].flatMap((workspace) => workspace.sessions)),
-		[claimantsOf, remoteWorkspaces, url, workspaces],
+		() => claimantsOf(url, [...[...(workspaces ?? []), ...remoteWorkspaces].flatMap((workspace) => workspace.sessions), ...cloud.sessions]),
+		[claimantsOf, cloud.sessions, remoteWorkspaces, url, workspaces],
 	);
-	if (sessions.length === 0) return null;
+	if (sessions.length === 0 && !cloud.failed) return null;
 	return (
 		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
 			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
@@ -152,6 +159,12 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 					);
 				})}
 			</div>
+			{cloud.failed ? (
+				<div className="flex min-w-0 items-center justify-between gap-2 text-caption leading-4 text-muted-foreground" role="status">
+					<span className="min-w-0">{t("prLink.cloudSessionsUnavailable")}</span>
+					<Button disabled={cloud.retrying} onClick={() => void cloud.retry()} size="xs" type="button" variant="ghost">{t("chat.controller.retry")}</Button>
+				</div>
+			) : null}
 		</div>
 	);
 }

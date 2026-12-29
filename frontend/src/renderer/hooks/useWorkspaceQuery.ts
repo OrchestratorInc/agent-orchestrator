@@ -1070,31 +1070,133 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
+/** The control plane's largest page. A list this long may have more sessions behind it. */
+const CLOUD_SESSION_PAGE_SIZE = 100;
+/** Live sessions past the newest page are read at most this deep; search and pull request lookups reach the rest. */
+const OLDER_CLOUD_SESSION_PAGES = 5;
+export const OLDER_CLOUD_SESSIONS_REFRESH_MS = 5 * 60_000;
+const OLDER_CLOUD_SESSIONS_RETRY_MS = 60_000;
+
+/** The live sessions the polled page leaves out. It shares the list's prefix, so a rename, pin or archive edits both. */
+export const olderCloudSessionsQueryKey = (baseUrl: string, orgId: string, userId: string) =>
+	[...cloudSessionsQueryKey, baseUrl, orgId, userId, "older"] as const;
+
+/** Edits the older sessions already read, without putting off their next refresh. */
+export function updateOlderCloudSessions(queryClient: QueryClient, key: readonly unknown[], update: (sessions: CloudCpSession[]) => CloudCpSession[]): void {
+	const state = queryClient.getQueryState<CloudCpSession[]>(key);
+	if (state?.data) queryClient.setQueryData<CloudCpSession[]>(key, update(state.data), { updatedAt: state.dataUpdatedAt });
+}
+
+/** The time of the oldest session on a full page, or undefined when the page is the whole list. */
+function cloudSessionPageEnd(page: readonly CloudCpSession[]): number | undefined {
+	if (page.length < CLOUD_SESSION_PAGE_SIZE) return undefined;
+	return Math.min(...page.map((session) => Date.parse(session.updatedAt)));
+}
+
+/** The polled page, then the live sessions idle for longer than all of it. A newer one the page lacks is gone. */
+function withOlderCloudSessions(page: CloudCpSession[], older: CloudCpSession[] | undefined): CloudCpSession[] {
+	const end = cloudSessionPageEnd(page);
+	if (end === undefined || !older?.length) return page;
+	const listed = new Set(page.map((session) => session.id));
+	return [...page, ...older.filter((session) => !session.isTerminated && !listed.has(session.id) && Date.parse(session.updatedAt) <= end)];
+}
+
+/** Sessions that other activity pushed off the polled page stay listed, as they were last seen on it. */
+function keepDisplacedCloudSessions(queryClient: QueryClient, key: readonly unknown[], previous: CloudCpSession[] | undefined, page: CloudCpSession[]): void {
+	const end = cloudSessionPageEnd(page);
+	if (!previous || end === undefined) return;
+	const listed = new Set(page.map((session) => session.id));
+	const dropped = previous.filter((session) => !listed.has(session.id));
+	if (dropped.length === 0) return;
+	const ids = new Set(dropped.map((session) => session.id));
+	updateOlderCloudSessions(queryClient, key, (older) => [
+		...dropped.filter((session) => Date.parse(session.updatedAt) <= end),
+		...older.filter((session) => !ids.has(session.id)),
+	]);
+}
+
+/** Sessions active since the polled page was read are newer than all of it: they join it until its next read. */
+function addNewlyActiveCloudSessions(queryClient: QueryClient, key: readonly unknown[], read: CloudCpSession[]): void {
+	const page = queryClient.getQueryData<CloudCpSession[]>(key);
+	const end = page && cloudSessionPageEnd(page);
+	if (!page || end === undefined) return;
+	const listed = new Set(page.map((session) => session.id));
+	const active = read.filter((session) => !listed.has(session.id) && Date.parse(session.updatedAt) > end);
+	if (active.length > 0) queryClient.setQueryData<CloudCpSession[]>(key, [...active, ...page]);
+}
+
+async function readOlderCloudSessions(client: Pick<CloudCpClient, "listSessions">, orgId: string, signal: AbortSignal): Promise<CloudCpSession[]> {
+	const sessions = new Map<string, CloudCpSession>();
+	let cursor: string | undefined;
+	// The first page repeats the polled one, less its archived sessions.
+	for (let page = 0; page <= OLDER_CLOUD_SESSION_PAGES; page++) {
+		const response = await client.listSessions(orgId, { limit: CLOUD_SESSION_PAGE_SIZE, archived: "exclude", cursor }, { signal });
+		for (const session of response.items) if (!sessions.has(session.id)) sessions.set(session.id, session);
+		cursor = response.page?.hasMore ? response.page.nextCursor : undefined;
+		if (!cursor) break;
+	}
+	return [...sessions.values()];
+}
+
 export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
+	const queryClient = useQueryClient();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
+	const olderKey = olderCloudSessionsQueryKey(baseUrl, orgId ?? "", userId);
+	const pageKey = [...cloudSessionsQueryKey, baseUrl, orgId ?? ""];
 	const list = useQuery({
-		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? ""],
+		queryKey: pageKey,
 		enabled: options.enabled !== false && ready && orgId !== undefined,
 		subscribed: options.subscribed,
 		retry: 1,
 		// A provisioning sandbox changes state without a client action, so poll to
 		// reflect requested -> running -> ready the same way local sessions stream.
 		refetchInterval: 5000,
-		queryFn: async (): Promise<CloudCpSession[]> => {
+		queryFn: async ({ queryKey }): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();
-			const response = await client.listSessions(orgId, { limit: 100 });
+			const response = await client.listSessions(orgId, { limit: CLOUD_SESSION_PAGE_SIZE });
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
+			keepDisplacedCloudSessions(queryClient, olderKey, queryClient.getQueryData<CloudCpSession[]>(queryKey), response.items);
 			return applyOptimisticCloudSessionTitles(response.items, readStartedAt);
 		},
 	});
+	const older = useQuery<CloudCpSession[]>({
+		queryKey: olderKey,
+		enabled: options.enabled !== false && ready && orgId !== undefined && cloudSessionPageEnd(list.data ?? []) !== undefined,
+		subscribed: options.subscribed,
+		retry: 1,
+		// Many surfaces read this list and many actions invalidate it. Only the
+		// interval below reads the older pages again.
+		staleTime: "static",
+		retryOnMount: false,
+		refetchInterval: ({ state }) => {
+			const due = state.status === "error"
+				? Math.max(state.errorUpdatedAt, state.dataUpdatedAt) + OLDER_CLOUD_SESSIONS_RETRY_MS
+				: state.dataUpdatedAt + OLDER_CLOUD_SESSIONS_REFRESH_MS;
+			return Math.max(1000, due - Date.now());
+		},
+		queryFn: async ({ queryKey, signal }): Promise<CloudCpSession[]> => {
+			if (orgId === undefined) return [];
+			const readStartedAt = renameReadStarted();
+			const before = queryClient.getQueryData<CloudCpSession[]>(queryKey);
+			const read = await readOlderCloudSessions(client, orgId, signal);
+			addNewlyActiveCloudSessions(queryClient, pageKey, read);
+			// Sessions pushed off the polled page during the read are newer than it.
+			const now = queryClient.getQueryData<CloudCpSession[]>(queryKey) ?? [];
+			const changed = new Map(now.filter((session) => !before?.includes(session)).map((session) => [session.id, session]));
+			return applyOptimisticCloudSessionTitles([...changed.values(), ...read.filter((session) => !changed.has(session.id))], readStartedAt);
+		},
+	});
+	const listData = list.data;
+	const olderData = older.data;
+	const sessions = useMemo(() => listData && withOlderCloudSessions(listData, olderData), [listData, olderData]);
 	// The list carries only an artifact count. Each session's files are read in
 	// their own query, once per artifact version, without holding up the list.
 	// An archived session's are read too: its artifacts stay listed until the
-	// person deletes them.
+	// person deletes them. An older session's are read when it is opened.
 	const withFiles = (list.data ?? []).filter((session) => (session.artifactCount ?? 0) > 0);
 	const fileData = useQueries({
 		queries: withFiles.map((session) => ({
@@ -1115,16 +1217,16 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 	// A rename in flight shows from the commit that closes its editor.
 	const renameVersion = useOptimisticRenamesVersion();
 	const data = useMemo(() => {
-		if (list.data === undefined) return undefined;
+		if (sessions === undefined) return undefined;
 		const read = new Map(withFiles.map((session, index) => [session.id, fileData[index]] as const));
-		return applyOptimisticCloudSessionTitles(list.data.map((session) => {
+		return applyOptimisticCloudSessionTitles(sessions.map((session) => {
 			const files = read.get(session.id) ?? lastFiles.current.get(session.id);
 			if (read.get(session.id)) lastFiles.current.set(session.id, read.get(session.id)!);
 			return files && (session.artifactCount ?? 0) > 0 ? { ...session, artifactFiles: files } : session;
 		}));
 		// renameVersion is read outside React by applyOptimisticCloudSessionTitles.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [list.data, fileData, renameVersion]);
+	}, [sessions, fileData, renameVersion]);
 	return withQueryFields(list, { data });
 }
 

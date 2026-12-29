@@ -18,10 +18,11 @@ import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverabl
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
-import { useSessionLinkSource } from "../lib/use-session-link-navigation";
+import { useSessionLinkSource, type SessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
 import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { useLinkedCloudSession, type LinkedCloudSession } from "../hooks/useCloudSessionDiscovery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
@@ -69,11 +70,11 @@ function LoadingCard({ side, align }: CardPlacement) {
 	);
 }
 
-function UnavailableCard({ side, align }: CardPlacement) {
+function UnavailableCard({ side, align, denied }: CardPlacement & { denied?: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
-			<p role="status" className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
+			<p role="status" className="text-xs font-medium text-foreground">{t(denied ? "deepLink.noAccess.sessionTitle" : "session.statusUnavailable")}</p>
 		</HoverCardContent>
 	);
 }
@@ -88,6 +89,26 @@ function ErrorCard({ side, align }: CardPlacement) {
 			</div>
 		</HoverCardContent>
 	);
+}
+
+/** Why a link has no session to show: still being read, refused, not readable just now, or not there. */
+function MissingSessionCard({ source, linked, ...placement }: { source: SessionLinkSource; linked: LinkedCloudSession } & CardPlacement) {
+	if (source.isLoading || linked.isLoading) return <LoadingCard {...placement} />;
+	if (source.isError || linked.failed) return <ErrorCard {...placement} />;
+	return <UnavailableCard {...placement} denied={linked.denied} />;
+}
+
+/** The linked session from the chat's own list, or read from Cloud by its id when that list lacks it or its files. */
+function useLinkedSession(target: { projectId: string; sessionId: string } | undefined, sourceHostId: string | undefined, sourceKind: "cloud" | undefined, files: boolean) {
+	const source = useSessionLinkSource(sourceHostId, sourceKind);
+	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
+	const listed = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	const onHost = Boolean(sourceHostId && sourceHostId !== LOCAL_HOST);
+	// A project of this computer or a paired one holds no Cloud session.
+	const mayBeCloud = !onHost && (sourceKind === "cloud" || !workspace);
+	const linked = useLinkedCloudSession(target, mayBeCloud && source.ready && (listed ? files && Boolean(listed.artifactFilesPending) : true));
+	const session = listed && !(files && listed.artifactFilesPending) ? listed : linked.session;
+	return { source, linked, session, remote: onHost || Boolean(session?.cloud) || sourceKind === "cloud" };
 }
 
 function statusDot(session: WorkspaceSession, orchestratorV2: boolean) {
@@ -190,9 +211,7 @@ export function SessionLinkPreviewCard({
 	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
 } & SessionLinkPreview) {
 	const target = parseSessionLink(href);
-	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
-	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	const { source, linked, session } = useLinkedSession(target, sourceHostId, sourceKind, false);
 	const dismiss = useHoverCardDismiss();
 	if (session) {
 		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
@@ -213,9 +232,7 @@ export function SessionLinkPreviewCard({
 			</HoverCardContent>
 		);
 	}
-	if (source.isLoading) return <LoadingCard side={side} align={align} />;
-	if (source.isError) return <ErrorCard side={side} align={align} />;
-	return <UnavailableCard side={side} align={align} />;
+	return <MissingSessionCard source={source} linked={linked} side={side} align={align} />;
 }
 
 const ARTIFACT_EXCERPT_CHARS = 480;
@@ -426,13 +443,11 @@ export function ArtifactLinkPreviewCard({
 }) {
 	const { t } = useTranslation();
 	const target = parseArtifactLink(href);
-	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
-	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	const { source, linked, session, remote } = useLinkedSession(target, sourceHostId, sourceKind, true);
 	const artifact = target ? artifactAtPath(session?.artifactFiles, target.path) : undefined;
 	if (session && artifact) return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
-			<ArtifactCardBody artifact={artifact} session={session} remote={sourceKind === "cloud" || Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
+			<ArtifactCardBody artifact={artifact} session={session} remote={remote} />
 		</HoverCardContent>
 	);
 	if (session) return (
@@ -440,7 +455,5 @@ export function ArtifactLinkPreviewCard({
 			<p role="status" className="text-sm font-medium text-foreground">{t("artifactLink.unavailable")}</p>
 		</HoverCardContent>
 	);
-	if (source.isLoading) return <LoadingCard />;
-	if (source.isError) return <ErrorCard />;
-	return <UnavailableCard />;
+	return <MissingSessionCard source={source} linked={linked} />;
 }

@@ -23,6 +23,7 @@ const workspaceSubscriptionMock = vi.hoisted(() => vi.fn());
 const sessionHostMock = vi.hoisted(() => vi.fn());
 const cloudChatSearchMock = vi.hoisted(() => vi.fn());
 const cloudMeMock = vi.hoisted(() => vi.fn());
+const cloudListSessionsMock = vi.hoisted(() => vi.fn());
 const cloudUser = vi.hoisted(() => ({ id: "user-1", baseUrl: "https://cloud.example.test" }));
 const createProjectFlowMock = vi.hoisted(() => ({
 	props: null as null | {
@@ -137,7 +138,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: { searchChats: cloudChatSearchMock, me: cloudMeMock },
+		client: { searchChats: cloudChatSearchMock, me: cloudMeMock, listSessions: cloudListSessionsMock },
 		ready: true,
 		baseUrl: cloudUser.baseUrl,
 		userId: cloudUser.id,
@@ -152,7 +153,8 @@ vi.mock("../hooks/useAllArtifacts", () => ({
 	},
 }));
 
-vi.mock("../hooks/useWorkspaceQuery", () => ({
+vi.mock("../hooks/useWorkspaceQuery", async (importOriginal) => ({
+	...await importOriginal<typeof import("../hooks/useWorkspaceQuery")>(),
 	useWorkspaceQuery: (options: { subscribed?: boolean }) => {
 		useSyncExternalStore(subscribeCtx, ctxVersion);
 		workspaceSubscriptionMock(options);
@@ -334,6 +336,7 @@ beforeEach(() => {
 	workspaceSubscriptionMock.mockReset();
 	sessionHostMock.mockReset();
 	cloudChatSearchMock.mockReset().mockResolvedValue({ results: [] });
+	cloudListSessionsMock.mockReset().mockResolvedValue({ items: [] });
 	cloudMeMock.mockReset().mockResolvedValue({ user: { id: "cp-user" }, organizations: [{ id: "org-member" }] });
 	cloudUser.id = "user-1";
 	cloudUser.baseUrl = "https://cloud.example.test";
@@ -1546,6 +1549,32 @@ describe("CommandPalette PR and review actions", () => {
 				: { data: { results: [], total: 0, coverage: { state: "ready" } } });
 		});
 		afterEach(() => { ctx.workspaces = kept; });
+
+		it("finds an idle Cloud session no list has loaded, once, and opens it with the keyboard", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("own", "org-member", false)];
+			const row = { id: "idle", orgId: "org-member", projectId: "own", displayName: "Rework billing export", kind: "worker", harness: "codex", status: "idle", isTerminated: false, createdAt: "2026-01-10T00:00:00Z", updatedAt: "2026-01-10T00:00:00Z", prs: [] };
+			cloudListSessionsMock.mockResolvedValue({ items: [row, { ...row, id: "own-worker", displayName: "own chat" }, { ...row, id: "elsewhere", projectId: "unlisted" }] });
+			renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			const input = await screen.findByPlaceholderText(/search sessions/i);
+			fireEvent.change(input, { target: { value: "billing export" } });
+			expect(await screen.findAllByText(rowTitle("Rework billing export"), {}, { timeout: 2_000 })).toHaveLength(1);
+			expect(cloudListSessionsMock).toHaveBeenCalledExactlyOnceWith("org-member", { q: "billing export", limit: 50 }, expect.anything());
+			// It arrived above a highlighted chat, which keeps Enter until the person moves.
+			fireEvent.keyDown(input, { key: "ArrowUp" });
+			fireEvent.keyDown(input, { key: "Enter" });
+			await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "own", sessionId: "idle" } })));
+		});
+
+		it("asks for a pasted pull request exactly, and says when Cloud could not be searched", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("own", "org-member", false)];
+			cloudListSessionsMock.mockRejectedValue(new Error("offline"));
+			renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "https://github.com/Acme/App/pull/872" } });
+			expect(await screen.findByText("Could not search older Cloud sessions.", {}, { timeout: 4_000 })).toBeInTheDocument();
+			expect(cloudListSessionsMock).toHaveBeenCalledWith("org-member", { pullRequest: "https://github.com/acme/app/pull/872", limit: 50 }, expect.anything());
+		});
 
 		it("never asks an organization that only shared a project, and still opens local and shared results from the keyboard", async () => {
 			ctx.workspaces = [...kept, cloudWorkspace("guest", "org-guest", true)];

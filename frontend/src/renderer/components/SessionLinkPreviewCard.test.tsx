@@ -9,6 +9,10 @@ import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, artifactExcerpt, markd
 
 const mocks = vi.hoisted(() => ({ source: vi.fn(), artifactFile: vi.fn(), dismiss: vi.fn() }));
 
+const linked = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("../hooks/useCloudSessionDiscovery", () => ({
+	useLinkedCloudSession: (_target: unknown, enabled: boolean) => enabled ? linked.read() : { isLoading: false, denied: false, failed: false },
+}));
 vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
@@ -68,6 +72,10 @@ function workspace(worker: WorkspaceSession): WorkspaceSummary {
 function source(overrides: Partial<SessionLinkSource> = {}): SessionLinkSource {
 	return { ready: true, isLoading: false, isError: false, workspaces: [], ...overrides };
 }
+
+beforeEach(() => {
+	linked.read.mockReset().mockReturnValue({ isLoading: false, denied: false, failed: false });
+});
 
 describe("SessionLinkPreviewCard", () => {
 	beforeEach(() => {
@@ -367,5 +375,30 @@ describe("ArtifactLinkPreviewCard", () => {
 
 		expect(screen.getByRole("status")).toHaveTextContent("Artifact unavailable");
 		expect(mocks.artifactFile).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["the file, read by the session's id", { session: session({ cloud: { orgId: "org-1" }, artifactFiles: [artifact()] }) }, "plan.md"],
+		["a file the session does not have", { session: session({ cloud: { orgId: "org-1" }, artifactFiles: [] }) }, "Artifact unavailable"],
+		["a session the person may not open", { denied: true }, "You don't have access to this session"],
+		["a read that failed", { failed: true }, "Could not load sessions"],
+	])("shows %s, for a Cloud session no list has loaded", (_name, answer, text) => {
+		mocks.source.mockReturnValue(source());
+		linked.read.mockReturnValue({ isLoading: false, denied: false, failed: false, ...answer });
+		renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/plans/plan.md" sourceKind="cloud" />);
+		expect(screen.getByText(text, { exact: false })).toBeInTheDocument();
+	});
+
+	it("reads an older session's files, which its row leaves out, and never asks Cloud about another machine's link", () => {
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ cloud: { orgId: "org-1" }, artifactFilesPending: true }))] }));
+		linked.read.mockReturnValue({ isLoading: false, denied: false, failed: false, session: session({ cloud: { orgId: "org-1" }, artifactFiles: [artifact()] }) });
+		const href = "ao://sessions/project-a/worker-367/artifacts/plans/plan.md";
+		const { unmount } = renderWithQuery(<ArtifactLinkPreviewCard href={href} sourceKind="cloud" />);
+		expect(screen.getByText("plan.md")).toBeInTheDocument();
+		unmount();
+		linked.read.mockClear();
+		mocks.source.mockReturnValue(source());
+		renderWithQuery(<ArtifactLinkPreviewCard href={href} sourceHostId="box-a" />);
+		expect(linked.read).not.toHaveBeenCalled();
 	});
 });

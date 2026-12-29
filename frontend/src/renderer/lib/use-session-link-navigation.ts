@@ -107,7 +107,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		const resolved = resolveSessionLink(url, source.workspaces);
-		if (!resolved && !artifact && !remoteHostId && fallback) {
+		if (!resolved && !remoteHostId && fallback) {
 			// Even when the worker is off the first page, its project can
 			// distinguish an owned Cloud link from a same-ID machine session.
 			fallback.open(url, sourceKind === "cloud" && source.workspaces.some((entry) => entry.id === target.projectId));
