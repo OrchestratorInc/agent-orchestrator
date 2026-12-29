@@ -1,15 +1,11 @@
 package codexappserver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -19,6 +15,8 @@ import (
 )
 
 var _ ports.ChatInputResponder = (*conversation)(nil)
+
+const skipNoticeText = "Skipping this question — please continue without an answer."
 
 type parkedInput struct {
 	codexreader.Form
@@ -261,14 +259,9 @@ func inputDeliveryError(err error) error {
 }
 
 type asyncQuestion struct {
-	parked         *parkedInput
-	sending        bool
-	attempt        int
-	steerTurn      string
-	steerDetail    []byte
-	steerMessageID string
-	steerAccepted  bool
-	steerEchoed    bool
+	parked  *parkedInput
+	sending bool
+	attempt int
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
@@ -318,32 +311,44 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		c.mu.Unlock()
 		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
 	}
-	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if question.steerTurn != "" && !bytes.Equal(question.steerDetail, detail) {
-		c.mu.Unlock()
-		return true, errors.Errorf("%w: the previous answer's delivery is unconfirmed", ports.ErrChatDecisionNotOffered)
-	}
-	if response.AllowSteer && question.steerTurn == "" && c.activeTurn != "" && c.activeTurn == question.parked.Params.TurnID {
-		question.steerTurn = c.scopedID(c.activeTurn)
-		question.steerDetail = detail
-		question.steerMessageID = ports.ChatInputAnswerPrefix + "question-steer:" + uuid.NewString()
-	}
-	steerTurn, attempt, steerID := question.steerTurn, question.attempt, question.steerMessageID
-	if response.Action != ports.ChatInputActionAccept && steerTurn == "" {
-		delete(c.asyncQuestions, requestID)
-		c.mu.Unlock()
+	if response.Action != ports.ChatInputActionAccept {
 		detail, _ := json.Marshal(map[string]any{"action": response.Action})
-		c.emitAsyncResolution(requestID, detail)
-		return true, nil
+		steerTurn := ""
+		if response.Action == ports.ChatInputActionDecline && response.AllowSteer &&
+			c.activeTurn != "" && c.activeTurn == question.parked.Params.TurnID {
+			steerTurn = c.scopedID(c.activeTurn)
+		}
+		if steerTurn == "" {
+			delete(c.asyncQuestions, requestID)
+			c.mu.Unlock()
+			c.emitAsyncResolution(requestID, detail)
+			return true, nil
+		}
+		question.sending = true
+		attempt := question.attempt
+		c.mu.Unlock()
+		return true, &ports.ChatInputAnswerMessage{
+			Text:        skipNoticeText,
+			Attempt:     attempt,
+			SteerTurnID: steerTurn,
+			FinishSend: func(error) {
+				c.mu.Lock()
+				if c.asyncQuestions[requestID] != question {
+					c.mu.Unlock()
+					return
+				}
+				delete(c.asyncQuestions, requestID)
+				c.mu.Unlock()
+				c.emitAsyncResolution(requestID, detail)
+			},
+		}
 	}
 	question.sending = true
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	c.mu.Unlock()
-	text := "I skipped the question."
-	if response.Action == ports.ChatInputActionAccept {
-		text = question.parked.AnswerText(reply)
-	}
 	return true, &ports.ChatInputAnswerMessage{
-		Text: text, Attempt: attempt, SteerTurnID: steerTurn, SteerMessageID: steerID,
+		Text:    question.parked.AnswerText(reply),
+		Attempt: question.attempt,
 		FinishSend: func(err error) {
 			c.mu.Lock()
 			if c.asyncQuestions[requestID] != question {
@@ -356,62 +361,15 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 				var unwritten *unwrittenFrameError
 				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten) {
 					question.attempt++
-					question.steerTurn, question.steerDetail, question.steerMessageID = "", nil, ""
-					question.steerEchoed = false
-				} else if steerID != "" && question.steerEchoed {
-					delete(c.asyncQuestions, requestID)
-					c.mu.Unlock()
-					c.emitAsyncResolution(requestID, detail)
-					return
 				}
 				c.mu.Unlock()
 				return
-			}
-			if steerID != "" {
-				question.steerAccepted = true
-				if !question.steerEchoed {
-					c.mu.Unlock()
-					return
-				}
 			}
 			delete(c.asyncQuestions, requestID)
 			c.mu.Unlock()
 			c.emitAsyncResolution(requestID, detail)
 		},
 	}
-}
-
-func (c *conversation) acknowledgeSteeredQuestion(n notification, threadID string) {
-	if n.Method != codexproto.MethodItemCompleted || threadID != c.threadID {
-		return
-	}
-	var event struct {
-		TurnID string `json:"turnId"`
-		Item   struct {
-			Type     string `json:"type"`
-			ClientID string `json:"clientId"`
-		} `json:"item"`
-	}
-	if json.Unmarshal(n.Params, &event) != nil || event.Item.Type != string(codexproto.ThreadItemTypeUserMessage) ||
-		!strings.HasPrefix(event.Item.ClientID, ports.ChatInputAnswerPrefix+"question-steer:") {
-		return
-	}
-	c.mu.Lock()
-	for id, question := range c.asyncQuestions {
-		if question.steerMessageID != event.Item.ClientID || question.steerTurn != c.scopedID(event.TurnID) {
-			continue
-		}
-		question.steerEchoed = true
-		if question.sending && !question.steerAccepted {
-			break
-		}
-		delete(c.asyncQuestions, id)
-		detail := question.steerDetail
-		c.mu.Unlock()
-		c.emitAsyncResolution(id, detail)
-		return
-	}
-	c.mu.Unlock()
 }
 
 // closeAsyncQuestions cancels unanswered questions when a human starts a turn.

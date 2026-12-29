@@ -2352,7 +2352,7 @@ func (s *Service) ResolveInput(
 		return err
 	}
 	if asMessage.SteerTurnID != "" {
-		return controller.steerInputAnswer(ctx, requestID, asMessage)
+		return controller.steerInputAnswer(ctx, requestID, response, asMessage)
 	}
 	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
 	if err == nil {
@@ -2373,7 +2373,7 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 		return err
 	}
 	if asMessage.SteerTurnID != "" {
-		return controller.steerInputAnswer(ctx, requestID, asMessage)
+		return controller.steerInputAnswer(ctx, requestID, response, asMessage)
 	}
 	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
 	if err == nil {

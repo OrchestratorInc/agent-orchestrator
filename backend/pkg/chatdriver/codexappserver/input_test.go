@@ -630,126 +630,6 @@ func TestUserInputOtherPreservesOptionAndNote(t *testing.T) {
 	}
 }
 
-func TestAsyncQuestionSteersOnlyItsOwnTurn(t *testing.T) {
-	for _, active := range []string{"asking-turn", "successor"} {
-		t.Run(active, func(t *testing.T) {
-			c := &conversation{activeTurn: active, providerScopeID: "scope", threadID: "thread"}
-			_, ok := c.parkAsyncQuestion(notification{
-				Method: codexproto.MethodItemCompleted,
-				Params: json.RawMessage(`{"threadId":"thread","turnId":"asking-turn","item":{"type":"agentMessage","id":"q","questions":[{"title":"Choose","options":["Green"]}]}}`),
-			}, "thread")
-			if !ok {
-				t.Fatal("question was not parked")
-			}
-			response := ports.ChatInputResponse{AllowSteer: true, Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Green"}}
-			_, err := c.resolveAsyncQuestion("q", response)
-			var answer *ports.ChatInputAnswerMessage
-			if !errors.As(err, &answer) {
-				t.Fatalf("resolve = %v", err)
-			}
-			if active == "successor" {
-				if answer.SteerTurnID != "" {
-					t.Fatalf("successor was selected: %q", answer.SteerTurnID)
-				}
-				return
-			}
-			if answer.SteerTurnID != c.scopedID(active) {
-				t.Fatalf("target = %q", answer.SteerTurnID)
-			}
-			answer.FinishSend(ports.ErrChatReplyUnconfirmed)
-			_, err = c.resolveAsyncQuestion("q", response)
-			var retry *ports.ChatInputAnswerMessage
-			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt || retry.SteerTurnID != answer.SteerTurnID || retry.SteerMessageID != answer.SteerMessageID {
-				t.Fatalf("uncertain retry changed its delivery identity: %v", err)
-			}
-			retry.FinishSend(ports.ErrChatReplyUndelivered)
-			_, err = c.resolveAsyncQuestion("q", response)
-			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt+1 || retry.SteerMessageID == answer.SteerMessageID {
-				t.Fatalf("definitive refusal did not allow a fresh attempt: %v", err)
-			}
-		})
-	}
-}
-
-func TestSteeredQuestionNeedsTheMatchingEchoAndAcceptedReceipt(t *testing.T) {
-	for _, echoFirst := range []bool{false, true} {
-		c := &conversation{providerScopeID: "scope", threadID: "thread", events: make(chan ports.ChatEvent, 2)}
-		c.asyncQuestions = map[string]*asyncQuestion{"q": {
-			sending:   true,
-			steerTurn: c.scopedID("asking-turn"), steerMessageID: ports.ChatInputAnswerPrefix + "question-steer:generated",
-			steerDetail: []byte(`{"action":"accept"}`),
-		}}
-		ack := func(turn, client string) {
-			event := notification{
-				Method: codexproto.MethodItemCompleted,
-				Params: json.RawMessage(`{"turnId":"` + turn + `","item":{"type":"userMessage","clientId":"` + client + `"}}`),
-			}
-			c.acknowledgeSteeredQuestion(event, "thread")
-		}
-		ack("asking-turn", "input-answer:q")
-		ack("successor", ports.ChatInputAnswerPrefix+"question-steer:generated")
-		if c.asyncQuestions["q"].steerEchoed {
-			t.Fatal("unrelated echo matched the question")
-		}
-		if echoFirst {
-			ack("asking-turn", ports.ChatInputAnswerPrefix+"question-steer:generated")
-			if c.asyncQuestions["q"] == nil || !c.asyncQuestions["q"].steerEchoed {
-				t.Fatal("echo settled before receipt")
-			}
-			continue
-		}
-		c.asyncQuestions["q"].steerAccepted = true
-		ack("asking-turn", ports.ChatInputAnswerPrefix+"question-steer:generated")
-		select {
-		case event := <-c.events:
-			if event.Kind != ports.ChatEventInputResolved || event.RequestID != c.scopedID("q") {
-				t.Fatalf("resolution = %+v", event)
-			}
-		default:
-			t.Fatal("matching echo did not resolve accepted answer")
-		}
-	}
-}
-
-func TestSteeredAnswerSettlesOnEchoAfterUncertainDelivery(t *testing.T) {
-	for _, echoFirst := range []bool{false, true} {
-		c := &conversation{activeTurn: "asking-turn", threadID: "thread", events: make(chan ports.ChatEvent, 2)}
-		if _, ok := c.parkAsyncQuestion(notification{
-			Method: codexproto.MethodItemCompleted,
-			Params: json.RawMessage(`{"threadId":"thread","turnId":"asking-turn","item":{"type":"agentMessage","id":"q","questions":[{"title":"Choose","options":["Green"]}]}}`),
-		}, "thread"); !ok {
-			t.Fatal("question was not parked")
-		}
-		response := ports.ChatInputResponse{AllowSteer: true, Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Green"}}
-		_, err := c.resolveAsyncQuestion("q", response)
-		var answer *ports.ChatInputAnswerMessage
-		if !errors.As(err, &answer) || answer.SteerTurnID == "" {
-			t.Fatalf("resolve = %v", err)
-		}
-		echo := func() {
-			c.acknowledgeSteeredQuestion(notification{
-				Method: codexproto.MethodItemCompleted,
-				Params: json.RawMessage(`{"turnId":"asking-turn","item":{"type":"userMessage","clientId":"` + answer.SteerMessageID + `"}}`),
-			}, "thread")
-		}
-		if echoFirst {
-			echo()
-			answer.FinishSend(ports.ErrChatReplyUnconfirmed)
-		} else {
-			answer.FinishSend(ports.ErrChatReplyUnconfirmed)
-			echo()
-		}
-		select {
-		case ev := <-c.events:
-			if ev.Kind != ports.ChatEventInputResolved || ev.RequestID != "q" || !bytes.Contains(ev.Detail, []byte("accept")) {
-				t.Fatalf("unexpected resolution: %+v", ev)
-			}
-		default:
-			t.Fatalf("echo did not settle the uncertain answer (echoFirst=%v)", echoFirst)
-		}
-	}
-}
-
 func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	c := &conversation{host: &HostOptions{}, events: make(chan ports.ChatEvent, 2)}
 	question := notification{
@@ -808,6 +688,98 @@ func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	if len(c.events) != 0 {
 		t.Fatal("next turn settled the question twice")
 	}
+}
+
+func TestSkippedAsyncQuestionSteersIntoTheAskingTurn(t *testing.T) {
+	const askingTurn = "turn-1"
+	question := notification{
+		Method: codexproto.MethodItemCompleted,
+		Params: json.RawMessage(`{"threadId":"t","turnId":"` + askingTurn + `","item":{"type":"agentMessage","id":"q1","text":"Pick one.","questions":[{"title":"Pick one","options":["A","B"]}]}}`),
+	}
+	park := func(t *testing.T) (*conversation, ports.ChatEvent) {
+		t.Helper()
+		c := &conversation{host: &HostOptions{}, events: make(chan ports.ChatEvent, 2)}
+		event, ok := c.parkAsyncQuestion(question, "")
+		if !ok {
+			t.Fatal("question was not parked")
+		}
+		if c.asyncQuestions[event.RequestID].parked.Params.TurnID != askingTurn {
+			t.Fatalf("asking turn = %q", c.asyncQuestions[event.RequestID].parked.Params.TurnID)
+		}
+		return c, event
+	}
+	resolvesLocally := func(t *testing.T, c *conversation, requestID string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("a local skip should resolve, got %v", err)
+		}
+		select {
+		case ev := <-c.events:
+			if ev.Kind != ports.ChatEventInputResolved || ev.RequestID != requestID {
+				t.Fatalf("unexpected resolution: %+v", ev)
+			}
+		default:
+			t.Fatal("local skip did not resolve the card")
+		}
+	}
+	skip := ports.ChatInputResponse{AllowSteer: true, Action: ports.ChatInputActionDecline}
+
+	t.Run("steers while the asking turn runs", func(t *testing.T) {
+		c, event := park(t)
+		c.activeTurn = askingTurn
+		err := c.ResolveInput(context.Background(), event.RequestID, skip)
+		var msg *ports.ChatInputAnswerMessage
+		if !errors.As(err, &msg) || msg.SteerTurnID == "" || msg.Text != skipNoticeText || msg.FinishSend == nil {
+			t.Fatalf("expected a steer-only skip notice, got %v", err)
+		}
+		if msg.SteerTurnID != c.scopedID(askingTurn) {
+			t.Fatalf("steer turn = %q, want the asking turn", msg.SteerTurnID)
+		}
+		if len(c.events) != 0 {
+			t.Fatal("skip settled the card before its delivery was reported")
+		}
+		msg.FinishSend(nil)
+		resolvesLocally(t, c, event.RequestID, nil)
+	})
+
+	t.Run("resolves locally once the asking turn ended", func(t *testing.T) {
+		c, event := park(t)
+		c.activeTurn = ""
+		resolvesLocally(t, c, event.RequestID, c.ResolveInput(context.Background(), event.RequestID, skip))
+	})
+
+	t.Run("resolves locally when a different turn runs", func(t *testing.T) {
+		c, event := park(t)
+		c.activeTurn = "other-turn"
+		resolvesLocally(t, c, event.RequestID, c.ResolveInput(context.Background(), event.RequestID, skip))
+	})
+
+	t.Run("a side skip without steer permission stays local", func(t *testing.T) {
+		c, event := park(t)
+		c.activeTurn = askingTurn
+		resolvesLocally(t, c, event.RequestID, c.ResolveInput(context.Background(), event.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionDecline}))
+	})
+
+	t.Run("a skip after a refused answer uses a fresh message id", func(t *testing.T) {
+		c, event := park(t)
+		c.activeTurn = askingTurn
+		err := c.ResolveInput(context.Background(), event.RequestID, ports.ChatInputResponse{
+			AllowSteer: true, Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "A"},
+		})
+		var answer *ports.ChatInputAnswerMessage
+		if !errors.As(err, &answer) {
+			t.Fatalf("expected an answer message, got %v", err)
+		}
+		answer.FinishSend(ports.ErrChatReplyUndelivered)
+		skipErr := c.ResolveInput(context.Background(), event.RequestID, skip)
+		var msg *ports.ChatInputAnswerMessage
+		if !errors.As(skipErr, &msg) {
+			t.Fatalf("expected a steer-only skip notice, got %v", skipErr)
+		}
+		if msg.UserMessage(event.RequestID).ClientMessageID == answer.UserMessage(event.RequestID).ClientMessageID {
+			t.Fatal("skip reused the refused answer's message id")
+		}
+	})
 }
 
 func TestHostedQuestionRedactsDisplayAndRepliesWithNativeOption(t *testing.T) {

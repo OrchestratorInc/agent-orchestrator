@@ -587,23 +587,24 @@ func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUse
 	}, err
 }
 
-func (c *Controller) steerInputAnswer(ctx context.Context, requestID string, answer *ports.ChatInputAnswerMessage) error {
+func (c *Controller) steerInputAnswer(ctx context.Context, requestID string, response ports.ChatInputResponse, answer *ports.ChatInputAnswerMessage) error {
 	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
 	result, err := c.steerLocked(ctx, answer.UserMessage(requestID), answer.SteerTurnID)
+	c.sendMu.Unlock()
 	if err == nil && result.ProviderTurnID != answer.SteerTurnID {
 		err = ErrSteerDeliveryUncertain
 	}
-	outcome := err
-	switch {
-	case errors.Is(err, ErrNoActiveTurn), errors.Is(err, ErrTurnNotSteerable), errors.Is(err, ErrSteerUnsupported),
-		errors.Is(err, ErrSteerContentUnsupported), errors.Is(err, ErrProviderRefused), errors.Is(err, ErrControllerHandoff):
-		outcome = ports.ErrChatReplyUndelivered
+	var outcome error
+	if errors.Is(err, ErrSteerDeliveryUncertain) {
+		outcome = ports.ErrChatReplyUnconfirmed
+	}
+	if recErr := c.recordInputResponse(context.WithoutCancel(ctx), requestID, response); recErr != nil {
+		outcome = recErr
 	}
 	if answer.FinishSend != nil {
 		answer.FinishSend(outcome)
 	}
-	return err
+	return outcome
 }
 
 func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage, expectedTurnID string) (SteerResult, error) {
@@ -649,9 +650,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage,
 
 	turn, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok || (expectedTurnID != "" && turn != expectedTurnID) {
-		// Nothing is in flight. Reusing the interrupt sentinel keeps one code for
-		// "there is no turn" across every command that needs one; the endpoint says
-		// what to do about it.
+		// Nothing is in flight, or the turn that asked has already moved on.
+		// Reusing the interrupt sentinel keeps one code for "there is no turn"
+		// across every command that needs one; the endpoint says what to do.
 		return c.rejectSteerBeforeDispatch(ctx, msg.ClientMessageID, requestJSON,
 			durableSteerRefusal{
 				kind:           domain.ConversationSteerRejectedNoActiveTurn,

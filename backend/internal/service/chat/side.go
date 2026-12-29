@@ -2112,46 +2112,9 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 	if !ok {
 		return ErrSideProviderUnsupported
 	}
-	steerer, canSteer := runtime.conv.(ports.ChatSteerer)
-	response.AllowSteer = canSteer
 	err := responder.ResolveInput(ctx, requestID, response)
 	var asMessage *ports.ChatInputAnswerMessage
 	if !errors.As(err, &asMessage) {
-		return err
-	}
-	if canSteer && asMessage.SteerTurnID != "" && asMessage.FinishSend != nil {
-		msg := asMessage.UserMessage(requestID)
-		gate := s.sides.submissionGate(sideID)
-		if err := gate.lock(ctx); err != nil {
-			asMessage.FinishSend(ports.ErrChatReplyUndelivered)
-			return err
-		}
-		defer gate.unlock()
-		if _, err := s.sides.ownedSide(ctx, session, sideID); err != nil {
-			asMessage.FinishSend(ports.ErrChatReplyUndelivered)
-			return err
-		}
-		runtime.mu.Lock()
-		active := !runtime.dispatchBlocked && runtime.activeTurnID != "" && runtime.providerTurnID == asMessage.SteerTurnID
-		runtime.mu.Unlock()
-		if len(msg.Text) > 128*1024 || strings.TrimSpace(msg.Text) == "" {
-			asMessage.FinishSend(ports.ErrChatReplyUndelivered)
-			return ErrSideQuestionInvalid
-		}
-		if !active {
-			asMessage.FinishSend(ports.ErrChatReplyUndelivered)
-			return ports.ErrChatNoSteerableTurn
-		}
-		if err := s.store.RecordSessionEngaged(ctx, session, s.now()); err != nil {
-			asMessage.FinishSend(ports.ErrChatReplyUndelivered)
-			return err
-		}
-		_, err := steerer.Steer(ctx, asMessage.SteerTurnID, msg)
-		if _, definitive, _ := classifySteerRejection(err); err != nil && definitive {
-			asMessage.FinishSend(ports.ErrChatReplyUndelivered)
-		} else {
-			asMessage.FinishSend(err)
-		}
 		return err
 	}
 	turn, err := s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
