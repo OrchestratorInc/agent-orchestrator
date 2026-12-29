@@ -21,18 +21,26 @@ it("matches the machine identities on both boards", () => {
 	for (const worker of board.allSessions) {
 		const match = hosted.find((item) => item.hostId === worker.hostId && item.id === worker.id);
 		const project = projects.find(({ project }) => project.hostId === worker.hostId && project.id === worker.projectId)?.project;
+		expect(worker.hostName).toBe(match?.hostName);
+		expect(worker.hostName).toBe(project?.hostName);
 		expect(worker.hostAppearance).toEqual(match?.hostAppearance);
 		expect(worker.hostAppearance).toEqual(project?.hostAppearance);
 		expect(worker.parentSessionId).toBe(project?.identity?.orchestratorId);
 	}
 });
 
-it("omits Cloud on a local-only board", () => {
+it("keeps a custom machine name on both tabs and omits unavailable Cloud", () => {
 	const saved = rows.slice();
 	try {
-		rows.splice(0, rows.length, { ...saved[0]!, hostId: "lab-local" });
+		rows.splice(0, rows.length, { ...saved[0]!, hostId: "lab-local", hostName: "Laptop" });
 		const board = boardFixture();
 		expect(board.cloud).toBeNull();
+		expect(board.hostStates[0]?.name).toBe("Laptop");
+		expect(board.allSessions[0]?.hostName).toBe("Laptop");
+		expect(board.allOrchestrators[0]?.hostName).toBe("Laptop");
+		const project = hostedProjectSections(board.hostStates)[0]?.data[0]?.project;
+		expect(project?.hostName).toBe("Laptop");
+		expect(project?.hostAppearance?.symbol).toBe("laptop");
 		expect(board.allSessions[0]?.hostAppearance?.symbol).toBe("laptop");
 	} finally {
 		rows.splice(0, rows.length, ...saved);

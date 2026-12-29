@@ -47,13 +47,15 @@ export function boardFixture(): ReturnType<typeof useApp> {
 		orchestrators: allOrchestrators.filter((item) => item.hostId === hostId),
 	});
 	const local: HostSnapshot = {
-		...onHost(localId), hostId: localId, name: "Long machine label for QA", appearance: localAppearance,
+		...onHost(localId), hostId: localId,
+		name: rows.find((row) => row.hostId === localId)?.hostName ?? "Long machine label for QA", appearance: localAppearance,
 		config: null, endpoints: [], reach: { phase: "connected", attempting: false }, connection: "open",
 		loading: false, error: null, errorStatus: null, projectsKnown: true, orchestratorId: null,
 		stats: {}, notificationsUnread: 0, lastSyncAt: 0,
 	};
-	const cloud: CloudEnvironment | null = allSessions.some((row) => row.hostId === CLOUD_HOST_ID) ? {
-		...onHost(CLOUD_HOST_ID), hostId: CLOUD_HOST_ID, name: "Cloud", appearance: CLOUD_APPEARANCE, connection: "open",
+	const cloudRow = rows.find((row) => row.hostId === CLOUD_HOST_ID);
+	const cloud: CloudEnvironment | null = cloudRow ? {
+		...onHost(CLOUD_HOST_ID), hostId: CLOUD_HOST_ID, name: cloudRow.hostName, appearance: CLOUD_APPEARANCE, connection: "open",
 	} : null;
 	console.log("Offline board", allSessions.length, allProjects.length, totalMemory);
 	return {
