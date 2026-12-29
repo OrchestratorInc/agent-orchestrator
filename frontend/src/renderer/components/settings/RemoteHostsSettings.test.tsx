@@ -44,6 +44,10 @@ vi.mock("../../lib/api-client", () => ({
 				mobile.status = { ...mobile.status, useTailscale };
 				return { data: mobile.status };
 			}
+			if (path.endsWith("/view-only")) {
+				mobile.status = { ...mobile.status, viewOnly: init?.body?.enabled === true };
+				return { data: mobile.status };
+			}
 			mobile.status = {
 				...mobile.status,
 				enabled: true,
@@ -97,6 +101,7 @@ it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 	remotes.linkAccountHost.mockClear();
 	renderSettings();
 	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
+	expect(screen.queryByText(/adds the computer to your account/)).toBeNull();
 	useAddressForm();
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "https://box-a.example.ts.net" } });
@@ -107,8 +112,9 @@ it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 });
 
 const offAccess = (tailscaleHost: string) => ({ enabled: false, useTailscale: false, noPublicTunnel: false, tailscaleHost, hostId: "h_mini", password: "secret", endpoints: [], securePairing: { active: false, host: "" } });
-const turnOnAccess = async () => {
-	const access = screen.getByRole("switch", { name: "Allow access from your devices" });
+const level = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}`) });
+const turnOnAccess = async (name = "Full access") => {
+	const access = level(name);
 	await waitFor(() => expect(access).toBeEnabled());
 	expect(screen.queryByRole("switch", { name: "Use Tailscale" })).toBeNull();
 	fireEvent.click(access);
@@ -120,7 +126,8 @@ it("shares a pairing link over Tailscale without opening a tunnel first", async 
 	renderSettings();
 	await turnOnAccess();
 	fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
-	expect(mobile.calls.slice(0, 2)).toEqual(["/api/v1/mobile/tailscale", "/api/v1/mobile/enable"]);
+	expect(mobile.calls.slice(0, 3)).toEqual(["/api/v1/mobile/tailscale", "/api/v1/mobile/view-only", "/api/v1/mobile/enable"]);
+	expect(level("Full access")).toBeChecked();
 	expect(screen.getByRole("switch", { name: "Use Tailscale" })).toBeChecked();
 	await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
 	expect(parsePairingLink(clipboard.writeText.mock.calls[0][0])).toEqual({ hostId: "h_mini", name: "Sam’s Mac mini", url: "https://mac-mini.example.ts.net", code: "ABCD-1234" });
@@ -144,14 +151,28 @@ it.each([["", "not_running", false], ["100.64.0.7", "no_certs", false], ["", "no
 	mobile.status = { ...offAccess(host), useTailscale };
 	mobile.tailscaleReason = reason;
 	renderSettings();
-	await turnOnAccess();
+	await turnOnAccess("View only");
 	const internet = await screen.findByRole("button", { name: "Use the internet instead" });
+	expect(screen.queryByText(/opens a Cloudflare tunnel/)).toBeNull();
 	expect(mobile.calls).toEqual(["/api/v1/mobile/tailscale"]);
-	expect(screen.getByRole("switch", { name: "Allow access from your devices" })).not.toBeChecked();
+	expect(level("Off")).toBeChecked();
 	fireEvent.click(internet);
 	expect(await screen.findByRole("button", { name: "Copy link" })).toBeVisible();
-	expect(mobile.calls.slice(1, 3)).toEqual(["/api/v1/mobile/tailscale", "/api/v1/mobile/enable"]);
-	expect(mobile.status.useTailscale).toBe(false);
+	expect(mobile.calls.slice(1, 4)).toEqual(["/api/v1/mobile/tailscale", "/api/v1/mobile/view-only", "/api/v1/mobile/enable"]);
+	expect(mobile.status).toMatchObject({ useTailscale: false, viewOnly: true });
+	expect(level("View only")).toBeChecked();
+	expect(screen.getByText(/address that stays the same after restarts/)).toBeVisible();
+});
+
+it("shows and changes a saved View only level without turning access on again", async () => {
+	account.status = "unauthenticated";
+	mobile.status = { ...offAccess(""), enabled: true, viewOnly: true, endpoints: [{ kind: "tunnel", host: "mac-mini.example.com", port: 443, secure: true }] };
+	renderSettings();
+	await waitFor(() => expect(level("View only")).toBeChecked());
+	fireEvent.click(level("Full access"));
+	await waitFor(() => expect(mobile.status.viewOnly).toBe(false));
+	await waitFor(() => expect(level("Full access")).toBeChecked());
+	expect(mobile.calls.filter((path) => !path.endsWith("/pairing-code"))).toEqual(["/api/v1/mobile/view-only"]);
 });
 
 it("says why there is no link yet, and offers cloudflared when the link is only for the same network", async () => {
@@ -171,6 +192,7 @@ it("says why there is no link yet, and offers cloudflared when the link is only 
 	mobile.status = { ...offAccess(""), enabled: true, endpoints: [lan], tunnel: { supported: false, running: false, ready: false } };
 	renderSettings();
 	expect(await screen.findByText(/works only on the same network/)).toBeVisible();
+	expect(screen.queryByText(/opens a Cloudflare tunnel/)).toBeNull();
 	expect(screen.getByRole("button", { name: "Install cloudflared" })).toBeVisible();
 	expect(screen.getByRole("button", { name: "Copy link" })).toBeVisible();
 });
@@ -191,6 +213,7 @@ it("retries a failed pairing code", async () => {
 it("adds a host from its pairing link alone, and refuses other text", async () => {
 	const field = () => screen.getByRole("textbox", { name: "Pairing link" });
 	renderSettings();
+	expect(screen.getByText(/also adds the computer to your account/)).toBeVisible();
 	fireEvent.change(field(), { target: { value: "https://mac-mini.example.ts.net" } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	expect(await screen.findByRole("alert")).toHaveTextContent("This isn't a pairing link");

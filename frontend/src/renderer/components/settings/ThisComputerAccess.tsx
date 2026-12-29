@@ -15,19 +15,12 @@ import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileSt
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
-import { PairingLinkRows } from "./ThisComputerPairing";
+import { DeviceAccessLevels, PairingLinkRows, setViewOnly, type DeviceAccess } from "./ThisComputerPairing";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
 const CLOUD_ACCESS_LEVELS = ["off", "start", "full"] as const;
-const DEVICE_ACCESS_LEVELS = ["off", "view", "full"] as const;
-type DeviceAccess = (typeof DEVICE_ACCESS_LEVELS)[number];
-
-async function setViewOnly(enabled: boolean) {
-	const changed = await apiClient.POST("/api/v1/mobile/view-only", { body: { enabled } });
-	if (changed.error) throw apiErrorException(changed.error);
-}
 
 async function disableRemoteAccess() {
 	const stopped = await apiClient.POST("/api/v1/mobile/disable");
@@ -240,24 +233,7 @@ export function ThisComputerAccess() {
 				description={
 					<>
 						<span className="block" role="status">{description}</span>
-						<RadioGroup
-							aria-labelledby="device-access-label"
-							className="mt-2"
-							value={pending ?? level}
-							disabled={!loaded || pending !== null}
-							onValueChange={(next) => change(next as DeviceAccess)}
-						>
-							{DEVICE_ACCESS_LEVELS.map((option) => (
-								<label key={option} className="flex items-start gap-2.5">
-									<RadioGroupItem value={option} className="mt-0.5" />
-									<span className="min-w-0">
-										<span className="block text-sm leading-5 text-settings-label">{t(`remote.deviceAccess.${option}`)}</span>
-										<span className="block">{t(`remote.deviceAccess.${option}Description`)}</span>
-										{option === "full" ? <span className="mt-0.5 block text-warning">{t("remote.deviceAccess.fullWarning")}</span> : null}
-									</span>
-								</label>
-							))}
-						</RadioGroup>
+						<DeviceAccessLevels value={pending ?? level} disabled={!loaded || pending !== null} warning={t("remote.deviceAccess.fullWarning")} onChange={change} />
 						{needsConnector ? (
 							<>
 								<span className="mt-1 block">{t("remote.shareThisComputerNeedsCloudflared")}</span>

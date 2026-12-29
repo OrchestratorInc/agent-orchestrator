@@ -8,7 +8,7 @@ import { aoBridge } from "../../lib/bridge";
 import { buildPairingOffer, endpointUrl, PAIRING_LINK_BASE, pairingCodeUrl } from "../../lib/pairing-payload";
 import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
+import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
 import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
@@ -17,7 +17,32 @@ import { setUseTailscale, TailscaleFailureNote, UseTailscaleRow } from "./UseTai
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 const TUNNEL_POLL_MS = 2_000;
-type AccessChange = { enabled: boolean; overInternet?: boolean };
+const DEVICE_ACCESS_LEVELS = ["off", "view", "full"] as const;
+export type DeviceAccess = (typeof DEVICE_ACCESS_LEVELS)[number];
+type AccessChange = { level: DeviceAccess; overInternet?: boolean };
+
+export async function setViewOnly(enabled: boolean) {
+	const { error } = await apiClient.POST("/api/v1/mobile/view-only", { body: { enabled } });
+	if (error) throw apiErrorException(error);
+}
+
+export function DeviceAccessLevels({ value, disabled, warning, onChange }: { value: DeviceAccess; disabled: boolean; warning: string; onChange: (next: DeviceAccess) => void }) {
+	const { t } = useTranslation();
+	return (
+		<RadioGroup aria-labelledby="device-access-label" className="mt-2" value={value} disabled={disabled} onValueChange={(next) => onChange(next as DeviceAccess)}>
+			{DEVICE_ACCESS_LEVELS.map((option) => (
+				<label key={option} className="flex items-start gap-2.5">
+					<RadioGroupItem value={option} className="mt-0.5" />
+					<span className="min-w-0">
+						<span className="block text-sm leading-5 text-settings-label">{t(`remote.deviceAccess.${option}`)}</span>
+						<span className="block">{t(`remote.deviceAccess.${option}Description`)}</span>
+						{option === "full" ? <span className="mt-0.5 block text-warning">{warning}</span> : null}
+					</span>
+				</label>
+			))}
+		</RadioGroup>
+	);
+}
 
 export function ThisComputerPairing() {
 	const { t } = useTranslation();
@@ -34,35 +59,45 @@ export function ThisComputerPairing() {
 	const status = query.data;
 	const refresh = () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
 	const change = useMutation({
-		mutationFn: async ({ enabled, overInternet }: AccessChange) => {
-			if (enabled) {
+		mutationFn: async ({ level, overInternet }: AccessChange) => {
+			if (level !== "off" && !status?.enabled) {
 				const failure = await setUseTailscale(!overInternet);
 				if (failure && (failure.reason !== "not_installed" || status?.tailscaleHost || status?.useTailscale)) return failure;
 				if (!failure) await refresh();
 			}
-			const { error } = await apiClient.POST(enabled ? "/api/v1/mobile/enable" : "/api/v1/mobile/disable");
+			if (level !== "off") {
+				await setViewOnly(level === "view");
+				if (status?.enabled) return null;
+			}
+			const { error } = await apiClient.POST(level === "off" ? "/api/v1/mobile/disable" : "/api/v1/mobile/enable");
 			if (error) throw apiErrorException(error);
 			return null;
 		},
 		onSettled: refresh,
 	});
 
-	const on = change.isPending ? change.variables.enabled : status?.enabled === true;
-	const viaTailscale = status?.useTailscale || (!status?.enabled && status?.tailscaleHost);
+	const current: DeviceAccess = !status?.enabled ? "off" : status.viewOnly ? "view" : "full";
+	const level = change.isPending ? change.variables.level : current;
+	const on = level !== "off";
+	const requested = change.variables?.level ?? "full";
+	const movingAddress = Boolean(status?.enabled && !status.useTailscale && !status.tunnel?.fixed && tunnelUrl(status));
+	const opensTunnel = status && !status.enabled && !status.useTailscale && !status.tailscaleHost && !change.data;
 	const failure = change.error ?? query.error;
 
 	return (
 		<SettingsSection title={t("remote.thisComputer")} grouped>
 			<SettingsRow
-				label={t("remote.shareThisComputer")}
+				label={<span id="device-access-label">{t("remote.shareThisComputer")}</span>}
 				description={
 					<>
 						<span className="block">{t("remote.pairThisComputerDescription")}</span>
-						{status && !viaTailscale ? <span className="mt-1 block">{t("remote.pairThisComputerTunnel")}</span> : null}
+						{opensTunnel ? <span className="mt-1 block">{t("remote.pairThisComputerTunnel")}</span> : null}
+						{movingAddress ? <span className="mt-1 block">{t("mobile.signInForFixedAddress")}</span> : null}
+						<DeviceAccessLevels value={level} disabled={!status || change.isPending} warning={t("remote.deviceAccess.fullWarningPaired")} onChange={(next) => change.mutate({ level: next })} />
 						{change.data ? (
-							<span className="mt-1 block" role="alert">
-								<TailscaleFailureNote failure={change.data} onRetry={() => change.mutate({ enabled: true })}>
-									<Button type="button" variant="quiet" size="sm" onClick={() => change.mutate({ enabled: true, overInternet: true })}>
+							<span className="mt-3 block" role="alert">
+								<TailscaleFailureNote failure={change.data} onRetry={() => change.mutate({ level: requested })}>
+									<Button type="button" variant="quiet" size="sm" onClick={() => change.mutate({ level: requested, overInternet: true })}>
 										{t("remote.pairOverInternet")}
 									</Button>
 								</TailscaleFailureNote>
@@ -71,14 +106,7 @@ export function ThisComputerPairing() {
 						{failure ? <span className="mt-1 block text-error" role="alert">{failure.message}</span> : null}
 					</>
 				}
-			>
-				<Switch
-					aria-label={t("remote.shareThisComputer")}
-					checked={on}
-					disabled={!status || change.isPending}
-					onCheckedChange={(enabled) => change.mutate({ enabled })}
-				/>
-			</SettingsRow>
+			/>
 			{on && status && (status.useTailscale || (status.enabled && status.tailscaleHost)) ? <UseTailscaleRow /> : null}
 			{on && status?.enabled ? <PairingLinkRows status={status} description={t("remote.pairingLinkDescription")} /> : null}
 		</SettingsSection>

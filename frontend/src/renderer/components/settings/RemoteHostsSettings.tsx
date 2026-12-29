@@ -290,7 +290,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		    the grouped card and pick up the card's dividers. */}
 		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
-				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}</p>
+				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}{signedIn && !editing ? ` ${t("remote.addJoinsAccount")}` : ""}</p>
 				{pasting ? (
 					<SettingsRow label={t("remote.pairingLink")}><Input aria-label={t("remote.pairingLink")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setLink(event.target.value)} required value={link} /></SettingsRow>
 				) : (
