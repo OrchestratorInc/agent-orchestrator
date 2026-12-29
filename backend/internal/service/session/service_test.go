@@ -1610,6 +1610,7 @@ func TestGetWorkspaceFileBlobRejectsUnknownSide(t *testing.T) {
 
 func TestWorkspaceFilesIncludeCommittedBranchDiffAgainstRecordedBase(t *testing.T) {
 	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "branch", "-M", "main")
 	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 	runGit(t, repo, "switch", "-c", "ao/work")
 	writeWorkspaceFile(t, repo, "README.md", "hello\ncommitted change\n")
