@@ -223,11 +223,11 @@ func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.Se
 	return nil
 }
 
-func (s *recordingSpawner) SetAutomationModel(_ context.Context, _ domain.SessionID, model, effort, _ string) error {
+func (s *recordingSpawner) SetAutomationModel(_ context.Context, _ domain.SessionID, model, effort, clientMessageID, _ string) error {
 	if len(s.clientIDs) > 0 {
 		return errors.New("model set after the prompt")
 	}
-	s.models = append(s.models, model+"/"+effort)
+	s.models = append(s.models, model+"/"+effort+"/"+clientMessageID)
 	return s.modelErr
 }
 
@@ -803,8 +803,8 @@ func TestContinueSessionAppliesTheSavedModel(t *testing.T) {
 			if err := svc.Tick(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
-			if len(spawner.models) != 1 || spawner.models[0] != "opus/high" {
-				t.Fatalf("models = %v, want opus/high once", spawner.models)
+			if len(spawner.models) != 1 || spawner.models[0] != "opus/high/run-2" {
+				t.Fatalf("models = %v, want opus/high/run-2 once", spawner.models)
 			}
 			if len(spawner.sent["session-1"]) != tc.sent || len(spawner.calls) != tc.spawns {
 				t.Fatalf("sent=%v spawns=%d", spawner.sent, len(spawner.calls))

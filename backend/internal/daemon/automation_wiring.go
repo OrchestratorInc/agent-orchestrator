@@ -53,8 +53,8 @@ type automationSessions struct {
 	chat    *chatsvc.Service
 }
 
-func (s automationSessions) SetAutomationModel(ctx context.Context, id domain.SessionID, model, effort, ownerID string) error {
-	return s.WithAutomationOwner(ctx, id, ownerID, func() error { return s.chat.SetModel(ctx, id, model, effort) })
+func (s automationSessions) SetAutomationModel(ctx context.Context, id domain.SessionID, model, effort, clientMessageID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error { return s.chat.SetModel(ctx, id, model, effort, clientMessageID) })
 }
 
 func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
