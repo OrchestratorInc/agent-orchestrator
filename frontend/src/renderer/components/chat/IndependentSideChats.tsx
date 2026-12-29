@@ -2080,6 +2080,13 @@ export function useIndependentSideChats(
 	// Like the main chat, the transcript shows answered requests and the pending
 	// ones wait beside the composer, where the reader acts on them.
 	const questionDock = useRef<HTMLDivElement>(null);
+	const attachQuestions = useCallback((dock: HTMLDivElement) => {
+		questionDock.current = dock;
+		return () => {
+			questionDock.current = null;
+			if (dock.contains(document.activeElement)) setFocusKey((key) => key + 1);
+		};
+	}, []);
 	const pendingInteractions = (snapshot?.side.id === activeId ? snapshot?.activities ?? [] : []).filter(
 		(activity) =>
 			activity.status === "pending" &&
@@ -2486,7 +2493,7 @@ export function useIndependentSideChats(
 							</div>
 						) : null}
 						{!readOnly && pendingInteractions.length ? (
-							<div ref={questionDock} className="shrink-0 px-4 pb-2">
+							<div ref={attachQuestions} className="shrink-0 px-4 pb-2">
 								<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
 									{pendingInteractions.map(renderPendingInteraction)}
 								</div>
