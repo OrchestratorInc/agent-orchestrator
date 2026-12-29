@@ -26,7 +26,7 @@ import { OnboardingBack, OnboardingDialog, OnboardingPreviewMotion, type Onboard
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
 
 /** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
-const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "amber", "teal", "pink", "orange", "red"];
+const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "amber", "teal", "pink", "lime", "red"];
 
 /** The first colour in that order no orchestrator shows yet; once all are used, they repeat. */
 export function nextOrchestratorColor(used: readonly string[]): BotColor {
@@ -73,7 +73,7 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 					onKeyDown={(event) => {
 						if (event.key === "Enter") onEnter();
 					}}
-					className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+					className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none"
 				/>
 			) : (
 				<h3 className="mt-5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{title}</h3>
@@ -97,10 +97,10 @@ const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hove
 
 const OBJECTIVE_INPUT_MAX_LENGTH = 2000;
 
-function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
+function ObjectiveRow({ objective, checked, onAdvance }: { objective: OrchestratorObjective; checked: boolean; onAdvance: () => void }) {
 	const { t } = useTranslation();
 	return (
-		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
+		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id} onDoubleClick={onAdvance}>
 			<BotMascot animation="choice" color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
 			<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				<span className="shrink-0 text-control font-medium text-foreground">{t(objective.title)}</span>
@@ -111,10 +111,10 @@ function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective
 }
 
 /** First in the list and picked to begin with: no template, the objective is written on the next step. */
-function ScratchRow({ checked }: { checked: boolean }) {
+function ScratchRow({ checked, onAdvance }: { checked: boolean; onAdvance: () => void }) {
 	const { t } = useTranslation();
 	return (
-		<RadioGroupPrimitive.Item value="own" className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective="own">
+		<RadioGroupPrimitive.Item value="own" className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective="own" onDoubleClick={onAdvance}>
 			<span aria-hidden="true" className="flex h-6 w-7 shrink-0 items-center justify-center text-muted-foreground">
 				<PencilLine className="size-icon-sm" />
 			</span>
@@ -268,6 +268,7 @@ export function NewOrchestratorOnboarding() {
 		);
 	}
 
+	const toCharacter = () => setStep("character");
 	const toRepos = () => {
 		if (shownName.trim() && !objectiveTooLong) setStep("repos");
 	};
@@ -316,7 +317,7 @@ export function NewOrchestratorOnboarding() {
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}
 			footer={
-				<Button variant="primary" className="ml-auto" onClick={() => setStep("character")}>
+				<Button variant="primary" className="ml-auto" onClick={toCharacter}>
 					{t("bots.setup.continue")}
 				</Button>
 			}
@@ -327,8 +328,8 @@ export function NewOrchestratorOnboarding() {
 				aria-label={t("projectBots.objective.title")}
 				className="flex flex-col"
 			>
-				<ScratchRow checked={objectiveId === "own"} />
-				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
+				<ScratchRow checked={objectiveId === "own"} onAdvance={toCharacter} />
+				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} onAdvance={toCharacter} />)}
 			</RadioGroupPrimitive.Root>
 		</OnboardingDialog>
 	);

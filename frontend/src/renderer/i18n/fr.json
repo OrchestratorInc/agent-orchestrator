@@ -6635,6 +6635,7 @@
 	"settings.commitAttributionSaveFailed": "Enregistrement impossible. Réessayez.",
 	"bots.name": "Nom",
 	"bots.color": "Couleur",
+	"bots.color.lime": "Citron vert",
 	"bots.saveFailed": "Impossible d'enregistrer. Réessayez.",
 	"bots.setup.ready": "C'est parti. Sur quoi dois-je travailler ?",
 	"bots.repos.title": "Dépôts",

@@ -6635,6 +6635,7 @@
 	"settings.commitAttributionSaveFailed": "No se pudo guardar. Inténtalo de nuevo.",
 	"bots.name": "Nombre",
 	"bots.color": "Color",
+	"bots.color.lime": "Lima",
 	"bots.saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
 	"bots.setup.ready": "Empecemos. ¿En qué debo trabajar?",
 	"bots.repos.title": "Repos",
