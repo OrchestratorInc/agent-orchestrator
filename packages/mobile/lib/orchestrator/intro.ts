@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-// Whether this phone has shown the one-time "orchestrators are here" sheet.
+// Whether this phone has had its one-time Orchestrator V2 offer.
 // Marked when it is shown, not when it is closed, so a crash or a swipe away
 // never brings it back.
 
