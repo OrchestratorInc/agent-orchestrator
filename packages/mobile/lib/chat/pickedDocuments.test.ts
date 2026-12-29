@@ -74,4 +74,8 @@ it("reads small text for an agent that embeds it, and leaves everything else to 
 		{ uri: "mobile-attachment://notes.txt", name: "notes.txt", mimeType: "text/plain", text: "hello" },
 		...assets.slice(1).map(({ name, uri, mimeType }) => ({ uri, name, mimeType })),
 	]);
+	assets.splice(0, assets.length, ...Array.from({ length: 80 }, (_, index) => pick(`${index}.txt`, "text/plain", 5)));
+	await attachUploadFiles(key, 1024 * 1024, true);
+	expect(read).toHaveBeenCalledTimes(1);
+	expect(readComposerAttachments(key)).toMatchObject({ items: { length: 4 }, notice: expect.stringContaining("You can attach up to") });
 });
