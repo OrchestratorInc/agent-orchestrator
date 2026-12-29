@@ -1957,29 +1957,20 @@ func TestPerplexityTerminalLoginConnectsOnlyWhenItSignedIn(t *testing.T) {
 			exit := func() { terminal.mu.Lock(); terminal.alive = false; terminal.mu.Unlock() }
 			signIn := func() { prober.set(domain.AgentAuthenticationAuthorized, "perplexity_not_connected") }
 			opens := func() int { terminal.mu.Lock(); defer terminal.mu.Unlock(); return terminal.opens }
-			wait := func(done func() bool) {
-				t.Helper()
-				for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
-					if time.Now().After(deadline) {
-						t.Fatal("timed out")
-					}
-				}
-			}
 			if approved {
 				signIn()
 			}
-			svc.mu.Lock()
-			ended := svc.terminalLogins["perplexity"].signedIn
-			svc.mu.Unlock()
 			exit()
-			wait(func() bool { return len(ended) == 1 })
+			<-svc.currentLoginAttempt("perplexity").ended
 			signIn()
 			recorded := make(chan error, 1)
 			go func() { _, err := svc.RecordSignIn(t.Context(), "perplexity"); recorded <- err }()
 			want := 1
 			if approved {
 				want = 2
-				wait(func() bool { return opens() == 2 })
+				for deadline := time.Now().Add(5 * time.Second); opens() < 2 && time.Now().Before(deadline); {
+					time.Sleep(5 * time.Millisecond)
+				}
 				prober.set(domain.AgentAuthenticationAuthorized, "perplexity_connected")
 				exit()
 			}

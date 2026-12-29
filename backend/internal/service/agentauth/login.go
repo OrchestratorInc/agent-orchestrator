@@ -1797,10 +1797,12 @@ func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, err
 			return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO could not remove the earlier Claude Code setup token.")
 		}
 	}
-	if planByAgentID[agentID].ConnectCommand != "" && s.terminalLoginSignedIn(ctx, agentID) {
+	if attempt := s.approvedTerminalLogin(ctx, agentID); attempt != nil {
 		if release, err := s.reserveLogin(ctx, agentID); err == nil {
 			defer release()
-			s.connectAfterSignIn(ctx, agentID, func() {})
+			if s.currentLoginAttempt(agentID) == attempt {
+				s.connectAfterSignIn(ctx, agentID, func() {})
+			}
 		}
 	}
 	return released, nil
