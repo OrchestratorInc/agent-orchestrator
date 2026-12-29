@@ -626,6 +626,9 @@ type Manager struct {
 	transitionDeliveryRunning  bool
 	transitionDeliveryWake     chan struct{}
 	transitionDeliveryAttempts sync.Map
+	// resumingMoves names the account moves whose stopped request is being
+	// resumed, so only one goroutine does it. transitionMu guards it.
+	resumingMoves map[string]bool
 	// sendConfirm bounds the best-effort post-send confirmation that the session
 	// actually became active (the agent accepted the prompt). New fills in the
 	// sendConfirm* defaults; tests in this package shrink the timings directly.
@@ -4215,6 +4218,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		return KillResult{}, errors.Errorf("kill %s: preserve attachments: %w", id, err)
 	}
 
+	if err := m.dropAccountMoveResume(ctx, id); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+	}
 	if err := m.stopSessionController(ctx, rec); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
 	}
@@ -4842,6 +4848,11 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, 
 	if rec.Activity.State == domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrAgentExited)
 	}
+	if cancelRestart {
+		if err := m.dropAccountMoveResume(ctx, id); err != nil {
+			return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
+		}
+	}
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
 	}
@@ -4901,6 +4912,11 @@ func (m *Manager) stopAgentController(ctx context.Context, rec domain.SessionRec
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
 			return ErrIncompleteHandle
+		}
+		if exiter, ok := m.chat.(interface {
+			ExitChat(context.Context, domain.SessionID) error
+		}); ok {
+			return exiter.ExitChat(ctx, rec.ID)
 		}
 		return m.chat.StopChat(ctx, rec.ID)
 	}

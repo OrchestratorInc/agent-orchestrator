@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -30,6 +31,34 @@ func (m *Manager) StartAccountTransition(
 	id domain.SessionID,
 	accountID string,
 	policy domain.SessionInterfaceTransitionPolicy,
+) (domain.SessionInterfaceTransition, error) {
+	return m.startAccountTransition(ctx, id, accountID, policy, false)
+}
+
+// accountMoveResumer is the Chat side of a move that resumes a stopped request.
+type accountMoveResumer interface {
+	UsageLimitedTurnID(context.Context, domain.SessionID) (string, error)
+	ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error)
+	ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string, harness domain.AgentHarness) error
+	DrainChatQueueOnAccount(ctx context.Context, id domain.SessionID, accountID string) error
+}
+
+// ErrResumeTurnChanged is a move whose stopped request ran again before the source was armed.
+var ErrResumeTurnChanged = errors.New("the stopped request ran again while the move was starting, so the session was not moved. Check the chat before trying again")
+
+// StartAccountTransitionToResume is StartAccountTransition for a caller that
+// then resumes the request a usage limit stopped: on the new account, queued
+// messages wait for that request. It refuses when no request stopped at one.
+func (m *Manager) StartAccountTransitionToResume(ctx context.Context, id domain.SessionID, accountID string) (domain.SessionInterfaceTransition, error) {
+	return m.startAccountTransition(ctx, id, accountID, domain.SessionInterfaceTransitionDrain, true)
+}
+
+func (m *Manager) startAccountTransition(
+	ctx context.Context,
+	id domain.SessionID,
+	accountID string,
+	policy domain.SessionInterfaceTransitionPolicy,
+	resume bool,
 ) (domain.SessionInterfaceTransition, error) {
 	if !policy.Valid() {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("transition policy %q is invalid", policy)
@@ -79,6 +108,18 @@ func (m *Manager) StartAccountTransition(
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
+	var resumeTurnID string
+	var resumeHarness domain.AgentHarness
+	if resume {
+		resumeHarness = rec.Harness
+		chat, ok := m.chat.(accountMoveResumer)
+		if !ok {
+			return domain.SessionInterfaceTransition{}, ErrInterfaceHandoffUnsupported
+		}
+		if resumeTurnID, err = chat.UsageLimitedTurnID(ctx, id); err != nil {
+			return domain.SessionInterfaceTransition{}, err
+		}
+	}
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	now := m.clock()
 	transition, created, err := store.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
@@ -86,6 +127,7 @@ func (m *Manager) StartAccountTransition(
 		Policy: policy, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
 		Phase: domain.SessionInterfaceTransitionRequested, NativeConversationID: nativeID,
 		SourceAccountID: current, TargetAccountID: accountID, CreatedAt: now, UpdatedAt: now,
+		ResumeTurnID: resumeTurnID, ResumeHarness: resumeHarness,
 	})
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
@@ -264,6 +306,162 @@ func (m *Manager) markAccountSwitch(ctx context.Context, rec domain.SessionRecor
 	if err := marker.MarkAccountSwitch(ctx, rec.ID, transition.TargetAccountID); err != nil {
 		m.logger.Warn("account transition: stopped turn not marked as switched", "sessionID", rec.ID, "transition", transition.ID, "error", err)
 	}
+}
+
+// accountMoveResumeGrace is how long the caller has to resume the stopped request
+// after the move, before the daemon does. The caller polls every second.
+var accountMoveResumeGrace = 15 * time.Second
+
+// queueWaitsForResume holds the queue when its state cannot be read: delivering
+// it could run on the account that is at its limit.
+func (m *Manager) queueWaitsForResume(ctx context.Context, id domain.SessionID, since time.Time) bool {
+	chat, ok := m.chat.(interface {
+		QueueWaitsForResume(context.Context, domain.SessionID, time.Time) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	waits, err := chat.QueueWaitsForResume(ctx, id, since)
+	if err != nil {
+		m.logger.Warn("account transition: queue kept, its wait for a resume is unknown", "sessionID", id, "error", err)
+	}
+	return waits || err != nil
+}
+
+// finishAccountMoveResume resumes the request the move was asked to resume, then
+// delivers the queue. A caller that gave up, or a daemon that restarted, still
+// owes it, so it is the same turn on the same account and agent. While it cannot,
+// the queue waits behind the request. A later completed move takes both over; a
+// failed one hands them back. False leaves it to a later attempt.
+func (m *Manager) finishAccountMoveResume(store interfaceTransitionStore, transition domain.SessionInterfaceTransition) bool {
+	if !m.claimAccountMoveResume(transition.ID) {
+		return false
+	}
+	defer m.releaseAccountMoveResume(transition.ID)
+	finished := false
+	finish := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), interfaceTransitionStepLimit)
+		defer cancel()
+		err := store.FinishSessionInterfaceTransitionResume(ctx, transition.ID)
+		if err != nil {
+			m.logger.Warn("account transition: resume not recorded as finished", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
+		}
+		finished = err == nil
+		return finished
+	}
+	chat, ok := m.chat.(accountMoveResumer)
+	if !ok || transition.Phase == domain.SessionInterfaceTransitionFailed || transition.Phase == domain.SessionInterfaceTransitionCancelled {
+		return finish()
+	}
+	grace := accountMoveResumeGrace
+	wait := grace
+	if !transition.CompletedAt.IsZero() {
+		wait = min(grace, max(0, grace-m.clock().Sub(transition.CompletedAt)))
+	}
+	resumeAt := time.Now().Add(wait)
+	giveUp := resumeAt.Add(3 * grace)
+	var drainAt time.Time
+	step := func() (done bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), interfaceTransitionStepLimit)
+		defer cancel()
+		if !finished {
+			if move, _, err := store.GetSessionInterfaceTransition(ctx, transition.ID); err == nil && move.ResumeTurnID == "" {
+				finished = true
+				return true
+			}
+			rec, found, err := m.store.GetSession(ctx, transition.SessionID)
+			if err == nil && (!found || rec.IsTerminated) {
+				return finish()
+			}
+			latest, _, latestErr := store.GetLatestSessionInterfaceTransition(ctx, transition.SessionID)
+			if latestErr == nil && latest.ID != transition.ID {
+				if latest.Phase == domain.SessionInterfaceTransitionCompleted {
+					return finish()
+				}
+				if !latest.Phase.Terminal() {
+					giveUp = time.Now().Add(3 * grace)
+					return false
+				}
+			}
+			if err == nil && rec.HibernatedAt == nil && !m.chat.HasLiveChatController(transition.SessionID) {
+				return true
+			}
+			pending := true
+			if err = errors.Join(err, latestErr); err == nil {
+				pending, err = chat.ResumePending(ctx, transition.SessionID, transition.ResumeTurnID)
+			}
+			if err != nil || pending {
+				if time.Now().Before(resumeAt) {
+					return false
+				}
+				if err := chat.ResumeUsageLimitedTurn(ctx, transition.SessionID, transition.ResumeTurnID, transition.TargetAccountID, transition.ResumeHarness); err != nil {
+					m.logger.Warn("account transition: usage-limited request not resumed", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
+					resumeAt = time.Now().Add(grace)
+					return errors.Is(err, ports.ErrAgentAccountChanged) && finish()
+				}
+			}
+			if !finish() {
+				return false
+			}
+		}
+		if time.Now().Before(drainAt) {
+			return false
+		}
+		if err := chat.DrainChatQueueOnAccount(ctx, transition.SessionID, transition.TargetAccountID); err != nil {
+			m.logger.Warn("account transition: queued messages not delivered", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
+			drainAt = time.Now().Add(grace)
+			return errors.Is(err, ports.ErrAgentAccountChanged)
+		}
+		return true
+	}
+	for !step() {
+		if !time.Now().Before(giveUp) {
+			return finished || finish()
+		}
+		time.Sleep(interfaceTransitionPoll)
+	}
+	return finished
+}
+
+// dropAccountMoveResume cancels the resume an account move still owes the
+// session: ending it, or stopping its agent on purpose, takes that request back.
+func (m *Manager) dropAccountMoveResume(ctx context.Context, id domain.SessionID) error {
+	store, ok := m.store.(interfaceTransitionStore)
+	if !ok {
+		return nil
+	}
+	awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(ctx)
+	if err != nil {
+		return err
+	}
+	for _, move := range awaiting {
+		if move.SessionID != id {
+			continue
+		}
+		if err := store.FinishSessionInterfaceTransitionResume(ctx, move.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) claimAccountMoveResume(transitionID string) bool {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	if m.resumingMoves[transitionID] {
+		return false
+	}
+	if m.resumingMoves == nil {
+		m.resumingMoves = map[string]bool{}
+	}
+	m.resumingMoves[transitionID] = true
+	return true
+}
+
+func (m *Manager) releaseAccountMoveResume(transitionID string) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	delete(m.resumingMoves, transitionID)
 }
 
 func (m *Manager) deliverQueuedAfterAccountMove(transition domain.SessionInterfaceTransition) {

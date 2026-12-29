@@ -96,6 +96,22 @@ moves it to another mode. Modes (Light, Standard, ...) show no effort. A questio
 from the agent ends the turn and is shown as text; the next message answers it.
 Requests that need an approval are declined.
 
+A session sends its commands to the device id it started on. Signing out retires
+that id and the next sign-in gets a new one, so an older session then fails every
+command with `Device '<id>' is not connected`, which the agent may describe as
+being signed out, while Settings correctly shows this computer as connected.
+When `perplexity device status` names an id the Chat has not been seen working
+with, AO starts its message with a note asking the agent to switch to it, or to
+stay put if the session runs in Cloud or on a device that is still connected. AO
+cannot tell which, so those sessions get the note too. The note repeats until a
+`device_switch` or `bash` step completes, so a declined or ignored switch is
+asked for again. It is left out while `perplexity computer session pending`
+shows a question, or cannot say, because the message may be the answer. A device
+set to ask before a switch can decline it in Chat; `perplexity device edit
+--switch-mode automatic` allows it.
+`--resume` refuses `--device`, and `--fork --device here` kept the old id
+(2026.12.26). In the terminal, `/devices here` does the same.
+
 ## Limits
 
 - **Shell commands run without asking**, in the terminal and in Chat, whatever
