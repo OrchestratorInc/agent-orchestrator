@@ -29,6 +29,8 @@ type DictationTarget = {
 	onEnd(keep: boolean): void;
 };
 
+type Handoff = { timer?: number; onBlur?: () => void };
+
 /**
  * Local dictation for one composer. Partial transcripts stream into the
  * composer as they are recognized, replaced by the final wording; microphone
@@ -46,7 +48,14 @@ export function useDictation(target: DictationTarget) {
 	targetRef.current = target;
 	const self = useRef<Owner>(null!);
 	/** The handoff this composer is waiting on, while it waits for another one's recording to deliver its words. */
-	const handoff = useRef<{ timer?: number } | null>(null);
+	const handoff = useRef<Handoff | null>(null);
+	const clearHandoff = useCallback(() => {
+		if (!handoff.current) return false;
+		window.clearTimeout(handoff.current.timer);
+		if (handoff.current.onBlur) window.removeEventListener("blur", handoff.current.onBlur);
+		handoff.current = null;
+		return true;
+	}, []);
 	const owns = () => owner === self.current;
 	// Listening only while this composer owns a dictation.
 	const unsubscribe = useRef<(() => void) | null>(null);
@@ -135,12 +144,10 @@ export function useDictation(target: DictationTarget) {
 
 	/** Cancels a start that is still waiting for another composer's recording to finish. */
 	const cancelPendingStart = useCallback(() => {
-		if (!handoff.current) return false;
-		window.clearTimeout(handoff.current.timer);
-		handoff.current = null;
+		if (!clearHandoff()) return false;
 		setPhase("idle");
 		return true;
-	}, []);
+	}, [clearHandoff]);
 
 	const halt = useCallback(
 		(keep: boolean) => {
@@ -160,8 +167,7 @@ export function useDictation(target: DictationTarget) {
 		const onText = targetRef.current.onText;
 		const onEnd = targetRef.current.onEnd;
 		return () => {
-			window.clearTimeout(handoff.current?.timer);
-			handoff.current = null;
+			clearHandoff();
 			if (!owns()) return;
 			generation.current += 1;
 			for (const resolve of waiting.current) resolve(false);
@@ -174,7 +180,7 @@ export function useDictation(target: DictationTarget) {
 			onEnd(true);
 			void dictationClient.cancel();
 		};
-	}, [target.ownerKey, cloud]);
+	}, [target.ownerKey, cloud, clearHandoff]);
 
 	const begin = useCallback(() => {
 		owner = self.current;
@@ -204,24 +210,28 @@ export function useDictation(target: DictationTarget) {
 			if (done) {
 				// Each handoff has its own identity, so a callback from one that was cancelled can never act
 				// on a newer one.
-				const mine: { timer?: number } = {};
+				const mine: Handoff = {};
 				handoff.current = mine;
 				setPhase("starting");
 				const proceed = () => {
 					if (handoff.current !== mine) return;
-					window.clearTimeout(mine.timer);
-					handoff.current = null;
+					clearHandoff();
 					if (owner === previous) previous.end(true);
 					begin();
 				};
 				mine.timer = window.setTimeout(proceed, HANDOFF_TIMEOUT_MS);
+				if (targetRef.current.start) {
+					// Leaving the app withdraws a waiting Cloud start, so it never records in the background.
+					mine.onBlur = cancelPendingStart;
+					window.addEventListener("blur", mine.onBlur);
+				}
 				void done.then(proceed);
 				return;
 			}
 			previous.end(true);
 		}
 		begin();
-	}, [begin]);
+	}, [begin, clearHandoff, cancelPendingStart]);
 
 	/** Ends the audio and waits for the recognizer's final wording. */
 	const stop = useCallback(() => {

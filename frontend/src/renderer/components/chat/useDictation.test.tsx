@@ -310,6 +310,34 @@ describe("handing dictation from one composer to another", () => {
 });
 
 describe("Cloud dictation", () => {
+	it.each(["finishes", "times out"])("does not start after the user left while another recording %s", async (how) => {
+		vi.useFakeTimers();
+		try {
+			const first = record();
+			const cloudStart = vi.fn(async () => undefined);
+			const second = renderHook(() => useDictation({ onText: vi.fn(), onEnd: vi.fn(), ownerKey: "chat-b", start: cloudStart }));
+			bridge.start.mockClear();
+			act(() => second.result.current.toggle());
+			expect(second.result.current.phase).toBe("starting");
+			act(() => void window.dispatchEvent(new Event("blur")));
+			expect(second.result.current.phase).toBe("idle");
+			if (how === "finishes") emit({ type: "end", text: "First words." });
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(8000);
+			});
+			act(() => void window.dispatchEvent(new Event("focus")));
+			expect(cloudStart).not.toHaveBeenCalled();
+			expect(bridge.start).not.toHaveBeenCalled();
+			if (how === "finishes") expect(first.target.onText).toHaveBeenLastCalledWith("First words.");
+			else emit({ type: "end", text: "Late words." });
+
+			act(() => second.result.current.toggle());
+			expect(cloudStart).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("ends the recording when the recorder changes, keeps the words, and waits for a new press", () => {
 		const target = { onText: vi.fn(), onEnd: vi.fn(), ownerKey: "chat-a" };
 		const cloudStart = vi.fn(async () => undefined);
