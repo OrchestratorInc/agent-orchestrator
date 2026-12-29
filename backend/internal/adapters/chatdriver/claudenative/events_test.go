@@ -217,6 +217,26 @@ func TestSideEditClaimsOnlyWrittenFiles(t *testing.T) {
 	}
 }
 
+func TestFailedEphemeralStartPreservesExistingChat(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "claude-existing"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("prepare failed")
+	d := &driver{native: true}
+	_, err := d.Start(t.Context(), ports.ChatStartConfig{
+		DataDir: dir, Ephemeral: true, WorkspacePath: t.TempDir(),
+		PrepareEnv: func(context.Context) (map[string]string, error) { return nil, failure },
+	})
+	if !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "claude-existing" {
+		t.Fatalf("unexpected chat directories after failure: %v, %v", entries, err)
+	}
+}
+
 func TestClaudeStartupFailureReachesCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sent, stdin := io.Pipe()

@@ -38,6 +38,9 @@ func (d *checkpointDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sour
 	if err != nil {
 		return "", err
 	}
+	if !validForkID(sourceID) {
+		return "", errors.New("claude fork: invalid source session id")
+	}
 	src, err := filepath.EvalSymlinks(sourceWorkspace)
 	if err != nil {
 		return "", errors.Errorf("claude fork: source workspace: %w", err)
@@ -62,23 +65,35 @@ func (d *checkpointDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sour
 	if err != nil {
 		return "", errors.Errorf("claude fork: %w", err)
 	}
-	if childID == "" || childID == sourceID || strings.ContainsAny(childID, `/\`) {
+	if !validForkID(childID) || strings.EqualFold(childID, sourceID) {
 		return "", errors.Errorf("claude fork: invalid session id %q", childID)
 	}
-	from := filepath.Join(configDir, "projects", claudeProjectKey(src), childID+".jsonl")
-	to := filepath.Join(configDir, "projects", claudeProjectKey(dst), childID+".jsonl")
+	project := filepath.Join("projects", claudeProjectKey(src))
+	child := filepath.Join(project, childID+".jsonl")
 	if src == dst {
-		if file, err := os.Lstat(from); err != nil || !file.Mode().IsRegular() || file.Size() == 0 {
+		root, err := os.OpenRoot(configDir)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = root.Close() }()
+		file, err := root.Lstat(child)
+		if err != nil || !file.Mode().IsRegular() || file.Size() == 0 {
 			return "", errors.New("claude fork: missing or empty child transcript")
 		}
 		return childID, nil
 	}
+	from := filepath.Join(configDir, child)
+	to := filepath.Join(configDir, "projects", claudeProjectKey(dst), childID+".jsonl")
 	// The transcript may name the worktree as given or as resolved.
 	if err := moveSessionFile(ctx, from, to, []string{src, filepath.Clean(sourceWorkspace)}, dst); err != nil {
 		_ = os.Remove(from)
 		return "", errors.Errorf("claude fork: move session: %w", err)
 	}
 	return childID, nil
+}
+
+func validForkID(id string) bool {
+	return id != "." && filepath.IsLocal(id) && !strings.ContainsAny(id, `/\:`)
 }
 
 // DeleteWorkspaceFork removes a session made by ForkIntoWorkspace. The copy

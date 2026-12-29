@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -107,17 +108,29 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 	if cfg.DisableNetwork && !cfg.DisableTools {
 		return nil, ports.ErrChatCapabilityUnavailable
 	}
+	var tempRoot *os.Root
+	var tempName string
 	if cfg.Ephemeral || cfg.SessionID == "" || cfg.DataDir == "" {
-		dir, err := os.MkdirTemp(cfg.DataDir, "claude-")
+		if cfg.DataDir == "" {
+			cfg.DataDir = os.TempDir()
+		}
+		root, err := os.OpenRoot(cfg.DataDir)
 		if err != nil {
 			return nil, err
 		}
-		cfg.DataDir = dir
+		name := "claude-" + uuid.NewString()
+		if err := root.Mkdir(name, 0o700); err != nil {
+			_ = root.Close()
+			return nil, err
+		}
+		tempRoot, tempName = root, name
+		cfg.DataDir = filepath.Join(cfg.DataDir, name)
 		cfg.Ephemeral = true
 		cfg.SessionID = domain.SessionID(uuid.NewString())
 	}
 	owner, _ := json.Marshal([]any{filepath.Clean(cfg.WorkspacePath), cfg.ProviderScopeID, cfg.NoFileEdits, cfg.ReadOnly, cfg.DisableTools})
 	init := object{"subtype": "initialize", "forwardSubagentText": true, "perTaskStopAffordance": true, "settings": object{"remoteControlAtStartup": false}}
+	prepared := false
 	transport, err := persistenthost.ConnectOrStart(ctx, persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath, Protocol: persistenthost.ProtocolClaude,
 		OwnershipFingerprint: fmt.Sprintf("%x", sha256.Sum256(owner)), ReconnectOnly: reconnect,
@@ -190,10 +203,13 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 				if cfg.PromptSuggestions {
 					args = append(args, "--prompt-suggestions=true")
 				}
-				for _, dir := range append(claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))), cfg.AdditionalDirectories...) {
-					if info, err := os.Stat(dir); err == nil && info.IsDir() {
-						args = append(args, "--add-dir="+dir)
-					}
+				skills := claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
+				dirs, err := acp.AdditionalDirectories(cfg.WorkspacePath, append(skills, cfg.AdditionalDirectories...))
+				if err != nil {
+					return empty, err
+				}
+				for _, dir := range dirs {
+					args = append(args, "--add-dir="+dir)
 				}
 				if len(cfg.MCPServers) > 0 {
 					init["mcpServers"], err = mcpServers(cfg)
@@ -202,10 +218,17 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 					}
 				}
 			}
+			prepared = true
 			return persistenthost.PreparedProvider{ShareClaude: !cfg.Ephemeral, Argv: args, Env: processenv.Merge(env)}, nil
 		},
 	})
 	if err != nil {
+		if tempRoot != nil {
+			if !prepared {
+				_ = tempRoot.Remove(tempName)
+			}
+			_ = tempRoot.Close()
+		}
 		if errors.Is(err, persistenthost.ErrNotRunning) {
 			return nil, ports.ErrChatHostNotRunning
 		}
@@ -215,6 +238,11 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 		return nil, err
 	}
 	c := newConversation(d, cfg, transport)
+	if tempRoot != nil {
+		c.cleanup = sync.OnceValue(func() error {
+			return errors.Join(tempRoot.RemoveAll(tempName), tempRoot.Close())
+		})
+	}
 	if transport.Reconnected {
 		if transport.Claude == nil || json.Unmarshal(transport.Claude.Session, &c.info) != nil || c.info.ID == "" || id != "" && c.info.ID != id {
 			_ = c.Close()

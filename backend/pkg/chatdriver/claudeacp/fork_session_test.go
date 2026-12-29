@@ -111,6 +111,31 @@ func TestClaudeForkScriptMovesFile(t *testing.T) {
 	}
 }
 
+func TestClaudeForkRejectsLinkedProjectOutsideConfig(t *testing.T) {
+	config, src, outside := realDir(t), realDir(t), realDir(t)
+	if err := os.Mkdir(filepath.Join(config, "projects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(config, "projects", claudeProjectKey(src))); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			t.Skip(err)
+		}
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "child.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restore := runForkScript
+	defer func() { runForkScript = restore }()
+	runForkScript = func(context.Context, []string, string, string, string) (string, error) {
+		return "child", nil
+	}
+	d := &checkpointDriver{plugin: forkConfigPlugin{dir: config}}
+	if _, err := d.ForkIntoWorkspace(t.Context(), "source", src, "", ports.ChatStartConfig{WorkspacePath: src}); err == nil {
+		t.Fatal("accepted a child transcript outside the config directory")
+	}
+}
+
 func TestClaudeForkFailureLeavesSourceUntouched(t *testing.T) {
 	config, src, dst := realDir(t), realDir(t), realDir(t)
 	restore := runForkScript

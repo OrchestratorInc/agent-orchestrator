@@ -48,6 +48,7 @@ type conversation struct {
 	events      chan ports.ChatEvent
 	done        chan struct{}
 	start       sync.Once
+	cleanup     func() error
 	closeOnce   sync.Once
 	closeErr    error
 	startErr    error
@@ -139,10 +140,19 @@ func (c *conversation) verifySources(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	project := filepath.Join(c.cfg.WorkspacePath, ".claude")
 	var sources struct{ Sources []struct{ Source string } }
-	for key, file := range map[string]string{"userSettings": filepath.Join(dir, "settings.json"), "projectSettings": filepath.Join(project, "settings.json"), "localSettings": filepath.Join(project, "settings.local.json")} {
-		if fi, err := os.Stat(file); err != nil || fi.Size() == 0 {
+	for _, setting := range []struct{ key, dir, name string }{
+		{"userSettings", dir, "settings.json"},
+		{"projectSettings", c.cfg.WorkspacePath, ".claude/settings.json"},
+		{"localSettings", c.cfg.WorkspacePath, ".claude/settings.local.json"},
+	} {
+		root, err := os.OpenRoot(setting.dir)
+		if err != nil {
+			continue
+		}
+		fi, err := root.Stat(setting.name)
+		_ = root.Close()
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
 			continue
 		}
 		if sources.Sources == nil {
@@ -156,13 +166,13 @@ func (c *conversation) verifySources(ctx context.Context) error {
 		}
 		found := false
 		for _, s := range sources.Sources {
-			if s.Source == key {
+			if s.Source == setting.key {
 				found = true
 				break
 			}
 		}
 		if !found {
-			return errors.Errorf("%w: Claude Code did not load %s. Check Claude Code settings", ports.ErrChatDriverIncompatible, file)
+			return errors.Errorf("%w: Claude Code did not load %s. Check Claude Code settings", ports.ErrChatDriverIncompatible, filepath.Join(setting.dir, setting.name))
 		}
 	}
 	return nil
@@ -353,8 +363,8 @@ func (c *conversation) Terminate() error {
 	ctx, cancel := context.WithTimeout(context.Background(), ports.ChatStartHandshakeLimit)
 	defer cancel()
 	err = errors.Join(err, persistenthost.Shutdown(ctx, c.cfg.DataDir, string(c.cfg.SessionID)))
-	if err == nil && c.cfg.Ephemeral {
-		err = os.RemoveAll(c.cfg.DataDir)
+	if err == nil && c.cleanup != nil {
+		err = c.cleanup()
 	}
 	return err
 }

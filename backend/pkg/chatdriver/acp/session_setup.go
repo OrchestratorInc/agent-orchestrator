@@ -15,17 +15,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// implicitWorkspaceDirectories marks a binding whose agent reaches the whole
-// workspace root through its own process: child directories need no ACP
-// additional-directories support and are not sent on the wire (see
-// acpdriver.Config.ImplicitWorkspaceDirectories).
-func normalizeAdditionalDirectories(cwd string, directories []string, supported, implicitWorkspace bool) ([]string, error) {
-	if len(directories) == 0 {
-		return nil, nil
-	}
-	if !supported && implicitWorkspace {
-		return nil, nil
-	}
+// AdditionalDirectories validates and deduplicates explicit workspace roots.
+func AdditionalDirectories(cwd string, directories []string) ([]string, error) {
 	seen := map[string]struct{}{filepath.Clean(cwd): {}}
 	out := make([]string, 0, len(directories))
 	for _, directory := range directories {
@@ -38,6 +29,24 @@ func normalizeAdditionalDirectories(cwd string, directories []string, supported,
 		}
 		seen[clean] = struct{}{}
 		out = append(out, clean)
+	}
+	return out, nil
+}
+
+// implicitWorkspaceDirectories marks a binding whose agent reaches the whole
+// workspace root through its own process: child directories need no ACP
+// additional-directories support and are not sent on the wire (see
+// acpdriver.Config.ImplicitWorkspaceDirectories).
+func normalizeAdditionalDirectories(cwd string, directories []string, supported, implicitWorkspace bool) ([]string, error) {
+	if len(directories) == 0 {
+		return nil, nil
+	}
+	if !supported && implicitWorkspace {
+		return nil, nil
+	}
+	out, err := AdditionalDirectories(cwd, directories)
+	if err != nil {
+		return nil, err
 	}
 	if supported {
 		return out, nil
