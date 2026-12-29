@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -53,7 +54,11 @@ func (s *ghTokenSource) Token(ctx context.Context) (string, error) {
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, ghTokenCommandTimeout)
 	defer cancel()
-	out, err := aoprocess.CommandContext(cmdCtx, "gh", "auth", "token").Output()
+	path, err := forgecli.LookPath(cmdCtx, "gh")
+	if err != nil {
+		return "", err
+	}
+	out, err := aoprocess.CommandContext(cmdCtx, path, "auth", "token").Output()
 	if err != nil {
 		return "", err
 	}
@@ -79,9 +84,10 @@ func newGitLabTracker(gitlabCfg config.GitLabConfig) (ports.Tracker, error) {
 		}
 	}
 	return trackergitlab.New(trackergitlab.Options{
-		Token:        trackergitlab.DefaultTokenSource(),
-		AllowedHosts: gitlabCfg.AllowedHosts,
-		HostTokens:   hostTokens,
+		Token:              trackergitlab.DefaultTokenSource(),
+		SkipTokenPreflight: true,
+		AllowedHosts:       gitlabCfg.AllowedHosts,
+		HostTokens:         hostTokens,
 	})
 }
 

@@ -48,10 +48,15 @@ type GitHubAuthTerminalOpener interface {
 	OpenCommandTerminal(context.Context, shellterm.OpenCommandTerminalInput) (shellterm.ShellTerminal, error)
 }
 
+type executableFinder interface {
+	ports.ExecutableFinder
+	GitHubCLI(context.Context) (string, error)
+}
+
 // Service runs the startup requirements gate.
 type Service struct {
 	harnesses   HarnessCatalog
-	executables ports.ExecutableFinder
+	executables executableFinder
 	commands    ports.CommandRunner
 	terminals   GitHubAuthTerminalOpener
 }
@@ -64,19 +69,21 @@ func (s *Service) SetGitHubAuthTerminalOpener(terminals GitHubAuthTerminalOpener
 
 // New returns a Service backed by the supplied host executable adapter and
 // harness catalog (an *agent.Service in production).
-func New(harnesses HarnessCatalog, executables ports.ExecutableFinder) *Service {
+func New(harnesses HarnessCatalog, executables executableFinder) *Service {
 	return &Service{harnesses: harnesses, executables: executables}
 }
 
 // NewWithCommandRunner returns a Service that can also verify GitHub CLI
 // credential configuration. The probe never captures token output.
-func NewWithCommandRunner(harnesses HarnessCatalog, executables ports.ExecutableFinder, commands ports.CommandRunner) *Service {
+func NewWithCommandRunner(harnesses HarnessCatalog, executables executableFinder, commands ports.CommandRunner) *Service {
 	return &Service{harnesses: harnesses, executables: executables, commands: commands}
 }
 
 type executableFinderFunc func(string) (string, error)
 
 func (f executableFinderFunc) LookPath(file string) (string, error) { return f(file) }
+
+func (f executableFinderFunc) GitHubCLI(context.Context) (string, error) { return f("gh") }
 
 // NewWithLookPath returns a Service with an injected lookPath, for tests that
 // need deterministic binary-resolution results without touching the real PATH.
@@ -95,8 +102,8 @@ func (s *Service) CheckStartup(ctx context.Context) (Report, error) {
 	return reportFor([]Requirement{
 		s.checkGit(),
 		s.checkStartupHarness(ctx),
-		s.checkGH(),
-	}), nil
+		ghRequirement(s.githubPath(ctx)),
+	}), ctx.Err()
 }
 
 // CheckGitHubAuth runs the bounded, advisory GitHub credential probe separately
@@ -105,7 +112,7 @@ func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
 	if err := ctx.Err(); err != nil {
 		return Requirement{}, err
 	}
-	return s.checkGitHubAuth(ctx), nil
+	return s.checkGitHubAuth(ctx, s.githubPath(ctx)), ctx.Err()
 }
 
 // OpenGitHubAuthTerminal starts the fixed GitHub CLI login flow. Executable
@@ -115,8 +122,11 @@ func (s *Service) OpenGitHubAuthTerminal(ctx context.Context) (shellterm.ShellTe
 	if err := ctx.Err(); err != nil {
 		return shellterm.ShellTerminal{}, err
 	}
-	path, err := s.executables.LookPath("gh")
-	if err != nil || path == "" {
+	path := s.githubPath(ctx)
+	if err := ctx.Err(); err != nil {
+		return shellterm.ShellTerminal{}, err
+	}
+	if path == "" {
 		return shellterm.ShellTerminal{}, apierr.Invalid("GITHUB_CLI_UNAVAILABLE", "GitHub CLI was not found on PATH.", nil)
 	}
 	if s.terminals == nil {
@@ -140,14 +150,15 @@ func (s *Service) Check(ctx context.Context) (Report, error) {
 		return Report{}, err
 	}
 
+	path := s.githubPath(ctx)
 	requirements := []Requirement{
 		s.checkGit(),
 		s.checkHarness(ctx),
-		s.checkGH(),
-		s.checkGitHubAuth(ctx),
+		ghRequirement(path),
+		s.checkGitHubAuth(ctx, path),
 	}
 
-	return reportFor(requirements), nil
+	return reportFor(requirements), ctx.Err()
 }
 
 func reportFor(requirements []Requirement) Report {
@@ -212,12 +223,19 @@ func (s *Service) checkStartupHarness(ctx context.Context) Requirement {
 	return Requirement{ID: "harness", Label: label, Satisfied: true, Required: true, Detail: info.Label}
 }
 
-// checkGH probes for the GitHub CLI. It is advisory only (Required: false):
+func (s *Service) githubPath(ctx context.Context) string {
+	path, err := s.executables.GitHubCLI(ctx)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// ghRequirement reports the GitHub CLI. It is advisory only (Required: false):
 // agent sessions use it to open pull requests and read issues, but AO itself
 // never depends on it, so its absence must never block Ready.
-func (s *Service) checkGH() Requirement {
-	path, err := s.executables.LookPath("gh")
-	if err != nil || path == "" {
+func ghRequirement(path string) Requirement {
+	if path == "" {
 		return Requirement{
 			ID: "gh", Label: "gh",
 			Detail: "gh was not found on PATH. It lets agent sessions open pull requests and read issues, but Orchestrator runs fine without it.",
@@ -229,10 +247,9 @@ func (s *Service) checkGH() Requirement {
 // checkGitHubAuth is advisory: local work remains available when GitHub is
 // not configured, but onboarding should surface the missing capability before
 // an agent first tries to open a pull request. Token bytes are never captured.
-func (s *Service) checkGitHubAuth(ctx context.Context) Requirement {
+func (s *Service) checkGitHubAuth(ctx context.Context, path string) Requirement {
 	const detail = "Sign in with `gh auth login` so agent sessions can open pull requests and read issues."
-	path, err := s.executables.LookPath("gh")
-	if err != nil || path == "" {
+	if path == "" {
 		return Requirement{ID: "github-auth", Label: "GitHub access", Detail: detail}
 	}
 	if s.commands == nil {
@@ -243,7 +260,7 @@ func (s *Service) checkGitHubAuth(ctx context.Context) Requirement {
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var stdout bytes.Buffer
-	err = s.commands.Run(probeCtx, []string{path, "auth", "status", "--active", "--json", "hosts"}, &stdout, io.Discard)
+	err := s.commands.Run(probeCtx, []string{path, "auth", "status", "--active", "--json", "hosts"}, &stdout, io.Discard)
 	var status struct {
 		Hosts map[string][]struct {
 			Active bool   `json:"active"`

@@ -329,8 +329,6 @@ func TestWiring_NewMultiTracker_DoesNotProbeGHCLIAtBoot(t *testing.T) {
 	t.Setenv("GH_MARKER", marker)
 	binDir := t.TempDir()
 	writeRecordingGHExecutable(t, binDir)
-	// PATH contains only binDir: no real gh/glab can leak in. The GitLab leg
-	// fails to resolve `glab` and is omitted; the GitHub leg stays lazy.
 	t.Setenv("PATH", binDir)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

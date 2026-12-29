@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1181,6 +1182,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	if len(sessionRepos) == 0 && len(subjects) == 0 {
 		return nil
 	}
+	ctx = forgecli.WithLookupCache(ctx)
 	proceed, err := o.checkCredentials(ctx)
 	if err != nil {
 		return err
