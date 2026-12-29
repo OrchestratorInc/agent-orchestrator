@@ -6699,6 +6699,7 @@ describe("SessionView", () => {
 	});
 
 	it("shows a live preview instead of opening the sidebar on the session's first computer-use call", () => {
+		useUiStore.getState().setInspectorOpen("sess-1", false);
 		computerUseTimelineState.steps = [];
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
@@ -6746,6 +6747,7 @@ describe("SessionView", () => {
 	});
 
 	it("keeps a dismissed preview closed for the rest of its run, and shows it for the next run", () => {
+		useUiStore.getState().setInspectorOpen("sess-1", false);
 		computerUseTimelineState.steps = undefined;
 		const view = render(<SessionView sessionId="sess-1" />);
 		try {
@@ -6787,6 +6789,7 @@ describe("SessionView", () => {
 	});
 
 	it("shows the preview when a new run starts after a quiet gap, though the session had steps when entered", () => {
+		useUiStore.getState().setInspectorOpen("sess-1", false);
 		computerUseTimelineState.steps = [stepBefore("1")];
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
@@ -6837,6 +6840,7 @@ describe("SessionView", () => {
 	it("shows the preview for a local session opened under the local host's id", () => {
 		computerUseTimelineState.steps = undefined;
 		const uiKey = sessionUiKey("sess-1", LOCAL_HOST);
+		useUiStore.getState().setInspectorOpen(uiKey, false);
 		const view = render(<SessionView hostId={LOCAL_HOST} sessionId="sess-1" />);
 		try {
 			expect(computerUseTimelineState.sessionId).toBe("sess-1");

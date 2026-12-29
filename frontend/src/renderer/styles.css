@@ -11005,12 +11005,11 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-d
 	border-color: color-mix(in oklab, var(--border), transparent 35%);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) [data-quick-details-preview] {
+html[data-new-desktop-ui]:not([data-theme="light"]) [data-slot="quick-details-card"] [data-quick-details-preview] {
 	--tw-ring-color: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) [data-slot="quick-details-card"] [data-testid="quick-details-artifact-preview"]:hover [data-quick-details-preview],
-html[data-new-desktop-ui]:not([data-theme="light"]) [data-slot="computer-use-preview"] [data-testid="computer-use-preview-open"]:hover [data-quick-details-preview] {
+html[data-new-desktop-ui]:not([data-theme="light"]) [data-slot="quick-details-card"] [data-testid="quick-details-artifact-preview"]:hover [data-quick-details-preview] {
 	--tw-ring-color: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
 }
 
