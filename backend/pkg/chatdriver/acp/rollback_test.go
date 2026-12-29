@@ -454,6 +454,27 @@ func TestStopEndsTheTurnsWorkBeforeItSettles(t *testing.T) {
 	}
 }
 
+func TestKeptStopResumesOnlyItsOwnTurn(t *testing.T) {
+	conv, turnID := startStoppableTurn(t, &fakeAgent{})
+	for turn, resumes := range map[string]bool{"later-turn": false, turnID: true} {
+		conv.mu.Lock()
+		conv.stopping, conv.interrupt = true, &interruptAttempt{turnID: turnID}
+		kept, err := json.Marshal(conv.rememberedAnnouncedLocked())
+		conv.stopping, conv.interrupt = false, nil
+		conv.liveState = &persistenthost.ACPState{ClientState: kept}
+		conv.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		conv.resumeStop(context.Background(), turn)
+		conv.mu.Lock()
+		if got := conv.interrupt != nil; got != resumes {
+			t.Errorf("kept Stop resumed for its own turn=%v: %v", resumes, got)
+		}
+		conv.mu.Unlock()
+	}
+}
+
 func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
 	stopping, answer := make(chan struct{}), make(chan error)
 	var once sync.Once

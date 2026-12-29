@@ -66,7 +66,9 @@ func (c *conversation) endTurnWork(turnID string) bool {
 			"providerSession", sessionID, "turn", turnID, "error", err)
 		return false
 	}
-	c.keepStop(ctx)
+	clearCtx, clearCancel := context.WithTimeout(context.Background(), handshakeTimeout)
+	defer clearCancel()
+	c.keepStop(clearCtx)
 	return true
 }
 
@@ -165,7 +167,7 @@ func (c *conversation) keepStop(ctx context.Context) {
 	params := map[string]any{"sessionId": c.sessionID, "state": c.rememberedAnnouncedLocked()}
 	c.mu.Unlock()
 	if err := c.conn.NotifyExtension(ctx, persistenthost.ACPClientStateMethod, params); err != nil {
-		c.log.Warn("chat: ACP host did not keep the Stop; a restart now would lose it", "error", err)
+		c.log.Warn("chat: ACP host did not keep the Stop's state", "error", err)
 	}
 }
 
@@ -173,7 +175,7 @@ func (c *conversation) keepStop(ctx context.Context) {
 // the reader gate opens, so the turn's result cannot settle ahead of it.
 func (c *conversation) resumeStop(ctx context.Context, turnID string) {
 	var kept rememberedClientState
-	if !c.reopenOnStop || json.Unmarshal(c.liveState.ClientState, &kept) != nil || !kept.Stopping {
+	if !c.reopenOnStop || json.Unmarshal(c.liveState.ClientState, &kept) != nil || kept.StoppingTurn != turnID {
 		return
 	}
 	done := make(chan struct{})

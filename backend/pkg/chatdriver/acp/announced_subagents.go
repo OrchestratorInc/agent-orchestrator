@@ -657,8 +657,8 @@ func newToolStateFromCall(call *acpsdk.SessionUpdateToolCall) *toolState {
 // rememberedClientState is what the persistent host keeps for the controller
 // that reattaches after a daemon restart.
 type rememberedClientState struct {
-	// Stopping is conversation.stopping.
-	Stopping           bool              `json:"stopping,omitempty"`
+	// StoppingTurn is the turn of an unfinished Stop.
+	StoppingTurn       string            `json:"stoppingTurn,omitempty"`
 	AnnouncedSubagents []rememberedChild `json:"announcedSubagents,omitempty"`
 }
 
@@ -691,12 +691,14 @@ func (c *conversation) rememberAnnouncedSubagents(send func(ctx context.Context,
 				return
 			case <-changed:
 			}
+			c.keepStopMu.Lock()
 			c.mu.Lock()
 			params := map[string]any{"sessionId": c.sessionID, "state": c.rememberedAnnouncedLocked()}
 			c.mu.Unlock()
 			ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 			err := send(ctx, params)
 			cancel()
+			c.keepStopMu.Unlock()
 			if err != nil && c.log != nil {
 				c.log.Debug("chat: ACP host did not keep announced subagents", "error", err)
 			}
@@ -726,7 +728,10 @@ func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 			parents[child.parent] = true
 		}
 	}
-	state := rememberedClientState{Stopping: c.stopping}
+	state := rememberedClientState{}
+	if c.stopping && c.interrupt != nil {
+		state.StoppingTurn = c.interrupt.turnID
+	}
 	for _, session := range slices.Sorted(maps.Keys(c.announced)) {
 		child := c.announced[session]
 		if child.finished && !parents[session] {
