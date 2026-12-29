@@ -68,6 +68,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
+import { checkModelSelection } from "../modelSelection";
 import { agentModelCatalog, catalogAccount, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
@@ -443,19 +444,21 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const canSwitch = !terminated && (Boolean(interfaceSwitch.status?.supported) || switchActive);
 	const switching = interfaceSwitch.starting || launchingSwitch || switchActive || handoff.pending || Boolean(agentSwitchRunning);
 	// Terminal UI starts on the model and effort chosen in the chat, as the desktop's switch sends them.
+	const { checkSelection } = conversation;
 	const chosenModel = conversation.settings.model;
 	const chosenEffort = conversation.settings.reasoningEffort;
 	// `cover`: put the card up now. Not for "Finish, then switch", whose banner waits on the turn.
 	const startSwitch = useCallback(async (policy: "drain" | "interrupt", cover = true) => {
 		if (cover) setLaunchingSwitch(true);
 		try {
+			checkSelection(chosenModel, chosenEffort);
 			await interfaceSwitch.start(switchTo, policy, { model: chosenModel, reasoningEffort: chosenEffort });
 		} catch (error) {
 			Alert.alert("Couldn't switch interface", cloudErrorMessage(error));
 		} finally {
 			setLaunchingSwitch(false);
 		}
-	}, [chosenEffort, chosenModel, interfaceSwitch, switchTo]);
+	}, [checkSelection, chosenEffort, chosenModel, interfaceSwitch, switchTo]);
 	// Work in flight is finished or stopped first, as the person chooses.
 	const askSwitchPolicy = useCallback(() => {
 		Alert.alert(`Switch to ${interfaceModeName(switchTo)}?`, "Keep the same Orchestrator session, worktree, and native agent conversation.", [
@@ -550,8 +553,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			const model = requestedSwitchModel(pick.model);
 			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
 			if (stillHeld && !stillHeld()) return;
-			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
-			if (unavailable) throw new Error(unavailable);
+			checkSelection();
+			if (catalog && model) checkModelSelection(pick.harness, cloudCatalogModels(catalog), model);
 			if (switchPick.current !== pick || accountGeneration !== catalogAccount()) throw new Error("Check the selected agent and try again.");
 			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
@@ -559,10 +562,10 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			// Nothing was sent: the composer keeps the draft and says why.
 			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(pick.harness)}. ${cloudErrorMessage(error)}`);
 		}
-	}, [accountGeneration, client, interfaceSwitch, orgId]);
+	}, [accountGeneration, checkSelection, client, interfaceSwitch, orgId]);
 	const heldTurnId = !readOnly && !terminated && snapshot && session?.agentUsageLimit ? usageLimitedTurn(snapshot)?.id : undefined;
 	const limitRecovery = useCloudTurnRecovery({
-		client, orgId, sessionId, limitedTurnId: heldTurnId, heldAt: session?.agentUsageLimit?.heldAt, harness, pick: pendingSwitch,
+		client, orgId, sessionId, limitedTurnId: heldTurnId, heldAt: session?.agentUsageLimit?.heldAt, harness, workerEpoch: session?.workerEpoch, pick: pendingSwitch,
 		resumeModel: conversation.resumeModel, useSessionSettings: conversation.useSessionSettings,
 		start: startAgentSwitch, switching: switching || Boolean(switchedTo),
 		switchFailed: Boolean(mobileInterfaceTransitionRecoveryMessage(agentSwitchRunning) || interfaceSwitch.fetchFailed || (switchedTo && conversation.error)),

@@ -1,3 +1,4 @@
+import { useCloudTurnRecovery } from "./useCloudTurnRecovery";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
@@ -2158,5 +2159,139 @@ describe("queued messages", () => {
 		await act(async () => { await chat.cancelQueuedTurn("later"); });
 		expect(queuedIds()).toEqual([]);
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
+	});
+});
+
+describe("worker model capabilities", () => {
+	function worker(model = "sonnet", held = true) {
+		let epoch = 1;
+		const stored = { model, reasoningEffort: "high", plan: true };
+		storage.getItem = async (key) => key.endsWith(".claude-code") ? JSON.stringify(stored) : null;
+		const catalog = (id: string, efforts?: string[]) => ({ models: [{ id, displayName: id, default: true, efforts, defaultEffort: efforts?.[0] }], modes: ["plan"] });
+		const old = catalog("sonnet", ["low", "high"]);
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "claude-code", currentModel: model, workerEpoch: epoch,
+				agentUsageLimit: held ? { turnId: "t9", heldAt: "first", autoResume: false } : undefined } }),
+			listChatModels: vi.fn(async () => old), listAgentModels: async () => old,
+			sendMessage: vi.fn(async (_org: string, _id: string, _input: object) => ({})),
+			setSessionChatSettings: vi.fn(async (_org: string, _id: string, _settings: object) => ({})),
+			resumeAgentUsageLimit: vi.fn(async () => ({})),
+		});
+		const frame = (effort = "high") => streams.onLive?.({
+			type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false,
+			you: "u", canConfigure: true, chatSettings: held ? { model, reasoningEffort: effort, mode: "read-only", approvalMode: "default" } : {},
+		});
+		let recovery: ReturnType<typeof useCloudTurnRecovery>;
+		function Reader() {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true });
+			recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: "t9", heldAt: "first",
+				harness: "claude-code", workerEpoch: chat.session?.workerEpoch, switching: false, shareModel: chat.shareModelForResume, refresh: async () => {}, start: async () => {} });
+			return null;
+		}
+		return {
+			client, catalog, frame, resume: () => recovery!.resume!("t9"),
+			start: async () => { await act(async () => { renderer = create(<Reader />); }); await settle(); },
+			restart: async (next = 2) => { epoch = next; await act(async () => { await chat.refresh(); }); },
+		};
+	}
+
+	it.each(["same", "alias", "removed", "unknown"])("rechecks saved effort for Send, Plan and Resume (%s)", async (kind) => {
+		const model = kind === "alias" ? "sonnet[1m]" : "sonnet";
+		const { client, start, frame, catalog, restart, resume } = worker(model);
+		await start();
+		await act(async () => frame());
+		client.listChatModels.mockResolvedValue(catalog(kind === "removed" ? "opus" : "sonnet", kind === "unknown" ? undefined : ["low"]));
+		await restart();
+		if (kind === "unknown") {
+			await act(async () => { await chat.send("hello"); await resume(); });
+			expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ model, reasoningEffort: "high", mode: "read-only" });
+			expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+			return;
+		}
+		await act(async () => {
+			await expect(chat.send("hello")).rejects.toThrow(/model|effort/i);
+			await expect(resume()).rejects.toThrow(/model|effort/i);
+			await expect(chat.chooseSettings({ ...chat.settings, plan: false })).rejects.toThrow(/model|effort/i);
+		});
+		expect(chat.settings).toMatchObject({ model, reasoningEffort: "high", plan: true });
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		const next = kind === "removed" ? "opus" : model;
+		await act(async () => chat.chooseSettings({ ...chat.settings, model: next, reasoningEffort: "low" }));
+		await act(async () => { await chat.send("again"); await resume(); });
+		expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ model: next, reasoningEffort: "low", mode: "read-only" });
+		expect(client.setSessionChatSettings.mock.calls[0][2]).toMatchObject({ model: next, reasoningEffort: "low", mode: "read-only" });
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+	});
+
+	it("keeps a plain restore on the live Low setting without publishing the saved High", async () => {
+		const { start, client, catalog, resume, frame } = worker();
+		client.listChatModels.mockResolvedValue(catalog("sonnet", ["low"]));
+		await start();
+		await act(async () => frame("low"));
+		await act(async () => { await resume(); });
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+		expect(chat.settings.reasoningEffort).toBe("high");
+	});
+
+	it("never seeds an empty session with an incompatible preference", async () => {
+		const { start, client, catalog, frame } = worker("sonnet", false);
+		client.listChatModels.mockResolvedValue(catalog("sonnet", ["low"]));
+		await start();
+		await act(async () => frame());
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		expect(chat.settings.reasoningEffort).toBe("high");
+	});
+
+	it.each(["restart", "account"])("drops a queued save and Resume across a %s", async (change) => {
+		const { start, client, catalog, restart, resume, frame } = worker();
+		await start();
+		await act(async () => frame("low"));
+		const gate = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(gate.promise);
+		await act(async () => chat.chooseSettings({ model: "sonnet", reasoningEffort: "low", plan: true }));
+		await act(async () => chat.chooseSettings({ model: "sonnet", reasoningEffort: "high", plan: true }));
+		let result!: Promise<unknown>;
+		act(() => { result = resume().catch((error: unknown) => error); });
+		if (change === "restart") {
+			client.listChatModels.mockResolvedValue(catalog("sonnet", ["low"]));
+			await restart();
+		} else forgetCloudAccountCaches();
+		await act(async () => { gate.resolve({}); await result; });
+		expect(client.setSessionChatSettings).toHaveBeenCalledOnce();
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
+	it("drops Send waiting for permissions across worker A → B → A", async () => {
+		const { start, client, restart, frame } = worker();
+		storage.getItem = async (key) => key.endsWith(".claude-code") ? JSON.stringify({ model: "sonnet", reasoningEffort: "high" }) : null;
+		await start();
+		vi.useFakeTimers();
+		let sent!: Promise<unknown>;
+		act(() => { sent = chat.send("waiting").catch((error: unknown) => error); });
+		await restart(2);
+		await restart(1);
+		await act(async () => { frame(); await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS); });
+		expect(await sent).toBeInstanceOf(Error);
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		await act(async () => { await chat.send("retry"); });
+		expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ text: "retry", reasoningEffort: "high" });
+	});
+
+	it("holds a saved pick through delayed and failed replacement discovery and recovers", async () => {
+		const { start, client, catalog, restart, frame } = worker();
+		await start();
+		await act(async () => frame());
+		const delayed = Promise.withResolvers<ReturnType<typeof catalog>>();
+		client.listChatModels.mockReturnValueOnce(delayed.promise);
+		await restart();
+		await act(async () => { await expect(chat.send("waiting")).rejects.toThrow(); });
+		await act(async () => delayed.reject(new Error("offline")));
+		await act(async () => { await expect(chat.send("failed")).rejects.toThrow(); });
+		expect(client.listChatModels).toHaveBeenCalledTimes(3);
+		await act(async () => { await chat.send("back"); });
+		expect(client.sendMessage).toHaveBeenCalledOnce();
 	});
 });

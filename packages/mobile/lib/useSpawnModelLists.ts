@@ -10,9 +10,10 @@ import { createAgentModelCache } from "./spawnLoads";
 type Lists = Record<string, AgentModelInfo[]>;
 const EMPTY: Lists = {};
 
-export function useSpawnModelLists({ config, scope, agentIds, reloadKey, cloudSelected, cloudOrgId, client, cloudPickedListRelease }: {
+export function useSpawnModelLists({ config, scope: source, accountId, agentIds, reloadKey, cloudSelected, cloudOrgId, client, cloudPickedListRelease }: {
 	config: ServerConfig | null;
 	scope: string;
+	accountId?: string;
 	agentIds: string;
 	reloadKey: number;
 	cloudSelected: boolean;
@@ -20,6 +21,7 @@ export function useSpawnModelLists({ config, scope, agentIds, reloadKey, cloudSe
 	client: Pick<CloudClient, "listAgentModels">;
 	cloudPickedListRelease: boolean;
 }) {
+	const scope = JSON.stringify([source, accountId]);
 	const [cache] = useState(createAgentModelCache);
 	const [loaded, setLoaded] = useState<{ key: string; lists: Lists; release?: Record<string, boolean> }>();
 	const key = JSON.stringify([scope, agentIds]);

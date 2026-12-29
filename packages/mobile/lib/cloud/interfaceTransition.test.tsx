@@ -415,8 +415,8 @@ describe("resuming the held Cloud turn", () => {
 	const shareModel = vi.fn(async () => {});
 	let renderer: ReactTestRenderer;
 	let recovery: ReturnType<typeof useCloudTurnRecovery>;
-	function Held({ chosen = false, restored = false, heldAt = "first", harness = "cursor", switching = false, failed = false, id = "turn" }: { chosen?: boolean; restored?: boolean; heldAt?: string; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
-		recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: id, heldAt, harness,
+	function Held({ epoch = 1, chosen = false, restored = false, heldAt = "first", harness = "cursor", switching = false, failed = false, id = "turn" }: { epoch?: number; chosen?: boolean; restored?: boolean; heldAt?: string; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
+		recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: id, heldAt, harness, workerEpoch: epoch,
 			pick: chosen ? pick : undefined, useSessionSettings: restored, switching, switchFailed: failed, start, shareModel, refresh });
 		return null;
 	}
@@ -425,6 +425,23 @@ describe("resuming the held Cloud turn", () => {
 		vi.clearAllMocks();
 	});
 	afterEach(() => { act(() => renderer.unmount()); vi.unstubAllGlobals(); });
+
+	it("drops a prepared Resume if a worker changes during cancellation, even on returning to A", async () => {
+		const cancel = Promise.withResolvers<void>();
+		client.setAgentUsageLimitAutoResume.mockReturnValueOnce(cancel.promise);
+		act(() => { renderer = create(<Held />); });
+		const stopping = recovery!.setAutoResume("turn", false);
+		const waking = recovery!.resume("turn").catch((error: unknown) => error);
+		await act(async () => {});
+		act(() => renderer.update(<Held epoch={2} />));
+		act(() => renderer.update(<Held epoch={1} />));
+		cancel.resolve();
+		await stopping;
+		expect(await waking).toBeInstanceOf(Error);
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		await recovery!.resume("turn");
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+	});
 
 	it("drops manual preparation when the same turn hits a new usage hold", async () => {
 		const save = Promise.withResolvers<void>();

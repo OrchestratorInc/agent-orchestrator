@@ -129,11 +129,11 @@ describe("spawn composer", () => {
 	// endpoint or credential (an upgrade race) loads every picker through it.
 	it("loads the pickers again only when the connection really changed", () => {
 		expect(spawn).toContain("connectionEpoch.current = nextConnectionEpoch(connectionEpoch.current, config);");
-		for (const key of ["`${catalogGeneration.current}|${epoch}|${requestedHostId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${projectId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${harness}|${projectId ?? \"\"}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${selectedHostId}`"]) {
+		for (const key of ["`${catalogGeneration.current}|${epoch}|${requestedHostId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${projectId}|${reloadKey}`", "JSON.stringify([modelScope, harness, projectId, shownAccountId])", "`${catalogGeneration.current}|${epoch}|${selectedHostId}`"]) {
 			expect(spawn).toContain(key);
 		}
 		expect(spawn).toContain("}, [cloudSelected, connected, epoch, projectId, reloadKey, selectedHostId]);");
-		expect(spawn).toContain("}, [cloudSelected, connected, epoch, harness, projectId, reloadKey, selectedHostId]);");
+		expect(spawn).toContain("}, [cloudSelected, connected, epoch, harness, modelKey, projectId, reloadKey, selectedHostId]);");
 		expect(between(spawn, "const browseModels = ", "const addAttachments = ")).toContain("hostId: selectedHostId ?? undefined");
 	});
 });
@@ -170,7 +170,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);");
+		expect(spawn).toContain("effort, effortModel, usingStandIn,");
 	});
 });
 

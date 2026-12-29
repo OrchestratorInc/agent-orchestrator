@@ -1,3 +1,4 @@
+import { modelRow } from "../modelSelection";
 import { fallbackEffortIndex } from "../modelEffort";
 import { cloudSessionModel } from "./conversation";
 import type { CloudChatModel, CloudSession } from "./types";
@@ -11,11 +12,6 @@ function sessionEffort(session: SessionEffort): string | undefined {
 	return effort && effort.toLowerCase() !== "default" ? effort : undefined;
 }
 
-/** The listed model a turn on `model` runs: the agent's default model when none is named. */
-function listedModel(models: readonly CloudChatModel[], model: string | undefined): CloudChatModel | undefined {
-	return models.find((item) => item.id === model) ?? (model ? undefined : models.find((item) => item.default));
-}
-
 /**
  * A cloud chat's models, with the session's own level as the default of the
  * model it runs, while the chat stays on that model. A worker's list names as
@@ -27,9 +23,9 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 	const effort = sessionEffort(session);
 	const sessionModel = cloudSessionModel(session);
 	if (!effort) return models;
-	const target = listedModel(models, sessionModel);
+	const target = modelRow(session.harness, models, sessionModel);
 	// By entry, not id: the default row picked by name is the model a session naming none runs.
-	if (settings.model !== undefined && settings.model !== sessionModel && listedModel(models, settings.model) !== target) return models;
+	if (settings.model !== undefined && settings.model !== sessionModel && modelRow(session.harness, models, settings.model) !== target) return models;
 	if (!target?.efforts?.includes(effort) || target.defaultEffort === effort) return models;
 	return models.map((model) => model === target ? { ...model, defaultEffort: effort } : model);
 }
@@ -42,7 +38,7 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
  */
 export function cloudTurnSettings(models: readonly CloudChatModel[], session: SessionEffort, settings: TurnPick): TurnPick {
 	const model = settings.model ?? cloudSessionModel(session);
-	const listed = listedModel(models, model);
+	const listed = modelRow(session.harness, models, model);
 	if (listed?.unavailableReason && !settings.model) return settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {};
 	const levels = listed?.efforts?.filter((level) => level.toLowerCase() !== "default") ?? [];
 	const shown = settings.reasoningEffort

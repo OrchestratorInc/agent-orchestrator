@@ -1,3 +1,4 @@
+import { modelRow, rejectsEffort } from "../modelSelection";
 import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import { can } from "./types";
 import { effortLabel } from "../modelEffort";
@@ -248,7 +249,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 				label: "Effort",
 				value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
 				kind: "select",
-				defaultValue: selectedModel?.defaultEffort,
+				defaultValue: rejectsEffort(efforts, picked) ? undefined : selectedModel?.defaultEffort,
 				choices: efforts.map((value) => ({ value, label: effortChoiceLabel(value), selected: value === effort })),
 				target: { kind: "settings", key: "reasoningEffort" },
 			});
@@ -317,7 +318,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 }
 
 function listedSavedModel(harness: string | undefined, models: ChatModel[], saved: string, effort: string | undefined): ChatModel | undefined {
-	const exact = models.find((model) => model.id === saved);
+	const exact = modelRow(harness, models, saved);
 	if (exact || !listsModelVariants(harness)) return exact;
 	const family = modelFamilies(models.map((model) => ({ ...model, label: model.displayName }))).find((item) => item.id === saved);
 	if (!family) return undefined;

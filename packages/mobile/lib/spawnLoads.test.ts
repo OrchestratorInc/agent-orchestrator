@@ -5,7 +5,10 @@ import { forgetCloudAccountCaches } from "./cloud/accountCaches";
 import { CLOUD_HOST_ID } from "./cloud/mapping";
 import { useSpawnModelLists } from "./useSpawnModelLists";
 
-import type { AgentModelInfo } from "./api";
+import { agentModelCatalog, invalidateAgentCatalog } from "./cloud/modelCatalog";
+import type { SpawnOptions } from "./store";
+import { useSpawnSubmission } from "./useSpawnSubmission";
+import type { AgentModelCatalog, AgentModelInfo } from "./api";
 import type { ServerConfig } from "./config";
 import { createAgentModelCache, nextConnectionEpoch, provenSpawnConfig, type ConnectionEpoch } from "./spawnLoads";
 
@@ -100,11 +103,11 @@ describe("New task model lists", () => {
 	let lists: Record<string, AgentModelInfo[]>;
 	const client = { listAgentModels: vi.fn() };
 	const catalogGeneration = { current: 0 };
-	function Probe({ host, connected = true }: { host: string; connected?: boolean }) {
+	function Probe({ host, connected = true, accountId }: { host: string; connected?: boolean; accountId?: string }) {
 		const cloudSelected = host === CLOUD_HOST_ID;
 		lists = useSpawnModelLists({
 			config: connected && !cloudSelected ? lan : null, scope: `${catalogGeneration.current}|${host}`, agentIds: "codex|cursor",
-			reloadKey: 0, cloudSelected, cloudOrgId: "team", client, cloudPickedListRelease: false,
+			accountId, reloadKey: 0, cloudSelected, cloudOrgId: "team", client, cloudPickedListRelease: false,
 		}).agentModelLists;
 		return null;
 	}
@@ -120,6 +123,19 @@ describe("New task model lists", () => {
 		vi.unstubAllGlobals();
 		vi.useRealTimers();
 	});
+	it("drops late lists on an account change and reloads on returning to the first login", async () => {
+		const late = Promise.withResolvers<{ models: AgentModelInfo[] }>();
+		local.mockReturnValueOnce(late.promise).mockResolvedValue({ models: models("new") });
+		const page = (accountId: string) => createElement(Probe, { host: "host-a", accountId });
+		await act(async () => { renderer = create(page("A")); });
+		await act(async () => renderer.update(page("B")));
+		expect(lists.codex?.[0]?.id).toBe("new");
+		local.mockResolvedValue({ models: models("back") });
+		await act(async () => renderer.update(page("A")));
+		await act(async () => late.resolve({ models: models("old") }));
+		expect(lists.codex[0].id).toBe("back");
+	});
+
 	it.each(["host-a", CLOUD_HOST_ID])("shows the first %s model without waiting for another harness", async (host) => {
 		const answer = async (_source: unknown, agent: string) => {
 			await new Promise((resolve) => setTimeout(resolve, agent === "codex" ? 25 : 1500));
@@ -168,5 +184,86 @@ describe("New task model lists", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
 		expect(lists.codex[0].id).toBe("account");
 		expect(client.listAgentModels).toHaveBeenCalledTimes(4);
+	});
+});
+
+describe("New task submission", () => {
+	const start = vi.fn(async (_request: SpawnOptions) => "started");
+	let renderer: ReactTestRenderer;
+	let submit: () => Promise<string>;
+	let hook: ReturnType<typeof useSpawnSubmission<string>>;
+	function Page({ cloud, cloudOrgId, account = "A", model = "sonnet", id = "sonnet", effort = "high", levels = ["low"], failed = false, loading = false }: {
+		cloud: boolean; cloudOrgId?: string; account?: string; model?: string; id?: string; effort?: string; levels?: string[]; failed?: boolean; loading?: boolean;
+	}) {
+		const harness = cloud ? "claude-code" : "opencode-v2";
+		const row = { id, label: id, efforts: levels, defaultEffort: levels[0] };
+		const catalog: AgentModelCatalog = { agentId: harness, selectionMode: "catalog", allowCustom: false, models: [row], source: "cli", stale: false, fetchedAt: "" };
+		hook = useSpawnSubmission({
+			start, scope: account, cloudOrgId, catalog: failed ? undefined : catalog, loading, effort, effortModel: id === model ? row : undefined,
+			usingStandIn: false, variant: false, cloud, cloudStartsDefault: false,
+		});
+		const { spawn, chosenEffort } = hook;
+		submit = () => spawn({ hostId: "host", harness, model, effort: chosenEffort, accountId: cloud ? undefined : account });
+		return null;
+	}
+	beforeEach(() => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		start.mockClear();
+	});
+	afterEach(() => {
+		act(() => renderer.unmount());
+		forgetCloudAccountCaches();
+		vi.unstubAllGlobals();
+	});
+
+	it.each([false, true])("blocks a stale draft until corrected on New task (cloud %s)", async (cloud) => {
+		act(() => { renderer = create(createElement(Page, { cloud })); });
+		await expect(submit()).rejects.toThrow(/effort/i);
+		expect(hook.effortChoices.some((choice) => choice.selected)).toBe(false);
+		act(() => renderer.update(createElement(Page, { cloud, id: "other" })));
+		await expect(submit()).rejects.toThrow(/model/i);
+		expect(start).not.toHaveBeenCalled();
+		act(() => renderer.update(createElement(Page, { cloud, effort: "low" })));
+		await submit();
+		expect(start).toHaveBeenCalledWith(expect.objectContaining({ model: "sonnet", effort: "low" }));
+	});
+
+	it.each([false, true])("rechecks the binding and catalog after draft persistence (cloud %s)", async (cloud) => {
+		act(() => { renderer = create(createElement(Page, { cloud, levels: ["high"] })); });
+		const saved = submit;
+		act(() => renderer.update(createElement(Page, { cloud, account: "B", loading: true })));
+		await expect(submit()).rejects.toThrow();
+		act(() => renderer.update(createElement(Page, { cloud, account: "A", failed: true })));
+		await expect(submit()).rejects.toThrow();
+		act(() => renderer.update(createElement(Page, { cloud, levels: ["high"] })));
+		await expect(saved()).rejects.toThrow();
+		const queued = submit;
+		act(() => renderer.update(createElement(Page, { cloud })));
+		await expect(queued()).rejects.toThrow(/effort/i);
+		expect(start).not.toHaveBeenCalled();
+		act(() => renderer.update(createElement(Page, { cloud, levels: [] })));
+		await submit();
+		expect(start).toHaveBeenCalledWith(expect.objectContaining({ effort: "high" }));
+	});
+
+	it("checks Claude aliases against the base row and sends the exact ID", async () => {
+		act(() => { renderer = create(createElement(Page, { cloud: true, model: "sonnet[1m]" })); });
+		await expect(submit()).rejects.toThrow(/effort/i);
+		act(() => renderer.update(createElement(Page, { cloud: true, model: "sonnet[1m]", levels: ["high"] })));
+		await submit();
+		expect(start).toHaveBeenCalledWith(expect.objectContaining({ model: "sonnet[1m]", effort: "high" }));
+	});
+
+	it("checks the Cloud account catalog again when it changed before the page caught up", async () => {
+		const org = "team";
+		const list = (effort: string) => agentModelCatalog({
+			listAgentModels: async () => ({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, efforts: [effort] }] }),
+		}, org, "claude-code");
+		await list("high");
+		act(() => { renderer = create(createElement(Page, { cloud: true, cloudOrgId: org, levels: ["high"] })); });
+		invalidateAgentCatalog(org, "claude-code");
+		await list("low");
+		await expect(submit()).rejects.toThrow(/effort/i);
+		expect(start).not.toHaveBeenCalled();
 	});
 });

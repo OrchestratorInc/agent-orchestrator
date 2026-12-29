@@ -218,7 +218,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const readRow = boardRow ?? orchestratorLink;
+	const interfaceSwitch = useInterfaceTransition(config, session.id, refreshBoard);
+	const move = interfaceSwitch.transition;
+	const accountMoveId = move?.targetAccountId && move.phase === "completed" ? move.id : undefined;
 	const conversation = useMobileConversation(config, machine, session.id, {
+		accountMoveId,
 		boardReplyAt: readRow?.replyAt,
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
@@ -289,7 +293,6 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		next();
 		return () => { stopped = true; clearTimeout(timer); };
 	}, [loadUnanswered, refreshConversation]);
-	const interfaceSwitch = useInterfaceTransition(config, session.id, refreshBoard);
 	const [jumpToSequence, setJumpToSequence] = useState<number>();
 	const clearJumpToSequence = useCallback(() => setJumpToSequence(undefined), []);
 	// An earlier prompt open in its inline editor takes the keyboard, so the
@@ -614,11 +617,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		return () => clearInterval(timer);
 	}, [syncSettings, syncTurnSettings]);
 	useEffect(() => {
-		const load = turnOptionsLoadFor(turnOptionsRequestedFor.current, session.id, providerLive);
+		const load = turnOptionsLoadFor(turnOptionsRequestedFor.current, JSON.stringify([session.id, accountMoveId]), providerLive);
 		if (!load) return;
 		turnOptionsRequestedFor.current = load.key;
 		void conversation.loadTurnOptions(load.refresh ? { refresh: true } : undefined).catch(() => {});
-	}, [conversation.loadTurnOptions, providerLive, session.id]);
+	}, [accountMoveId, conversation.loadTurnOptions, providerLive, session.id]);
 
 	const sessionName = sessionTitle(session);
 	// Codex-style: every surface that shows the agent changed files can open them.

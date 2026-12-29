@@ -35,7 +35,8 @@ import { SpawnSuggestionHost, type SpawnSuggestionOverlay } from "../lib/spawn-c
 import { errorAfterEdit, spawnHostState, spawnNotices, START_DROPPED_NOTICE } from "../lib/spawnNotices";
 import { nextConnectionEpoch, provenSpawnConfig, type ConnectionEpoch } from "../lib/spawnLoads";
 import { loadSpawnSkills } from "../lib/spawnSkills";
-import { spawnEffortChoices, spawnEffortToSend } from "../lib/modelEffort";
+import { modelRow } from "../lib/modelSelection";
+import { useSpawnSubmission } from "../lib/useSpawnSubmission";
 import { useApp } from "../lib/store";
 import { viewMachine } from "../lib/viewMachine";
 import { useChatSettingsTemplate } from "../lib/chat/chatSettingsTemplate";
@@ -94,7 +95,7 @@ function SpawnPage() {
 	const pageFocused = useIsFocused();
 	const navigation = useNavigation();
 	const { projectId: routeProjectId, hostId: routeHostId } = useLocalSearchParams<{ projectId?: string; hostId?: string }>();
-	const { hostStates, cloud, activeProjectId, currentHostId, configForHost, switchHost, setActiveProject, spawn, configResolved, phoneNetwork, refreshHost } = useApp();
+	const { hostStates, cloud, activeProjectId, currentHostId, configForHost, switchHost, setActiveProject, spawn: start, configResolved, phoneNetwork, refreshHost } = useApp();
 	const cloudState = useCloud();
 	// Orchestrator Cloud is the picker's last choice, after the connected machines, while signed in.
 	const machineHosts = useMemo(() => connectedSpawnHosts(hostStates), [hostStates]);
@@ -293,17 +294,6 @@ function SpawnPage() {
 	const agents = useMemo(() => mode === "chat" ? allAgents.filter((agent) => chatHarnesses.includes(agent.id)) : allAgents, [allAgents, chatHarnesses, mode]);
 	const agentIds = agents.filter((agent) => agent.selectable).map((agent) => agent.id).join("|");
 	const cloudOrgId = cloudSelected ? cloudState.org?.id : undefined;
-	const modelScope = cloudSelected ? JSON.stringify([selectedHostId, cloudOrgId, catalogAccount()]) : `${catalogGeneration.current}|${epoch}|${selectedHostId}`;
-	const modelKey = JSON.stringify([modelScope, harness, projectId]);
-	const [loadedCatalog, setModelCatalog] = useState<{ key: string; catalog: AgentModelCatalog; release?: boolean }>();
-	const modelCatalog = loadedCatalog?.key === modelKey ? loadedCatalog.catalog : undefined;
-	const { agentModelLists, cloudRereads } = useSpawnModelLists({
-		config, scope: modelScope, agentIds, reloadKey, cloudSelected, cloudOrgId, client: cloudState.client,
-		cloudPickedListRelease: loadedCatalog?.key === modelKey && Boolean(loadedCatalog.release),
-	});
-	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
-	const model = availableSpawnModel(savedModel, currentModels);
-	const modelTouched = Boolean(model);
 	const [approvalChoice, setApprovalChoice] = useState<ApprovalMode>();
 	const [accountPick, setAccountPick] = useState<string>();
 	const spawnAccounts = useAgentAccounts(config, cloudSelected ? undefined : harness);
@@ -329,6 +319,17 @@ function SpawnPage() {
 	}, [restoredAccount, selectedHostId, harness]);
 	const shownAccountId = accountPick || spawnAccounts.accounts.find((account) => account.default)?.id;
 	const shownAccount = spawnAccounts.accounts.find((account) => account.id === shownAccountId);
+	const modelScope = cloudSelected ? JSON.stringify([selectedHostId, cloudOrgId, catalogAccount()]) : `${catalogGeneration.current}|${epoch}|${selectedHostId}`;
+	const modelKey = JSON.stringify([modelScope, harness, projectId, shownAccountId]);
+	const [loadedCatalog, setModelCatalog] = useState<{ key: string; catalog: AgentModelCatalog; release?: boolean }>();
+	const modelCatalog = loadedCatalog?.key === modelKey ? loadedCatalog.catalog : undefined;
+	const { agentModelLists, cloudRereads } = useSpawnModelLists({
+		config, accountId: shownAccountId, scope: modelScope, agentIds, reloadKey, cloudSelected, cloudOrgId, client: cloudState.client,
+		cloudPickedListRelease: loadedCatalog?.key === modelKey && Boolean(loadedCatalog.release),
+	});
+	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
+	const model = availableSpawnModel(savedModel, currentModels);
+	const modelTouched = Boolean(model);
 	const [projectDetail, setProjectDetail] = useState<ProjectDetail>();
 	const [projectDetailLoadedFor, setProjectDetailLoadedFor] = useState<string | null>(null);
 	const [modelLoading, setModelLoading] = useState(false);
@@ -609,7 +610,7 @@ function SpawnPage() {
 	const defaultRowModel = defaultRowModelToSend({ catalog: defaultRowCatalog, projectPin: resolvedModel || resolvedMode, pinKnown: projectPinKnown });
 	// The model the task will run, picked or the catalog's default, for its
 	// effort levels.
-	const runningModel = displayedModel ? currentModels.find((item) => item.id === displayedModel) : currentModels.find((item) => item.isDefault);
+	const runningModel = modelRow(harness, currentModels, displayedModel);
 	// A Claude family alias ("opus", Claude Code's default) takes its newest
 	// model's levels. With nothing picked and no default named, the levels are
 	// a stand-in's, which picking one pins.
@@ -618,14 +619,17 @@ function SpawnPage() {
 	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
 	const cloudProjectEffort = cloudSelected && !modelTouched && harness === projectWorkerAgent ? projectDetail?.config?.worker?.agentConfig?.effort : undefined;
-	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort ?? cloudProjectEffort), [cloudProjectEffort, effort, effortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
 	// names no default, and on Cloud any level shown. Not a stand-in's
 	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
 	// A variant's level is in its model id, so none is sent, as on desktop.
 	const cloudStartsDefault = !displayedModel && Boolean(defaultRowCatalog?.cloudAppliesDefault);
-	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);
+	const { effortChoices, chosenEffort, spawn } = useSpawnSubmission({
+		start, scope: modelKey, catalog: modelCatalog, loading: modelLoading, effort, effortModel, usingStandIn,
+		projectModel: resolvedModel, cloudOrgId, retry: () => setReloadKey((key) => key + 1),
+		variant: Boolean(variantModel), projectEffort: cloudProjectEffort, cloud: cloudSelected, cloudStartsDefault,
+	});
 	// The level the person picked, of the one sent: what a Start's identity compares.
 	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Fast mode on a machine's own task (a Cloud worker has none). A model with
@@ -782,7 +786,7 @@ function SpawnPage() {
 			// replaced (another agent's, cut short) may have.
 			.finally(() => { if (!cancelled) setModelLoading(false); });
 		return () => { cancelled = true; };
-	}, [cloudOrgId, cloudRereads, cloudSelected, cloudState.client, harness, modelKey]);
+	}, [cloudOrgId, cloudRereads, cloudSelected, cloudState.client, harness, modelKey, reloadKey]);
 
 	useEffect(() => {
 		if (cloudSelected) return;
@@ -790,9 +794,11 @@ function SpawnPage() {
 		// The machine's own catalog loads before a project is chosen, so the
 		// model menu is never just the default; choosing a project swaps in its.
 		if (!requestedHostId || !harness) { loadedFor.current.models = undefined; setModelCatalog(undefined); setModelLoading(false); return; }
-		const wanted = `${catalogGeneration.current}|${epoch}|${requestedHostId}|${harness}|${projectId ?? ""}|${reloadKey}`;
+		const wanted = JSON.stringify([modelKey, reloadKey]);
 		if (!config) { setModelLoading(false); return; }
 		if (loadedFor.current.models === wanted) return;
+		loadedFor.current.models = undefined;
+		setModelCatalog(undefined);
 		let cancelled = false;
 		const generation = catalogGeneration.current;
 		setModelLoading(true);
@@ -808,7 +814,7 @@ function SpawnPage() {
 			.finally(() => { if (!cancelled && spawnHostRequestIsCurrent(generation, catalogGeneration.current, requestedHostId, selectedHostId)) setModelLoading(false); });
 		return () => { cancelled = true; polling.abort(); };
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [cloudSelected, connected, epoch, harness, projectId, reloadKey, selectedHostId]);
+	}, [cloudSelected, connected, epoch, harness, modelKey, projectId, reloadKey, selectedHostId]);
 
 	// The "/" list's skills, read from the machine when it opens, as a new chat
 	// on the desktop lists them before the agent starts. A Cloud task's agent

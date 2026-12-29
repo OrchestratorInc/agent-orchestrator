@@ -13,6 +13,7 @@ type Recovery = {
 	limitedTurnId?: string;
 	heldAt?: string;
 	harness: string;
+	workerEpoch?: number;
 	pick?: PendingAgentSwitch;
 	resumeModel?: string;
 	useSessionSettings?: boolean;
@@ -31,9 +32,12 @@ type Attempt = {
 	dispatched?: boolean;
 };
 
-export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, heldAt, harness, pick, resumeModel, useSessionSettings, start, switching, switchFailed, shareModel, refresh }: Recovery) {
+export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, heldAt, harness, workerEpoch, pick, resumeModel, useSessionSettings, start, switching, switchFailed, shareModel, refresh }: Recovery) {
 	const account = catalogAccount();
 	const scope = JSON.stringify([account, orgId, sessionId, limitedTurnId, heldAt]);
+	const worker = useMemo(() => ({ harness, workerEpoch }), [harness, workerEpoch]);
+	const currentWorker = useRef(worker);
+	useLayoutEffect(() => { currentWorker.current = worker; }, [worker]);
 	const active = useRef<Attempt | undefined>(undefined);
 	const [waiting, setWaiting] = useState(false);
 	useLayoutEffect(() => {
@@ -60,6 +64,7 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 			if (attempt.result) return attempt.result;
 			const current = () => active.current === attempt && account === catalogAccount();
 			const run = async () => {
+				if (worker !== currentWorker.current) throw new Error("The agent changed. Check the selection and try again.");
 				if (switching) throw new AoError("CLOUD_SWITCH_PENDING", "Wait for the current switch to finish, then resume.");
 				if (pick) {
 					await start(pick, current);
@@ -76,6 +81,7 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 				if (!current()) return;
 				while (attempt.schedule) await attempt.schedule;
 				if (!current()) return;
+				if (!pick && worker !== currentWorker.current) throw new Error("The agent changed. Check the selection and try again.");
 				attempt.dispatched = true;
 				try {
 					await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
@@ -98,5 +104,5 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 			await attempt.schedule;
 		},
 		accountLabel: () => undefined,
-	} : null, [account, client, limitedTurnId, orgId, pick, refresh, resumeModel, scope, sessionId, shareModel, start, switching, useSessionSettings]);
+	} : null, [worker, account, client, limitedTurnId, orgId, pick, refresh, resumeModel, scope, sessionId, shareModel, start, switching, useSessionSettings]);
 }

@@ -47,7 +47,7 @@ describe("effort gauge", () => {
 		expect(effortGaugeLabel(levels("high"), { ultracode: true, fast: false })).toBe("Effort, High, Ultracode on");
 		expect(effortGaugeLabel(levels("high"), { ultracode: true, fast: true })).toBe("Effort, High, Ultracode on, Fast mode on");
 		expect(effortGaugeLabel(levels("high"), { fast: false })).toBe("Effort, High");
-		expect(effortGaugeLabel(levels())).toBe("Effort, default");
+		expect(effortGaugeLabel(levels())).toBe("Effort, choose a level");
 	});
 
 	// Claude Haiku takes no effort: the gauge opens a slider of switches only.
