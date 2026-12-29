@@ -443,14 +443,12 @@ type chatReading struct {
 func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, followUps []domain.OrchestratorFollowUp) chatReading {
 	c := chatReading{sources: map[string]map[string]bool{}, userFrom: map[string]int64{}, running: map[string]bool{}}
 	joined := map[string]string{}
-	// A queued message sent into a running turn is stored twice: it shows where it joined, but was written when queued.
-	shownAt, writtenAt := map[string]int64{}, map[string]time.Time{}
+	sent := map[string]bool{}
+	// A queued message sent into a running turn is stored twice: it answers what was there when written, and joins the turn at its last copy.
+	joinedAt := map[string]int64{}
 	for _, e := range entries {
 		if e.Author == domain.ChatEntryUser && e.ClientID != "" {
-			shownAt[e.ClientID] = e.Sequence
-			if writtenAt[e.ClientID].IsZero() {
-				writtenAt[e.ClientID] = e.CreatedAt
-			}
+			joinedAt[e.ClientID] = e.Sequence
 		}
 	}
 	for _, e := range entries {
@@ -461,15 +459,13 @@ func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, f
 			c.running[e.TurnID] = true
 		}
 		if e.Author == domain.ChatEntryUser {
-			if e.ClientID != "" {
-				if e.Sequence != shownAt[e.ClientID] {
-					continue
-				}
-				e.CreatedAt = writtenAt[e.ClientID]
-			}
-			if _, ok := c.userFrom[e.TurnID]; !ok && e.TurnID != "" {
+			if _, ok := c.userFrom[e.TurnID]; !ok && e.TurnID != "" && (e.ClientID == "" || e.Sequence == joinedAt[e.ClientID]) {
 				c.userFrom[e.TurnID] = e.Sequence
 			}
+			if e.ClientID != "" && sent[e.ClientID] {
+				continue
+			}
+			sent[e.ClientID] = true
 		}
 		c.entries = append(c.entries, e)
 	}

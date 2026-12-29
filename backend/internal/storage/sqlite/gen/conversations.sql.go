@@ -1876,7 +1876,7 @@ LEFT JOIN conversation_turns t ON t.id = m.turn_id
 WHERE m.conversation_id = ?1 AND m.role IN ('user', 'assistant')
   AND (m.role = 'user' OR trim(m.text) <> '')
   AND t.rolled_back_at IS NULL AND COALESCE(t.state, '') <> 'cancelled'
-  AND (m.created_at >= ?2 OR m.turn_id IN (
+  AND (m.created_at >= ?2 OR (t.promoted_to_turn_id IS NOT NULL AND t.completed_at >= ?2) OR m.turn_id IN (
       SELECT recent.turn_id FROM conversation_messages recent
       WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
   ))
@@ -1904,8 +1904,8 @@ type ListChatEntryMessagesRow struct {
 	QuotedJson      string
 }
 
-// The messages of a chat since a time, with the whole of each turn they are in. An assistant's text is only read for the
-// links in it, and a user's content for what it quotes.
+// The messages of a chat since a time, with the whole of each turn they are in and those queued before it that joined a
+// turn since. An assistant's text is only read for the links in it, and a user's content for what it quotes.
 func (q *Queries) ListChatEntryMessages(ctx context.Context, arg ListChatEntryMessagesParams) ([]ListChatEntryMessagesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listChatEntryMessages, arg.ConversationID, arg.Since)
 	if err != nil {

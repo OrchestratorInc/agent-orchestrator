@@ -104,25 +104,29 @@ func (r *needsRig) tells(text string) string {
 	return id
 }
 
-// steersIntoWake queues the user's message while a wake runs, and sends it into that turn after the wake said text.
-func (r *needsRig) steersIntoWake(text string) {
+// queues writes a message of the user's that waits for the running turn, and returns its turn.
+func (r *needsRig) queues() string {
 	r.t.Helper()
-	wake, queued := "turn-"+strconv.Itoa(len(r.delivery.sent)), r.next("queued-turn")
-	r.turn(r.home, r.orchestratorID(), wake, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
+	queued := r.next("queued-turn")
 	_, err := r.store.AppendUserMessage(r.ctx, r.home, r.orchestratorID(), "gen", domain.ConversationMessage{
-		ID: r.next("m"), ClientMessageID: "queued-client", Role: domain.MessageRoleUser, Text: "text", Origin: domain.MessageOriginHuman,
+		ID: r.next("m"), ClientMessageID: "client-" + queued, Role: domain.MessageRoleUser, Text: "text", Origin: domain.MessageOriginHuman,
 	}, queued, r.now)
 	r.must(err)
-	r.says(wake, text)
-	_, err = r.store.ReserveQueuedTurnForPromotion(r.ctx, r.home, queued, r.now)
-	r.must(err)
+	return queued
+}
+
+// joins sends a queued message into the running turn, which answers it and ends.
+func (r *needsRig) joins(queued, turn string) {
+	r.t.Helper()
 	id := r.next("steer")
-	r.must(r.store.CompleteQueuedTurnPromotion(r.ctx, r.home, queued, "p-"+wake, domain.ConversationActivity{
+	_, err := r.store.ReserveQueuedTurnForPromotion(r.ctx, r.home, queued, r.now)
+	r.must(err)
+	r.must(r.store.CompleteQueuedTurnPromotion(r.ctx, r.home, queued, "p-"+turn, domain.ConversationActivity{
 		ID: id, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, ProviderItemID: id,
-		Detail: []byte(`{"event":"steer","origin":"human","clientMessageId":"queued-client"}`),
+		Detail: []byte(`{"event":"steer","origin":"human","clientMessageId":"client-` + queued + `"}`),
 	}, r.now))
-	r.says(wake, "Sure.")
-	r.settleTurn(r.home, wake, domain.TurnStateCompleted)
+	r.says(turn, "Sure.")
+	r.settleTurn(r.home, turn, domain.TurnStateCompleted)
 }
 
 func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions ...askuser.Question) string {
@@ -217,7 +221,21 @@ func TestNeedsYouClearsWhenTheUserAnswersInTheChat(t *testing.T) {
 			r.says(r.user("other"), link)
 			r.user()
 		}, cleared: true},
-		"a message queued before the hidden news":  {chat: func(r *needsRig) { r.steersIntoWake(link); r.user() }},
+		"a message queued before the hidden news": {chat: func(r *needsRig) {
+			wake := "turn-" + strconv.Itoa(len(r.delivery.sent))
+			r.turn(r.home, r.orchestratorID(), wake, domain.ConversationMessage{Origin: domain.MessageOriginAutomation})
+			queued := r.queues()
+			r.says(wake, link)
+			r.joins(queued, wake)
+			r.user()
+		}},
+		"a reply queued before it was raised again": {chat: func(r *needsRig) {
+			r.turn(r.home, r.orchestratorID(), "busy", domain.ConversationMessage{Origin: domain.MessageOriginHuman})
+			r.says("busy", link)
+			queued := r.queues()
+			r.says("busy", link)
+			r.joins(queued, "busy")
+		}, cleared: true},
 		"another PR whose number starts the same":  {chat: func(r *needsRig) { r.says(r.user(), "See "+workerPRLink+"1."); r.user() }},
 		"the next message after a reply to theirs": {chat: func(r *needsRig) { r.says(r.user(), link); r.user() }, cleared: true},
 		"an unlinked reply in the user's own turn": {chat: func(r *needsRig) { r.says(r.user(), "It is ready."); r.user() }},
@@ -235,6 +253,16 @@ func TestNeedsYouClearsWhenTheUserAnswersInTheChat(t *testing.T) {
 			r.wants("still open", domain.NeedsYouMerge)
 		})
 	}
+}
+
+func TestNeedsYouKeepsAPRWhenAnOlderQueuedMessageJoinsLater(t *testing.T) {
+	r := newNeedsRig(t)
+	r.turn(r.home, r.orchestratorID(), "busy", domain.ConversationMessage{Origin: domain.MessageOriginHuman})
+	queued := r.queues()
+	r.readyToMerge()
+	r.says("busy", "Ready: "+workerPRLink)
+	r.joins(queued, "busy")
+	r.wants("the message was written before the news", domain.NeedsYouMerge)
 }
 
 func TestNeedsYouBringsAClearedPRBackOnlyOnNews(t *testing.T) {

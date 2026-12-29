@@ -3016,8 +3016,8 @@ WHERE s.project_id = sqlc.arg(project_id) AND s.is_terminated = 0
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending' AND t.rolled_back_at IS NULL
 ORDER BY a.created_at, a.id;
 
--- The messages of a chat since a time, with the whole of each turn they are in. An assistant's text is only read for the
--- links in it, and a user's content for what it quotes.
+-- The messages of a chat since a time, with the whole of each turn they are in and those queued before it that joined a
+-- turn since. An assistant's text is only read for the links in it, and a user's content for what it quotes.
 -- name: ListChatEntryMessages :many
 SELECT m.id, CAST(COALESCE(m.turn_id, '') AS TEXT) AS turn_id,
        CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS reply_turn_id,
@@ -3030,7 +3030,7 @@ LEFT JOIN conversation_turns t ON t.id = m.turn_id
 WHERE m.conversation_id = sqlc.arg(conversation_id) AND m.role IN ('user', 'assistant')
   AND (m.role = 'user' OR trim(m.text) <> '')
   AND t.rolled_back_at IS NULL AND COALESCE(t.state, '') <> 'cancelled'
-  AND (m.created_at >= sqlc.arg(since) OR m.turn_id IN (
+  AND (m.created_at >= sqlc.arg(since) OR (t.promoted_to_turn_id IS NOT NULL AND t.completed_at >= sqlc.arg(since)) OR m.turn_id IN (
       SELECT recent.turn_id FROM conversation_messages recent
       WHERE recent.conversation_id = sqlc.arg(conversation_id) AND recent.created_at >= sqlc.arg(since)
   ))
