@@ -10753,6 +10753,17 @@ describe("durable queued edits", () => {
 		expect(hasChatSurface("queued-draft-session")).toBe(false);
 	});
 
+	it("moves a message waiting in the chat out of the timeline while the composer edits it", async () => {
+		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} queuedInChat />);
+		const inChat = () => screen.queryByText("queued text", { selector: ":not([contenteditable] *)" });
+		expect(inChat()).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+		await waitFor(() => expect(inChat()).not.toBeInTheDocument());
+		expect(screen.getByLabelText("Message the agent")).toHaveTextContent("queued text");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+		await waitFor(() => expect(inChat()).toBeInTheDocument());
+	});
+
 	it("hides unrelated Cloud detail when an edited queue entry disappears", async () => {
 		const snapshot = queuedSnapshot();
 		const props = { onSend: vi.fn(), onEditQueuedTurn: vi.fn(), commandError: "Cloud failed", commandErrorDetail: "raw request: unrelated" };

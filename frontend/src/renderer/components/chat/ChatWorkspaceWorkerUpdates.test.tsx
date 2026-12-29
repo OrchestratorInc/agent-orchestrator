@@ -2527,11 +2527,13 @@ describe("Orchestrator V2 chat", () => {
 			const view = show(value, { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
 			await user.click(screen.getByRole("button", { name: "Edit queued message" }));
 			expect(await screen.findByLabelText("Message the agent")).toHaveTextContent("What is the status?");
-			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(screen.queryByRole("button", { name: "Delete queued message" })).not.toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Cancel edit" }));
+			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
+			await user.click(await screen.findByRole("button", { name: "Delete queued message" }));
 			expect(await screen.findByText("It is already running.")).toBeInTheDocument();
 			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
 			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("t4");
-			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
 			view.unmount();
 			show(running("t4", [human("t3", 3, "Check CI"), human("t4", 4, "What is the status?")]), { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
 			expect(screen.queryByRole("button", { name: /queued message/ })).not.toBeInTheDocument();
