@@ -571,10 +571,13 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		m.usageFlusher.Flush(ctx)
 	}
 	isFork := m.isSessionFork(ctx, id)
-	var forkNative string
+	var forkNative forkTranscript
 	if isFork {
 		// Resolve while the session still has its account binding.
-		forkNative = m.forkNativeSessionFile(ctx, rec)
+		if project, err := m.loadSessionProject(ctx, rec); err == nil {
+			env := m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
+			forkNative = m.forkNativeSessionFile(ctx, rec, env)
+		}
 	}
 	if rec.Harness == domain.HarnessKimi && rec.Metadata.ImportSource != nil {
 		if agent, ok := m.agents.Agent(rec.Harness); ok {

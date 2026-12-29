@@ -3,6 +3,8 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -620,43 +623,39 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 // cleanupForkLeftovers removes a fork's canvas, its starting-files ref, and
 // the agent's own session file made for it. The original's are never touched.
 // Its artifact files are left to the caller, which may be keeping them.
-func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile string) {
+func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile forkTranscript) {
 	m.cleanupCanvasDir(rec.ID)
 	if project, err := m.loadSessionProject(context.Background(), rec); err == nil && project.Path != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = m.forkSeeds.Delete(ctx, project.Path, forkseed.BaseRef(string(rec.ID)))
 		cancel()
 	}
-	if nativeFile == "" {
-		return
-	}
-	if err := os.Remove(nativeFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.logger.Warn("session fork: remove the agent's session copy", "session", rec.ID, "path", nativeFile, "err", err)
-	}
+	m.removeForkTranscript(rec, nativeFile)
 }
 
-// forkNativeSessionFile is the agent's own session file for a fork, found
-// through the agent's transcript locator. Empty when the agent has none.
-func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionRecord) string {
+type forkTranscript struct {
+	NativeID string
+	Size     int64
+	Digest   [sha256.Size]byte
+	path     string
+}
+
+func (m *Manager) forkTranscriptRecord(id domain.SessionID) string {
+	if m.dataDir == "" || id == "." || !filepath.IsLocal(string(id)) || filepath.Base(string(id)) != string(id) {
+		return ""
+	}
+	return filepath.Join(m.dataDir, "fork-transcripts", string(id)+".json")
+}
+
+func (m *Manager) locateForkTranscript(ctx context.Context, rec domain.SessionRecord, native, workspace string, env map[string]string) string {
 	agent, ok := m.agents.Agent(rec.Harness)
-	if !ok {
+	if !ok || !filepath.IsLocal(native) || filepath.Base(native) != native {
 		return ""
 	}
 	configs, hasConfig := agent.(ports.AgentNativeSessionConfigProvider)
 	locator, hasLocator := agent.(ports.AgentTranscriptLocator)
 	if !hasConfig || !hasLocator {
 		return ""
-	}
-	native := rec.Metadata.ProviderConversationID
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		native = rec.Metadata.AgentSessionID
-	}
-	if strings.TrimSpace(native) == "" {
-		return ""
-	}
-	var env map[string]string
-	if project, err := m.loadSessionProject(ctx, rec); err == nil {
-		env = m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
 	}
 	dir, err := configs.NativeSessionConfigDir(ctx, env)
 	if err != nil || dir == "" {
@@ -666,17 +665,99 @@ func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionR
 	if err != nil || !found {
 		return ""
 	}
+	if workspace != "" && rec.Harness == domain.HarnessClaudeCode {
+		key, err := nativetransfer.ClaudeProjectDirName(workspace)
+		if err != nil || path != filepath.Join(dir, "projects", key, native+".jsonl") {
+			return ""
+		}
+	}
 	return path
 }
 
-// discardForkConversation removes a native copy made for a fork. Only Claude's
-// copies are files AO places; other agents keep theirs in their own stores.
-func (m *Manager) discardForkConversation(ctx context.Context, harness domain.AgentHarness, providerID, workspace string, env map[string]string) {
-	if harness != domain.HarnessClaudeCode || providerID == "" || workspace == "" || m.claudeSessionCleanup == nil {
+func (f forkTranscript) fingerprint(rec domain.SessionRecord) ([sha256.Size]byte, bool) {
+	info, err := os.Lstat(f.path)
+	if err != nil || !info.Mode().IsRegular() || f.Size <= 0 || info.Size() < f.Size {
+		return [sha256.Size]byte{}, false
+	}
+	identity := sessionartifacts.Identity(f.path)
+	if !identity.SameFile(identity) {
+		return [sha256.Size]byte{}, false
+	}
+	// A transcript can grow while the agent runs. Bind the original prefix instead of its modification time.
+	identity.ModTime = 0
+	file, err := os.Open(f.path)
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return [sha256.Size]byte{}, false
+	}
+	hash := sha256.New()
+	_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%s\x00%s\x00%s\x00%v\x00", rec.ID, rec.CreatedAt.UnixMilli(), rec.Harness, f.NativeID, f.path, identity)
+	if _, err := io.CopyN(hash, file, f.Size); err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	current, err := os.Lstat(f.path)
+	return [sha256.Size]byte(hash.Sum(nil)), err == nil && os.SameFile(opened, current)
+}
+
+func (m *Manager) recordForkTranscript(ctx context.Context, rec domain.SessionRecord, sourceID domain.SessionID, native, workspace string, env map[string]string) {
+	record := m.forkTranscriptRecord(rec.ID)
+	if record == "" || native == "" || workspace == "" {
 		return
 	}
-	if err := m.claudeSessionCleanup(context.WithoutCancel(ctx), providerID, workspace, env); err != nil {
-		m.logger.Warn("session fork: remove Claude session copy", "session", providerID, "err", err)
+	source, found, err := m.store.GetSession(ctx, sourceID)
+	if err != nil || !found || native == source.Metadata.AgentSessionID || native == source.Metadata.ProviderConversationID {
+		return
+	}
+	path := m.locateForkTranscript(ctx, rec, native, workspace, env)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return
+	}
+	f := forkTranscript{NativeID: native, path: path, Size: info.Size()}
+	digest, ok := f.fingerprint(rec)
+	if !ok {
+		return
+	}
+	f.Digest = digest
+	if err = os.MkdirAll(filepath.Dir(record), 0o700); err == nil {
+		err = writeFileAtomic(record, f)
+	}
+	if err != nil {
+		m.logger.Warn("session fork: preserve unrecorded transcript", "session", rec.ID, "err", err)
+	}
+}
+
+func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionRecord, env map[string]string) forkTranscript {
+	var f forkTranscript
+	record := m.forkTranscriptRecord(rec.ID)
+	info, err := os.Lstat(record)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return forkTranscript{}
+	}
+	data, err := os.ReadFile(record)
+	if err != nil || json.Unmarshal(data, &f) != nil {
+		return forkTranscript{}
+	}
+	f.path = m.locateForkTranscript(ctx, rec, f.NativeID, "", env)
+	return f
+}
+
+func (m *Manager) removeForkTranscript(rec domain.SessionRecord, f forkTranscript) {
+	if record := m.forkTranscriptRecord(rec.ID); record != "" {
+		_ = os.Remove(record)
+	}
+	if f.path == "" {
+		return
+	}
+	if digest, ok := f.fingerprint(rec); !ok || digest != f.Digest {
+		return
+	}
+	if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.logger.Warn("session fork: remove the agent's session copy", "session", rec.ID, "err", err)
 	}
 }
 

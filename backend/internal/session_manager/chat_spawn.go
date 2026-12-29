@@ -307,6 +307,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			rollbackWorkspace()
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, errors.Errorf("fork conversation: %w", err))
 		}
+		m.recordForkTranscript(ctx, in.record, fork.SourceSessionID, providerConversationID, in.workspace.Path, env)
 	}
 
 	var (
@@ -412,8 +413,8 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
-		if providerConversationID != "" {
-			m.discardForkConversation(ctx, in.cfg.Harness, providerConversationID, in.workspace.Path, env)
+		if in.cfg.Harness == domain.HarnessClaudeCode && providerConversationID != "" {
+			m.removeForkTranscript(in.record, m.forkNativeSessionFile(context.WithoutCancel(ctx), in.record, env))
 		}
 		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
