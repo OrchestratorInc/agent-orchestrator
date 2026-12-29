@@ -5,7 +5,6 @@ package process
 import (
 	"context"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,27 +44,4 @@ func parseUnixProcessTable(out string) map[int][]int {
 		}
 	}
 	return children
-}
-
-func collectDescendants(rootPID int, children map[int][]int) []int {
-	if _, exists := children[rootPID]; !exists {
-		return nil
-	}
-	seen := map[int]struct{}{rootPID: {}}
-	queue := []int{rootPID}
-	result := []int{rootPID}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, child := range children[cur] {
-			if _, ok := seen[child]; ok {
-				continue
-			}
-			seen[child] = struct{}{}
-			result = append(result, child)
-			queue = append(queue, child)
-		}
-	}
-	slices.Sort(result)
-	return result
 }

@@ -3,7 +3,6 @@
 package process
 
 import (
-	"slices"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -36,28 +35,38 @@ func Descendants(rootPID int) []int {
 			children[pid] = nil
 		}
 	}
-	return collectDescendants(rootPID, children)
+	createdAt := make(map[int]uint64)
+	createdKnown := make(map[int]bool)
+	lookupCreated := func(pid int) (uint64, bool) {
+		if known, cached := createdKnown[pid]; cached {
+			return createdAt[pid], known
+		}
+		ts, ok := processCreationTime(pid)
+		createdKnown[pid] = ok
+		if ok {
+			createdAt[pid] = ts
+		}
+		return ts, ok
+	}
+	return collectDescendantsWithGuard(rootPID, children, func(parent, child int) bool {
+		parentTS, parentOK := lookupCreated(parent)
+		childTS, childOK := lookupCreated(child)
+		if parentOK && childOK && childTS < parentTS {
+			return false
+		}
+		return true
+	})
 }
 
-func collectDescendants(rootPID int, children map[int][]int) []int {
-	if _, exists := children[rootPID]; !exists {
-		return nil
+func processCreationTime(pid int) (uint64, bool) {
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0, false
 	}
-	seen := map[int]struct{}{rootPID: {}}
-	queue := []int{rootPID}
-	result := []int{rootPID}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, child := range children[cur] {
-			if _, ok := seen[child]; ok {
-				continue
-			}
-			seen[child] = struct{}{}
-			result = append(result, child)
-			queue = append(queue, child)
-		}
+	defer func() { _ = windows.CloseHandle(handle) }()
+	var creation, exit, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(handle, &creation, &exit, &kernel, &user); err != nil {
+		return 0, false
 	}
-	slices.Sort(result)
-	return result
+	return uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime), true
 }
