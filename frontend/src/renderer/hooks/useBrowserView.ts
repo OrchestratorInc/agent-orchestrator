@@ -1402,7 +1402,7 @@ export function useBrowserView({
 				return;
 			}
 			const activeTab = tabs.find((tab) => tab.active);
-			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
+			if (activeTab && !activeTab.remote && !activeTab.blankPopup && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
 				const state = await window.ao!.browser.navigate({ viewId: id, url });
 				if (
 					viewIdRef.current === state.viewId &&

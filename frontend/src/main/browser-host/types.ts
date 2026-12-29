@@ -71,6 +71,8 @@ export type BrowserTabState = {
   // shows ("" until its viewer first reports).
   remote?: { tabId: string };
   preview?: boolean;
+  // BrowserEntry.blankPopup: about:blank here is a page, not an empty tab.
+  blankPopup?: boolean;
 };
 
 export type BrowserTabsState = {

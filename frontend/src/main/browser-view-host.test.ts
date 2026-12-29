@@ -4978,6 +4978,7 @@ describe("agent browser runtime", () => {
 		views[0].webContents.openWindow("about:blank");
 		await vi.waitFor(async () => expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" }));
 		expect(await navState()).toMatchObject({ url: "about:blank" });
+		expect(await invoke("browser:getTabs", viewId)).toMatchObject({ tabs: [{ id: "t1" }, { id: "t2", blankPopup: true }] });
 		expect(shown()).toBe(true);
 
 		await invoke("browser:clear", viewId);

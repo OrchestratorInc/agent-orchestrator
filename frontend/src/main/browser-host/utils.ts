@@ -475,6 +475,7 @@ export function tabResult(
     ...(isLoading ? { isLoading: true } : {}),
     muted: entry.view.webContents.isAudioMuted(),
     ...(entry.audible ? { audible: true } : {}),
+    ...(entry.blankPopup ? { blankPopup: true } : {}),
     ...(entry.favicon ? { favicon: entry.favicon } : {}),
     ...(entry.agentTab !== undefined ? { remote: { tabId: entry.agentTab } } : {}),
     untrustedExternalContent: true,
