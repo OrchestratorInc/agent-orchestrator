@@ -98,6 +98,11 @@ func TestDefaultKnownUnusableChecksNoAccount(t *testing.T) {
 			t.Fatalf("default signed out = %v: choosing an account checked %v", signedOut, provider.checked)
 		}
 	}
+	// A custom endpoint sends its own key, so the signed-out default must not hold its listing back.
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if svc.DefaultKnownUnusable(ctx, domain.HarnessClaudeCode) {
+		t.Fatal("a signed-out default reads as unusable on a custom endpoint")
+	}
 }
 
 func TestDefaultLaunchEnvLeavesComputerLoginUnchanged(t *testing.T) {
