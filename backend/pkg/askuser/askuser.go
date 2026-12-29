@@ -95,12 +95,20 @@ type Response struct {
 // InputSchema is the tool's argument schema.
 func InputSchema() map[string]any { return inputSchema(nil) }
 
-// ReviewInputSchema is InputSchema on a host whose card can offer a review.
+// ReviewInputSchema is InputSchema on a computer whose card can offer a review.
 func ReviewInputSchema() map[string]any {
+	return reviewInputSchema("It is shown only to users who usually review their pull requests.")
+}
+
+// CloudReviewInputSchema is ReviewInputSchema in AO Cloud, which doesn't look at how often the user reviews.
+func CloudReviewInputSchema() map[string]any {
+	return reviewInputSchema("It is not shown for a draft, for a pull request that is reviewed already or will be by itself, or once the user turned the question off.")
+}
+
+func reviewInputSchema(shown string) map[string]any {
 	return inputSchema(map[string]any{
 		"reviewPr": map[string]any{"type": "string", "description": "Only to ask whether to review a pull request, and by which agent: its full URL. " +
-			"Ask nothing else in the same call and leave options out. The card shows the agents and models, and starts the review the user picks. " +
-			"It is shown only to users who usually review their pull requests."},
+			"Ask nothing else in the same call and leave options out. The card shows the agents and models, and starts the review the user picks. " + shown},
 		"reviewAsked": map[string]any{"type": "boolean", "description": "With reviewPr: the user already asked for this review, but not by which agent. The card is then always shown."},
 	})
 }
@@ -308,7 +316,7 @@ func ResultText(response Response) (string, error) {
 		return "The user has not answered yet. The question stays open in their chat, and their answer will arrive as their next message. " +
 			"End your turn now without repeating the question.", nil
 	case StatusNotAsked:
-		return "The user was not asked, and nothing was started: this pull request is already reviewed or will be by itself, or the user rarely reviews theirs or turned this question off. " +
+		return "The user was not asked, and nothing was started: this pull request is not ready, is already reviewed or will be by itself, or the user rarely reviews theirs or turned this question off. " +
 			"Go on without a review and don't ask in another way.", nil
 	default:
 		return "", errors.New("the question could not be shown")

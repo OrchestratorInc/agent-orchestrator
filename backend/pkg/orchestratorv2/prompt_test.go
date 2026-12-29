@@ -37,15 +37,19 @@ func TestReviewsNeedAYesForTheExactPRAndAgent(t *testing.T) {
 		exact bool
 		asks  string
 	}{
-		"local orchestrator":       {SystemPrompt(PromptInput{}), true, card},
-		"cloud orchestrator":       {SystemPrompt(PromptInput{Host: Cloud, ExactReviews: true}), true, quiet},
-		"older cloud orchestrator": {SystemPrompt(PromptInput{Host: Cloud}), false, quiet},
-		"worker":                   {WorkerReviews(Local, true, false), true, tells},
-		"user's task":              {WorkerReviews(Local, true, true), true, card},
-		"cloud worker":             {WorkerReviews(Cloud, true, false), true, tells},
-		"cloud user's task":        {WorkerReviews(Cloud, true, true), true, quiet},
-		"older cloud worker":       {WorkerReviews(Cloud, false, false), false, tells},
-		"older cloud user's task":  {WorkerReviews(Cloud, false, true), false, quiet},
+		"local orchestrator":                     {SystemPrompt(PromptInput{}), true, card},
+		"cloud orchestrator":                     {SystemPrompt(PromptInput{Host: Cloud, ExactReviews: true}), true, quiet},
+		"cloud orchestrator with a card":         {SystemPrompt(PromptInput{Host: Cloud, ExactReviews: true, ReviewCard: true}), true, card},
+		"cloud orchestrator, card without exact": {SystemPrompt(PromptInput{Host: Cloud, ReviewCard: true}), false, quiet},
+		"cloud user's task with a card":          {WorkerReviews(Cloud, true, true, true), true, card},
+		"cloud worker with a card":               {WorkerReviews(Cloud, true, true, false), true, tells},
+		"older cloud orchestrator":               {SystemPrompt(PromptInput{Host: Cloud}), false, quiet},
+		"worker":                                 {WorkerReviews(Local, true, true, false), true, tells},
+		"user's task":                            {WorkerReviews(Local, true, true, true), true, card},
+		"cloud worker":                           {WorkerReviews(Cloud, true, false, false), true, tells},
+		"cloud user's task":                      {WorkerReviews(Cloud, true, false, true), true, quiet},
+		"older cloud worker":                     {WorkerReviews(Cloud, false, false, false), false, tells},
+		"older cloud user's task":                {WorkerReviews(Cloud, false, true, true), false, quiet},
 	} {
 		want := []string{
 			c.asks, "Never start or request a review", "including another pass after", "the user's yes for that exact PR, and the agent they choose",
@@ -63,7 +67,10 @@ func TestReviewsNeedAYesForTheExactPRAndAgent(t *testing.T) {
 			}
 		}
 		if c.asks != card && strings.Contains(c.text, "reviewPr") {
-			t.Errorf("%s: asks about a review, which only the local card may do", name)
+			t.Errorf("%s: asks about a review without a card to ask with", name)
+		}
+		if strings.HasPrefix(name, "cloud") && strings.Contains(c.text, "usually review") {
+			t.Errorf("%s: says only users who usually review are asked, which is this computer's rule", name)
 		}
 		if got := strings.Contains(c.text, flags); got != c.exact {
 			t.Errorf("%s: gives the command = %v, want %v", name, got, c.exact)

@@ -36,11 +36,15 @@ type PromptInput struct {
 	// ExactReviews says this Cloud host's `ao review trigger` reviews only the PR and agent it is given, or refuses.
 	// While it is false the prompt never starts a review. The local daemon always does this.
 	ExactReviews bool
+	// ReviewCard says this Cloud host's `ask_user` shows the review card for `reviewPr`. It needs ExactReviews; while it
+	// is false the prompt never asks whether to review. The local daemon always shows it.
+	ReviewCard bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.
 func SystemPrompt(in PromptInput) string {
 	in.ExactReviews = in.ExactReviews || in.Host == Local
+	in.ReviewCard = in.Host == Local || (in.ReviewCard && in.ExactReviews)
 	var b strings.Builder
 	data := struct {
 		PromptInput
@@ -49,7 +53,7 @@ func SystemPrompt(in PromptInput) string {
 		AskReview   string
 		ReviewYes   string
 		ReviewStart string
-	}{in, in.Host == Cloud, ReplyRule, askReview(in.Host), reviewYes, startReview(in.ExactReviews, "ao review trigger <id>", "the task's")}
+	}{in, in.Host == Cloud, ReplyRule, askReview(in.Host, in.ReviewCard), reviewYes, startReview(in.ExactReviews, "ao review trigger <id>", "the task's")}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}

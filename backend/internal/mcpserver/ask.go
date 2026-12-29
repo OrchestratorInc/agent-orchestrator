@@ -19,12 +19,17 @@ var askUserTool = &mcp.Tool{
 	Meta:        mcp.Meta{"anthropic/alwaysLoad": true},
 }
 
-// askUserReviewTool is askUserTool where the card can offer a review; a hosted worker's cannot.
-var askUserReviewTool = func() *mcp.Tool {
+// askUserReviewTool and askUserCloudReviewTool are askUserTool where the card can offer a review.
+var (
+	askUserReviewTool      = askUserToolWith(askuser.ReviewInputSchema())
+	askUserCloudReviewTool = askUserToolWith(askuser.CloudReviewInputSchema())
+)
+
+func askUserToolWith(schema map[string]any) *mcp.Tool {
 	tool := *askUserTool
-	tool.InputSchema = askuser.ReviewInputSchema()
+	tool.InputSchema = schema
 	return &tool
-}()
+}
 
 func askUserPath(sessionID string) string { return sessionPath(sessionID, "/conversation/questions") }
 

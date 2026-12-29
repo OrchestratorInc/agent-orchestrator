@@ -43,14 +43,18 @@ An active orchestrator session exists for this project.
 const reviewYes = "A yes covers one pass, on that PR, by that agent. Another PR or another agent needs a new yes, and so does another pass, unless they asked for more. " +
 	"Reviews that the user's own rules or settings ask for need no question, but what they said about one PR comes first."
 
-// askReview is how to ask the user about a review of a ready PR. AO Cloud can't tell who usually reviews their PRs, so
-// there nobody asks unless the user wants one.
-func askReview(host Host) string {
-	if host == Cloud {
+// askReview is how to ask the user about a review of a ready PR. Without a card (PromptInput.ReviewCard) nobody asks
+// unless the user wants one.
+func askReview(host Host, card bool) string {
+	if !card {
 		return "Don't ask whether they want one. If they ask for a review without naming the agent, ask only for that, once."
 	}
+	sees := "Only users who usually review their PRs see that card."
+	if host == Cloud {
+		sees = "They don't see that card if the PR is reviewed already or will be by itself, or if they turned the question off."
+	}
 	return "When the PR or its fixes are ready and they haven't said, call `ask_user` once with `reviewPr` set to its URL: \"The date filter [PR](link) is ready. Want it reviewed, and by which agent?\" " +
-		"Only users who usually review their PRs see that card. It lets them pick the agent and model, and starts that review itself, so don't start it again; if they only say yes, as on a phone, start it as below. " +
+		sees + " It lets them pick the agent and model, and starts that review itself, so don't start it again; if they only say yes, as on a phone, start it as below. " +
 		"If you can't ask that way, or are told the user was not asked, start nothing and don't ask in another way. " +
 		"If they asked for a review without naming the agent, add `reviewAsked`, which always shows the card; without the card, ask them for the agent in your reply."
 }
@@ -68,13 +72,14 @@ func startReview(exact bool, command, whose string) string {
 		"If the review is refused, tell them why and ask; never try again with less, or with another PR, agent, model or effort. If it reports another PR or agent than you gave, tell them at once."
 }
 
-// WorkerReviews is a V2 worker's rule for a review of its own PR. exact is PromptInput.ExactReviews; asksUser: it asks
-// the user itself, not through its orchestrator.
-func WorkerReviews(host Host, exact, asksUser bool) string {
+// WorkerReviews is a V2 worker's rule for a review of its own PR. exact and card are PromptInput.ExactReviews and
+// ReviewCard; asksUser: it asks the user itself, not through its orchestrator.
+func WorkerReviews(host Host, exact, card, asksUser bool) string {
 	exact = exact || host == Local
+	card = host == Local || (card && exact)
 	ask := "Don't ask for them yourself: if they want a review but the agent is missing, say so in your done report. Nobody else can answer for them."
 	if asksUser {
-		ask = askReview(host)
+		ask = askReview(host, card)
 	}
 	return "Never start or request a review of your PR on your own, by the built-in reviewer or a subagent, including another pass after you push fixes. " +
 		"It needs the user's yes for that exact PR, and the agent they choose to run it. Look for both in your task, in what the user said, and in what the orchestrator passed on from them. " +

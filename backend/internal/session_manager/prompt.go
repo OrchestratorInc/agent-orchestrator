@@ -694,7 +694,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator, v2, asksUs
 	}
 	policy := `This project leaves starting a review to people: before running ` + "`" + `ao review trigger` + "`" + `, ask ` + askWho + ` whether to start a built-in review of your PR, and run it once they agree or ask for one.`
 	if v2 {
-		policy = orchestratorv2.WorkerReviews(orchestratorv2.Local, true, asksUser)
+		policy = orchestratorv2.WorkerReviews(orchestratorv2.Local, true, true, asksUser)
 	}
 	if project.WorkersRequestReview {
 		policy = `This project asks workers to request it:

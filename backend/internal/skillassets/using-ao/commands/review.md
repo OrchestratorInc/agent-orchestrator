@@ -32,7 +32,9 @@ starts that review as their own. It is shown only when the user reviewed more
 than half of the PRs their workers opened on this computer in the last 14 days,
 by hand or with Auto review; reviews an agent started don't count. It isn't shown
 once they turned the question off or have every PR reviewed. When it isn't
-shown, the tool says the user was not asked. PRs you ask about while the card is
+shown, the tool says the user was not asked. In Orchestrator Cloud how often
+they review doesn't matter: the card is shown for any ready PR that has no
+review yet, unless they turned the question off or have every PR reviewed. PRs you ask about while the card is
 open join it, so ask about each one as it is ready. Add `reviewAsked` when they
 already asked for the review but not by which agent.
 

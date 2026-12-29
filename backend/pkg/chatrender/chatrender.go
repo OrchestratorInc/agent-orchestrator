@@ -85,7 +85,7 @@ func ServeMCP(ctx context.Context, in io.Reader, out io.Writer, publish Publishe
 	if publish == nil {
 		return errors.New("chatrender: a publisher is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false, false)
 }
 
 // Asker shows an agent's questions in the chat of session sessionID and waits
@@ -96,10 +96,20 @@ type Asker func(ctx context.Context, sessionID string, req askuser.Request) (ask
 // ServeMCPWithAsk is ServeMCP offering ask_user too, answered by ask. A nil
 // publish offers ask_user alone, for a session that keeps no pages.
 func ServeMCPWithAsk(ctx context.Context, in io.Reader, out io.Writer, publish Publisher, ask Asker, version string) error {
+	return serveWithAsk(ctx, in, out, publish, ask, version, false)
+}
+
+// ServeMCPWithReviews is ServeMCPWithAsk for an ask that also shows the review
+// card for a question with askuser.Question.ReviewPR.
+func ServeMCPWithReviews(ctx context.Context, in io.Reader, out io.Writer, publish Publisher, ask Asker, version string) error {
+	return serveWithAsk(ctx, in, out, publish, ask, version, true)
+}
+
+func serveWithAsk(ctx context.Context, in io.Reader, out io.Writer, publish Publisher, ask Asker, version string, reviews bool) error {
 	if ask == nil {
 		return errors.New("chatrender: an asker is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish, ask: ask}, version, publish != nil, true)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish, ask: ask}, version, publish != nil, true, reviews)
 }
 
 // publisherDaemon is the daemon API html_render and ask_user call, answered by

@@ -62,11 +62,11 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 }
 
 // ServeRender answers MCP messages with html_render (when render is set) and
-// ask_user (when ask is set) as the only tools, for a host with no desktop app
+// ask_user (when ask is set, offering reviews too when reviews is) as the only tools, for a host with no desktop app
 // to check a page and no catalog or canvas to offer: an AO Cloud worker, whose
 // daemon stand-in answers through its control plane. The tools, their
 // arguments and their answers are the daemon's here.
-func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string, render, ask bool) error {
+func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string, render, ask, reviews bool) error {
 	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
@@ -74,7 +74,9 @@ func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon
 	if render {
 		s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
 	}
-	if ask {
+	if ask && reviews {
+		s.mcp.AddTool(askUserCloudReviewTool, s.callAskUser)
+	} else if ask {
 		s.mcp.AddTool(askUserTool, s.callAskUser)
 	}
 	return s.serve(ctx, in, out)
