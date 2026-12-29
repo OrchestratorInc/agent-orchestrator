@@ -280,9 +280,33 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 		return err
 	}
 	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...); err != nil {
+		if w.branchLookupFailed(ctx, repo, target) {
+			return errors.Errorf("%w: %q is not known locally and could not be looked up on %q; check the connection and retry (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
+		}
 		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
 	}
 	return nil
+}
+
+// branchLookupFailed reports, after a failed fetch of target, that the branch
+// is unknown locally and its remote did not confirm that it is missing.
+func (w *Workspace) branchLookupFailed(fetchCtx context.Context, repo string, target ports.WorkspaceDefaultBranch) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(fetchCtx), defaultBranchResolutionBudget)
+	defer cancel()
+	for _, ref := range []string{"refs/heads/" + target.Branch, target.BaseRef} {
+		if exists, err := w.refExists(ctx, repo, ref); err != nil || exists {
+			return false
+		}
+	}
+	if exists, err := w.remoteExists(ctx, repo, target.Remote); err == nil && !exists {
+		return false
+	}
+	if fetchCtx.Err() != nil {
+		return true
+	}
+	_, err := w.run(ctx, w.binary, remoteBranchExistsArgs(repo, target.Remote, target.Branch)...)
+	var exitErr *exec.ExitError
+	return !errors.As(err, &exitErr) || exitErr.ExitCode() != remoteBranchMissingExitCode
 }
 
 func (w *Workspace) remoteExists(ctx context.Context, repo, remote string) (bool, error) {
@@ -2829,12 +2853,17 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 		cmd.Env = untranslatedGitEnv(cmd.Env)
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
-	// Git's helpers (git-remote-https, ssh, hooks) inherit its output pipe and would keep Wait blocked past ctx.
-	aoprocess.ConfigureTreeCancellation(cmd)
-	cmd.WaitDelay = gitPipeDrainDelay
+	subcommand := gitSubcommand(args)
+	if subcommand == "fetch" || subcommand == "ls-remote" {
+		// Network helpers (git-remote-https, ssh) inherit git's output pipe and would keep Wait blocked past ctx.
+		aoprocess.ConfigureTreeCancellation(cmd)
+		cmd.WaitDelay = gitPipeDrainDelay
+	}
 	out, err := cmd.CombinedOutput()
-	if err != nil && (cmd.ProcessState == nil || !cmd.ProcessState.Success()) {
-		aoprocess.CleanupTree(cmd)
+	if subcommand == "fetch" && errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	if err != nil {
 		return out, commandError{args: append([]string{binary}, args...), output: string(out), err: err}
 	}
 	return out, nil
@@ -2846,14 +2875,19 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 // git repository" probe). Every other command, and any hook it runs, keeps the
 // user's locale.
 func readsGitMessages(args []string) bool {
+	subcommand := gitSubcommand(args)
+	return subcommand == "worktree" || subcommand == "status"
+}
+
+func gitSubcommand(args []string) string {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "-C" || args[i] == "-c" {
 			i++
 			continue
 		}
-		return args[i] == "worktree" || args[i] == "status"
+		return args[i]
 	}
-	return false
+	return ""
 }
 
 // untranslatedGitEnv switches only the message language to English, so
