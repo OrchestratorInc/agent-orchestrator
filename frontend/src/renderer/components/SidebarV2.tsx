@@ -846,29 +846,27 @@ export const SidebarV2 = memo(function SidebarV2({
 	const sessionsHeaderRef = useRef<HTMLDivElement>(null);
 	const collapsedFolders = useSidebarViewStore((state) => state.collapsedFolders);
 	const newWorkers = useSidebarViewStore((state) => state.newWorkers);
-	const listedWorkers = useRef(new Set<string>());
 	useEffect(() => {
 		const added: string[] = [];
 		for (const workers of workersByProject.values()) {
 			for (const { key, session } of workers) {
-				if (listedWorkers.current.has(key)) continue;
-				listedWorkers.current.add(key);
+				if (listedWorkerKeys.has(key)) continue;
+				listedWorkerKeys.add(key);
 				const createdAt = session.createdAt ? Date.parse(session.createdAt) : Number.NaN;
 				if (Date.now() - createdAt < NEW_WORKER_MS) added.push(key);
 			}
 		}
 		useSidebarViewStore.getState().addNewWorkers(added);
 	}, [workersByProject]);
-	useEffect(() => useSidebarViewStore.getState().noteSessionOpened(activeListKey), [activeListKey]);
-	const revealedWorkers = useRef(new Set<string>());
+	useEffect(() => useSidebarViewStore.getState().noteSessionOpened(activeListKey), [activeListKey, newWorkers]);
 	useEffect(() => {
 		const { setFolderCollapsed } = useSidebarViewStore.getState();
 		for (const [key, { addedAt }] of newWorkers) {
-			if (revealedWorkers.current.has(key) || Date.now() - addedAt > NEW_WORKER_REVEAL_MS) continue;
+			if (revealedWorkerKeys.has(key) || Date.now() - addedAt > NEW_WORKER_REVEAL_MS) continue;
 			const owner = nestedOwners.get(key);
 			const folder = owner ? foldersOf(projectFolders, owner)?.find((candidate) => candidate.sessionKeys.includes(key)) : undefined;
 			if (!folder) continue;
-			revealedWorkers.current.add(key);
+			revealedWorkerKeys.add(key);
 			if (folder.collapsed) setFolderCollapsed(folder.id, false);
 		}
 	}, [nestedOwners, newWorkers, projectFolders]);
@@ -880,7 +878,6 @@ export const SidebarV2 = memo(function SidebarV2({
 			setFolderCollapsed(pinnedFolderId(owner ?? STANDALONE_FOLDER_SCOPE.key), false);
 			return true;
 		}
-		if (owner !== null && folders?.length && entry && liftsAboveFolders(entry, true, newWorkers)) return true;
 		const folder = folders?.find((candidate) => candidate.sessionKeys.includes(key));
 		if (folder?.collapsed) setFolderCollapsed(folder.id, false);
 		return folder !== undefined;
@@ -2853,6 +2850,8 @@ const NO_FOLDERS: readonly ListedFolder[] = [];
 const NEW_WORKER_MS = 2 * 60_000;
 /** How long after a new worker shows up a collapsed folder it was spawned into still opens. */
 const NEW_WORKER_REVEAL_MS = 10_000;
+const listedWorkerKeys = new Set<string>();
+const revealedWorkerKeys = new Set<string>();
 
 /** A worker an orchestrator's list with folders shows above them: one waiting on the user, or a new one in no folder. */
 function liftsAboveFolders(entry: SidebarListEntry, filed: boolean, newWorkers: ReadonlyMap<string, NewWorker>): boolean {
