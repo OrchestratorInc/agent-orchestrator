@@ -381,7 +381,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("fetching build artifact from %s failed: %s", redactURL(req.BuildURL), redactError(err))
+		return fmt.Errorf("fetching build artifact from %s failed", redactURL(req.BuildURL))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -451,7 +451,7 @@ func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "", fmt.Errorf("invalid build URL: %s", redactError(err))
+		return "", fmt.Errorf("invalid build URL")
 	}
 	if u.Scheme != "https" {
 		return "", fmt.Errorf("build URL scheme must be https, got %q", u.Scheme)
@@ -479,24 +479,6 @@ func redactURL(u string) string {
 	return u
 }
 
-func redactError(err error) string {
-	s := err.Error()
-	var b strings.Builder
-	for {
-		i := strings.Index(s, "?")
-		if i < 0 {
-			b.WriteString(s)
-			return b.String()
-		}
-		b.WriteString(s[:i])
-		b.WriteString("?<redacted>")
-		end := strings.IndexAny(s[i:], " \"'\n\t)")
-		if end < 0 {
-			return b.String()
-		}
-		s = s[i+end:]
-	}
-}
 
 type AndroidPlatform struct {
 	ADBPath  string

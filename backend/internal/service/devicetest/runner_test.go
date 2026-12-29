@@ -1728,38 +1728,6 @@ func TestTestErrorSummaryIsFixed(t *testing.T) {
 	}
 }
 
-func TestRedactErrorStripsQueryParams(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			"transport error with signed URL",
-			`Get "https://artifacts.example.com/builds/app.apk?X-Amz-Credential=AKIA1234&X-Amz-Signature=abc123": dial tcp: connection refused`,
-			`Get "https://artifacts.example.com/builds/app.apk?<redacted>": dial tcp: connection refused`,
-		},
-		{
-			"parse error with query",
-			`parse "https://host/path?secret=s3cr3t": invalid control character in URL`,
-			`parse "https://host/path?<redacted>": invalid control character in URL`,
-		},
-		{
-			"no query string",
-			`connection refused`,
-			`connection refused`,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := redactError(errors.New(tc.input))
-			if got != tc.want {
-				t.Errorf("redactError(%q)\n  got:  %q\n  want: %q", tc.input, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestBuildURLTransportErrorRedacted(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not reach handler")
@@ -1794,20 +1762,20 @@ func TestBuildURLTransportErrorRedacted(t *testing.T) {
 	if strings.Contains(err.Error(), "deadbeef") {
 		t.Fatalf("signed signature leaked in transport error: %s", err.Error())
 	}
+	if !strings.Contains(err.Error(), "fetching build artifact") {
+		t.Fatalf("expected fixed error message, got: %s", err.Error())
+	}
 }
 
 func TestValidateBuildURLParseErrorRedacted(t *testing.T) {
-	badURL := "https://artifacts.example.com/builds/app.apk?secret=SENTINEL_VALUE" + string([]byte{0x7f})
-	_, err := validateBuildURL(badURL, "artifacts.example.com")
-	if err != nil && strings.Contains(err.Error(), "SENTINEL_VALUE") {
-		t.Fatalf("query param leaked in parse error: %s", err.Error())
-	}
-
-	_, err = validateBuildURL("://bad?secret=SENTINEL_VALUE", "artifacts.example.com")
+	_, err := validateBuildURL("://bad?secret=SENTINEL_VALUE", "artifacts.example.com")
 	if err == nil {
 		t.Fatal("expected error from invalid URL")
 	}
 	if strings.Contains(err.Error(), "SENTINEL_VALUE") {
 		t.Fatalf("query param leaked in parse error: %s", err.Error())
+	}
+	if err.Error() != "invalid build URL" {
+		t.Fatalf("expected fixed error message, got: %s", err.Error())
 	}
 }
