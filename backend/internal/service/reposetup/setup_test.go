@@ -725,6 +725,10 @@ func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
 		t.Errorf("unrelated local history = %+v, %v", check, err)
 	}
 	runGit(t, path, "branch", "-D", "unrelated")
+	runGit(t, path, "fetch", seed, "trunk:refs/ao/preserved/first/child")
+	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready {
+		t.Errorf("preserved session data = %+v, %v", check, err)
+	}
 	runGit(t, path, "fetch", seed, "trunk:refs/tags/v1")
 	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
 		t.Errorf("tag-only history = %+v, %v", check, err)
