@@ -80,7 +80,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		// The first focus is the mount, which already read the session; the
 		// board's poll keeps a listed session current.
 		if (focusedBefore.current) {
-			if (!isListed.current) void load();
+			if (!pending.current && !isListed.current) void load();
 			setVerifyTick((tick) => tick + 1);
 		}
 		focusedBefore.current = true;
@@ -89,6 +89,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [load]));
 
 	const reload = useCallback(async () => {
+		setLoading(true);
 		await Promise.all([load(), refresh().catch(() => {})]);
 	}, [load, refresh]);
 
