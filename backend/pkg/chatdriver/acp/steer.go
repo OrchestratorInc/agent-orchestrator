@@ -161,11 +161,17 @@ const defaultSteerExternalReadyWait = time.Second
 // agent to take the guidance. Antigravity hands off at once.
 const defaultSteerPromptWait = 5 * time.Second
 
-func sessionSteeringParams(interrupt bool, includeFalse ...bool) func(string, []acpsdk.ContentBlock) (any, error) {
+// moveWorkMetaKey asks the packaged Claude adapter to move running work to the background for a message.
+const moveWorkMetaKey = "orchestrator.inc/moveWorkToBackground"
+
+func sessionSteeringParams(interrupt, moveWork bool, includeFalse ...bool) func(string, []acpsdk.ContentBlock) (any, error) {
 	return func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
 		meta := map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}
 		if interrupt || len(includeFalse) > 0 && includeFalse[0] {
 			meta["orchestrator.inc/interrupt"] = interrupt
+		}
+		if moveWork {
+			meta[moveWorkMetaKey] = true
 		}
 		return map[string]any{"sessionId": sessionID, "prompt": prompt, "_meta": meta}, nil
 	}
@@ -180,7 +186,7 @@ var sessionSteeringRequest = SteerRequest{
 		return extensionSupported(init.Meta, "steering")
 	},
 	Method: steeringMethod,
-	Params: sessionSteeringParams(false),
+	Params: sessionSteeringParams(false, false),
 	Outcome: func(raw json.RawMessage) (SteerOutcome, error) {
 		var response steeringResponse
 		if err := json.Unmarshal(raw, &response); err != nil {
@@ -327,7 +333,7 @@ func (c *conversation) Steer(
 		}
 		if immediate || c.host != nil && c.host.SteerInterrupt != nil {
 			selected := *request
-			selected.Params = sessionSteeringParams(immediate, c.host != nil && c.host.SteerInterrupt != nil)
+			selected.Params = sessionSteeringParams(immediate, immediate && msg.MoveWorkToBackground, c.host != nil && c.host.SteerInterrupt != nil)
 			request = &selected
 		}
 	}
@@ -1240,7 +1246,9 @@ func hasImage(prompt []acpsdk.ContentBlock) bool {
 
 // SteeringState describes foreground activity when steering.
 type SteeringState struct {
-	ToolRunning     bool
+	ToolRunning bool
+	// MovableRunning means Claude can move a running tool to the background. It cancels any other, such as a web search.
+	MovableRunning  bool
 	ApprovalOpen    bool
 	QuestionOpen    bool
 	SubagentRunning bool
@@ -1262,11 +1270,12 @@ func (c *conversation) steeringState(msg ports.ChatUserMessage) SteeringState {
 		name, _ := meta["toolName"].(string)
 		switch name {
 		case "Agent", "Task":
-			state.SubagentRunning = true
+			state.SubagentRunning, state.MovableRunning = true, true
 		case "AskUserQuestion", "mcp__ao__ask_user":
 			state.QuestionOpen = true
 		default:
 			state.ToolRunning = true
+			state.MovableRunning = state.MovableRunning || name == "Bash" || strings.HasPrefix(name, "mcp__")
 			state.ApprovalOpen = state.ApprovalOpen || tool.status == acpsdk.ToolCallStatusPending
 		}
 	}

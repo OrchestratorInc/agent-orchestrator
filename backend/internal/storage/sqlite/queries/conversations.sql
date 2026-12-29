@@ -3030,6 +3030,23 @@ WHERE conversation_id = sqlc.arg(conversation_id)
   AND state = 'queued'
   AND promotion_started_at IS NULL;
 
+-- How often the work a turn carries was stopped and queued again. Stopped work keeps its count when it runs again
+-- batched into a turn with newer input.
+-- name: CountConversationTurnStops :one
+WITH RECURSIVE stopped(turn_id, stops) AS (
+    SELECT turn.id, 0
+    FROM conversation_turns AS turn
+    WHERE turn.conversation_id = sqlc.arg(conversation_id) AND turn.id = sqlc.arg(turn_id)
+    UNION
+    SELECT source.id, stopped.stops + 1
+    FROM stopped
+    JOIN conversation_turns AS turn ON turn.id = stopped.turn_id OR (turn.promoted_to_turn_id = stopped.turn_id AND turn.batched_input = 1)
+    JOIN conversation_turns AS source ON source.id = turn.retry_of_turn_id
+    WHERE source.state <> 'completed'
+    LIMIT 16
+)
+SELECT CAST(COALESCE(MAX(stops), 0) AS INTEGER) AS stops FROM stopped;
+
 -- The turn a queued message was steered into, and the row that shows it there.
 -- name: SelectPromotedTurnSteer :one
 SELECT steer.id, turn.provider_turn_id

@@ -143,6 +143,8 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			ports.ChatCapabilityCompaction:   true,
 			ports.ChatCapabilityMCPSignIn:    true,
 			ports.ChatCapabilityMCPToggle:    true,
+
+			ports.ChatCapabilityMoveToBackground: true,
 		},
 		Probe: func(ctx context.Context) error {
 			if _, err := resolveRuntime(ctx); err != nil {

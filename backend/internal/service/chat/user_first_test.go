@@ -771,3 +771,83 @@ func TestWorkerMessageStillQueuesBehindARunningTurn(t *testing.T) {
 		t.Fatalf("provider got %q, want one batch with everything waiting", sent)
 	}
 }
+
+type movingAgent struct {
+	*steerRecorder
+	tasks []ports.ChatBackgroundTask
+}
+
+func (a *movingAgent) BackgroundTasks(context.Context) ([]ports.ChatBackgroundTask, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.tasks), nil
+}
+
+func TestAnAgentThatMovesWorkToTheBackgroundIsNotStoppedWhileItRunsThere(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder(), tasks: []ports.ChatBackgroundTask{{ID: "shell-1", State: "running"}}}
+	caps := productionCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	agent.onInterrupt = func(id string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.interrupted = append(r.interrupted, id)
+	}
+	r.send(t, wakeText, domain.MessageOriginAutomation)
+	r.started(t, 1)
+	r.hold(t, 50*time.Millisecond)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+
+	calls := agent.steers()
+	if len(calls) != 1 || !calls[0].msg.MoveWorkToBackground || !strings.Contains(calls[0].msg.Text, orchestratorv2.MovedWorkNote) {
+		t.Fatalf("steers = %+v, want one that moves the work and says so", calls)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if stopped := r.interrupts(); len(stopped) != 0 {
+		t.Fatalf("stopped %v, which ends the background work for good", stopped)
+	}
+	agent.mu.Lock()
+	agent.tasks = nil
+	agent.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.interrupts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if stopped := r.interrupts(); !slices.Equal(stopped, []string{providerTurn(1)}) {
+		t.Fatalf("stopped %v, want the wake once nothing runs in the background", stopped)
+	}
+}
+
+func TestWorkThatMessagesKeepStoppingIsHeldLongerEachTime(t *testing.T) {
+	const hold = 100 * time.Millisecond
+	for name, steers := range map[string]bool{"steered": true, "queued": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, steers)
+			r.hold(t, hold)
+			for i, want := range []time.Duration{hold, 3 * hold, 9 * hold} {
+				if i == 0 && !steers {
+					want = 0
+				}
+				work := 2*i + 1
+				r.awaitTool(t, work, domain.ActivityStatusRunning)
+				asked := time.Now()
+				r.send(t, questionText+strings.Repeat("?", i), domain.MessageOriginHuman)
+				sent := r.awaitSent(t, work+1)
+				if waited := time.Since(asked); waited < want || waited > want+2*hold+time.Second {
+					t.Fatalf("message %d waited %s, want about %s", i+1, waited, want)
+				}
+				if !strings.HasPrefix(sent[work], questionText) {
+					t.Fatalf("provider got %q, want the message next", sent)
+				}
+				r.started(t, work+1)
+				r.end(t, work+1, domain.TurnStateCompleted)
+				r.started(t, work+2)
+			}
+		})
+	}
+}

@@ -9,18 +9,42 @@ export function runtimeSourceFiles() {
 	return ["package.json", "package-lock.json", "claude-host.mjs"];
 }
 
+// Claude Code can move only these running tools to the background. A "now" message cancels any other.
+function aoAllMovable(session, ids) {
+	return ids.every(id => /^(?:Bash|Agent|Task|mcp__.+)$/.test(session.toolUseCache?.[id]?.name ?? ""));
+}
+
+// Moves a command once the tool that kept the message from interrupting has ended.
+async function aoMoveWhenAble(session, turn, uuid) {
+	while (turn.steeredEchoes?.has(uuid) && !turn.settled && !session.queryClosed) {
+		await new Promise(resolve => setTimeout(resolve, 500));
+		const open = Array.from(turn.foregroundToolCallIds ?? []).filter(id => session.emittedToolCalls.has(id));
+		if (!turn.steeredEchoes?.has(uuid) || (session.openUserInputs?.size ?? 0) > 0 || !aoAllMovable(session, open)) continue;
+		if (!Array.from(session.liveBackgroundTasks).some(([id, task]) => !task.endedPerLevel && blocksForeground(session, id))) continue;
+		await session.query.backgroundTasks().catch(() => {});
+		return;
+	}
+}
+
 export function patchClaudeSteering(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	const priority = "userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);";
 	const turn = "const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);";
-	if (source.split(priority).length !== 2 || !source.includes(turn) || !source.includes("function blocksForeground(session, agentID)") ||
-		!source.includes("turn.foregroundToolCallIds") || !source.includes("session.emittedToolCalls.has(")) {
+	const prompt = "userMessage.uuid = promptUuid;";
+	if (source.split(priority).length !== 2 || source.split(prompt).length !== 2 || !source.includes(turn) || !source.includes("function blocksForeground(session, agentID)") ||
+		!source.includes("turn.foregroundToolCallIds") || !source.includes("session.emittedToolCalls.has(") || !source.includes("turn.steeredEchoes")) {
 		throw new Error("claude-agent-acp no longer matches Orchestrator's steering patch");
 	}
-	writeFileSync(adapterPath, source.replace(priority, `const aoInterruptGeneration = params._meta?.["orchestrator.inc/interrupt"] === true &&
-            !Array.from(turnInFlight.foregroundToolCallIds ?? []).some(id => session.emittedToolCalls.has(id)) &&
-            !Array.from(session.liveBackgroundTasks).some(([id, task]) => !task.endedPerLevel && blocksForeground(session, id));
-        userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt || aoInterruptGeneration);`));
+	const patched = source.replace(priority, `const aoOpenTools = Array.from(turnInFlight.foregroundToolCallIds ?? []).filter(id => session.emittedToolCalls.has(id));
+        const aoMovesWork = params._meta?.["orchestrator.inc/moveWorkToBackground"] === true;
+        const aoInterruptGeneration = params._meta?.["orchestrator.inc/interrupt"] === true && (aoMovesWork ? aoAllMovable(session, aoOpenTools) : aoOpenTools.length === 0 &&
+            !Array.from(session.liveBackgroundTasks).some(([id, task]) => !task.endedPerLevel && blocksForeground(session, id)));
+        if (aoMovesWork && !aoInterruptGeneration) setTimeout(() => void aoMoveWhenAble(session, turnInFlight, steeredUuid), 0);
+        userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt || aoInterruptGeneration);`)
+		.replace(prompt, `${prompt}
+        const aoOpenTools = Array.from(session.emittedToolCalls);
+        if (params._meta?.["orchestrator.inc/moveWorkToBackground"] === true && aoOpenTools.length > 0 && (session.openUserInputs?.size ?? 0) === 0 && aoAllMovable(session, aoOpenTools)) userMessage.priority = "now";`);
+	writeFileSync(adapterPath, `${[aoAllMovable, aoMoveWhenAble].map(String).join("\n")}\n${patched}`);
 }
 
 export function patchClaudeSharedHost(adapterPath) {

@@ -787,24 +787,35 @@ async function replay(current, detached) {
 });
 
 describe("patchClaudeSteering", () => {
-	it("interrupts generation but waits for all foreground tools and open requests", () => {
+	function patchedSteering() {
 		const path = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(path, `(params, session, options = {}) => {
+		writeFileSync(path, `const steer = (params, session, options = {}) => {
 			const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);
-			function blocksForeground(session, agentID) {
-				return !session.liveBackgroundTasks.get(agentID).backgrounded;
-			}
 			function recordForegroundToolCall(turn, id) {
 				if (session.emittedToolCalls.has(id)) turn.foregroundToolCallIds.add(id);
 			}
 			for (const id of session.emittedToolCalls) recordForegroundToolCall(turnInFlight, id);
-			const steeringPriority = (open, interrupt) => open ? "later" : interrupt ? "now" : "next";
 			const userMessage = {};
+			const steeredUuid = "steer";
+			for (const turn of session.turnQueue) (turn.steeredEchoes ??= new Set()).add(steeredUuid);
 			userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);
 			return userMessage.priority;
+		};
+		const prompt = (params, session, promptUuid) => {
+			const userMessage = {};
+			userMessage.uuid = promptUuid;
+			return userMessage.priority;
+		};
+		const steeringPriority = (open, interrupt) => open ? "later" : interrupt ? "now" : "next";
+		function blocksForeground(session, agentID) {
+			return !session.liveBackgroundTasks.get(agentID).backgrounded;
 		}`);
 		patchClaudeSteering(path);
-		const steer = new Function(`return ${readFileSync(path, "utf8")}`)();
+		return new Function(`${readFileSync(path, "utf8")}\nreturn { steer, prompt };`)();
+	}
+
+	it("interrupts generation but waits for all foreground tools and open requests", () => {
+		const { steer } = patchedSteering();
 		const human = { _meta: { "orchestrator.inc/interrupt": true } };
 		const session = {
 			turnQueue: [{ foregroundToolCallIds: new Set() }],
@@ -823,6 +834,34 @@ describe("patchClaudeSteering", () => {
 		expect(steer({}, session, { interrupt: true })).toBe("now");
 		session.liveBackgroundTasks.delete("bash");
 		expect(steer(human, session)).toBe("now");
+	});
+
+	it("moves commands, subagents and MCP calls to the background, never a tool that a now message would cancel", async () => {
+		const { steer, prompt } = patchedSteering();
+		const user = { _meta: { "orchestrator.inc/interrupt": true, "orchestrator.inc/moveWorkToBackground": true } };
+		let moves = 0;
+		const turn = { foregroundToolCallIds: new Set() };
+		const session = {
+			turnQueue: [turn], openUserInputs: new Set(), emittedToolCalls: new Set(), liveBackgroundTasks: new Map(),
+			toolUseCache: { bash: { name: "Bash" }, agent: { name: "Agent" }, mcp: { name: "mcp__slow__job" }, search: { name: "WebSearch" } },
+			query: { backgroundTasks: async () => { moves += 1; return true; } },
+		};
+		expect(prompt(user, session, "p")).toBeUndefined();
+		for (const id of ["bash", "agent", "mcp"]) {
+			session.emittedToolCalls = new Set([id]);
+			expect(steer(user, session)).toBe("now");
+			expect(prompt(user, session, "p")).toBe("now");
+			expect(prompt({}, session, "p")).toBeUndefined();
+		}
+
+		session.emittedToolCalls = new Set(["search"]);
+		session.liveBackgroundTasks.set("shell", { backgrounded: false });
+		expect(steer(user, session)).toBe("next");
+		expect(prompt(user, session, "p")).toBeUndefined();
+		await new Promise(resolve => setTimeout(resolve, 700));
+		expect(moves).toBe(0);
+		session.emittedToolCalls.clear();
+		await vi.waitFor(() => expect(moves).toBe(1), { timeout: 2000 });
 	});
 });
 

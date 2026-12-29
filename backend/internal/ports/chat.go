@@ -312,6 +312,9 @@ const (
 	// terminal identity/output metadata. It is read-only transcript richness, not
 	// permission for the provider to execute through AO's terminal runtime.
 	ChatCapabilityTerminalOutput ChatCapability = "terminal_output"
+	// ChatCapabilityMoveToBackground means the provider can move a running tool call to the background for a new
+	// message, keep it running, and answer its result later (see ChatUserMessage.MoveWorkToBackground).
+	ChatCapabilityMoveToBackground ChatCapability = "move_to_background"
 )
 
 // ChatCapabilities is the set a driver reports from Probe.
@@ -626,6 +629,9 @@ type ChatUserMessage struct {
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
 	QueuedProviderSwitch string
+	// MoveWorkToBackground asks an agent with ChatCapabilityMoveToBackground to read the message now and keep the
+	// tool call it is waiting on running in the background.
+	MoveWorkToBackground bool `json:"-"`
 }
 
 // PromptSender is who wrote a session's opening prompt: another session's agent, an

@@ -156,6 +156,8 @@ type Store interface {
 	UndoTurnStop(ctx context.Context, conversationID, turnID string, now time.Time) (bool, error)
 	PromotedTurnSteer(ctx context.Context, conversationID, sourceTurnID string) (providerTurnID, activityID string, found bool, err error)
 	RetryTurnIDForSource(ctx context.Context, conversationID, sourceTurnID string) (string, bool, error)
+	// TurnStops counts how often the work of a running turn was stopped and queued again.
+	TurnStops(ctx context.Context, conversationID, turnID string) (int, error)
 
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
 	TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error)
@@ -312,7 +314,8 @@ type Controller struct {
 	bgWG             sync.WaitGroup
 	// userFirst reports a V2 orchestrator, whose user's newest message never waits behind a long step.
 	userFirst func(context.Context) bool
-	// userHold is how long one tool call may keep the user's message from the agent before its turn is stopped.
+	// userHold is how long one tool call may keep the user's message from the agent before its turn is stopped the
+	// first time. It triples each time the same work is stopped again.
 	userHold time.Duration
 
 	// sendMu serializes command dispatch so only one operation mutates the
@@ -2672,6 +2675,7 @@ func (c *Controller) dispatch(
 	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
+	msg.MoveWorkToBackground = c.goesFirst(ctx, msg) && c.movesWork()
 	ref, err := c.conv.SendTurn(ctx, msg)
 	if err != nil {
 		c.cancelSnapshot()
