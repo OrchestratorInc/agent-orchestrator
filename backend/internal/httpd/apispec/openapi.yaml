@@ -33147,6 +33147,8 @@ components:
           type: string
         usageLimit:
           $ref: '#/components/schemas/ConversationUsageLimitResponse'
+        userPrompted:
+          type: boolean
       required:
       - id
       - state

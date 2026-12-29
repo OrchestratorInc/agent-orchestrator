@@ -5427,6 +5427,7 @@ func (s *Store) loadConversationSnapshotRange(
 		turn.HasRetryAttempt = row.HasRetryAttempt
 		turn.HasHumanPrompt = row.HasHumanPrompt
 		turn.HasEventPrompt = row.HasEventPrompt
+		turn.UserPrompted = (row.HasHumanPrompt || row.HasEventPrompt) && !row.HasUnauthoredPrompt
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
@@ -5536,7 +5537,7 @@ func (s *Store) LoadConversationSnapshot(
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
-	promptOrigins, err := s.conversationPromptOrigins(ctx, conversationID)
+	turnPrompts, err := s.conversationTurnPrompts(ctx, conversationID)
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
@@ -5567,8 +5568,9 @@ func (s *Store) LoadConversationSnapshot(
 	for _, row := range turnRows {
 		turn := turnToDomain(row)
 		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = promptOrigins[turn.ID][domain.MessageOriginHuman]
-		turn.HasEventPrompt = promptOrigins[turn.ID][domain.MessageOriginAutomation]
+		prompts := turnPrompts[turn.ID]
+		turn.HasHumanPrompt, turn.HasEventPrompt = prompts.human, prompts.event
+		turn.UserPrompted = (prompts.human || prompts.event) && !prompts.unauthored
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
@@ -5613,17 +5615,21 @@ func (s *Store) conversationRetriedSources(ctx context.Context, conversationID s
 	return sources, nil
 }
 
-func (s *Store) conversationPromptOrigins(ctx context.Context, conversationID string) (map[string]map[domain.MessageOrigin]bool, error) {
+type turnPromptFacts struct{ human, event, unauthored bool }
+
+func (s *Store) conversationTurnPrompts(ctx context.Context, conversationID string) (map[string]turnPromptFacts, error) {
 	rows, err := s.qr.SelectConversationPromptOrigins(ctx, conversationID)
 	if err != nil {
 		return nil, errors.Errorf("select conversation prompt origins: %w", err)
 	}
-	turns := make(map[string]map[domain.MessageOrigin]bool, len(rows))
+	turns := make(map[string]turnPromptFacts, len(rows))
 	for _, row := range rows {
-		if turns[row.TurnID] == nil {
-			turns[row.TurnID] = map[domain.MessageOrigin]bool{}
-		}
-		turns[row.TurnID][row.Origin] = true
+		prompts := turns[row.TurnID]
+		event := row.Origin == domain.MessageOriginAutomation
+		prompts.human = prompts.human || !event
+		prompts.event = prompts.event || event
+		prompts.unauthored = prompts.unauthored || (event && row.AuthoredByUser == 0)
+		turns[row.TurnID] = prompts
 	}
 	return turns, nil
 }
