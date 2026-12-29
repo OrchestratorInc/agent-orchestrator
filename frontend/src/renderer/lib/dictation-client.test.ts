@@ -235,6 +235,7 @@ it.each([
 ])("with sounds %s, counts an early word towards stopping on silence %i times", async (sounds, stops) => {
 	localStorage.setItem("ao.dictation.sounds", sounds);
 	localStorage.setItem("ao.dictation.mode", "auto");
+	const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
 	const events: DictationEvent[] = [];
 	const off = dictationClient.onEvent((event) => events.push(event));
 	await dictationClient.start();
@@ -244,6 +245,7 @@ it.each([
 	Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800).fill(0.5) });
 	for (let i = 0; i < 45; i++) Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800) });
 	await new Promise((resolve) => setTimeout(resolve));
+	clock.mockRestore();
 	expect(socket.send.mock.calls.filter(([data]) => data === '{"type":"stop"}')).toHaveLength(stops);
 	off();
 });
