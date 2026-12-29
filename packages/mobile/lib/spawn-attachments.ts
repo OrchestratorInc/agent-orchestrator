@@ -1,3 +1,4 @@
+import { localPreview } from "./chat/localPreview";
 import type { ComposerImageAsset } from "./chat/composerImages";
 import { attachmentSizeLabel } from "./cloud/attachments";
 import { sniffImageMimeType } from "./imageMime";
@@ -54,37 +55,68 @@ export function appendSpawnAttachments(
 	return { attachments, error };
 }
 
+const trayKeys = new WeakMap<object, string>();
+let sequence = 0;
+
+export function trayFileKey(file: object, key?: string): string {
+	const value = key ?? trayKeys.get(file) ?? `file-${++sequence}`;
+	trayKeys.set(file, value);
+	return value;
+}
+
+export function pendingSpawnItems(files: readonly PickedSpawnAttachment[], maxFileBytes = MAX_FILE_BYTES, existing: readonly SpawnAttachment[] = []) {
+	let admitted = [...existing];
+	return files.slice(0, MAX_SPAWN_ATTACHMENTS).map((file) => {
+		const tile = { key: trayFileKey(file), name: file.name, pending: true };
+		// The renderer reads the cache file before readSpawnAttachments runs.
+		if (!file.bytes || !Number.isSafeInteger(file.bytes) || file.bytes < 0) return { ...tile, previewUri: undefined };
+		const next = appendSpawnAttachments(admitted, [{ name: file.name, mimeType: file.mimeType, bytes: file.bytes, data: "" }], maxFileBytes);
+		if (next.error) return { ...tile, previewUri: undefined };
+		admitted = next.attachments;
+		const previewUri = file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri)
+			? file.previewUri : localPreview(file.previewUri, file.mimeType);
+		return { ...tile, previewUri };
+	});
+}
+
 export async function readSpawnAttachments(
 	existing: readonly SpawnAttachment[],
 	incoming: readonly PickedSpawnAttachment[],
 	maxFileBytes = MAX_FILE_BYTES,
+	keep: (file: PickedSpawnAttachment) => boolean = () => true,
 ): Promise<{ attachments: SpawnAttachment[]; error?: string }> {
-	let attachments = [...existing];
-	let error: string | undefined;
+	// A picked file can be removed while a later file is being read.
+	const accepted: { source: PickedSpawnAttachment; file: SpawnAttachment }[] = [];
+	const selected = () => [...existing, ...accepted.filter(({ source }) => keep(source)).map(({ file }) => file)];
+	const errors = new Map<PickedSpawnAttachment, string>();
 
 	for (const item of incoming) {
+		if (!keep(item)) continue;
 		if (item.bytes === 0) {
-			error ??= `${item.name} is empty.`;
+			errors.set(item, `${item.name} is empty.`);
 			continue;
 		}
 		if (typeof item.bytes !== "number" || !Number.isSafeInteger(item.bytes) || item.bytes < 0) {
-			error ??= `Could not determine the size of ${item.name}.`;
+			errors.set(item, `Could not determine the size of ${item.name}.`);
 			continue;
 		}
 		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}) };
-		const next = appendSpawnAttachments(attachments, [candidate], maxFileBytes);
+		const next = appendSpawnAttachments(selected(), [candidate], maxFileBytes);
 		if (next.error) {
-			error ??= next.error;
+			errors.set(item, next.error);
 			continue;
 		}
 		try {
 			candidate.data = await item.readData();
+			if (!keep(item)) continue;
+			trayFileKey(candidate, trayFileKey(item));
 		} catch (cause) {
-			error ??= cause instanceof Error ? cause.message : `Could not read ${item.name}.`;
+			if (!keep(item)) continue;
+			errors.set(item, cause instanceof Error ? cause.message : `Could not read ${item.name}.`);
 			continue;
 		}
 		if (!candidate.data.trim()) {
-			error ??= `${item.name} is empty.`;
+			errors.set(item, `${item.name} is empty.`);
 			continue;
 		}
 		// The daemon names the saved file from this type, so it has to describe
@@ -92,10 +124,10 @@ export async function readSpawnAttachments(
 		if (candidate.mimeType.trim().toLowerCase().startsWith("image/")) {
 			candidate.mimeType = sniffImageMimeType(candidate.data) ?? candidate.mimeType;
 		}
-		attachments = next.attachments;
+		accepted.push({ source: item, file: candidate });
 	}
 
-	return { attachments, error };
+	return { attachments: selected(), error: [...errors].find(([source]) => keep(source))?.[1] };
 }
 
 /** The exported photo file the picker hands back. */
@@ -109,17 +141,21 @@ export type PickedPhotoFile = { size: number; base64(): Promise<string> };
  * The type is corrected from the bytes in `readSpawnAttachments`.
  */
 export function photoPickerAttachment(
-	asset: { uri: string; fileName?: string | null; mimeType?: string },
+	asset: { uri: string; fileName?: string | null; mimeType?: string; fileSize?: number | null },
 	index: number,
-	file: PickedPhotoFile,
+	file: PickedPhotoFile | null,
 ): PickedSpawnAttachment {
 	const mimeType = asset.mimeType || "image/jpeg";
 	return {
 		name: asset.fileName || `photo-${index + 1}.${mimeType.split("/")[1] || "jpg"}`,
 		mimeType,
-		bytes: file.size,
-		previewUri: asset.uri,
-		readData: () => file.base64(),
+		// An empty native result keeps its position, but has no file to open.
+		bytes: file?.size ?? asset.fileSize ?? 0,
+		previewUri: asset.uri || undefined,
+		readData: async () => {
+			if (!file) throw new Error("Could not read the selected photo.");
+			return file.base64();
+		},
 	};
 }
 
@@ -130,24 +166,34 @@ export function photoPickerAttachment(
  * both are dropped here and named in `error` instead of reaching the size
  * checks. `start` numbers the names after what is already attached.
  */
-export function pastedSpawnAttachments(assets: readonly ComposerImageAsset[], start = 0): { picks: PickedSpawnAttachment[]; error?: string } {
+export function pastedSpawnAttachments(
+	assets: readonly ComposerImageAsset[],
+	start = 0,
+	sources: readonly ComposerImageAsset[] = assets,
+	keep: (source: ComposerImageAsset) => boolean = () => true,
+): { picks: PickedSpawnAttachment[]; error?: string } {
 	const picks: PickedSpawnAttachment[] = [];
 	const errors: string[] = [];
 	assets.forEach((asset, index) => {
+		const source = sources[index];
+		if (!keep(source)) return;
 		const data = asset.base64 ?? "";
 		const mimeType = (data && sniffImageMimeType(data)) || asset.mimeType || "image/png";
 		const name = `pasted-image-${start + index + 1}.${mimeType.split("/")[1] || "png"}`;
 		if (!data) {
+			if (asset.overflow) return;
 			errors.push(asset.fileSize ? `${name} must be under 10 MB.` : `Could not read ${name}.`);
 			return;
 		}
-		picks.push({
+		const file = {
 			name,
 			mimeType,
 			bytes: asset.fileSize ?? Math.floor(data.length * 0.75),
 			previewUri: `data:${mimeType};base64,${data}`,
 			readData: async () => data,
-		});
+		};
+		trayFileKey(file, trayFileKey(source));
+		picks.push(file);
 	});
 	return { picks, error: errors.length ? errors.join(" ") : undefined };
 }
