@@ -490,7 +490,7 @@ function FormRequest({
 		}
 		if (!/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
-			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
+			? form.querySelector<HTMLElement>(`${ANSWER}[type=text], ${ANSWER}[type=number], textarea${ANSWER}`)
 			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
@@ -871,7 +871,8 @@ function FormField({
 			const naming = labelledBy ? { "aria-labelledby": labelledBy } : { "aria-label": label };
 			return (
 				<>
-					<div className="px-4 pb-1 pt-0.5">
+					<div className="flex min-w-0 items-start gap-3 px-4 pb-1 pt-0.5">
+						<ShortcutCaps keys={["0"]} className="mt-2" />
 						{numeric ? (
 							<Input {...answer} {...bounds} {...naming} data-elicitation-text="" />
 						) : (
@@ -879,14 +880,14 @@ function FormField({
 								{...answer}
 								{...naming}
 								data-elicitation-text=""
-								rows={2}
+								rows={1}
 								onChange={(event) => onChange(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
 									event.preventDefault();
 									event.currentTarget.form?.requestSubmit();
 								}}
-								className="field-sizing-content max-h-40 min-h-16 resize-none"
+								className="field-sizing-content max-h-40 min-h-control-form resize-none"
 							/>
 						)}
 					</div>
