@@ -24,6 +24,11 @@ import { ThisComputerAccess } from "./ThisComputerAccess";
 type SavedHost = { hostId: string; label: string; url: string };
 
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
+	const { status, session } = useCloudSession();
+	return <RemoteHostsPage key={`${status}:${session?.user.id ?? ""}`} titleHidden={titleHidden} />;
+}
+
+function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);

@@ -372,7 +372,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		try { saved = await listRemoteHosts(); }
 		catch (error) {
 			if (accountId) throw error;
-			setListFailed(true);
+			if (current()) setListFailed(true);
 			return;
 		}
 		const early = new Map<string, { url: string; connected: Promise<boolean> }>();
@@ -414,6 +414,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			connectEpoch.current++;
 			setHosts([]);
 			setListed(false);
+			setListFailed(false);
 			failedChecks.current.clear();
 			refusals.current.clear();
 			everConnected.current.clear();
@@ -427,6 +428,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		connectEpoch.current++;
 		setHosts([]);
 		setListed(false);
+		setListFailed(false);
 		retries.current.clear();
 		failedChecks.current.clear();
 		refusals.current.clear();

@@ -66,6 +66,17 @@ it("pairs a host signed out without calling Orchestrator Cloud", async () => {
 	expect(remotes.linkAccountHost).not.toHaveBeenCalled();
 });
 
+it("drops the account's hosts on sign-out, even when the signed-out list fails", async () => {
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "https://box-a.example" }];
+	const { rerender } = renderSettings();
+	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
+	account.status = "unauthenticated";
+	remotes.list.mockRejectedValueOnce(new Error("unreadable"));
+	rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
+	expect(await screen.findByText("unreadable")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
+});
+
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	let finishAdd: ((health: "online") => void) | undefined;

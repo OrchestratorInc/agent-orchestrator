@@ -10,7 +10,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { CloudSignInFailureReason, CloudSignInLinkResult, CloudSignInLinkSource, CloudSignInState } from "../shared/cloud-sign-in";
@@ -396,7 +396,12 @@ function noteFileRead(dataDir: string, store: AuthStore): void {
  * sign-out. Callers that would clear account data on a signed-out read wait.
  */
 export function isSavedSignInHidden(dataDir: string): boolean {
-  return unreadFiles.has(dataDir) && existsSync(storePath(dataDir));
+  if (!unreadFiles.has(dataDir)) return false;
+  try {
+    return statSync(storePath(dataDir), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true;
+  }
 }
 
 /**

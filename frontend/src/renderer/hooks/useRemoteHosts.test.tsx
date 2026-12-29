@@ -75,6 +75,10 @@ it("settles signed out when the saved hosts cannot be read, so links do not wait
 	const { result } = renderHook(() => useRemoteHosts());
 	expect(result.current.settled).toBe(false);
 	await waitFor(() => expect(result.current.settled).toBe(true));
+	act(() => useUiStore.setState({ remoteHosts: false }));
+	remotes.list.mockImplementationOnce(() => new Promise(() => undefined));
+	act(() => useUiStore.setState({ remoteHosts: true }));
+	expect(result.current.settled).toBe(false);
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {
