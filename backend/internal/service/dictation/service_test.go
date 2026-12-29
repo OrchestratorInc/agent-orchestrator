@@ -31,6 +31,13 @@ func installedModel(t *testing.T, s *Service, id string) {
 		}
 	}
 }
+
+func InstallTestModel(t *testing.T, s *Service, id string) string {
+	t.Helper()
+	installedModel(t, s, id)
+	return s.python()
+}
+
 func TestModelsSelectionAndDeletion(t *testing.T) {
 	dir := t.TempDir()
 	s := New(dir)
