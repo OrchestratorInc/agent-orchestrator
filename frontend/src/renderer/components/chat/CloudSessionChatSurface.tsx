@@ -2144,9 +2144,19 @@ export function CloudSessionChatSurface({
 	const collaboration = together.collaboration;
 	const shared = together.people.length > 0;
 	const waitingInChat = shared && Boolean(collaboration);
-	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: shared && !readOnly && !collaboration });
+	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly && !collaboration });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
+	const { noteDraft: noteSharedDraft, clear: clearSharedDraft } = together.draft;
+	const { noteDraft: noteLeaseDraft, clearDraft: clearLeaseDraft } = lease;
+	const noteComposerInput = useCallback((text: string, caret?: number) => {
+		noteSharedDraft(text, caret);
+		noteLeaseDraft(text, caret);
+	}, [noteLeaseDraft, noteSharedDraft]);
+	const clearComposerDraft = useCallback(() => {
+		clearSharedDraft();
+		clearLeaseDraft();
+	}, [clearLeaseDraft, clearSharedDraft]);
 	const attachmentSource = useMemo(
 		() => cloud && ready && baseUrl ? { baseUrl, orgId: cloud.orgId, sessionId: session.id } : undefined,
 		[baseUrl, cloud, ready, session.id],
@@ -2693,7 +2703,7 @@ export function CloudSessionChatSurface({
 		? snapshot.items.findLast((item): item is ConversationActivity => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending" && (item.turnId ?? item.detail?.askedInTurnId) === activeTurn.id)
 		: undefined;
 	const waitingFor = request && !directsRequest(request) ? answererNames(snapshot.items, activeTurn?.id, together.people, cloud?.createdByUserId) : undefined;
-	const sharedNotice = !shared || !live ? null : collaboration ? (
+	const sharedNotice = !shared || !live || session.isTerminated ? null : collaboration ? (
 		<SharedComposerStrip
 			people={together.people}
 			collaboration={collaboration}
@@ -3640,9 +3650,9 @@ export function CloudSessionChatSurface({
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
 				: lease.locked ? "" : undefined}
-			onComposerInput={collaboration || !live ? together.draft.noteDraft : lease.noteDraft}
+			onComposerInput={noteComposerInput}
 			onComposerPaste={together.draft.notePaste}
-			onComposerCleared={together.draft.clear}
+			onComposerCleared={clearComposerDraft}
 			composerReader={together.lookingAt ? (focusComposer) => (
 				<SharedDraftReader person={together.lookingAt!} draft={together.readDraft} onBack={() => {
 					flushSync(() => together.lookAt(undefined));

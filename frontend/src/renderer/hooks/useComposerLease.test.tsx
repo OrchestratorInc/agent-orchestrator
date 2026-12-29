@@ -125,13 +125,63 @@ describe("useComposerLease", () => {
 		expect(result.current.locked).toBe(true);
 	});
 
-	it("takes the lease for a draft already written when someone joins", async () => {
+	it("takes the lease without publishing text written alone, even after more edits", async () => {
 		const client = fakeClient();
 		const { result, rerender } = render(client, live([me]));
 		act(() => result.current.noteDraft("half a thought"));
 		expect(client.acquireComposer).not.toHaveBeenCalled();
 		rerender({ state: live([me, aliceEditor]) });
 		await waitFor(() => expect(client.acquireComposer).toHaveBeenCalledTimes(1));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		act(() => result.current.noteDraft("half a thought!"));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(result.current.epoch).toBe(7);
+		expect(client.publishComposerDraft).not.toHaveBeenCalled();
+	});
+
+	it("keeps edits after departure private through a rejoin and publishes a fresh draft after clearing", async () => {
+		const client = fakeClient();
+		const mine = { holder: { userId: ME, name: "Me" }, epoch: 7 };
+		const { result, rerender } = render(client, live([me, aliceEditor], mine));
+		act(() => result.current.noteDraft("o"));
+		rerender({ state: live([me], mine) });
+		act(() => result.current.noteDraft("open private"));
+		rerender({ state: live([me, aliceEditor], mine) });
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(client.publishComposerDraft).not.toHaveBeenCalled();
+		act(() => result.current.noteDraft(""));
+		act(() => result.current.noteDraft("new"));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(client.publishComposerDraft).toHaveBeenCalledWith("org-1", "session-1", 7, "new", 3);
+	});
+
+	it("respects another member's lease without sharing a draft between members", async () => {
+		const client = fakeClient();
+		const members = [me, { ...ALICE, role: "member" as const }];
+		const { result, rerender } = render(client, live(members, { holder: ALICE, epoch: 3 }));
+		expect(result.current.locked).toBe(true);
+		rerender({ state: live(members, { holder: { userId: ME, name: "Me" }, epoch: 4 }) });
+		act(() => result.current.noteDraft("private"));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(result.current.epoch).toBe(4);
+		expect(client.publishComposerDraft).not.toHaveBeenCalled();
+	});
+
+	it("does not carry a pending draft or grant across sessions", async () => {
+		const client = fakeClient();
+		const mine = live([me, aliceEditor], { holder: me, epoch: 7 });
+		const { result, rerender } = renderHook(
+			({ sessionId, state }) => useComposerLease({ client, orgId: "org-1", sessionId, userId: ME, live: state, canWrite: true }),
+			{ initialProps: { sessionId: "first", state: mine } },
+		);
+		act(() => result.current.noteDraft("f"));
+		rerender({ sessionId: "second", state: live([me, aliceEditor]) });
+		expect(result.current.epoch).toBeUndefined();
+		expect(client.acquireComposer).not.toHaveBeenCalled();
+		rerender({ sessionId: "second", state: mine });
+		act(() => result.current.noteDraft("restored private draft"));
+		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS); });
+		expect(client.publishComposerDraft).not.toHaveBeenCalled();
 	});
 
 	it("forgets the grant once a send used it", async () => {
@@ -176,6 +226,7 @@ describe("useComposerLease", () => {
 	it("shares a caret move without a text change", async () => {
 		const client = fakeClient();
 		const { result } = render(client, live([me, aliceEditor]));
+		act(() => result.current.noteDraft("h", 1));
 		act(() => result.current.noteDraft("hello", 5));
 		await waitFor(() => expect(result.current.epoch).toBe(7));
 		await act(async () => { vi.advanceTimersByTime(COMPOSER_DRAFT_PUBLISH_MS + 10); });

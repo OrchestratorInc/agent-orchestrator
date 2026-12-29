@@ -232,8 +232,8 @@ describe("shared session chat", () => {
 		expect(mocks.steerQueuedMessage).toHaveBeenLastCalledWith("org-1", session.id, "turn-files", {}, { idempotencyKey: expect.any(String) });
 	});
 
-	it("locks the chat box while someone else is writing to the agent", async () => {
-		mocks.live = liveState({ holder: { userId: "user-alice", name: "Alice" }, epoch: 3 });
+	it.each(["member", "editor"] as const)("locks the chat box while another %s holds the lease", async (role) => {
+		mocks.live = liveState({ holder: { userId: "user-alice", name: "Alice" }, epoch: 3 }, [me, { ...alice, role }]);
 		renderSurface();
 		await waitFor(() => expect(lastProps()?.composerLockedPlaceholder).toBe(""));
 	});
@@ -701,7 +701,7 @@ describe("useSharedDraft", () => {
 function lease(overrides: Partial<ComposerLeaseState> = {}): ComposerLeaseState {
 	return {
 		shared: true, holding: false, locked: false, canTakeOver: false,
-		noteDraft: vi.fn(), requestTurn: vi.fn(), leaveLine: vi.fn(), takeOver: vi.fn(), sent: vi.fn(),
+		noteDraft: vi.fn(), clearDraft: vi.fn(), requestTurn: vi.fn(), leaveLine: vi.fn(), takeOver: vi.fn(), sent: vi.fn(),
 		...overrides,
 	};
 }
