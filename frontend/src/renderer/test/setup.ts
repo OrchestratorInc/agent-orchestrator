@@ -338,6 +338,7 @@ if (typeof window !== "undefined") {
 			writeText: async () => undefined,
 			readText: async () => "",
 			writeImage: async () => undefined,
+			writeFile: async () => undefined,
 		},
 		chatImage: {
 			fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),

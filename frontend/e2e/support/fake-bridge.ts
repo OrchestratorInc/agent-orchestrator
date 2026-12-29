@@ -183,6 +183,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					writeText: async () => undefined,
 					readText: async () => "",
 					writeImage: async () => undefined,
+					writeFile: async () => undefined,
 				},
 				chatImage: {
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
@@ -1316,7 +1317,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setWindowTranslucent: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
-				clipboard: { writeText: async () => undefined, readText: async () => "", writeImage: async () => undefined },
+				clipboard: { writeText: async () => undefined, readText: async () => "", writeImage: async () => undefined, writeFile: async () => undefined },
 				chatImage: {
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
