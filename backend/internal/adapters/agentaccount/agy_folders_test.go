@@ -128,7 +128,8 @@ func TestAgyPrepareRejectsLinkedPrivateDirectoriesBeforeSharing(t *testing.T) {
 		{"home", "antigravity-cli", ""},
 		{"cli", "antigravity-cli", "antigravity-cli"},
 		{"acp", "antigravity-acp", "antigravity-acp"},
-		{"cache", "antigravity-acp", "antigravity-acp/cache"},
+		{"cli cache", "antigravity-cli", "antigravity-cli/cache"},
+		{"acp cache", "antigravity-acp", "antigravity-acp/cache"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			device, outside := t.TempDir(), t.TempDir()
