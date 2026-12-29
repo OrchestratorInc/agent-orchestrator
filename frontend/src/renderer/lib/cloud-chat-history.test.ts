@@ -123,6 +123,7 @@ describe("loadCloudChatHistory", () => {
 	it.each([
 		["does not ask again after a refusal", 403, 2],
 		["asks less and less often after other failures", 503, 10],
+		["keeps asking while the sign-in is renewed", 401, 10],
 	])("%s beside a read still running, and takes that read's answer", async (_, status, asks) => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });

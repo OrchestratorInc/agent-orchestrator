@@ -727,6 +727,8 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 			reconnectedAt.current = Date.now();
 			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 			void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
+		} else if (catchUpUntil.current) {
+			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 		}
 		openedFor.current = streamKey;
 	}, [baseUrl, open, orgId, queryClient, sessionId, streamKey]);

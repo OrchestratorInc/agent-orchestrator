@@ -202,6 +202,26 @@ describe("CloudSessionChatSurface event stream", () => {
 		view.unmount();
 	});
 
+	it("holds a reopened chat's replay for its read when the stream first connects late", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		openFails = true;
+		cloudMocks.listChatEvents.mockReturnValue(new Promise(() => undefined));
+		const queryKey = ["cloud-chat-events", "org-1", session.id];
+		const event = (sequence: number) => ({ sessionId: session.id, sequence, type: "chat.assistant_delta", payload: { text: "hello" }, createdAt: session.updatedAt });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(queryKey, [event(3)]);
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+		await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+		openFails = false;
+		for (let waited = 0; waited < 60 && !chatStream()?.emit; waited++) await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+		act(() => chatStream()!.emit!({ type: "chunk", data: `data: ${JSON.stringify(event(4))}\n\n` }));
+		await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+		expect(queryClient.getQueryData<{ sequence: number }[]>(queryKey)?.at(-1)?.sequence).toBe(3);
+		await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+		expect(queryClient.getQueryData<{ sequence: number }[]>(queryKey)?.at(-1)?.sequence).toBe(4);
+		view.unmount();
+	});
+
 	it("streams events into the chat's list", async () => {
 		const view = renderView(<CloudSessionChatSurface session={session} />);
 		await waitFor(() => expect(chatStream()?.emit).toBeDefined());

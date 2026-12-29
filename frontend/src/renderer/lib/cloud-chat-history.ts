@@ -116,9 +116,9 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
 /** The newest read of each chat: one it replaced asks for nothing more. */
 const newestReads = new WeakMap<Query, symbol>();
 
-/** The control plane turned the request down: the same one sent again gets the same answer. */
+/** The control plane turned the request down: the same one sent again gets the same answer, except a 401 once the sign-in is renewed. */
 function refused(error: unknown): boolean {
-	return error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+	return error instanceof CloudCpError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status);
 }
 
 /** Asks again when no answer comes in time, or soon after a failure (but not a refusal, unless the chat reopens) beside a request still running, so a hung request cannot stall the chat. Takes whichever answer lands first. While the chat is closed it only waits. */
