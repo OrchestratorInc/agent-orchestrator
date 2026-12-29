@@ -586,7 +586,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			// their titles, so the agent can name an app for the next card.
 			result: { ...answer.result, windows: windowsOf(answer).flatMap((window) => {
 				const app = windowApp(window);
-				if (!app) return [];
+				if (!app || windowIdOf(window.pid) === String(process.pid)) return [];
 				if (appMatches(grant.scope.apps, windowAppNames(window))) return [window];
 				return [{ pid: window.pid, window_id: window.window_id, app_name: app }];
 			}) },

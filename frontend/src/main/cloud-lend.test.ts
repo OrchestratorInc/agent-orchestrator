@@ -610,6 +610,7 @@ describe("window scope", () => {
 			expect(await step(socket, tool, tool, { pid: process.pid, window_id: 8, key: "space" })).toMatchObject({ error: { code: "LOCAL_OUT_OF_SCOPE" } });
 		}
 		expect(cards).toHaveLength(0);
+		expect(JSON.stringify(await step(socket, "list", "list_windows"))).not.toContain("Orchestrator");
 		expect(["get_window_state", "click", "press_key"].flatMap((tool) => ran(calls, tool))).toHaveLength(0);
 	});
 

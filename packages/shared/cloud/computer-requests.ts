@@ -49,7 +49,7 @@ export function computerRequestDetails(request: ComputerRequest): string {
 export function signInLinkSite(link: ComputerSignInLink): string | null {
 	try {
 		const url = new URL(link.url);
-		if (url.protocol !== "https:" || url.username || url.password) return null;
+		if (!link.code || url.protocol !== "https:" || url.username || url.password) return null;
 		if (url.searchParams.get("user_code")?.toUpperCase() !== link.code.toUpperCase()) return null;
 		return url.hostname;
 	} catch {
