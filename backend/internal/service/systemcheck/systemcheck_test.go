@@ -24,6 +24,7 @@ type fakeHarnessCatalog struct {
 type fakeCommandRunner struct {
 	err     error
 	errors  []error
+	stderr  []string
 	stdout  string
 	argv    []string
 	argvLog [][]string
@@ -39,13 +40,16 @@ func (f *fakeGitHubAuthTerminalOpener) OpenCommandTerminal(_ context.Context, in
 	return shellterm.ShellTerminal{HandleID: "shellterm-github"}, nil
 }
 
-func (f *fakeCommandRunner) Run(ctx context.Context, argv []string, stdout, _ io.Writer) error {
+func (f *fakeCommandRunner) Run(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
 	if f.run != nil {
 		return f.run(ctx)
 	}
 	f.argv = append([]string(nil), argv...)
 	f.argvLog = append(f.argvLog, append([]string(nil), argv...))
 	_, _ = io.WriteString(stdout, f.stdout)
+	if index := len(f.argvLog) - 1; index < len(f.stderr) {
+		_, _ = io.WriteString(stderr, f.stderr[index])
+	}
 	if index := len(f.argvLog) - 1; index < len(f.errors) {
 		return f.errors[index]
 	}
@@ -355,6 +359,36 @@ func TestCheckGitHubAuth_FallsBackForOlderGitHubCLI(t *testing.T) {
 	for i := range wantCalls {
 		if !slices.Equal(runner.argvLog[i], wantCalls[i]) {
 			t.Fatalf("auth probe argv = %#v, want %#v", runner.argvLog, wantCalls)
+		}
+	}
+}
+
+func TestCheckGitHubAuth_OlderCLIRequiresExplicitSignOut(t *testing.T) {
+	const noHosts = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n"
+	for _, tc := range []struct {
+		flag, status string
+		signedOut    bool
+	}{
+		{"--active", noHosts, true},
+		{"--json", noHosts, true},
+		{"--active", "github.com\n  X Failed to log in to github.com", false},
+		{"--json", "", false},
+	} {
+		runner := &fakeCommandRunner{
+			err:    errors.New("exit status 1"),
+			stderr: []string{"unknown flag: " + tc.flag + "\n\nUsage: gh auth status [flags]", "no oauth token found for github.com", tc.status},
+		}
+		svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{"gh": "/usr/bin/gh"})), runner)
+		auth, err := svc.CheckGitHubAuth(context.Background())
+		if tc.signedOut {
+			if err != nil || auth.ID != "github-auth" || auth.Satisfied || auth.Required {
+				t.Fatalf("%s: auth = %+v, err = %v, want signed out", tc.flag, auth, err)
+			}
+		} else if err == nil || auth != (Requirement{}) {
+			t.Fatalf("status %q: auth = %+v, err = %v, want inconclusive", tc.status, auth, err)
+		}
+		if len(runner.argvLog) != 3 || !slices.Equal(runner.argvLog[2], []string{"/usr/bin/gh", "auth", "status"}) {
+			t.Fatalf("calls = %v, want plain status after token failure", runner.argvLog)
 		}
 	}
 }

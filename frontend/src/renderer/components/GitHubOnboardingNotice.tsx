@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
 import { isConfirmedGitHubSignOut, useGitHubAuthAutoLoginOffered, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
-import { finishOnboardingAction, onboardingActionAttempt, startOnboardingAction, useOnboardingStep } from "../lib/onboarding-telemetry";
+import { completeOnboardingStepIfViewed, finishOnboardingAction, onboardingActionAttempt, startOnboardingAction, useOnboardingStep } from "../lib/onboarding-telemetry";
 import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../stores/ui-store";
 import { TerminalPane } from "./TerminalPane";
@@ -42,6 +42,7 @@ export function useGitHubLogin() {
 	const completedTerminalRef = useRef<string | null>(null);
 	const [focusRequested, setFocusRequested] = useState(false);
 	const [checkPending, setCheckPending] = useState(false);
+	const [authStepActive, setAuthStepActive] = useState(false);
 	const gh = (gate.requirements ?? []).find((requirement) => requirement.id === "gh");
 	const auth = authQuery.data;
 
@@ -62,8 +63,11 @@ export function useGitHubLogin() {
 	}, []);
 	// Signed in, from the terminal or outside the app: the attempt in progress succeeded.
 	useEffect(() => {
-		if (auth?.satisfied) finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
-	}, [auth?.satisfied]);
+		if (!authQuery.isSuccess || !auth?.satisfied) return;
+		setAuthStepActive(false);
+		finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
+		completeOnboardingStepIfViewed("github_auth");
+	}, [auth?.satisfied, authQuery.isSuccess]);
 	useEffect(() => {
 		if (startLogin.isError) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "start_failed" });
 	}, [startLogin.isError]);
@@ -76,22 +80,17 @@ export function useGitHubLogin() {
 	}, [auth?.satisfied, closeTerminal, showGlobalToast, t, terminal, terminalQuery.clear]);
 	const confirmedSignedOut = isConfirmedGitHubSignOut(authQuery);
 	useEffect(() => {
-		if (
-			!confirmedSignedOut ||
-			gh?.satisfied !== true ||
-			terminal ||
-			startLogin.isPending ||
-			autoLogin.offered
-		) {
-			return;
-		}
+		if (!confirmedSignedOut || gh?.satisfied !== true) return;
+		setAuthStepActive(true);
+		if (terminal || startLogin.isPending || autoLogin.offered) return;
 		autoLogin.markOffered();
 		startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth", auto: true });
 		startLogin.mutate();
 	}, [autoLogin.markOffered, autoLogin.offered, confirmedSignedOut, gh?.satisfied, startLogin.isPending, startLogin.mutate, terminal]);
 
-	const signedOut = gh?.satisfied === true && auth?.id === "github-auth" && auth.satisfied === false;
-	useOnboardingStep("github_auth", signedOut);
+	// Polling after an initial error temporarily clears the error without any cached data.
+	const showLogin = gh?.satisfied === true && !auth?.satisfied && (auth?.id === "github-auth" || authQuery.isError || Boolean(terminal));
+	useOnboardingStep("github_auth", authStepActive, { autoComplete: false });
 
 	const open = () => {
 		setFocusRequested(true);
@@ -132,8 +131,7 @@ export function useGitHubLogin() {
 		});
 	};
 	return {
-		/** Installed, but not signed in: the only time either part shows. */
-		signedOut,
+		showLogin,
 		starting: startLogin.isPending,
 		startError: startLogin.isError ? startLogin.error.message : undefined,
 		terminal,
@@ -156,7 +154,7 @@ export type GitHubLogin = ReturnType<typeof useGitHubLogin>;
  * ended), side by side; Check again steps aside while a login runs. */
 export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 	const { t } = useTranslation();
-	if (!login.signedOut) return null;
+	if (!login.showLogin) return null;
 	return (
 		<span className="flex items-center gap-2">
 			{login.loginRunning ? null : (
@@ -197,7 +195,7 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 	const { t } = useTranslation();
 	const theme = useResolvedTheme();
 	const shell = useShellMaybe();
-	if (!login.signedOut || (!login.terminal && !login.startError)) return null;
+	if (!login.showLogin || (!login.terminal && !login.startError)) return null;
 	const { terminal } = login;
 	return (
 		<div className="flex flex-col gap-2" role="status">

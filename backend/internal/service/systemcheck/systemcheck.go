@@ -239,10 +239,14 @@ func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
 		return Requirement{}, apierr.Internal("GITHUB_AUTH_CHECK_UNAVAILABLE", "GitHub authentication check is unavailable.")
 	}
 	signedIn := Requirement{ID: "github-auth", Label: "GitHub access", Satisfied: true, Detail: "GitHub CLI is signed in."}
+	signedOut := Requirement{
+		ID: "github-auth", Label: "GitHub access",
+		Detail: "Sign in with `gh auth login` so agent sessions can open pull requests and read issues.",
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	var stdout bytes.Buffer
-	err = s.commands.Run(probeCtx, []string{path, "auth", "status", "--active", "--json", "hosts"}, &stdout, io.Discard)
+	var stdout, stderr bytes.Buffer
+	err = s.commands.Run(probeCtx, []string{path, "auth", "status", "--active", "--json", "hosts"}, &stdout, &stderr)
 	var status struct {
 		Hosts map[string][]struct {
 			Active bool   `json:"active"`
@@ -255,10 +259,7 @@ func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
 	if err == nil && probeCtx.Err() == nil && json.Unmarshal(stdout.Bytes(), &status) == nil && status.Hosts != nil {
 		// An empty host map is a definitive sign-out, not a validation failure.
 		if len(status.Hosts) == 0 {
-			return Requirement{
-				ID: "github-auth", Label: "GitHub access",
-				Detail: "Sign in with `gh auth login` so agent sessions can open pull requests and read issues.",
-			}, nil
+			return signedOut, nil
 		}
 		for _, accounts := range status.Hosts {
 			for _, account := range accounts {
@@ -268,6 +269,9 @@ func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
 			}
 		}
 	}
+	firstLine, _, _ := strings.Cut(stderr.String(), "\n")
+	legacy := err != nil && probeCtx.Err() == nil && (firstLine == "unknown flag: --active" || firstLine == "unknown flag: --json")
+
 	// Unsupported/malformed JSON or failed validation falls back to the local
 	// credential check so an offline user is not prompted to sign in again.
 	tokenCtx, cancelToken := context.WithTimeout(ctx, 3*time.Second)
@@ -276,8 +280,19 @@ func (s *Service) CheckGitHubAuth(ctx context.Context) (Requirement, error) {
 	if ctx.Err() != nil {
 		return Requirement{}, ctx.Err()
 	}
-	if err != nil || tokenCtx.Err() != nil {
-		return Requirement{}, apierr.Internal("GITHUB_AUTH_CHECK_FAILED", "Could not check GitHub authentication.")
+	if err == nil && tokenCtx.Err() == nil {
+		return signedIn, nil
 	}
-	return signedIn, nil
+	// Share the token deadline so older gh cannot add another timeout.
+	if legacy && tokenCtx.Err() == nil {
+		stderr.Reset()
+		err = s.commands.Run(tokenCtx, []string{path, "auth", "status"}, io.Discard, &stderr)
+		if ctx.Err() != nil {
+			return Requirement{}, ctx.Err()
+		}
+		if err != nil && tokenCtx.Err() == nil && strings.HasPrefix(stderr.String(), "You are not logged into any GitHub hosts.") {
+			return signedOut, nil
+		}
+	}
+	return Requirement{}, apierr.Internal("GITHUB_AUTH_CHECK_FAILED", "Could not check GitHub authentication.")
 }

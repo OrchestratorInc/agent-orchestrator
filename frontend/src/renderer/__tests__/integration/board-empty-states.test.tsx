@@ -92,7 +92,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
-import { useGitHubLogin } from "../../components/GitHubOnboardingNotice";
+import { GitHubLoginActions, GitHubLoginTerminal, useGitHubLogin } from "../../components/GitHubOnboardingNotice";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { GitHubSetupPanel } from "../../components/FirstRunSteps";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -292,10 +292,7 @@ describe("global board first launch", () => {
 		expect(postMock).not.toHaveBeenCalledWith("/api/v1/system/github-auth/terminal");
 	});
 
-	it("waits for confirmed sign-out before auto-login after a failed GitHub recheck", async () => {
-		const client = new QueryClient();
-		const { queryKey } = githubAuthRequirementQueryOptions;
-		client.setQueryData(queryKey, { id: "github-auth", satisfied: false });
+	function failGitHubCheck() {
 		respondWith([], [], false);
 		const originalGet = getMock.getMockImplementation()!;
 		getMock.mockImplementation(async (url: string) => {
@@ -303,6 +300,37 @@ describe("global board first launch", () => {
 			if (url === "/api/v1/system/github-auth") return { error: { code: "GITHUB_AUTH_CHECK_FAILED" } };
 			return originalGet(url);
 		});
+	}
+
+	it.each([false, true])("allows manual login after a failed GitHub check (previously missing CLI: %s)", async (wasMissing) => {
+		function Login() {
+			const login = useGitHubLogin();
+			return <><GitHubLoginActions login={login} /><GitHubLoginTerminal login={login} /></>;
+		}
+		failGitHubCheck();
+		const client = new QueryClient();
+		if (wasMissing) {
+			client.setQueryData(githubAuthRequirementQueryOptions.queryKey, { id: "gh", satisfied: false });
+		}
+		render(<QueryClientProvider client={client}><Login /></QueryClientProvider>);
+		const signIn = await screen.findByRole("button", { name: "Sign in" });
+		expect(postMock).not.toHaveBeenCalled();
+		await userEvent.click(signIn);
+		await screen.findByTestId("github-auth-terminal");
+		expect(postMock).toHaveBeenCalledExactlyOnceWith("/api/v1/system/github-auth/terminal");
+
+		respondWith([], [], true);
+		await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+		await waitFor(() => expect(screen.queryByTestId("github-auth-terminal")).not.toBeInTheDocument());
+		expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+		expect(postMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for confirmed sign-out before auto-login after a failed GitHub recheck", async () => {
+		const client = new QueryClient();
+		const { queryKey } = githubAuthRequirementQueryOptions;
+		client.setQueryData(queryKey, { id: "github-auth", satisfied: false });
+		failGitHubCheck();
 		const { result } = renderHook(useGitHubLogin, {
 			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 		});
