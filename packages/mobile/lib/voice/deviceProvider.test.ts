@@ -375,6 +375,7 @@ describe("transcript delivery", () => {
 		["revises a language written without spaces", [["テストを実行して", true], ["テストを実行してください", false]], "テストを実行してください"],
 		["replaces its first guess outright", [["Cell", false], ["So I", false], ["So I think we should merge", true]], "So I think we should merge"],
 		["joins two words into one", [["all right", false], ["alright", false], ["alright ship it", true]], "alright ship it"],
+		["takes back the end of a phrase", [["run the tests on staging", false], ["run the", false], ["run the tests locally", true]], "run the tests locally"],
 		["sends an empty last result", [["run the tests", true], ["", true]], "run the tests"],
 		["restates the whole recording at the end", [["run the tests", true], [" then", false], [" then open a PR", true], ["Run the tests, then open a PR.", true]], "Run the tests, then open a PR."],
 	] as [string, [string, boolean][], string][])("does not repeat speech when iOS %s", async (_, results, expected) => {
@@ -393,6 +394,7 @@ describe("transcript delivery", () => {
 		["differs from it by one word", [["open the file", true], ["save the file", true]], "open the file save the file"],
 		["differs from it by one word, heard word by word", [["open the file", true], ["save", false], ["save the file", true]], "open the file save the file"],
 		["reorders its words", [["the bug is fixed", true], ["is", false], ["is the bug fixed in production", true]], "the bug is fixed is the bug fixed in production"],
+		["starts over on the same word", [["run the tests on staging", false], ["run", false], ["run it again", true]], "run the tests on staging run it again"],
 		["starts over unannounced after two words", [["fix login", false], ["then", false], ["then test", true]], "fix login then test"],
 		["starts over unannounced", [["first half of the sentence", false], ["second", false], ["second half", false]], "first half of the sentence second half"],
 	] as [string, [string, boolean][], string][])("keeps the earlier phrase when a new iOS one %s", async (_, results, expected) => {
@@ -402,6 +404,17 @@ describe("transcript delivery", () => {
 		for (const [transcript, isFinal] of results) emit("result", result(transcript, isFinal));
 		emit("end");
 		expect(h.onFinal).toHaveBeenCalledExactlyOnceWith(expected);
+	});
+
+	it("keeps an iOS phrase that ended with an empty result", async () => {
+		platformOS = "ios";
+		const h = harness();
+		await createDeviceVoiceProvider().start(h.cb);
+		emit("result", result("run tests", false));
+		emit("nomatch");
+		emit("result", result("then open a PR", false));
+		emit("end");
+		expect(h.onFinal).toHaveBeenCalledExactlyOnceWith("run tests then open a PR");
 	});
 
 	it("does not treat an in-place revision as a new segment", async () => {

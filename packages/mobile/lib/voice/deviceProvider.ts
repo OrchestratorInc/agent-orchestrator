@@ -222,6 +222,7 @@ function restates(previous: string[], next: string[]): boolean {
  * so there a new phrase shows only as a result that starts over shorter. */
 function startsNewPhrase(previous: string[], next: string[], previousEnded: boolean): boolean {
 	if (previousEnded) return !restates(previous, next);
+	if (next.length > 1 && next.every((word, i) => word === previous[i])) return false;
 	if (previous.length >= 4 && next.length * 2 < previous.length) return true;
 	return next.length < previous.length && next[0]?.[0] !== previous[0]?.[0] && !next.some((word) => previous.includes(word));
 }
@@ -388,6 +389,8 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 			session = current;
 
 			current.subscriptions.push(
+				// iOS reports a phrase that ends with an empty result this way.
+				ExpoSpeechRecognitionModule.addListener("nomatch", () => { current.phraseEnded = true; }),
 				ExpoSpeechRecognitionModule.addListener("result", (e) => {
 					if (session !== current) return;
 					const transcript = e.results?.[0]?.transcript ?? "";

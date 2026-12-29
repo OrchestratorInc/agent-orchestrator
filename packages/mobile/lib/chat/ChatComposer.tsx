@@ -553,14 +553,29 @@ function Composer({
 	}, [inlineStarted, dictating, spoken, keepSpoken]);
 	const latestShown = useRef(shownText);
 	latestShown.current = shownText;
-	useEffect(() => {
-		if (!inlineStarted || typedOver.current) return;
+	const followedEnd = useRef<number>(undefined);
+	const placedCaret = useRef<{ start: number; end: number }>(undefined);
+	useLayoutEffect(() => {
+		if (!inlineStarted) {
+			followedEnd.current = placedCaret.current = undefined;
+			return;
+		}
+		if (typedOver.current) return;
+		if (followedEnd.current !== undefined) {
+			followedEnd.current = Math.min(followedEnd.current, shownText.length);
+			// Read before the new text lands: iOS shifts the caret by what was added.
+			if (fieldSelection.current && fieldSelection.current.start < followedEnd.current) placedCaret.current ??= fieldSelection.current;
+		}
 		const frame = requestAnimationFrame(() => {
 			if (typedOver.current) return;
 			setFieldRemeasure((n) => n + 1);
 			// A full field scrolls to its caret, not to text set from code.
 			const end = latestShown.current.length;
-			inputRef.current?.setSelection?.(end, end);
+			const caret = placedCaret.current ?? { start: end, end };
+			placedCaret.current = undefined;
+			followedEnd.current = end;
+			fieldSelection.current = caret;
+			inputRef.current?.setSelection?.(Math.min(caret.start, end), Math.min(caret.end, end));
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [inlineStarted, shownText]);

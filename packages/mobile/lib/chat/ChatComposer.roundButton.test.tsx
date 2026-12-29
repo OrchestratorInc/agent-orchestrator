@@ -258,6 +258,24 @@ it("leaves the caret alone when the words are typed over before the frame that m
 	}
 });
 
+it("keeps a caret the user placed while the words keep coming, and follows them again from the end", async () => {
+	const setSelection = vi.fn();
+	const { show } = await dictateInline("and", { createNodeMock: () => ({ setSelection, focus: vi.fn(), blur: vi.fn() }) });
+	const select = (at: number) => act(async () => { renderer.root.findByType("TextInput" as never).props.onSelectionChange({ nativeEvent: { selection: { start: at, end: at } } }); });
+	const end = (words: string) => `fix the bug ${words}`.length;
+	await show("recording", "and add");
+	expect(setSelection).toHaveBeenLastCalledWith(end("and add"), end("and add"));
+	await select(4);
+	await show("recording", "and add a test");
+	expect(setSelection).toHaveBeenLastCalledWith(4, 4);
+	await show("recording", "and add a test please");
+	expect(setSelection).toHaveBeenLastCalledWith(4, 4);
+	await select(end("and add a test please"));
+	await show("recording", "and add");
+	await show("recording", "and add a test now");
+	expect(setSelection).toHaveBeenLastCalledWith(end("and add a test now"), end("and add a test now"));
+});
+
 it("keeps the words on screen when inline dictation is cut short", async () => {
 	const { show, value } = await dictateInline("and add a test");
 	await show("idle", "");
