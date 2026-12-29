@@ -1036,92 +1036,121 @@ func parsePlistTopDict(data []byte) (map[string]interface{}, error) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			break
+			return nil, fmt.Errorf("no top-level dict found in plist: %w", err)
 		}
 		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "dict" {
-			return parseDictMap(dec), nil
+			m, err := parseDictMap(dec)
+			if err != nil {
+				return nil, fmt.Errorf("parsing top-level dict: %w", err)
+			}
+			return m, nil
 		}
 	}
-	return nil, fmt.Errorf("no top-level dict found in plist")
 }
 
-func parseDictMap(dec *xml.Decoder) map[string]interface{} {
+func parseDictMap(dec *xml.Decoder) (map[string]interface{}, error) {
 	m := make(map[string]interface{})
 	expectValue := false
 	var currentKey string
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			break
+			return nil, fmt.Errorf("unexpected end of dict: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if t.Name.Local == "key" && !expectValue {
 				var s string
-				dec.DecodeElement(&s, &t)
+				if err := dec.DecodeElement(&s, &t); err != nil {
+					return nil, fmt.Errorf("decoding dict key: %w", err)
+				}
+				if _, dup := m[s]; dup {
+					return nil, fmt.Errorf("duplicate plist key %q", s)
+				}
 				currentKey = s
 				expectValue = true
 			} else if expectValue {
-				m[currentKey] = parsePlistValue(dec, t)
+				v, err := parsePlistValue(dec, t)
+				if err != nil {
+					return nil, fmt.Errorf("parsing value for key %q: %w", currentKey, err)
+				}
+				m[currentKey] = v
 				expectValue = false
 			}
 		case xml.EndElement:
 			if t.Name.Local == "dict" {
-				return m
+				return m, nil
 			}
 		}
 	}
-	return m
 }
 
-func parsePlistValue(dec *xml.Decoder, se xml.StartElement) interface{} {
+func parsePlistValue(dec *xml.Decoder, se xml.StartElement) (interface{}, error) {
 	switch se.Name.Local {
 	case "string":
 		var s string
-		dec.DecodeElement(&s, &se)
-		return s
+		if err := dec.DecodeElement(&s, &se); err != nil {
+			return nil, fmt.Errorf("decoding string: %w", err)
+		}
+		return s, nil
 	case "integer":
 		var s string
-		dec.DecodeElement(&s, &se)
-		n, _ := strconv.Atoi(s)
-		return n
+		if err := dec.DecodeElement(&s, &se); err != nil {
+			return nil, fmt.Errorf("decoding integer: %w", err)
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid integer %q: %w", s, err)
+		}
+		return n, nil
 	case "true":
 		dec.Skip()
-		return true
+		return true, nil
 	case "false":
 		dec.Skip()
-		return false
+		return false, nil
 	case "dict":
 		return parseDictMap(dec)
 	case "array":
 		return parsePlistArray(dec)
 	default:
 		dec.Skip()
-		return nil
+		return nil, nil
 	}
 }
 
-func parsePlistArray(dec *xml.Decoder) []interface{} {
+func parsePlistArray(dec *xml.Decoder) ([]interface{}, error) {
 	var items []interface{}
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			break
+			return nil, fmt.Errorf("unexpected end of array: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			items = append(items, parsePlistValue(dec, t))
+			v, err := parsePlistValue(dec, t)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, v)
 		case xml.EndElement:
 			if t.Name.Local == "array" {
-				return items
+				return items, nil
 			}
 		}
 	}
-	return items
 }
 
 func resolveTestRoot(path, extractDir string) string {
 	return strings.ReplaceAll(path, "__TESTROOT__", extractDir)
+}
+
+func insideDir(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return !strings.HasPrefix(rel, "..") && rel != ".."
 }
 
 func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan string) (string, error) {
@@ -1137,21 +1166,27 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 		return "", fmt.Errorf("xctestrun contains no test targets")
 	}
 
-	var matched *xctestrunTarget
-	for idx := range targets {
-		t := &targets[idx]
+	var matches []xctestrunTarget
+	for _, t := range targets {
 		if t.Name == testPlan || t.ProductModuleName == testPlan || t.TestHostBundleIdentifier == testPlan {
-			matched = t
-			break
+			matches = append(matches, t)
 		}
 	}
-	if matched == nil {
+	if len(matches) == 0 {
 		names := make([]string, len(targets))
 		for j, t := range targets {
 			names[j] = t.Name
 		}
 		return "", fmt.Errorf("test target %q not found in xctestrun (targets: %s)", testPlan, strings.Join(names, ", "))
 	}
+	if len(matches) > 1 {
+		names := make([]string, len(matches))
+		for j, t := range matches {
+			names[j] = t.Name
+		}
+		return "", fmt.Errorf("ambiguous: %d targets match %q (%s)", len(matches), testPlan, strings.Join(names, ", "))
+	}
+	matched := &matches[0]
 	if matched.TestBundlePath == "" {
 		return "", fmt.Errorf("test target %q has no TestBundlePath", matched.Name)
 	}
@@ -1159,18 +1194,34 @@ func (i *IOSPhysicalPlatform) verifyXCTestRunPackage(paths BuildPaths, testPlan 
 	extractDir := paths.ExtractedDir
 	if matched.TestHostPath != "" {
 		resolvedHost := resolveTestRoot(matched.TestHostPath, extractDir)
-		if _, err := os.Stat(resolvedHost); err != nil {
+		cleanHost := filepath.Clean(resolvedHost)
+		if !insideDir(cleanHost, extractDir) {
+			return "", fmt.Errorf("test target %q references host app %q outside extraction directory", matched.Name, matched.TestHostPath)
+		}
+		if !strings.HasSuffix(cleanHost, ".app") {
+			return "", fmt.Errorf("test target %q host path %q is not a .app directory", matched.Name, filepath.Base(cleanHost))
+		}
+		info, err := os.Stat(cleanHost)
+		if err != nil || !info.IsDir() {
 			return "", fmt.Errorf("test target %q references host app %q which is missing from package", matched.Name, filepath.Base(matched.TestHostPath))
 		}
 		appName := filepath.Base(paths.AppPath)
-		hostBase := filepath.Base(resolvedHost)
+		hostBase := filepath.Base(cleanHost)
 		if hostBase != appName {
 			return "", fmt.Errorf("test target %q references host app %q but package contains %q", matched.Name, hostBase, appName)
 		}
 	}
 
 	resolvedBundle := resolveTestRoot(matched.TestBundlePath, extractDir)
-	if _, err := os.Stat(resolvedBundle); err != nil {
+	cleanBundle := filepath.Clean(resolvedBundle)
+	if !insideDir(cleanBundle, extractDir) {
+		return "", fmt.Errorf("test target %q references test bundle %q outside extraction directory", matched.Name, matched.TestBundlePath)
+	}
+	if !strings.HasSuffix(cleanBundle, ".xctest") {
+		return "", fmt.Errorf("test target %q test bundle %q is not a .xctest directory", matched.Name, filepath.Base(cleanBundle))
+	}
+	info, err := os.Stat(cleanBundle)
+	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("test target %q references test bundle %q which is missing from package", matched.Name, filepath.Base(matched.TestBundlePath))
 	}
 

@@ -2596,6 +2596,205 @@ func TestIOSAmbiguousAppBundlesRejected(t *testing.T) {
 	}
 }
 
+func TestIOSAmbiguousTargetMatchRejected(t *testing.T) {
+	ambiguousPlist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>TargetA</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.example.App</string>
+		<key>ProductModuleName</key>
+		<string>TargetA</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/TargetA.xctest</string>
+		<key>TestHostPath</key>
+		<string>__TESTROOT__/App.app</string>
+	</dict>
+	<key>TargetB</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.example.App</string>
+		<key>ProductModuleName</key>
+		<string>TargetB</string>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/TargetB.xctest</string>
+		<key>TestHostPath</key>
+		<string>__TESTROOT__/App.app</string>
+	</dict>
+</dict>
+</plist>`)
+
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist":        []byte("<plist/>"),
+		"App.app/App":               []byte("fake-binary"),
+		"TargetA.xctest/Info.plist": []byte("<plist/>"),
+		"TargetB.xctest/Info.plist": []byte("<plist/>"),
+		"App.xctestrun":             ambiguousPlist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	var installCount int
+	buildDir := t.TempDir()
+	ios := &IOSPhysicalPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "00000000-0000-0000-0000-0000000000f7",
+		Platform:    "ios",
+		DeviceID:    "UDID-X",
+		BuildRef:    "build-ambig-target",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "com.example.App",
+	})
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected ambiguous target error, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs with ambiguous target, got %d", installCount)
+	}
+}
+
+func TestIOSMalformedXctestrunPlistRejected(t *testing.T) {
+	malformedPlist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>MyTarget</key>
+	<dict>
+		<key>TestBundlePath</key>
+		<!-- unclosed string element -->
+		<string>__TESTROOT__/MyTarget.xctest`)
+
+	zipContent := makeTestZip(t, map[string][]byte{
+		"App.app/Info.plist":         []byte("<plist/>"),
+		"App.app/App":                []byte("fake-binary"),
+		"MyTarget.xctest/Info.plist": []byte("<plist/>"),
+		"App.xctestrun":              malformedPlist,
+	})
+	digest := digestOf(zipContent)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipContent)
+	}))
+	defer srv.Close()
+
+	var installCount int
+	buildDir := t.TempDir()
+	ios := &IOSPhysicalPlatform{
+		BuildDir: buildDir,
+		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			for _, a := range args {
+				if a == "install" {
+					installCount++
+				}
+			}
+			return []byte("ok"), nil
+		},
+	}
+	runner := tlsRunner(srv, nil, ios)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "00000000-0000-0000-0000-0000000000f8",
+		Platform:    "ios",
+		DeviceID:    "UDID-X",
+		BuildRef:    "build-malformed-plist",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.zip",
+		TestPlan:    "MyTarget",
+	})
+	if err == nil || !strings.Contains(err.Error(), "plist") {
+		t.Fatalf("expected plist parse error, got: %v", err)
+	}
+	if installCount != 0 {
+		t.Fatalf("expected zero installs with malformed plist, got %d", installCount)
+	}
+}
+
+func TestIOSOutOfPackageProductsRejected(t *testing.T) {
+	outsideDir := t.TempDir()
+	outsideXctest := filepath.Join(outsideDir, "Evil.xctest")
+	os.MkdirAll(outsideXctest, 0o755)
+	os.WriteFile(filepath.Join(outsideXctest, "Info.plist"), []byte("<plist/>"), 0o644)
+	outsideApp := filepath.Join(outsideDir, "Evil.app")
+	os.MkdirAll(outsideApp, 0o755)
+	os.WriteFile(filepath.Join(outsideApp, "Info.plist"), []byte("<plist/>"), 0o644)
+
+	escapePlist := []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EvilTarget</key>
+	<dict>
+		<key>TestHostBundleIdentifier</key>
+		<string>com.evil.App</string>
+		<key>ProductModuleName</key>
+		<string>EvilTarget</string>
+		<key>TestBundlePath</key>
+		<string>%s</string>
+		<key>TestHostPath</key>
+		<string>%s</string>
+	</dict>
+</dict>
+</plist>`, outsideXctest, outsideApp))
+
+	buildDir := t.TempDir()
+	extractDir := filepath.Join(buildDir, "build-escape")
+	appDir := filepath.Join(extractDir, "App.app")
+	os.MkdirAll(appDir, 0o755)
+	os.WriteFile(filepath.Join(appDir, "Info.plist"), []byte("<plist/>"), 0o644)
+	os.MkdirAll(filepath.Join(extractDir, "EvilTarget.xctest"), 0o755)
+	os.WriteFile(filepath.Join(extractDir, "App.xctestrun"), escapePlist, 0o644)
+
+	ios := &IOSPhysicalPlatform{BuildDir: buildDir}
+	paths := BuildPaths{
+		ExtractedDir: extractDir,
+		AppPath:      filepath.Join(extractDir, "App.app"),
+		TestPath:     filepath.Join(extractDir, "App.xctestrun"),
+	}
+	_, err := ios.verifyXCTestRunPackage(paths, "EvilTarget")
+	if err == nil || !strings.Contains(err.Error(), "outside extraction directory") {
+		t.Fatalf("expected outside extraction error, got: %v", err)
+	}
+}
+
+func TestIOSDuplicatePlistKeysRejected(t *testing.T) {
+	dupKeyPlist := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>MyTarget</key>
+	<dict>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/MyTarget.xctest</string>
+	</dict>
+	<key>MyTarget</key>
+	<dict>
+		<key>TestBundlePath</key>
+		<string>__TESTROOT__/Other.xctest</string>
+	</dict>
+</dict>
+</plist>`)
+
+	_, err := parseXCTestRun(dupKeyPlist)
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected duplicate key error, got: %v", err)
+	}
+}
+
 func TestIOSLaunchFailedOverridesPassingXCResult(t *testing.T) {
 	callNum := 0
 	ios := &IOSPhysicalPlatform{
