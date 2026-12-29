@@ -2,16 +2,21 @@ package reposetup
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Package reposetup turns a folder the user picks into a repo Orchestrator
@@ -78,6 +83,9 @@ type InitFolderInput struct {
 	// onStep, when set, hears each setup step (git_init, gitignore,
 	// first_commit) as it starts.
 	onStep func(step string)
+	// index, when set, receives an unborn repo's new index instead of it
+	// replacing the user's, so the caller keeps or discards it.
+	index *pendingIndex
 }
 
 // RemoteInput gives a bot-ready repo an origin remote. Exactly one of URL and
@@ -113,6 +121,9 @@ var (
 	ErrRemoteCreateFailed   = errors.New("could not create the remote repository")
 	ErrRemotePushFailed     = errors.New("the remote was added, but the first push failed")
 	errFolderInitGitFailure = errors.New("git could not make this folder a repo")
+	// ErrStagingChanged is a first commit made while the user changed their
+	// staging: their staging is kept, so it no longer matches HEAD.
+	ErrStagingChanged = errors.New("your staged changes changed while Orchestrator set up this folder, so it kept them as you left them. They do not match the first commit: check git status before you commit")
 	// ErrFolderPath is a path that is not an absolute path to a folder.
 	ErrFolderPath = errors.New("pick a folder by its absolute path")
 )
@@ -148,6 +159,10 @@ type Service struct {
 	// onRemoteSet hears each folder that got a new origin remote, so callers
 	// that hold that folder can re-read it.
 	onRemoteSet func(ctx context.Context, path string)
+	mu          sync.Mutex
+	// setting counts the setups running per folder, by its resolved path; their
+	// pending index is not finished by anyone else.
+	setting map[string]int
 }
 
 // Deps configures a Service.
@@ -166,7 +181,44 @@ func New(deps Deps) *Service {
 	if gh == nil {
 		gh = ghOutput
 	}
-	return &Service{git: folderGit{gh: gh}, onRemoteSet: deps.OnRemoteSet}
+	return &Service{git: folderGit{gh: gh}, onRemoteSet: deps.OnRemoteSet, setting: map[string]int{}}
+}
+
+// beginSetup finishes what an earlier setup of the folder left pending, then
+// marks it as being set up until done is called.
+func (s *Service) beginSetup(ctx context.Context, raw string) (done func(), err error) {
+	path, err := cleanFolderPath(raw)
+	if err != nil {
+		return func() {}, nil
+	}
+	key := resolvePath(path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setting[key] == 0 {
+		if err := finishPendingIndex(ctx, path); err != nil {
+			return nil, errors.Errorf("%w: finish the first commit: %w", errFolderInitGitFailure, err)
+		}
+	}
+	s.setting[key]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.setting[key]--
+		if s.setting[key] <= 0 {
+			delete(s.setting, key)
+		}
+	}, nil
+}
+
+// finishPending finishes what an earlier setup of a folder left pending,
+// unless a setup of it is running.
+func (s *Service) finishPending(ctx context.Context, raw string) error {
+	done, err := s.beginSetup(ctx, raw)
+	if err != nil {
+		return err
+	}
+	done()
+	return nil
 }
 
 // InspectFolder says what a picked folder is and what making it a repo
@@ -181,6 +233,11 @@ func (s *Service) InspectFolder(ctx context.Context, path string) (FolderFacts, 
 // gets a .gitignore only when the request carries one. A failure removes what
 // it made, so the folder is as it was.
 func (s *Service) InitFolder(ctx context.Context, in InitFolderInput) (FolderFacts, error) {
+	done, err := s.beginSetup(ctx, in.Path)
+	if err != nil {
+		return FolderFacts{}, err
+	}
+	defer done()
 	return s.git.initFolder(ctx, in, false)
 }
 
@@ -393,8 +450,9 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 	gitignorePath := filepath.Join(path, ".gitignore")
 	wroteGitignore := false
 	madeGit := facts.Kind != FolderUnborn
+	keepCommit := false
 	defer func() {
-		if retErr == nil {
+		if retErr == nil || keepCommit {
 			return
 		}
 		if wroteGitignore {
@@ -431,16 +489,208 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 		wroteGitignore = true
 	}
 	step("first_commit")
+	index := pendingIndex{repo: path}
+	if !madeGit {
+		if index, err = newPendingIndex(ctx, path); err != nil {
+			return facts, errors.Errorf("%w: copy the index: %w", errFolderInitGitFailure, err)
+		}
+		defer func() {
+			if retErr != nil && !keepCommit {
+				index.discard()
+			}
+		}()
+	}
 	if facts.Kind != FolderEmpty {
-		if _, err := gitOutput(ctx, path, "add", "-A"); err != nil {
+		if _, err := index.git(ctx, "add", "-A"); err != nil {
 			return facts, errors.Errorf("%w: stage files: %w", errFolderInitGitFailure, err)
 		}
 	}
 	commit := append(g.commitIdentity(ctx, path), "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "Initial commit")
-	if _, err := gitOutput(ctx, path, commit...); err != nil {
+	if _, err := index.git(ctx, commit...); err != nil {
 		return facts, errors.Errorf("%w: initial commit: %w", errFolderInitGitFailure, err)
 	}
+	if in.index != nil {
+		*in.index = index
+		return g.inspectFolder(ctx, path)
+	}
+	if err := index.keep(ctx); err != nil {
+		keepCommit = true
+		if errors.Is(err, ErrStagingChanged) {
+			return facts, err
+		}
+		return facts, errors.Errorf("%w: %w", errFolderInitGitFailure, err)
+	}
 	return g.inspectFolder(ctx, path)
+}
+
+// pendingIndex is a copy of an unborn repo's index that its first commit is
+// staged in, so the user's own staging is untouched until setup succeeds.
+// Its name records the user's staging when it was made (base).
+type pendingIndex struct {
+	root                        *os.Root
+	repo, dir, temp, real, base string
+}
+
+const pendingIndexPrefix = "ao-setup-index-"
+
+func newPendingIndex(ctx context.Context, repo string) (pendingIndex, error) {
+	dir, name, err := indexLocation(ctx, repo)
+	if err != nil {
+		return pendingIndex{}, err
+	}
+	base, err := stagingHash(ctx, repo)
+	if err != nil {
+		return pendingIndex{}, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return pendingIndex{}, err
+	}
+	p := pendingIndex{root: root, repo: repo, dir: dir, temp: pendingIndexPrefix + base + "-" + rand.Text(), real: name, base: base}
+	data, err := root.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return p, nil
+	}
+	if err == nil {
+		err = p.write(data)
+	}
+	if err != nil {
+		p.discard()
+		return pendingIndex{}, err
+	}
+	return p, nil
+}
+
+func indexLocation(ctx context.Context, repo string) (dir, name string, err error) {
+	index, err := gitPathOutput(ctx, repo, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return "", "", err
+	}
+	if !filepath.IsAbs(index) {
+		index = filepath.Join(repo, index)
+	}
+	dir, name = filepath.Split(filepath.Clean(index))
+	return dir, name, nil
+}
+
+// stagingHash names what a repo's index stages. Its file changes on every
+// stat refresh (an editor's git status), so it is not hashed itself.
+func stagingHash(ctx context.Context, repo string) (string, error) {
+	out, err := gitRaw(ctx, repo, "ls-files", "--stage", "-z")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(out))
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+func (p pendingIndex) write(data []byte) error {
+	f, err := p.root.OpenFile(p.temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}
+
+func (p pendingIndex) git(ctx context.Context, args ...string) (string, error) {
+	base := []string{"-C", p.repo}
+	if p.root != nil {
+		// A split index's shared file is also the user's index's: the copy must not expire it.
+		base = append(base, "-c", "splitIndex.sharedIndexExpire=never")
+	}
+	cmd := aoprocess.CommandContext(ctx, "git", append(base, args...)...)
+	if p.root != nil {
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(p.dir, p.temp))
+	}
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// keep puts the pending index in place of the user's. When that fails it is
+// left in place for the next setup or check to finish.
+func (p pendingIndex) keep(ctx context.Context) error {
+	if p.root == nil {
+		return nil
+	}
+	defer func() { _ = p.root.Close() }()
+	return p.install(ctx)
+}
+
+// install swaps the pending index in under git's own index lock, held only
+// for the check and the rename. A user whose staging changed since the
+// pending index was made keeps theirs.
+func (p pendingIndex) install(ctx context.Context) error {
+	lockName := p.real + ".lock"
+	lock, err := p.root.OpenFile(lockName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return errors.Errorf("lock the git index: %w", err)
+	}
+	_ = lock.Close()
+	defer func() { _ = p.root.Remove(lockName) }()
+	staged, err := stagingHash(ctx, p.repo)
+	if err != nil {
+		return err
+	}
+	if staged != p.base {
+		_ = p.root.Remove(p.temp)
+		return ErrStagingChanged
+	}
+	if err := p.root.Rename(p.temp, p.real); errors.Is(err, os.ErrNotExist) {
+		return errPendingIndexGone
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+var errPendingIndexGone = errors.New("the index staged for the first commit is gone, so your staged changes were kept as you left them. They do not match the first commit: check git status before you commit")
+
+func (p pendingIndex) discard() {
+	if p.root != nil {
+		_ = p.root.Remove(p.temp)
+		_ = p.root.Close()
+	}
+}
+
+// finishPendingIndex installs an index a setup committed but could not put
+// in place, so the folder is not reported ready over the user's old staging.
+// One that is not the first commit's is left over from a stopped setup.
+func finishPendingIndex(ctx context.Context, repo string) error {
+	top, err := gitPathOutput(ctx, repo, "rev-parse", "--show-toplevel")
+	if err != nil || resolvePath(top) != resolvePath(repo) {
+		return nil
+	}
+	dir, name, err := indexLocation(ctx, repo)
+	if err != nil {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	head, headErr := gitOutput(ctx, repo, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
+	for _, entry := range entries {
+		rest, ok := strings.CutPrefix(entry.Name(), pendingIndexPrefix)
+		base, _, named := strings.Cut(rest, "-")
+		if !ok || !named || !entry.Type().IsRegular() {
+			continue
+		}
+		p := pendingIndex{root: root, repo: repo, dir: dir, temp: entry.Name(), real: name, base: base}
+		if tree, err := p.git(ctx, "write-tree"); err != nil || headErr != nil || tree != head {
+			_ = root.Remove(entry.Name())
+			continue
+		}
+		if err := p.install(ctx); err != nil && !errors.Is(err, ErrStagingChanged) {
+			return err
+		}
+	}
+	return nil
 }
 
 // commitIdentity is the user's own git identity when they have one. Without

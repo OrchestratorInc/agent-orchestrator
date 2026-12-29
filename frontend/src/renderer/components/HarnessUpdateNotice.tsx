@@ -94,8 +94,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	});
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const settingsOpen = useUiStore((state) => state.settingsModal !== null);
-	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
-	const archiveOnMergeNoticeOpen = useUiStore((state) => state.archiveOnMergeNoticeOpen);
+	const noticeOpen = useUiStore((state) => state.archiveOnMergeNoticeOpen || state.orchestratorV2Intro !== null);
 
 	// Refresh even on failure: a command can change the binary before
 	// failing verification. Never keep advertising an obsolete version.
@@ -195,9 +194,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)), target.key);
 	});
 
-	// Settings and the one-time project-click notice are modals that block
-	// pointer and focus outside them; keep this notice hidden underneath.
-	if (settingsOpen || projectClickNoticeOpen || archiveOnMergeNoticeOpen || !readinessComplete || readiness.isError) return null;
+	// Settings, the one-time archive-on-merge notice and the Orchestrator V2
+	// pop-up are modals that block pointer and focus outside them; keep this
+	// notice hidden underneath.
+	if (settingsOpen || noticeOpen || !readinessComplete || readiness.isError) return null;
 	// Only advertise updates AO can run without a login or manual maintenance.
 	// Wait for these checks so ineligible harnesses never flash in the stack. A
 	// failed background refetch keeps the cached data, so an update in flight
@@ -215,7 +215,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const inSidebar = (agentId: AgentId) => isActiveInstallJob(jobs.data?.find((job) => job.target === agentId))
 		|| settling.has(agentId) || failedOutcomes[agentId]?.status === "failed";
 	const localUpdate = (agentId: AgentId) => {
-		if (inSidebar(agentId)) return undefined;
+		if (inSidebar(agentId) || (agentId === "opencode" && installed.has("opencode-v2"))) return undefined;
 		const query = advisories.get(agentId);
 		const confirmed = installed.has(agentId) && !query?.isError && hasConfirmedHarnessUpdate(query?.data) ? query?.data : undefined;
 		const advisory = confirmed ?? failedUpdateAdvisory(agentId);

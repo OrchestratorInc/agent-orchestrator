@@ -28,6 +28,10 @@ import (
 // Errors a Chat driver returns. They map to stable API error codes, so a client
 // can tell "this harness cannot do Chat" from "Codex is not logged in".
 var (
+	// ErrChatControllerHandoff and ErrNotChatMode refuse new Chat input
+	// before acceptance, so the sender can retry after an interface switch.
+	ErrChatControllerHandoff = errors.New("chat controller is switching interfaces")
+	ErrNotChatMode           = errors.New("session is not in chat mode")
 	// ErrChatUnsupported means the harness has no Chat driver at all.
 	ErrChatUnsupported = errors.New("chat mode unsupported for harness")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
@@ -132,6 +136,22 @@ var (
 	// did not answer with an error, so the failure says nothing about whether
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
+)
+
+// ErrOnlyOpenCode2 means OpenCode 1 was asked for and only OpenCode 2 is installed.
+var ErrOnlyOpenCode2 = errors.New("only OpenCode 2 is installed")
+
+// OpenCodeHistoryError means an OpenCode 1 session still runs on OpenCode 1.
+// Its text is shown to people.
+type OpenCodeHistoryError string
+
+func (e OpenCodeHistoryError) Error() string { return string(e) }
+
+const (
+	// ErrOpenCodeHistoryNotMoved can be retried.
+	ErrOpenCodeHistoryNotMoved OpenCodeHistoryError = "Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there"
+	// ErrOpenCodeHistoryGone means the OpenCode 1 store no longer holds the session.
+	ErrOpenCodeHistoryGone OpenCodeHistoryError = "This chat's OpenCode 1 history is no longer on this computer, so OpenCode 2 cannot open it. The chat was not changed"
 )
 
 // ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
@@ -454,9 +474,10 @@ type ChatResumeConfig struct {
 	// Model is optional; empty keeps the provider conversation's current model.
 	Model string
 	// Effort is optional; empty keeps the provider conversation's current effort.
-	Effort      string
-	Permissions PermissionMode
-	ReadOnly    bool
+	Effort         string
+	Permissions    PermissionMode
+	ReadOnly       bool
+	DisableNetwork bool
 	// See ChatStartConfig.NoFileEdits.
 	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
@@ -538,7 +559,8 @@ type ChatContent struct {
 	// Internal distinguishes AO-owned prompt context from a user attachment.
 	// Public request DTOs never expose this bit; it is durable so edit/retry and
 	// snapshot reconstruction can hide only content AO actually synthesized.
-	Internal bool `json:"internal,omitempty"`
+	Internal    bool `json:"internal,omitempty"`
+	StagedImage bool `json:"stagedImage,omitempty"`
 }
 
 // IsInternalReplayContent reports whether content is AO's reconstructed-history
@@ -549,6 +571,9 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	// UploadedFiles marks a multipart request whose temporary file leases
+	// are settled separately from its steer idempotency record.
+	UploadedFiles   bool   `json:"-"`
 	ExpectedOwnerID string `json:"-"`
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time
@@ -568,6 +593,7 @@ type ChatUserMessage struct {
 	// the renderer can show a stable label and safe AO session link.
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        domain.SenderHost
 	// Content carries native images and resources for providers that negotiated
 	// them. Drivers must reject an unsupported block rather than silently discard
 	// context the user believed they sent.
@@ -595,20 +621,37 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// ContinueTurnID optionally targets an explicit interrupted turn to continue
+	// ahead of any preserved queued messages during switch-and-continue.
+	ContinueTurnID string `json:"-"`
 	// QueuedProviderSwitch is the switch this message waits for in the queue: it
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
 	QueuedProviderSwitch string
 }
 
+// PromptSender is who wrote a session's opening prompt: another session's agent, an
+// automation run, or the user when it is empty.
+type PromptSender struct {
+	Content         []ChatContent
+	SessionID       domain.SessionID
+	AutomationRunID domain.AutomationRunID
+	AutomationName  string
+	// UserTask keeps a brief SessionID wrote delivered and queued as the user's task.
+	UserTask bool
+}
+
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
+	ClientMessageID string
+	Content         []ChatContent
 	ExpectedOwnerID string `json:"-"`
 	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
 	SenderName      string
+	SenderHost      domain.SenderHost
 	AuthoredByUser  bool
 }
 
@@ -703,6 +746,19 @@ type ChatModelLister interface {
 // as. Optional: without it, a model id runs only as itself.
 type ChatModelVariantResolver interface {
 	ModelVariantBase(model string) (base string, ok bool)
+}
+
+// ChatModelSwitchValidator is implemented by drivers that check whether the
+// current conversation can safely switch to a target model before stopping
+// active work.
+type ChatModelSwitchValidator interface {
+	ValidateModelSwitch(ctx context.Context, model string) error
+}
+
+// ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
+// unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
+type ChatTurnIdleWaiter interface {
+	WaitTurnIdle(ctx context.Context) error
 }
 
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
@@ -808,7 +864,8 @@ type ChatRateLimits struct {
 
 // ChatTurnDiff is the running diff of what a turn changed on disk.
 type ChatTurnDiff struct {
-	Files []ChatDiffFile
+	Files       []ChatDiffFile
+	UnifiedDiff string `json:"-"`
 }
 
 // ChatDiffFile is one changed path in a turn diff.
@@ -1077,6 +1134,8 @@ type (
 // ChatTurnRef identifies a turn the provider accepted.
 type ChatTurnRef struct {
 	ProviderTurnID string
+	// Taken reports a steer the agent had already read when the call returned, not only queued.
+	Taken bool
 }
 
 // ChatDeferredTurnStarter is implemented by protocols whose prompt call is the
@@ -1190,10 +1249,11 @@ type ChatInputResponder interface {
 }
 
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
-// asked without waiting: its turn has ended, so the caller sends Text to the
-// agent as the next user message. The question settles once that turn starts.
+// asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
-	Text string
+	Text       string
+	Attempt    int
+	FinishSend func(error)
 }
 
 func (m *ChatInputAnswerMessage) Error() string {
@@ -1204,9 +1264,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 // user's next message.
 const ChatInputAnswerPrefix = "input-answer:"
 
-// UserMessage is the answer as the user's next message, once per question.
+// UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
+	id := ChatInputAnswerPrefix + requestID
+	if m.Attempt > 0 {
+		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)
+	}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: id}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the
@@ -1369,7 +1433,8 @@ func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(n
 // Assistant message text is portable Markdown. Adapters convert native citation
 // annotations to links before emitting events or returning history.
 type ChatEvent struct {
-	Kind ChatEventKind
+	Kind            ChatEventKind
+	CompletionError error
 	// NativeUserMessageID is an adapter-proven native user record identity.
 	// Unlike ProviderItemID, it is never synthesized or namespaced by AO.
 	NativeUserMessageID string

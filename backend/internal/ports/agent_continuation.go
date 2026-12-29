@@ -102,6 +102,9 @@ type AgentTranscriptLocator interface {
 // the provider recorded it in.
 type ImportedSessionRelocation struct {
 	NativeSessionID string
+	// SessionID is the AO session the import is prepared for, so a private copy
+	// is never shared with an earlier import of the same conversation.
+	SessionID string
 	// ConfigDir is the provider state root that holds the imported session.
 	ConfigDir string
 	// TranscriptPath is the provider file the import read, when known.

@@ -1374,6 +1374,7 @@ export function returnSteeredChatComposerDelivery(
 	scope: ChatDraftScopeInput,
 	clientMessageId: string,
 	retryId: string,
+	{ attachmentsPending = false, unsentReserved = false } = {},
 	storage: DraftStorage | undefined = rendererStorage(),
 ): (DraftWriteResult & { ok: true; to: "composer" | "unsent"; delivery: ChatComposerDelivery }) | { ok: false; draft: ChatSessionDraft } {
 	const loaded = loadChatSessionDraft(scope, storage);
@@ -1387,9 +1388,9 @@ export function returnSteeredChatComposerDelivery(
 	const base = withSteering({ ...loaded.draft, composer: draft }, (loaded.draft.steering ?? []).filter((steer) => steer.clientMessageId !== clientMessageId));
 	const text = delivery.draft?.text ?? composer.text;
 	const attachments = delivery.draft?.attachments ?? composer.attachments;
-	const free = !delivery.draft || (composer.text === "" && composer.attachments.length === 0 &&
+	const free = !delivery.draft || (!attachmentsPending && composer.text === "" && composer.attachments.length === 0 &&
 		!composer.resetContext && !composer.excerpts?.length && !composer.fileReferences?.length);
-	if (!free && loaded.draft.unsent) return refused;
+	if (!free && (loaded.draft.unsent || unsentReserved)) return refused;
 	const unsent = { ...delivery, kind: "send" as const, state: "dispatching" as const, clientMessageId: retryId, draft: { text, attachments } };
 	delete (unsent as Partial<ChatSteeringDelivery>).sentAt;
 	const next: ChatSessionDraft = free

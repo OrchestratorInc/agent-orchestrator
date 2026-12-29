@@ -290,6 +290,18 @@ describe("ReadOnlyFileView", () => {
 		expect(new Set(keys).size).toBe(2);
 	});
 
+	it("starts each edit fresh and keeps its editor state while that edit lasts", () => {
+		const view = (editing: boolean, content = "one\n") => <ReadOnlyFileView annotation={annotation()} detail={baseDetail({ content })} editing={editing} sessionId="sess-1" />;
+		const { container, rerender } = render(view(true));
+		const key = () => container.querySelector("[data-edit-state-key]")?.getAttribute("data-edit-state-key");
+		const first = key();
+		rerender(view(true, "newer\n"));
+		expect(key()).toBe(first);
+		rerender(view(false));
+		rerender(view(true));
+		expect(key()).not.toBe(first);
+	});
+
 	it("shows an image preview for a binary image file instead of a placeholder", () => {
 		render(
 			<ReadOnlyFileView

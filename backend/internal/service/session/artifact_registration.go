@@ -3,10 +3,13 @@ package session
 import (
 	"cmp"
 	"context"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -54,6 +57,12 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		}
 		registrations = append(registrations, registration)
 	}
+	// A file renamed since the last scan must move its row first: registering
+	// its new path would start a new artifact there.
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		s.emitArtifactRegisterFailed(source, domain.ArtifactRegisterInternal)
+		return ArtifactRegistration{}, errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
 	known, knownOK := s.registeredArtifactPaths(ctx, id)
 	registered, found, err := s.store.AddSessionArtifacts(ctx, id, registrations, s.clock())
 	if err != nil {
@@ -84,6 +93,92 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		}
 	}
 	return result, nil
+}
+
+// KeepSavedArtifact keeps a file the user saved from chat listed once the agent registers others.
+func (s *Service) KeepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error {
+	rec, err := s.GetRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	saved, err := sessionartifacts.Registrable(s.artifactDirOf(rec), path)
+	if err != nil {
+		return errors.Errorf("saved artifact of %s: %w", id, err)
+	}
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		return errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
+	return s.store.MarkSessionArtifactSaved(ctx, id, saved, s.clock())
+}
+
+func (s *Service) scanArtifacts(ctx context.Context, rec domain.SessionRecord) error {
+	if s.artifactTracker == nil {
+		return nil
+	}
+	return s.artifactTracker.Scan(ctx, rec)
+}
+
+// MissingSharedFiles returns the share record keys, of those given for the
+// session, whose file is confirmed gone from its artifact folder. Each is
+// checked on disk: a listing stops at a limit, so a file it lacks may exist.
+func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, keys []string) ([]string, error) {
+	rec, err := s.GetRecord(ctx, id)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		return nil, errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
+	rows, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{id})
+	if err != nil {
+		return nil, err
+	}
+	dir := s.artifactDirOf(rec)
+	exists := func(path string) (bool, error) {
+		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	var missing []string
+	for _, key := range keys {
+		artifactID, path, ok := sessionartifacts.RecordFile(key)
+		if !ok {
+			continue
+		}
+		var paths []string
+		if path != "" {
+			paths = append(paths, path)
+		}
+		for _, row := range rows[id] {
+			if (artifactID != "" && row.ID == artifactID) || (path != "" && slices.Contains(row.PreviousPaths, path)) {
+				paths = append(paths, row.Path)
+			}
+		}
+		found := false
+		for _, path := range paths {
+			there, err := exists(path)
+			if err != nil {
+				return nil, errors.Errorf("check shared file of %s: %w", id, err)
+			}
+			found = found || there
+		}
+		if !found {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		// A file moved into a folder the scan could not read looks gone.
+		if err := sessionartifacts.CheckReadable(ctx, dir); err != nil {
+			return nil, errors.Errorf("check artifact folders of %s: %w", id, err)
+		}
+	}
+	slices.Sort(missing)
+	return missing, nil
 }
 
 // registeredArtifactPaths is the session's registered paths before this

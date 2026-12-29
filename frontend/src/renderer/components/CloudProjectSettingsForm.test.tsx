@@ -143,6 +143,26 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
 	});
 
+	it("saves a Grok effort Codex and Claude Code do not have, and a rename beside it", async () => {
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [], chatHarnesses: ["claude-code", "codex", "grok"] } });
+		project.config.worker = { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "minimal" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "gpt-6-luna", label: "GPT 6 Luna", isDefault: true, efforts: ["none", "minimal", "low"], defaultEffort: "low" },
+		] } });
+		const general = mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Project name" }));
+		const name = screen.getByRole("textbox", { name: "Project name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Renamed");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { displayName: "Renamed" }));
+		general.unmount();
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("Minimal"));
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "None" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { worker: { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "none", permissions: "", mode: "" } } } }));
+	});
+
 	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
 		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
 		// agy's list names each effort as its own model id and reports no separate levels.
@@ -490,6 +510,22 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
 		expect(queryClient.getQueriesData<CloudCpProject>({}).some(([, data]) => data?.identity?.name === "Vega")).toBe(true);
 		expect(mocks.identity).toHaveBeenCalledTimes(1);
+	});
+
+	it("edits an orchestrator's objective rules by what its own organization offers, not the active one's", async () => {
+		const offering = (features: string[]) => ({ providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "contract", kind: "b2b", features });
+		mocks.me.mockResolvedValue({
+			activeOrganizationId: "active",
+			organizations: [
+				{ id: "active", name: "Active", role: "owner", offering: offering([]) },
+				{ id: "org", name: "Project's", role: "owner", offering: offering(["orchestrator.objectives"]) },
+			],
+		});
+		project.identity = { name: "Nova", color: "blue", objective: "Keep CI green.", objectiveRules: "- Fix flaky tests" } as CloudCpProject["identity"];
+		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
+		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit objective" }));
+		expect(await screen.findByRole("textbox", { name: "How it works toward it" })).toHaveValue("- Fix flaky tests");
 	});
 
 	it("gives a V2 orchestrator's pull request settings their own page", async () => {

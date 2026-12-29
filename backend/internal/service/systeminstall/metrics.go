@@ -36,11 +36,15 @@ func (s *Service) emit(name string, payload map[string]any) {
 	})
 }
 
-func (s *Service) emitHarnessUpdate(target Target, level UpdateWhileRunning, result string, liveSessions int) {
+func (s *Service) emitHarnessUpdate(target Target, level UpdateWhileRunning, result string, liveSessions int, cause FailureCause) {
 	if level == "" {
 		level = UpdateWhileRunningBlocked
 	}
-	s.emit(EventHarnessUpdate, map[string]any{
+	payload := map[string]any{
 		"harness": string(target), "level": string(level), "result": result, "live_sessions": liveSessions,
-	})
+	}
+	if cause != "" {
+		payload["failure_cause"] = string(cause)
+	}
+	s.emit(EventHarnessUpdate, payload)
 }

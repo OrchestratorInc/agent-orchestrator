@@ -5,10 +5,10 @@ import type { CloudWorkspaceFileSummary, CloudWorkspaceStatus } from "../cloud/t
 import type { WorkspaceFileStatus, WorkspaceFileSummary, WorkspaceManifest } from "./api";
 import type { FilesBackend } from "./backend";
 
-// A cloud session's worktree for the Files screens, as the desktop reads it
-// (useCloudWorkspaceReview): the control plane's provider-neutral review
-// routes, answered by the session's worker. Their shapes are the daemon's
-// with a few more statuses and fields, which this maps away.
+// A cloud session's worktree for the Files screens, read through the control
+// plane's provider-neutral review routes, answered by the session's
+// worker. Their shapes are the daemon's with a few more statuses and fields,
+// which this maps away.
 
 /** A copy is a new file, and so is an untracked one, as the desktop shows them. */
 export function workspaceStatus(status: CloudWorkspaceStatus | undefined): WorkspaceFileStatus {

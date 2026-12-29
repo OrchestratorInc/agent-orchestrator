@@ -19,8 +19,9 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		connected: true,
 		authorizationRequired: false,
 		anotherAccountWorks: false,
+		orchestratorFolders: [] as { path: string; name: string }[],
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
-		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
+		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; rootManaged?: boolean; identity?: { name: string; color: string } }[],
 		readiness: {} as Record<string, object[] | "pending" | undefined>,
 		settings: {} as Record<string, object | "pending" | undefined>,
 		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
@@ -49,6 +50,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	// `machine` records which machine each call goes to.
 	useCreateOrchestratorProject: (hostId?: string) => ({ mutateAsync: (input: object) => (machine("create", hostId), create(input)) }),
 	useCreateCloudOrchestrator: () => ({ mutateAsync: createCloud }),
+	useOrchestratorRepoFolders: () => state.orchestratorFolders,
 	useAddNewOrchestratorRepos: (_org?: string, hostId?: string) => (...args: unknown[]) => (machine("repos", hostId), addRepos(...args)),
 }));
 vi.mock("../../hooks/useCloudOffering", () => ({
@@ -123,11 +125,17 @@ vi.mock("../RemoteDirectoryPicker", () => ({
 }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
-import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName, uniqueOrchestratorName } from "./NewOrchestratorOnboarding";
+import { NewOrchestratorDialog, NewOrchestratorOnboarding, uniqueOrchestratorName, useNewOrchestratorEntry } from "./NewOrchestratorOnboarding";
+import { ORCHESTRATOR_NAMES, freeOrchestratorName, shuffledOrchestratorNames } from "../../../../../packages/shared/orchestrator/names";
 
 const QA_TEXT = "Test every PR I open end to end, record the run, and report what passed or failed.";
 const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
+const addLater = async () => {
+	await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+	expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+	await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+};
 /** Opens it and picks PR Reviewer, which brings the violet Listener. */
 const start = async () => {
 	const view = renderOnboarding();
@@ -141,6 +149,7 @@ describe("NewOrchestratorOnboarding", () => {
 		check.mockReset();
 		window.localStorage.clear();
 		resetBotSetupCache();
+		useUiStore.setState({ newOrchestratorOpen: false, newOrchestratorHostId: undefined });
 		state.cloud = true;
 		state.features = [];
 		state.offeringLoading = false;
@@ -152,11 +161,12 @@ describe("NewOrchestratorOnboarding", () => {
 		state.authorizationRequired = false;
 		state.anotherAccountWorks = false;
 		state.remote = [];
+		state.orchestratorFolders = [];
 		state.readiness = {};
 		state.settings = {};
 		state.permissionModes = undefined;
 		publishSavedRemoteHosts([]);
-		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
+		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Disco Cello", color: "blue" } }];
 		create.mockResolvedValue("orchestrator-3");
 		createCloud.mockResolvedValue("cloud-orchestrator");
 	});
@@ -200,16 +210,31 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
 	});
 
-	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {
+	it("suggests the repos of the orchestrators already made, whose own folders are never offered", async () => {
+		state.workspaces = [{ id: "first", name: "First", path: "/home/.ao/data/projects/first", rootManaged: true, sessions: [], identity: { name: "First", color: "blue" } }];
+		state.orchestratorFolders = [{ path: "/src/my-app", name: "my-app" }];
+		await start();
+		await next();
+		await next();
+		expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(["my-app"]);
+		await next();
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/my-app"]);
+	});
+
+	it("starts from scratch, takes an objective written on the next step, and suggests a free name from the list, held through Back", async () => {
 		renderOnboarding();
 		expect(screen.getByText("Start from scratch", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
+		await userEvent.dblClick(screen.getByRole("radio", { name: /Start from scratch/ }));
+		const suggested = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value;
+		expect(ORCHESTRATOR_NAMES.slice(1)).toContain(suggested);
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
 		await next();
-		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(suggested);
 		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
 		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship the docs site");
 		await next();
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "Ship the docs site" });
+		await addLater();
+		expect(create).toHaveBeenCalledWith({ name: suggested, color: "green", objective: "Ship the docs site" });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, []);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true, starting: true });
 	});
@@ -231,7 +256,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Test the checkout flow");
 		await next();
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await addLater();
 		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: "Test the checkout flow", objectiveTemplate: "qa-engineer" });
 	});
 
@@ -239,8 +264,8 @@ describe("NewOrchestratorOnboarding", () => {
 		renderOnboarding();
 		await next();
 		await next();
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "" });
+		await addLater();
+		expect(create).toHaveBeenCalledWith({ name: expect.any(String), color: "green", objective: "" });
 	});
 
 	it("keeps an edited name, and the picked repos, through Back", async () => {
@@ -499,7 +524,7 @@ describe("NewOrchestratorOnboarding", () => {
 		boxes();
 		await toReposOn("Box B");
 		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
-		expect(screen.getByRole("option", { name: "Box C" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("option", { name: "Box C · Offline" })).toHaveAttribute("aria-disabled", "true");
 		await userEvent.click(screen.getByRole("option", { name: "This computer" }));
 		expect(screen.queryByRole("checkbox", { name: "api" })).toBeNull();
 		await next();
@@ -511,9 +536,26 @@ describe("NewOrchestratorOnboarding", () => {
 		boxes();
 		await toReposOn("Box B");
 		act(() => publishSavedRemoteHosts([{ hostId: "box-b", label: "Box B", status: "offline" }]));
-		expect(screen.getByRole("alert")).toHaveTextContent("Box B");
+		expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host. Check that it is on and that its address is right.");
 		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+	});
+
+	it("opens on the machine Create new asked for, from that machine's repos, and makes it there", async () => {
+		boxes();
+		const Entry = () => {
+			useNewOrchestratorEntry(true);
+			return <NewOrchestratorDialog />;
+		};
+		render(<TooltipProvider><Entry /></TooltipProvider>);
+		act(() => useUiStore.getState().requestCreateProjectOn("box-b"));
+		await next();
+		await next();
+		expect(screen.getByRole("combobox", { name: "Machine" })).toHaveTextContent("Box B");
+		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
+		await next();
+		expect(machine).toHaveBeenCalledWith("create", "box-b");
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/srv/api"]);
 	});
 
 	const readyAgent = (id: string, label: string) => ({ id, label, installation: { state: "installed", freshness: "fresh" }, authentication: { state: "authorized", freshness: "fresh" }, effectiveReadiness: "ready", usageCount: 0 });
@@ -538,21 +580,21 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(within(picker()).getByRole("button", { name: "Low effort" }));
 		expect(picker()).toHaveAttribute("data-agent", "claude-code");
 		await next();
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
+		expect(create).toHaveBeenCalledWith({ name: expect.any(String), color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
 	});
 
-	it("holds Continue and Add later until it knows the agent, then makes it on the Settings default that arrived", async () => {
+	it("holds Continue until it knows the agent, then makes it on the Settings default that arrived", async () => {
 		state.readiness.local = "pending";
 		state.settings.local = { chatHarnesses: ["claude-code", "codex"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "high" } };
 		const view = renderOnboarding();
 		await next();
 		await next();
-		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		expect(screen.queryByRole("group", { name: "Agent picker" })).toBeNull();
 		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
 		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 		expect(picker()).toHaveAttribute("data-agent", "codex");
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "codex", model: "gpt-5.5", mode: "", effort: "high" } }));
 	});
 
@@ -562,10 +604,10 @@ describe("NewOrchestratorOnboarding", () => {
 		const view = renderOnboarding();
 		await next();
 		await next();
-		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		state.readiness.local = undefined;
 		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(create).toHaveBeenCalledWith(expect.not.objectContaining({ agent: expect.anything() }));
 	});
 
@@ -577,7 +619,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(within(picker()).getByRole("button", { name: "Model B" }));
 		expect(picker()).toHaveAttribute("data-model", "model-b");
 		expect(picker()).toHaveAttribute("data-effort", "max");
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "claude-code", model: "model-b", mode: "", effort: "max" } }));
 	});
 
@@ -629,7 +671,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
 		await userEvent.click(screen.getByRole("option", { name: "Box B" }));
 		expect(picker()).toHaveAttribute("data-agent", "opencode");
-		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		await next();
 		expect(machine).toHaveBeenCalledWith("create", "box-b");
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "opencode", model: "opencode-model", mode: "", effort: "high" } }));
 	});
@@ -673,9 +715,18 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).not.toHaveBeenCalled();
 	});
 
-	it("names it after the first free number, or the objective with the first free number after it", () => {
-		expect(nextOrchestratorName(["web-app", "Orchestrator 2"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 3");
-		expect(nextOrchestratorName(["Orchestrator 3", "a"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 4");
+	it("names one from scratch with a free name, then numbers them once all are taken", () => {
+		expect([...shuffledOrchestratorNames()].sort()).toEqual([...ORCHESTRATOR_NAMES].sort());
+		expect(shuffledOrchestratorNames(() => 0)[0]).not.toBe(ORCHESTRATOR_NAMES[0]);
+		const taken: string[] = ["disco cello ", "web-app"];
+		while (taken.length < 26) taken.push(freeOrchestratorName(ORCHESTRATOR_NAMES, taken));
+		expect(new Set(taken.map((name) => name.trim().toLowerCase())).size).toBe(26);
+		expect(taken[2]).toBe("Velvet Viola");
+		expect(taken[13]).toBe("Disco Cello 2");
+		expect(taken[25]).toBe("Disco Cello 3");
+	});
+
+	it("numbers a template's name once it is taken", () => {
 		expect(uniqueOrchestratorName("QA Engineer", ["web-app"])).toBe("QA Engineer");
 		expect(uniqueOrchestratorName("QA Engineer", ["qa engineer", "QA Engineer 2"])).toBe("QA Engineer 3");
 	});

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package activity
 
 import (
@@ -5,24 +7,28 @@ import (
 	"flag"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/tmux"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/conpty"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
-func TestObserverIntegrationReconcilesRealTmuxOutputIntoSQLite(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux unavailable")
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "pty-host" {
+		os.Exit(conpty.RunHost(os.Args[2:], os.Stdout))
 	}
+	os.Exit(m.Run())
+}
 
+func TestObserverIntegrationReconcilesRealTerminalOutputIntoSQLite(t *testing.T) {
 	tests := []struct {
 		name      string
 		output    string
@@ -73,7 +79,7 @@ func TestObserverIntegrationReconcilesRealTmuxOutputIntoSQLite(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			runtime := tmux.New(tmux.Options{Timeout: 5 * time.Second, ReapGrace: 100 * time.Millisecond})
+			runtime := conpty.New(conpty.Options{RunFilePath: filepath.Join(t.TempDir(), "running.json")})
 			handle, err := runtime.Create(ctx, ports.RuntimeConfig{
 				SessionID:     session.ID,
 				WorkspacePath: workspace,
@@ -120,7 +126,7 @@ func TestObserverIntegrationReconcilesRealTmuxOutputIntoSQLite(t *testing.T) {
 
 // TestQuietSupervisorHelper stands in for AO's agent supervisor. The frozen
 // terminal test launches this binary with the supervisor's command line, and it
-// runs the agent after "--" as its child, so tmux counts the real process tree.
+// runs the agent after "--" as its child, so the runtime counts the real process tree.
 func TestQuietSupervisorHelper(t *testing.T) {
 	if os.Getenv("AO_QUIET_SUPERVISOR_HELPER") != "1" {
 		return
@@ -137,10 +143,6 @@ func TestQuietSupervisorHelper(t *testing.T) {
 }
 
 func TestObserverIntegrationMovesFrozenTerminalWithoutDetectorToWaitingInput(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux unavailable")
-	}
-
 	const frozen = "printf '>\\n  ? for help'; sleep 60"
 	tests := []struct {
 		name         string
@@ -201,9 +203,9 @@ func TestObserverIntegrationMovesFrozenTerminalWithoutDetectorToWaitingInput(t *
 			if !tt.unsupervised {
 				cfg.Argv = append([]string{os.Args[0], "-test.run=TestQuietSupervisorHelper", "--",
 					"agent-process", "supervise", "--session", string(session.ID), "--launch", "launch-1", "--"}, cfg.Argv...)
-				cfg.Env = map[string]string{"AO_QUIET_SUPERVISOR_HELPER": "1"}
+				cfg.Env = map[string]string{"AO_QUIET_SUPERVISOR_HELPER": "1", "AO_RUNTIME_LAUNCH_ID": "launch-1"}
 			}
-			runtime := tmux.New(tmux.Options{Timeout: 5 * time.Second, ReapGrace: 100 * time.Millisecond})
+			runtime := conpty.New(conpty.Options{RunFilePath: filepath.Join(t.TempDir(), "running.json")})
 			handle, err := runtime.Create(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -240,11 +242,11 @@ func TestObserverIntegrationMovesFrozenTerminalWithoutDetectorToWaitingInput(t *
 	}
 }
 
-func waitForTerminalOutput(t *testing.T, runtime *tmux.Runtime, handle ports.RuntimeHandle, want string) {
+func waitForTerminalOutput(t *testing.T, runtime *conpty.Runtime, handle ports.RuntimeHandle, want string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		output, err := runtime.GetOutput(context.Background(), handle, 40)
+		output, err := runtime.GetStyledOutput(context.Background(), handle, 40)
 		if err != nil {
 			t.Fatal(err)
 		}

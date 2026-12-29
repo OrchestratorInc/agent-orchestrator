@@ -67,6 +67,7 @@ export function AttachmentFileCard({ name, bytes }: { name: string; bytes?: numb
  */
 export function StagedAttachmentItems({
 	paths,
+	names,
 	sessionId,
 	apiBaseUrl,
 	ariaLabel,
@@ -74,6 +75,7 @@ export function StagedAttachmentItems({
 	onRemove,
 }: {
 	paths: string[];
+	names?: Readonly<Record<string, string>>;
 	sessionId: string;
 	apiBaseUrl: string | null;
 	ariaLabel: string;
@@ -91,7 +93,7 @@ export function StagedAttachmentItems({
 					<StagedAttachmentItem
 						key={path}
 						path={path}
-						name={originalNames[path] ?? attachmentName(path)}
+						name={names?.[path] ?? originalNames[path] ?? attachmentName(path)}
 						imageIndex={images.indexOf(path)}
 						sessionId={sessionId}
 						apiBaseUrl={apiBaseUrl}
@@ -129,7 +131,8 @@ function StagedAttachmentItem({
 	const image = imageIndex >= 0;
 	// An image with no preview URL shows as a file chip, but it still can't go.
 	const remove = image ? undefined : onRemove;
-	const previewKind = attachmentPreviewKind(path);
+	// The staged copy is named for its MIME type, which can lose the real extension.
+	const previewKind = attachmentPreviewKind(name) ?? attachmentPreviewKind(path);
 	return image && url ? (
 		<li className="max-w-full">
 			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />

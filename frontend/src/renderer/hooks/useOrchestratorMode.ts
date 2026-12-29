@@ -15,6 +15,11 @@ export function useOrchestratorMode(enabled = true): OrchestratorMode {
 	return enabled && settings?.orchestratorMode === "v2" ? "v2" : "v1";
 }
 
+/** V2 from the settings already loaded, without a fetch of its own. */
+export function useOrchestratorV2Cached(): boolean {
+	return useSettings(undefined, false).settings?.orchestratorMode === "v2";
+}
+
 /** Whether this daemon knows the setting at all, so the switch can show. */
 export function useOrchestratorModeSupported(): boolean {
 	const { settings } = useSettings();
@@ -37,6 +42,8 @@ export function useUpdateOrchestratorMode() {
 		/** Saves the mode; true once the app shows it, false if the save failed. */
 		save: (mode: OrchestratorMode) => mutation.mutateAsync(mode).then(() => true, () => false),
 		saving: mutation.isPending,
+		/** Forgets a failed save. */
+		reset: mutation.reset,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
 }

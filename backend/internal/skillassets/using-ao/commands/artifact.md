@@ -10,9 +10,9 @@ share links.
 ao artifact add <path>...
 ao artifact ls <session> [--json]
 ao artifact get <session> <path> [-o FILE | -o -]
-ao artifact share <path> [--json]
-ao artifact unshare <path> [--json]
-ao artifact shares [--json]
+ao artifact share [<session>] <path> [--json]
+ao artifact unshare [<session>] <path> [--json]
+ao artifact shares [<session>] [--json]
 ```
 
 A path is absolute, or relative to the artifact directory. Run from a folder
@@ -70,6 +70,10 @@ ao artifact add report.html
 A later round on the same thread or topic is a revision, not a new deliverable,
 even when it covers a new detail. Do not write a new file and register it.
 
+- The user can edit an HTML page's text in the viewer, so the file may differ
+  from what you last wrote. Read it again before you change it, and keep their
+  wording. Write visible text as plain HTML, not from a script: only text in the
+  markup can be edited there.
 - Edit or overwrite the existing artifact. To retitle it for the latest state,
   rename it with `mv` to an unused name, for example
   `mv draft-report.html q3-report.html`. Moving it onto another artifact's path
@@ -103,6 +107,10 @@ with `ao render --artifact` or `artifact: true` in `html_render`: run
 `ao artifact add` on the path it returns.
 
 ## Share links
+
+Inside a session, omit the session argument to use the current session.
+Outside a session, supply its ID. An explicit empty or whitespace-only session
+argument is a usage error (exit 2) for `share`, `unshare` and `shares`.
 
 Saving or attaching a file does not authorize publishing it. Publish an
 artifact only when the user asks for a link, or the project's rules require one
@@ -140,7 +148,8 @@ The links belong to the person signed in with `ao login` on this machine, and
 show in the desktop app's Share menu and in `ao session get` (not with `--host
 cloud`; there, list them with `ao artifact shares <session> --host cloud`). Without `ao login`
 these commands fail; then ask the user to publish with the desktop app's Share
-button. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
+button. In an Orchestrator Cloud session they need no login: the links belong
+to the person who started the session. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
 only on the links of this session's own artifacts. `--host NAME` shares another
 machine's session and `--host cloud` an Orchestrator Cloud session; name the
 session before the path, as in `ao artifact share <session> <path> --host

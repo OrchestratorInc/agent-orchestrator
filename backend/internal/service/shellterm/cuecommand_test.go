@@ -36,7 +36,11 @@ func TestCueCommandInput(t *testing.T) {
 func cueEvaluationSuffix(argv []string, command string) string {
 	switch strings.ToLower(filepath.Base(argv[0])) {
 	case "fish":
-		return "eval " + fishSingleQuote("set -e AO_CUE_COMMAND; "+command) + "\n"
+		return "if status is-interactive-job-control\n" +
+			"function _ao_cue_job_control --on-event fish_prompt\n" +
+			"status job-control interactive\nfunctions --erase _ao_cue_job_control\nend\n" +
+			"status job-control full\nend\n" +
+			"eval " + fishSingleQuote("set -e AO_CUE_COMMAND; "+command) + "\n"
 	case "pwsh.exe", "powershell.exe":
 		return "Invoke-Expression " + powershellSingleQuote("Remove-Item Env:AO_CUE_COMMAND -ErrorAction SilentlyContinue; "+command) + "\n"
 	default:
