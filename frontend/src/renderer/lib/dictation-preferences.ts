@@ -77,12 +77,16 @@ export function useDictationSource(): DictationSource {
 	return useSyncExternalStore(onDictationSource, dictationSource);
 }
 
+/** Consent that storage would not keep, so accepting it still starts the recording. */
+const unsavedConsent = new Map<string, string>();
+
 export function cloudDictationAccepted(userId: string, version: string): boolean {
-	return read(`${keys.cloudConsent}.${userId}`) === version;
+	return read(`${keys.cloudConsent}.${userId}`) === version || unsavedConsent.get(userId) === version;
 }
 
 export function acceptCloudDictation(userId: string, version: string) {
 	write(`${keys.cloudConsent}.${userId}`, version);
+	if (!cloudDictationAccepted(userId, version)) unsavedConsent.set(userId, version);
 }
 
 let syncedLanguage: string | null | undefined;
