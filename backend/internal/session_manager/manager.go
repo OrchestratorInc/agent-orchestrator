@@ -85,6 +85,9 @@ var (
 	// ErrSpawnPermissionExceedsPolicy rejects a worker mode more permissive than
 	// the project's role setting or an orchestrator parent's mode.
 	ErrSpawnPermissionExceedsPolicy = errors.New("session: spawn permission exceeds the project or parent permission ceiling")
+	// ErrReviewHarnessUnsupported rejects --review for harnesses that cannot
+	// enforce an approval gate on untrusted PR reviews.
+	ErrReviewHarnessUnsupported = errors.New("session: agent harness cannot run review sessions")
 	// ErrTerminalUnsupported means a terminal launch was requested for a
 	// harness that runs in Chat only. Unlike ports.ErrChatUnsupported it must
 	// not prompt a terminal retry. The API maps it to a 400.
@@ -1565,9 +1568,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if cfg.Review {
 		switch resolvedHarness {
-		case domain.HarnessUnreal, domain.HarnessAmp, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessTau:
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s ignores permission modes and cannot be used for review sessions",
-				ErrSpawnPermissionExceedsPolicy, resolvedHarness)
+		case domain.HarnessUnreal, domain.HarnessAmp, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessTau,
+			domain.HarnessFreebuff, domain.HarnessPerplexity, domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s cannot run --review; pass --harness <other agent>",
+				ErrReviewHarnessUnsupported, resolvedHarness)
 		}
 	}
 	// Only saved project/role permissions form a ceiling. Harness defaults such
@@ -3817,6 +3821,9 @@ func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
 		if override.Mode == "" {
 			base.Mode = ""
 		}
+		if override.Effort == "" {
+			base.Effort = ""
+		}
 	} else if override.Model != "" {
 		base.Model = override.Model
 		base.DefaultModel = false
@@ -3844,7 +3851,7 @@ func reviewPermissionMode(harness domain.AgentHarness) ports.PermissionMode {
 }
 
 func reviewPermissionModeForMode(harness domain.AgentHarness, mode domain.SessionMode) ports.PermissionMode {
-	if mode == domain.SessionModeChat && harness == domain.HarnessAgy {
+	if mode == domain.SessionModeChat && (harness == domain.HarnessAgy || harness == domain.HarnessOpenInterpreter) {
 		return ports.PermissionModeDefault
 	}
 	switch harness {
@@ -3867,8 +3874,6 @@ func reviewPermissionModeForMode(harness domain.AgentHarness, mode domain.Sessio
 		domain.HarnessOpenInterpreter,
 		domain.HarnessQwen:
 		return ports.PermissionModeAuto
-	case domain.HarnessOpenCodeV2:
-		return ports.PermissionModeAcceptEdits
 	default:
 		return ports.PermissionModeDefault
 	}
