@@ -7870,7 +7870,7 @@
 	"projectBots.create.failed": "Couldn't create the orchestrator",
 	"projectBots.intro.title": "Try Orchestrator V2",
 	"projectBots.intro.description": "Message an orchestrator like a teammate. It starts workers in your repos, runs routines on a schedule, watches PRs, and tells you when it needs you. You can switch back anytime in Settings.",
-	"projectBots.intro.alsoSwitches": "Turning it on also switches your connected hosts, and the Cloud projects you created for everyone in them.",
+	"projectBots.intro.alsoSwitches": "Turning it on also switches your connected hosts and any Cloud projects you created. A Cloud project switches for everyone in it.",
 	"projectBots.intro.previewLabel": "Every bot drops in, then four take their places in the sidebar and each shows an example in its chat",
 	"projectBots.intro.notNow": "Not now",
 	"projectBots.intro.turnOn": "Turn on V2",
