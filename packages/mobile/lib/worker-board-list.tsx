@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
 import { Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
+import { useWorkerScrollbar } from "./worker-scrollbar";
 import { createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
 import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
 import { LayoutAnimationConfig } from "react-native-reanimated";
@@ -333,10 +334,6 @@ function WorkerBoard({
 		trackPosition(event);
 		onScroll?.(event);
 	}, [onScroll, trackPosition]);
-	const handleScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		trackPosition(event);
-		onScrollEnd?.(event);
-	}, [onScrollEnd, trackPosition]);
 	// A row renamed low on the board would sit under the keyboard: neither the
 	// list nor the page moves for it. While a rename has the keyboard up, the
 	// list ends in the keyboard's height of space, so even the last row can rise,
@@ -642,6 +639,12 @@ function WorkerBoard({
 		restingTop.current = insets.top;
 	}, []);
 	const insetsForBars = Platform.OS === "ios" && contentInsetAdjustmentBehavior === "automatic";
+	const { indicator, props: scrollbarProps, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
+	const handleScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		trackPosition(event);
+		hideScrollbar?.();
+		onScrollEnd?.(event);
+	}, [onScrollEnd, trackPosition, hideScrollbar]);
 	// Android's spinner alone. UIKit already sets iOS's under the large-title
 	// bar; an offset there moved it a whole header lower, onto the rows, and
 	// jumped it as the bar's height changed during the pull.
@@ -676,6 +679,7 @@ function WorkerBoard({
 			<LayoutAnimationConfig key={fontScale} skipEntering skipExiting>
 				<FlatList
 					ref={list}
+					{...scrollbarProps}
 					data={listData}
 					// The native scrollTo clamps to the list's own inset, which leaves out
 					// the one iOS adds for the bars, so "Show latest" could not reach the top.
@@ -706,6 +710,7 @@ function WorkerBoard({
 				/>
 			</LayoutAnimationConfig>
 			</VisibleRowsContext.Provider>
+			{indicator}
 			{/* After the list, never before it: iOS's large title follows the page's
 			    first subviews down to a scroll view, and a view ahead of the list
 			    left the title expanded over the rows as they scrolled. */}
