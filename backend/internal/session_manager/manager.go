@@ -2620,28 +2620,44 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	}
 	// Cursor's chat takes model and effort apart; agy's takes the per-effort id.
 	if cfg.RequestedMode == domain.SessionModeChat && ports.FoldsChatModelEffortVariants(string(cfg.Harness)) {
-		return m.chatEffortVariantConfig(ctx, cfg, resolved), nil
+		return m.chatEffortVariantConfig(ctx, cfg, resolved)
 	}
 	return m.effortVariantConfig(ctx, cfg, resolved)
 }
 
-// chatEffortVariantConfig gives a folded Cursor chat model its default effort when none is set.
-func (m *Manager) chatEffortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) ports.AgentConfig {
-	if strings.TrimSpace(resolved.Effort) != "" || m.modelCatalog == nil {
-		return resolved
-	}
-	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
-	if err != nil {
-		return resolved
-	}
-	model := strings.TrimSpace(resolved.Model)
-	for _, item := range catalog.Models {
-		if (item.ID == model || model == "" && item.IsDefault) && len(item.EffortVariants) > 0 {
-			resolved.Model, resolved.Effort = item.ID, item.DefaultEffort
-			break
+// chatEffortVariantConfig names a folded Cursor model by its effort, so the chat turns off the settings the id leaves out.
+func (m *Manager) chatEffortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	model, effort := strings.TrimSpace(resolved.Model), strings.TrimSpace(resolved.Effort)
+	var catalog ports.AgentModelCatalog
+	if m.modelCatalog != nil {
+		if saved, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false); err == nil {
+			catalog = saved
 		}
 	}
-	return resolved
+	if model == "" {
+		for _, item := range catalog.Models {
+			if item.IsDefault && len(item.EffortVariants) > 0 {
+				model = item.ID
+				break
+			}
+		}
+	}
+	item := ports.ListedModel(catalog, model)
+	if item == nil || len(item.EffortVariants) == 0 {
+		return unmappedEffortConfig(cfg, resolved, cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "")
+	}
+	if effort == "" && item.ID == model {
+		effort = item.DefaultEffort
+	}
+	if effort == "" {
+		return resolved, nil
+	}
+	base, fast := strings.CutSuffix(item.ID, "-fast")
+	resolved.Model, resolved.Effort = base+"-"+effort, effort
+	if fast {
+		resolved.Model += "-fast"
+	}
+	return resolved, nil
 }
 
 // effortVariantConfig maps a folded model and effort to the CLI's id ("gemini-4-neon-high").
@@ -2689,7 +2705,13 @@ func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig
 func unmappedEffortConfig(cfg ports.SpawnConfig, resolved ports.AgentConfig, explicit bool) (ports.AgentConfig, error) {
 	effort := strings.TrimSpace(resolved.Effort)
 	_, named, _ := modelvariants.Split(strings.TrimSpace(resolved.Model))
-	if effort == "" || effort == named || cfg.RequestedMode == domain.SessionModeChat {
+	if named != "" && (cfg.EffortFromSettings || !explicit) {
+		resolved.Effort = named
+		return resolved, nil
+	}
+	sentApart := cfg.RequestedMode == domain.SessionModeChat &&
+		(strings.TrimSpace(resolved.Model) != "" || !ports.FoldsChatModelEffortVariants(string(cfg.Harness)))
+	if effort == "" || effort == named || sentApart {
 		return resolved, nil
 	}
 	if explicit && !cfg.EffortFromSettings {
@@ -2839,6 +2861,9 @@ func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.Spaw
 		if selected == nil || namesOwnEffort || !containsString(selected.Efforts, base.Effort) {
 			resolved.Effort = ""
 		}
+	}
+	if namesOwnEffort && (cfg.EffortFromSettings || !freebuffExplicitEffort) {
+		resolved.Effort = ""
 	}
 	if resolved.Effort == "" {
 		return resolved, nil
@@ -3959,7 +3984,7 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 	resolve := func(effort string) (ports.AgentConfig, error) {
 		cfg := ports.SpawnConfig{
 			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,
-			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true,
+			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true, EffortFromSettings: picks.Effort == "",
 			AgentConfig: ports.AgentConfig{Model: model, Effort: effort},
 		}
 		if cfg.RequestedMode == domain.SessionModeTUI {

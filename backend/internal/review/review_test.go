@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2349,25 +2350,31 @@ func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
 		lastModel  string
 		lastEffort string
 		wantFresh  bool
+		harness    domain.ReviewerHarness
 	}{
 		{name: "changed", lastModel: "model-a", wantFresh: true},
 		{name: "one-off effort", lastModel: "model-b", lastEffort: "high", wantFresh: true},
 		{name: "unchanged", lastModel: "model-b", wantFresh: false},
+		{name: "effort now named by a folded id", lastModel: "model-b", wantFresh: false, harness: domain.ReviewerCursor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			harness := cmp.Or(tc.harness, domain.ReviewerClaudeCode)
 			store := &fakeStore{
-				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
+				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: harness, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
 				runs: []domain.ReviewRun{{
 					ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
-					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel, ReviewerEffort: tc.lastEffort,
+					Harness: harness, LaunchID: "launch-1", ReviewerModel: tc.lastModel, ReviewerEffort: tc.lastEffort,
 					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
 				}},
 			}
 			worker := liveWorker()
-			worker.ReviewerHarness = domain.ReviewerClaudeCode
+			worker.ReviewerHarness = harness
 			worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
 			launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
 			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			eng.resolve = func(_ context.Context, req ConfigRequest) (domain.AgentConfig, error) {
+				return domain.AgentConfig{Model: req.Config.Model, Effort: "high"}, nil
+			}
 
 			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
 				t.Fatalf("Trigger: %v", err)

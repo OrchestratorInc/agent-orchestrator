@@ -481,14 +481,21 @@ func TestResolveAgentConfigMapsFoldedModelEffortToVariant(t *testing.T) {
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor, RequestedMode: domain.SessionModeChat,
 		AgentConfig: ports.AgentConfig{Model: "claude-4.6-opus-thinking"},
 	}, domain.ProjectConfig{})
-	if err != nil || chat.Model != "claude-4.6-opus-thinking" || chat.Effort != "high" {
-		t.Fatalf("Cursor chat spawn = %#v, %v; want the model apart at its default effort", chat, err)
+	if err != nil || chat.Model != "claude-4.6-opus-thinking-high" || chat.Effort != "high" {
+		t.Fatalf("Cursor chat spawn = %#v, %v; want its id at the default effort", chat, err)
 	}
 	chat, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor, RequestedMode: domain.SessionModeChat,
 	}, domain.ProjectConfig{})
-	if err != nil || chat.Model != "gemini-4-neon" || chat.Effort != "high" {
+	if err != nil || chat.Model != "gemini-4-neon-high" || chat.Effort != "high" {
 		t.Fatalf("Cursor chat spawn on the default model = %#v, %v; want it named at its default effort", chat, err)
+	}
+	chat, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor, RequestedMode: domain.SessionModeChat,
+		AgentConfig: ports.AgentConfig{Effort: "low"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if err != nil || chat.Model != "gemini-4-neon-low" || chat.Effort != "low" {
+		t.Fatalf("Cursor chat spawn with only an effort = %#v, %v; want the default model at it", chat, err)
 	}
 	_, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy,
@@ -526,6 +533,19 @@ func TestResolveAgentConfigWithoutCatalogNeverGuessesAnEffortsID(t *testing.T) {
 		if err != nil || resolved.Model != tc[0] {
 			t.Errorf("%q at %q = %#v, %v; want the id unchanged", tc[0], tc[1], resolved, err)
 		}
+	}
+	if _, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor, RequestedMode: domain.SessionModeChat,
+		AgentConfig: ports.AgentConfig{Effort: "max"}, EffortOverride: true,
+	}, domain.ProjectConfig{}); !errors.Is(err, ports.ErrModelCapabilitiesUnavailable) {
+		t.Fatalf("a Cursor chat effort with no model to put it on = %v; want ErrModelCapabilitiesUnavailable", err)
+	}
+	saved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor, RequestedMode: domain.SessionModeChat,
+		AgentConfig: ports.AgentConfig{Model: "gpt-5.5-low", Effort: "high"}, ModelFromSettings: true, EffortFromSettings: true,
+	}, domain.ProjectConfig{})
+	if err != nil || saved.Model != "gpt-5.5-low" || saved.Effort != "low" {
+		t.Fatalf("Settings effort over a per-effort id = %#v, %v; want the id's own effort", saved, err)
 	}
 	placeholder := tuningCatalog{catalog: ports.AgentModelCatalog{RefreshState: "refreshing"}}
 	for name, catalog := range map[string]tuningCatalog{"unreadable": {err: errors.New("catalog read failed")}, "still discovering": placeholder} {
@@ -569,6 +589,25 @@ func TestResolveAgentConfigReadsPerEffortIDsFromTheFoldedCatalog(t *testing.T) {
 	}, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "low"}})
 	if err != nil || resolved.Model != "gemini-4-neon-high" || resolved.Effort != "high" {
 		t.Fatalf("per-effort id over an inherited effort = %#v, %v; want the id's own effort", resolved, err)
+	}
+	for _, harness := range []domain.AgentHarness{domain.HarnessAgy, domain.HarnessCursor} {
+		for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
+			resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+				ProjectID: "p", Kind: domain.KindWorker, Harness: harness, RequestedMode: mode,
+			}, domain.ProjectConfig{
+				AgentConfig: domain.AgentConfig{Effort: "high"},
+				Worker:      domain.RoleOverride{Harness: harness, AgentConfig: domain.AgentConfig{Model: "gemini-4-neon-low"}},
+			})
+			if err != nil || resolved.Model != "gemini-4-neon-low" || resolved.Effort == "high" {
+				t.Errorf("%s %s: saved per-effort id with a project effort = %#v, %v; want the id's own effort", harness, mode, resolved, err)
+			}
+			model, effort, err := m.resolveRestoreSettings(context.Background(), domain.SessionRecord{
+				Harness: harness, Mode: mode, Metadata: domain.SessionMetadata{Model: "gemini-4-neon-high", Effort: "high"},
+			}, RestoreSettings{Model: "gemini-4-neon-low"})
+			if err != nil || model != "gemini-4-neon-low" || effort == "high" {
+				t.Errorf("%s %s: restore on a picked per-effort id = %q at %q, %v; want the id's own effort", harness, mode, model, effort, err)
+			}
+		}
 	}
 }
 

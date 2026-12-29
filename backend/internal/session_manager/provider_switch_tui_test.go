@@ -297,3 +297,56 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
 	}
 }
+
+func TestTUISwitchLaunchesTheListedIDOfAFoldedModel(t *testing.T) {
+	settle, poll := tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll
+	tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll = 20*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll = settle, poll })
+	catalog := ports.CollapseModelEffortVariants(ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "claude-4.6-opus-high-thinking", Label: "Claude Opus 4.6 High Thinking"},
+		{ID: "claude-4.6-opus-max-thinking", Label: "Claude Opus 4.6 Max Thinking"},
+	}})
+	for name, tc := range map[string]struct {
+		from          domain.AgentHarness
+		model, effort string
+		want, wantEff string
+		wantErr       bool
+	}{
+		"picker id from another agent":     {domain.HarnessClaudeCode, "claude-4.6-opus-thinking-high", "", "claude-4.6-opus-high-thinking", "high", false},
+		"model and effort":                 {domain.HarnessClaudeCode, "claude-4.6-opus-thinking", "max", "claude-4.6-opus-max-thinking", "max", false},
+		"only an effort on the same agent": {domain.HarnessCursor, "", "high", "claude-4.6-opus-high-thinking", "high", false},
+		"only a model on the same agent":   {domain.HarnessCursor, "claude-4.6-opus-thinking-high", "", "claude-4.6-opus-high-thinking", "high", false},
+		"effort the model lacks":           {domain.HarnessClaudeCode, "claude-4.6-opus-thinking", "low", "", "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			rec := mkLive("mer-1")
+			rec.Harness, rec.Mode, rec.Kind = tc.from, domain.SessionModeTUI, domain.KindWorker
+			rec.Activity.State = domain.ActivityIdle
+			rec.Metadata.Branch, rec.Metadata.AgentSessionID = "branch", "own-native"
+			rec.Metadata.Model, rec.Metadata.Effort = "claude-4.6-opus-max-thinking", "max"
+			st.sessions[rec.ID] = rec
+			agent := &recordingAgent{}
+			m := New(Deps{Runtime: &childProbeRuntime{fakeRuntime: &fakeRuntime{}, childAlive: true}, Agents: singleAgent{agent: agent},
+				Workspace: &fakeWorkspace{}, Store: &launchOptionsFakeStore{fakeStore: st}, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
+				LookPath: func(string) (string, error) { return "/bin/true", nil }})
+			m.SetModelCatalog(tuningCatalog{catalog: catalog})
+			err := m.SwitchTUIProvider(context.Background(), rec.ID, domain.ProviderSwitchRequest{
+				TargetHarness: domain.HarnessCursor, Model: tc.model, Effort: tc.effort,
+			})
+			if tc.wantErr {
+				if !errors.Is(err, ports.ErrUnsupportedEffort) || agent.launchCalls+agent.restoreCalls != 0 || st.sessions[rec.ID].Harness != tc.from {
+					t.Fatalf("err = %v, harness = %q; want a refusal before anything stops", err, st.sessions[rec.ID].Harness)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := agent.lastConfig; got.Model != tc.want || got.Effort != tc.wantEff {
+				t.Fatalf("launched %q at %q; want %q at %q", got.Model, got.Effort, tc.want, tc.wantEff)
+			}
+		})
+	}
+}

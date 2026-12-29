@@ -538,6 +538,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if config, err = e.resolveNamedConfig(ctx, worker, harness, selectedMode, config, overrideConfig); err != nil {
 			return TriggerResult{}, err
 		}
+	} else {
+		config = e.resolveSavedConfig(ctx, worker, harness, selectedMode, config)
 	}
 	modeChanging := hasReview && reviewRow.InterfaceMode != "" && reviewRow.InterfaceMode != selectedMode
 	secondOpinionOverride := hasConfigOverride || (modeChanging && mode != "")
@@ -709,7 +711,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	// replaced anyway (config override, new checkout, outdated launch policy)
 	// gets a fresh reviewer on config.Model, so there is no serving model to keep.
 	serving, servingKnown := launchedReviewer(runs, harness, reviewRow.ReviewerLaunchID)
-	modelChanged := servingKnown && (serving.ReviewerModel != reviewerModel(config) || serving.ReviewerEffort != strings.TrimSpace(config.Effort))
+	// The model id of an agent with folded models already names the effort it runs at.
+	effortChanged := !ports.FoldsModelEffortVariants(string(harness)) && serving.ReviewerEffort != strings.TrimSpace(config.Effort)
+	modelChanged := servingKnown && (serving.ReviewerModel != reviewerModel(config) || effortChanged)
 	keepServingReviewer := modelChanged && hadRunningReviewer && !replaceSurface
 	runModel, runEffort := reviewerModel(config), strings.TrimSpace(config.Effort)
 	if keepServingReviewer {
@@ -1348,6 +1352,18 @@ func (e *Engine) resolveNamedConfig(ctx stdctx.Context, worker domain.SessionRec
 	return resolved, nil
 }
 
+// resolveSavedConfig maps a saved folded model to the id its agent lists; a choice it cannot map is left to the agent.
+func (e *Engine) resolveSavedConfig(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, mode domain.ReviewerInterfaceMode, config domain.AgentConfig) domain.AgentConfig {
+	if !ports.FoldsModelEffortVariants(string(harness)) || (config.Model == "" && config.Effort == "") {
+		return config
+	}
+	resolved, err := e.resolveNamedConfig(ctx, worker, harness, mode, config, domain.AgentConfig{})
+	if err != nil {
+		return config
+	}
+	return resolved
+}
+
 func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool {
 	if strings.TrimSpace(reviewRow.AgentSessionID) != "" {
 		return true
@@ -1724,7 +1740,7 @@ func (e *Engine) restoreReviewerLocked(
 		ProjectID:              worker.ProjectID,
 		ProjectEnv:             projectEnv,
 		Harness:                harness,
-		AgentConfig:            config,
+		AgentConfig:            e.resolveSavedConfig(ctx, worker, harness, reviewRow.InterfaceMode, config),
 		WorkspacePath:          checkout,
 		AgentSessionID:         agentSessionID,
 		ProviderConversationID: reviewRow.ProviderConversationID,

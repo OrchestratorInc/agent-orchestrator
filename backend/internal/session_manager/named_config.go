@@ -40,7 +40,7 @@ func (m *Manager) ResolveNamedConfig(ctx context.Context, projectID domain.Proje
 	project.Config.Worker.AgentConfig = domain.AgentConfig{}
 	spawn := ports.SpawnConfig{
 		ProjectID: projectID, Kind: domain.KindWorker, Harness: harness, RequestedMode: mode,
-		EffortOverride: true, AgentConfig: ports.AgentConfig{Model: model, Effort: config.Effort},
+		EffortOverride: true, EffortFromSettings: strings.TrimSpace(named.Effort) == "", AgentConfig: ports.AgentConfig{Model: model, Effort: config.Effort},
 	}
 	resolved, err := m.resolveAgentConfigOnce(ctx, spawn, project.Config)
 	if err != nil && strings.TrimSpace(named.Effort) == "" && errors.Is(err, ports.ErrUnsupportedEffort) {
