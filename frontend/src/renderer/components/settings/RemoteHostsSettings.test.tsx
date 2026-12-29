@@ -34,13 +34,14 @@ const mobile = vi.hoisted(() => ({ status: {} as Record<string, unknown>, calls:
 vi.mock("../../lib/api-client", () => ({
 	apiClient: {
 		GET: vi.fn(async (path: string) => ({ data: path.endsWith("/status") ? mobile.status : { devices: [] } })),
-		POST: vi.fn(async (path: string) => {
+		POST: vi.fn(async (path: string, init?: { body?: { enabled?: boolean } }) => {
 			mobile.calls.push(path);
 			if (path.endsWith("/pairing-code") && mobile.codeFails) return { error: { message: "code failed" } };
 			if (path.endsWith("/pairing-code")) return { data: { code: "ABCD-1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } };
 			if (path.endsWith("/tailscale")) {
-				if (mobile.tailscaleReason) return { error: { details: { reason: mobile.tailscaleReason, detail: "" } } };
-				mobile.status = { ...mobile.status, useTailscale: true };
+				const useTailscale = init?.body?.enabled === true;
+				if (useTailscale && mobile.tailscaleReason) return { error: { details: { reason: mobile.tailscaleReason, detail: "" } } };
+				mobile.status = { ...mobile.status, useTailscale };
 				return { data: mobile.status };
 			}
 			mobile.status = {
@@ -138,9 +139,9 @@ it("never mentions Tailscale on a computer without it", async () => {
 	expect(screen.queryByText(/Tailscale/)).toBeNull();
 });
 
-it.each([["", "not_running"], ["100.64.0.7", "no_certs"]])("stays off when Tailscale is not ready, until the internet is chosen (%s %s)", async (host, reason) => {
+it.each([["", "not_running", false], ["100.64.0.7", "no_certs", false], ["", "not_running", true], ["", "not_installed", true]])("stays off when Tailscale is not ready, until the internet is chosen (%s %s, saved %s)", async (host, reason, useTailscale) => {
 	account.status = "unauthenticated";
-	mobile.status = offAccess(host);
+	mobile.status = { ...offAccess(host), useTailscale };
 	mobile.tailscaleReason = reason;
 	renderSettings();
 	await turnOnAccess();
@@ -149,7 +150,8 @@ it.each([["", "not_running"], ["100.64.0.7", "no_certs"]])("stays off when Tails
 	expect(screen.getByRole("switch", { name: "Allow access from your devices" })).not.toBeChecked();
 	fireEvent.click(internet);
 	expect(await screen.findByRole("button", { name: "Copy link" })).toBeVisible();
-	expect(mobile.calls[1]).toBe("/api/v1/mobile/enable");
+	expect(mobile.calls.slice(1, 3)).toEqual(["/api/v1/mobile/tailscale", "/api/v1/mobile/enable"]);
+	expect(mobile.status.useTailscale).toBe(false);
 });
 
 it("says why there is no link yet, and offers cloudflared when the link is only for the same network", async () => {
@@ -159,6 +161,12 @@ it("says why there is no link yet, and offers cloudflared when the link is only 
 	renderSettings();
 	expect(await screen.findByText(/Appears once Tailscale is ready/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+	cleanup();
+	mobile.status = { ...mobile.status, securePairing: { active: false, host: "", reason: "checking" } };
+	renderSettings();
+	expect(await screen.findByText(/Appears once Tailscale is ready/)).toBeVisible();
+	mobile.status = { ...mobile.status, endpoints: [lan, { kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], securePairing: { active: true, host: "mac-mini.example.ts.net" } };
+	expect(await screen.findByRole("button", { name: "Copy link" }, { timeout: 4_000 })).toBeVisible();
 	cleanup();
 	mobile.status = { ...offAccess(""), enabled: true, endpoints: [lan], tunnel: { supported: false, running: false, ready: false } };
 	renderSettings();
@@ -186,8 +194,9 @@ it("adds a host from its pairing link alone, and refuses other text", async () =
 	fireEvent.change(field(), { target: { value: "https://mac-mini.example.ts.net" } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	expect(await screen.findByRole("alert")).toHaveTextContent("This isn't a pairing link");
-	expect(remotes.add).not.toHaveBeenCalled();
-	const link = pairingCodeUrl(buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], password: "ABCD-1234", hostId: "h_mini", name: "Sam’s Mac mini", platform: "" }), PAIRING_LINK_BASE);
+	const offer = buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], password: "ABCD-1234", hostId: "h_mini", name: "Sam’s Mac mini", platform: "" });
+	expect(parsePairingLink(pairingCodeUrl({ ...offer, name: 42 as unknown as string }, PAIRING_LINK_BASE))).toBeNull();
+	const link = pairingCodeUrl(offer, PAIRING_LINK_BASE);
 	fireEvent.change(field(), { target: { value: ` ${link}\n` } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "Sam’s Mac mini", url: "https://mac-mini.example.ts.net", password: "ABCD-1234" }));
@@ -201,7 +210,7 @@ it("adds a host from its pairing link alone, and refuses other text", async () =
 });
 
 it("accepts an address without https, and says when Tailscale is off on this computer", async () => {
-	remotes.add.mockResolvedValueOnce("offline");
+	remotes.add.mockResolvedValueOnce("offline").mockResolvedValueOnce("offline");
 	mobile.status = offAccess("");
 	renderSettings();
 	useAddressForm();
@@ -211,6 +220,9 @@ it("accepts an address without https, and says when Tailscale is off on this com
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	expect(await screen.findByRole("alert")).toHaveTextContent("Tailscale isn't running on this computer");
 	expect(remotes.add).toHaveBeenCalledWith({ label: "Mini", url: "https://mac-mini.example.ts.net", password: "ABCD-1234" });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "mac-mini.example.ts.net:443" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Mini", url: "https://mac-mini.example.ts.net:443", password: "ABCD-1234" }));
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "192.168.1.20:3011" } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Mini", url: "http://192.168.1.20:3011", password: "ABCD-1234" }));

@@ -33,7 +33,7 @@ type SavedHost = { hostId: string; label: string; url: string };
 
 function withScheme(address: string): string {
 	if (!address || address.includes("://")) return address;
-	return `${/:\d+$/.test(address) ? "http" : "https"}://${address}`;
+	return `${/:(?!443$)\d+$/.test(address) ? "http" : "https"}://${address}`;
 }
 
 async function tailscaleIsOff(url: string): Promise<boolean> {

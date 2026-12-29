@@ -91,7 +91,9 @@ export function parsePairingLink(text: string): { hostId: string; name: string; 
 		const offer = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as Partial<PairingOffer>;
 		const endpoint = offer.endpoints?.find((candidate) => candidate.secure) ?? offer.endpoints?.[0];
 		if (offer.v !== 2 || !endpoint || !offer.token) return null;
-		return { hostId: offer.hostId ?? "", name: offer.name || endpoint.host, url: endpointUrl(endpoint), code: offer.token };
+		const { hostId = "", name = "", token } = offer;
+		if ([hostId, name, token, endpoint.host].some((value) => typeof value !== "string")) return null;
+		return { hostId, name: name || endpoint.host, url: endpointUrl(endpoint), code: token };
 	} catch {
 		return null;
 	}

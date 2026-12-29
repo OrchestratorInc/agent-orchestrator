@@ -27,16 +27,17 @@ export function ThisComputerPairing() {
 		queryFn: fetchMobileStatus,
 		refetchInterval: (current) => {
 			const data = current.state.data;
-			return data?.enabled && !data.useTailscale && !tunnelUrl(data) ? TUNNEL_POLL_MS : mobileStatusRefetchInterval(data);
+			const waiting = data?.enabled && (data.useTailscale ? data.securePairing?.reason === "checking" : !tunnelUrl(data));
+			return waiting ? TUNNEL_POLL_MS : mobileStatusRefetchInterval(data);
 		},
 	});
 	const status = query.data;
 	const refresh = () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
 	const change = useMutation({
 		mutationFn: async ({ enabled, overInternet }: AccessChange) => {
-			if (enabled && !overInternet && !status?.useTailscale) {
-				const failure = await setUseTailscale(true);
-				if (failure && (failure.reason !== "not_installed" || status?.tailscaleHost)) return failure;
+			if (enabled) {
+				const failure = await setUseTailscale(!overInternet);
+				if (failure && (failure.reason !== "not_installed" || status?.tailscaleHost || status?.useTailscale)) return failure;
 				if (!failure) await refresh();
 			}
 			const { error } = await apiClient.POST(enabled ? "/api/v1/mobile/enable" : "/api/v1/mobile/disable");
