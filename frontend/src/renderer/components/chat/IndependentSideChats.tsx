@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { flushSync } from "react-dom";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
@@ -17,6 +17,7 @@ import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } fro
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ApprovalCard } from "./ChatTimelineItems";
 import { ElicitationDock, type InputAction } from "./ElicitationDock";
+import { answerQuestionByNumber } from "./questionKeys";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
@@ -103,6 +104,7 @@ export function SideComposer({
 	onFocusSide,
 	onCompact,
 	focusKey,
+	questionDock,
 	queuedDock,
 	onNavigate,
 	filePaths,
@@ -134,6 +136,7 @@ export function SideComposer({
 	onFocusSide?: () => void;
 	onCompact?: () => void;
 	focusKey: number;
+	questionDock?: RefObject<HTMLElement | null>;
 	queuedDock?: ReactNode;
 	onNavigate?: (annotation: ChatAnnotationSummaryItem) => void;
 	/** Workspace paths `@` completes from; absent, `@` stays plain text. */
@@ -393,6 +396,8 @@ export function SideComposer({
 						}}
 						onCompositionChange={() => {}}
 						onKeyDown={(event) => {
+							const empty = editor.current?.getSnapshot().text === "" && !files.length && !draft.attachments.length && !draft.references.length;
+							if (empty && answerQuestionByNumber(event, questionDock?.current ?? null)) return;
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 								const liveTrigger = editor.current?.getSnapshot().trigger;
 								const liveSuggestions = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
@@ -2072,6 +2077,7 @@ export function useIndependentSideChats(
 	const warning = activeId && status && !canMutateSide(closeProjection.current, activeId) && status !== "closing" ? (status === "cleanup_pending" ? "cleanup_pending" : "unconfirmed") : status === "rejected_open" ? "open" : undefined;
 	// Like the main chat, the transcript shows answered requests and the pending
 	// ones wait beside the composer, where the reader acts on them.
+	const questionDock = useRef<HTMLDivElement>(null);
 	const pendingInteractions = (snapshot?.side.id === activeId ? snapshot?.activities ?? [] : []).filter(
 		(activity) =>
 			activity.status === "pending" &&
@@ -2478,7 +2484,7 @@ export function useIndependentSideChats(
 							</div>
 						) : null}
 						{!readOnly && pendingInteractions.length ? (
-							<div className="shrink-0 px-4 pb-2">
+							<div ref={questionDock} className="shrink-0 px-4 pb-2">
 								<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
 									{pendingInteractions.map(renderPendingInteraction)}
 								</div>
@@ -2575,6 +2581,7 @@ export function useIndependentSideChats(
 							deliveryPending={Boolean(drafts[activeId]?.pendingDelivery || drafts[activeId]?.pendingCommand)}
 							skills={skills}
 							focusKey={focusKey}
+							questionDock={questionDock}
 							onFocusSide={canCreate ? () => void create(undefined, true).catch(() => undefined) : undefined}
 							onRemoveReference={(id) =>
 								operationCurrent(activeId)() && setDrafts((current) => ({

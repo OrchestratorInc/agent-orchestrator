@@ -2,7 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "../ui/tooltip";
-import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
+import { clearLexicalEditor, lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { daemonSideChatBackend } from "./sideChatBackend";
@@ -592,7 +592,7 @@ describe("side panel navigation and recovery", () => {
 			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
 		}
 	});
-	it("sends the choice picked for an agent question, kept across side chats and a failed send", async () => {
+	it("sends the choice picked for an agent question by number key or click, kept across side chats and a failed send", async () => {
 		const normalGet = get.getMockImplementation()!;
 		get.mockImplementation(async (path, options) => {
 			const response = await normalGet(path, options);
@@ -603,7 +603,14 @@ describe("side panel navigation and recovery", () => {
 			return response;
 		});
 		await act(async () => { render(<SidePanelHarness />); });
-		await userEvent.click(await screen.findByRole("radio", { name: /Clipboard/ }));
+		const downloads = await screen.findByRole("radio", { name: /Downloads/ });
+		const field = screen.getByRole("combobox", { name: "Side chat question" });
+		fireEvent.keyDown(field, { key: "1" });
+		expect(downloads).not.toBeChecked();
+		await act(async () => clearLexicalEditor(field));
+		fireEvent.keyDown(field, { key: "1" });
+		expect(downloads).toBeChecked();
+		await userEvent.click(screen.getByRole("radio", { name: /Clipboard/ }));
 		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
 		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
 		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
