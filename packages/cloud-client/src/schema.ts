@@ -3692,7 +3692,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Open the private window for a sign-in the agent asked for (state asked): a second desktop on the session's machine, run by a user of its own, whose screen, keys, clipboard and files the agent's user cannot read. The answer comes at once with state opening; the window can be watched and used once the state is open. One window is open in a session at a time (409 sign_in_window_open). 409 SESSION_PAUSED when the session is paused, and 409 sign_in_not_allowed once somebody else has taken part in the session or while a reviewer works in it. Only the person who started the session may call this and the operations below; anyone else gets 404. */
+        /** @description Open the private window for a sign-in the agent asked for (state asked): a second desktop on the session's machine, run by a user of its own, whose screen, keys, clipboard and files the agent's user cannot read. A program the agent installed or built can still read what is typed into it (warning untrusted_program). The answer comes at once with state opening; the window can be watched and used once the state is open. One window is open in a session at a time (409 sign_in_window_open). 409 SESSION_PAUSED when the session is paused, and 409 sign_in_not_allowed once somebody else has taken part in the session or in an orchestrator above it, or while a reviewer works in it. Only the person who started the session may call this and the operations below; anyone else gets 404. */
         post: operations["openSessionSignIn"];
         delete?: never;
         options?: never;
@@ -7692,7 +7692,7 @@ export interface components {
              * @description The private window that is open, while there is one (states opening, open, saving and checking). Each openSessionSignIn makes a new one. finish, check and allow name the window the person answered for, and are a conflict for any other, so that a late answer never counts for a later window.
              */
             windowId?: string;
-            /** @description What the person should know before signing in, besides that the agent can act as them there. powerful_account: the account can reach much more, such as email, a cloud console, a code host or a payment dashboard. untrusted_program: the agent installed or built this program, so it can read what is typed into it. orchestrator_account: this is Orchestrator itself, whose full account could approve the agent's own requests; use a test account. A client shows nothing for a value it does not know. */
+            /** @description What the person should know before signing in, besides that the agent can act as them there. powerful_account: the account can reach much more, such as email, a cloud console, a code host or a payment dashboard. untrusted_program: the agent installed or built this program, so it can read what is typed into it. Its sign-in is never saved: finish with save gives it to this session only, with notSaved failed. orchestrator_account: this is Orchestrator itself, whose full account could approve the agent's own requests; use a test account. A client shows nothing for a value it does not know. */
             warnings: string[];
             /** @description Whether it is saved for the person's next sessions in the project. */
             saved: boolean;
@@ -7701,7 +7701,7 @@ export interface components {
              * @description When the saved copy is deleted. Absent when saved is false.
              */
             savedUntil?: string;
-            /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO could not store it. */
+            /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO could not store it, or does not save such a sign-in, as for the warning untrusted_program or when another saved sign-in keeps its login in the same place. */
             notSaved?: string;
             /** @description Why the last window did not end in a sign-in. The state is asked again, except for nothing_found: nothing was signed in when the person said so, and the window is still open (state open). window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. */
             problem?: string;
