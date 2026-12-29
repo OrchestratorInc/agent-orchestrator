@@ -4934,7 +4934,7 @@
 	"chat.reviewQuestion.startAll": "{{count}} 件すべてレビュー",
 	"chat.reviewQuestion.startSome": "{{count}} 件をレビュー",
 	"chat.reviewQuestion.remember": "今後、新しい PR をすべてレビューしますか？",
-	"chat.reviewQuestion.rememberDetail": "{{prs}} と、このプロジェクトでワーカーが今後開く PR へのプッシュをすべてレビューします。",
+	"chat.reviewQuestion.rememberDetail": "{{prs}} と、このプロジェクトでワーカーが今後開く PR へのプッシュをすべてレビューします。ほかに開いている PR があるワーカーについては、引き続き確認します。実行中のワーカーで止めるには、そのワーカーの「レビュー」タブを使います。",
 	"chat.reviewQuestion.rememberAll": "すべてに適用",
 	"chat.reviewQuestion.skip": "今はスキップ",
 	"chat.reviewQuestion.rememberOn": "{{agent}} がこのプロジェクトの新しい PR をすべてレビューします",

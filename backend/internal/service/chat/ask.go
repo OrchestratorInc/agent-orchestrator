@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -165,14 +167,18 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	c.reviewAskMu.Lock()
 	c.mu.Lock()
 	question := c.askQuestions[requestID]
+	fromAgent := question != nil && question.review != nil && (caller.From(ctx) != "" || access.CallerFrom(ctx).Kind == access.CallerToken)
 	changed := question != nil && response.Action == ports.ChatInputActionAccept && question.review.hasUnseenPR(response.Content)
-	if !changed {
+	if !changed && !fromAgent {
 		delete(c.askQuestions, requestID)
 	}
 	c.mu.Unlock()
 	c.reviewAskMu.Unlock()
 	if question == nil {
 		return false, nil
+	}
+	if fromAgent {
+		return true, ErrReviewQuestionUserOnly
 	}
 	if changed {
 		return true, ErrReviewQuestionChanged

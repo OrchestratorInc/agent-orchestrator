@@ -25,9 +25,13 @@ var ErrReviewQuestionInvalid = errors.New("invalid review question")
 // ErrReviewQuestionChanged means a pull request joined the question after the card the user answered was drawn.
 var ErrReviewQuestionChanged = errors.New("another pull request joined this question; check the list and answer again")
 
+// ErrReviewQuestionUserOnly means an agent tried to answer a question only the user's own answer settles.
+var ErrReviewQuestionUserOnly = errors.New("only the user decides whether a pull request is reviewed: ask them to answer it in Orchestrator")
+
 // ReviewUse is what the store knows of the user's pull requests and their reviews.
 type ReviewUse interface {
 	GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error)
+	ListPRsBySession(ctx context.Context, id domain.SessionID) ([]domain.PullRequest, error)
 	ListReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 	CountRecentPRReviewUse(ctx context.Context, since time.Time, except string) (prs, reviewed int, err error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
@@ -81,14 +85,22 @@ func (s *Service) offerReview(ctx context.Context, caller domain.SessionRecord, 
 	if err != nil {
 		return nil, err
 	}
+	remember := false
 	if !question.ReviewAsked {
 		project, found, err := s.reviews.GetProject(ctx, string(owner.ProjectID))
 		if err != nil {
 			return nil, err
 		}
-		if !found || project.Config.ReviewQuestionOff || project.Config.AutoReview || owner.AutoReviewEnabled {
+		if !found || project.Config.ReviewQuestionOff || project.Config.WorkersRequestReview || owner.AutoReviewEnabled || (!owner.AutoInjectCI && !owner.AutoInjectReview) {
 			return nil, nil
 		}
+		owned, err := s.reviews.ListPRsBySession(ctx, owner.ID)
+		if err != nil {
+			return nil, err
+		}
+		remember = answered && !project.Config.AutoReview && !slices.ContainsFunc(owned, func(other domain.PullRequest) bool {
+			return other.URL != pr.URL && !other.Merged && !other.Closed
+		})
 		runs, err := s.reviews.ListReviewRunsBySession(ctx, owner.ID)
 		if err != nil {
 			return nil, err
@@ -110,7 +122,7 @@ func (s *Service) offerReview(ctx context.Context, caller domain.SessionRecord, 
 		reviewer = domain.ReviewerConfig{Harness: owner.ReviewerHarness, AgentConfig: owner.ReviewerConfig}
 	}
 	return &reviewOffer{
-		ProjectID: owner.ProjectID, Remember: answered && !question.ReviewAsked,
+		ProjectID: owner.ProjectID, Remember: remember,
 		Harness: owner.Harness, ReviewerHarness: reviewer.Harness, ReviewerConfig: reviewer.AgentConfig,
 		PRs: []offeredPR{{SessionID: owner.ID, URL: pr.URL, Number: pr.Number, Title: pr.Title, Draft: pr.Draft, Additions: pr.Additions, Deletions: pr.Deletions}},
 	}, nil

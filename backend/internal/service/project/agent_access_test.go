@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -105,6 +106,12 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, reviews(agent, ""), "ORCHESTRATOR_ACCESS_USER_ONLY")
+	if err := store.WriteSCMObservation(user, domain.PullRequest{URL: "https://github.com/acme/app/pull/1", SessionID: worker.ID, Number: 1, HeadSHA: "head", UpdatedAt: time.Now().UTC(), ObservedAt: time.Now().UTC()}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviews(agent, ""); err != nil {
+		t.Fatalf("a worker whose open PR was not named keeps its reviewer, so nothing is replaced: %v", err)
+	}
 	if _, err := m.SetReviews(agent, "web", project.SetReviewsInput{Ask: true}); err != nil {
 		t.Fatalf("an agent turning the question back on: %v", err)
 	}

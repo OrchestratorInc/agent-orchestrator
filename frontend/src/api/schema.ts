@@ -14497,6 +14497,8 @@ export interface components {
         };
         SetProjectReviewsInput: {
             ask: boolean;
+            /** @description The open pull requests the user agreed to. A running worker with any other open one keeps its own review settings. */
+            prUrls?: string[];
             reviewer?: components["schemas"]["DomainReviewerConfig"];
         };
         SetReviewActivityRequest: {

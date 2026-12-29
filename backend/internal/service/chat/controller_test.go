@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -7994,6 +7996,8 @@ func TestAReviewQuestionIsAskedOnlyWhenTheUserReviewedMostRecentPRs(t *testing.T
 		age         time.Duration
 		current     domain.ReviewTriggerSource
 		autoReview  bool
+		reviewsOff  bool
+		workersAsk  bool
 		reviewAsked bool
 		asked       bool
 	}{
@@ -8004,16 +8008,23 @@ func TestAReviewQuestionIsAskedOnlyWhenTheUserReviewedMostRecentPRs(t *testing.T
 		"no earlier PR":                        {},
 		"this commit already reviewed":         {earlier: []domain.ReviewTriggerSource{manual}, age: day, current: agent},
 		"Auto review on":                       {earlier: []domain.ReviewTriggerSource{manual}, age: day, autoReview: true},
+		"a worker that reviews others' PRs":    {earlier: []domain.ReviewTriggerSource{manual}, age: day, reviewsOff: true},
+		"workers request their own reviews":    {earlier: []domain.ReviewTriggerSource{manual}, age: day, workersAsk: true},
 		"the user asked for the review":        {reviewAsked: true, asked: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			ctx := context.Background()
 			worker, err := h.st.CreateSession(ctx, domain.SessionRecord{
-				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: c.autoReview, CreatedAt: h.now(), UpdatedAt: h.now(),
+				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: c.autoReview, AutoInjectCI: !c.reviewsOff, CreatedAt: h.now(), UpdatedAt: h.now(),
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if c.workersAsk {
+				if _, err := h.st.ReplaceProjectConfig(ctx, string(testProject), domain.ProjectConfig{WorkersRequestReview: true}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := h.st.UpsertReview(ctx, domain.Review{ID: "rev", SessionID: worker.ID, ProjectID: testProject, Harness: "codex", CreatedAt: h.now(), UpdatedAt: h.now()}); err != nil {
 				t.Fatal(err)
@@ -8156,6 +8167,16 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 	if err := answer(second); !errors.Is(err, chatsvc.ErrReviewQuestionChanged) {
 		t.Fatalf("an answer from before the second PR joined = %v, want it refused", err)
 	}
+	for name, agent := range map[string]context.Context{
+		"a session":      caller.With(ctx, "ao-9"),
+		"an agent token": access.WithCaller(ctx, access.Caller{Kind: access.CallerToken}),
+	} {
+		for _, action := range []ports.ChatInputAction{ports.ChatInputActionAccept, ports.ChatInputActionDecline} {
+			if err := h.svc.ResolveInput(agent, testSession, card.RequestID, ports.ChatInputResponse{Action: action}); !errors.Is(err, chatsvc.ErrReviewQuestionUserOnly) {
+				t.Fatalf("%s from %s = %v, want it left to the user", action, name, err)
+			}
+		}
+	}
 	if err := answer(second, third); err != nil {
 		t.Fatal(err)
 	}
@@ -8189,26 +8210,27 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 		t.Fatalf("last reviewer after a skip = %+v, %v, %v, want the one chosen before it", last, answered, err)
 	}
 
-	if _, ok, err := h.st.SetProjectReviews(ctx, string(testProject), nil, false, h.now()); err != nil || !ok {
+	if _, ok, err := h.st.SetProjectReviews(ctx, string(testProject), nil, false, nil, h.now()); err != nil || !ok {
 		t.Fatalf("turn the question off: ok=%v err=%v", ok, err)
 	}
 	if got := <-ask(fourth, false); got.Status != askuser.StatusNotAsked {
 		t.Fatalf("after skipping = %+v, want not asked", got)
 	}
-	other, _ := addWorker(5, true)
+	other, otherPR := addWorker(5, true)
+	declined, declinedPR := addWorker(6, false)
 	if _, err := h.st.SetSessionAutoReview(ctx, reviewed, true, h.now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []domain.SessionID{reviewed, later, other} {
+	for _, id := range []domain.SessionID{reviewed, later, other, declined} {
 		if _, err := h.st.SetSessionReviewerConfig(ctx, id, domain.ReviewerClaudeCode, domain.AgentConfig{Model: "claude-opus-5-6"}, h.now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	saved, ok, err := h.st.SetProjectReviews(ctx, string(testProject), &domain.ReviewerConfig{Harness: domain.ReviewerCodex}, true, h.now())
+	saved, ok, err := h.st.SetProjectReviews(ctx, string(testProject), &domain.ReviewerConfig{Harness: domain.ReviewerCodex}, true, []string{reviewedPR, fourth, otherPR}, h.now())
 	if err != nil || !ok {
 		t.Fatalf("remember for all: ok=%v err=%v", ok, err)
 	}
-	for id, want := range map[domain.SessionID]bool{reviewed: true, later: true, other: false} {
+	for id, want := range map[domain.SessionID]bool{reviewed: true, later: true, other: false, declined: false} {
 		session, _, err := h.st.GetSession(ctx, id)
 		if err != nil || session.AutoReviewEnabled != want || (session.ReviewerHarness == "" && session.ReviewerConfig.Model == "") != want {
 			t.Fatalf("%s = Auto review %v by %q, %v, want it reviewed by the project's reviewer: %v", id, session.AutoReviewEnabled, session.ReviewerHarness, err, want)
@@ -8221,6 +8243,15 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 	if err != nil || !project.Config.AutoReview || project.Config.ReviewQuestionOff || project.Config.Reviewers[0].Harness != domain.ReviewerCodex {
 		t.Fatalf("project config = %+v, %v", project.Config, err)
 	}
+	last := ask(declinedPR, false)
+	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 3 }).Activities[2]
+	if offer := offeredReviewOf(t, card); offer.Remember || len(offer.PRs) != 1 || offer.PRs[0].URL != declinedPR {
+		t.Fatalf("card for a PR the user did not agree to = %+v, want a question of its own", offer)
+	}
+	if err := h.svc.ResolveInput(ctx, testSession, card.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionDecline}); err != nil {
+		t.Fatal(err)
+	}
+	<-last
 }
 
 func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {

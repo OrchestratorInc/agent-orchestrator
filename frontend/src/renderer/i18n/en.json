@@ -4982,7 +4982,7 @@
 	"chat.reviewQuestion.startAll": "Review all {{count}}",
 	"chat.reviewQuestion.startSome": "Review {{count}}",
 	"chat.reviewQuestion.remember": "Review every new PR from now on?",
-	"chat.reviewQuestion.rememberDetail": "It reviews every push to {{prs}}, and to any PR your workers open later in this project.",
+	"chat.reviewQuestion.rememberDetail": "It reviews every push to {{prs}}, and to any PR your workers open later in this project. Workers with other open PRs still ask. To stop it for a running worker, use its Reviews tab.",
 	"chat.reviewQuestion.rememberAll": "Remember for all",
 	"chat.reviewQuestion.skip": "Skip for now",
 	"chat.reviewQuestion.rememberOn": "{{agent}} now reviews every new PR in this project",

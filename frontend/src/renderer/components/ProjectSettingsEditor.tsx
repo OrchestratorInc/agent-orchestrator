@@ -31,9 +31,9 @@ export type ProjectSettingsDraft = {
 	orchestratorPermissions: string;
 	reviewerPermissions: string;
 	autoReview: boolean;
-	/** Local-only: workers may ask AO to review their own PRs. */
 	/** Orchestrator V2: ask in the chat whether to review a ready PR. */
 	reviewQuestion?: boolean;
+	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
 	/** Local-only: sessions open their desktop browser in a temporary profile. */
 	browserTemporary?: boolean;
@@ -55,6 +55,7 @@ const roles = ["worker", "orchestrator", "reviewer"] as const;
 /** What a review card in the chat can change while settings are open. */
 const REVIEWER_FIELDS = ["reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
 const REVIEW_FIELDS = ["autoReview", "reviewQuestion", ...REVIEWER_FIELDS] as const;
+const pickFields = (values: ProjectSettingsDraft, fields: readonly (keyof ProjectSettingsDraft)[]) => Object.fromEntries(fields.map((field) => [field, values[field]]));
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
 	role: ProjectSettingsRole;
@@ -178,7 +179,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const changed = REVIEW_FIELDS.filter((field) => previous[field] !== initialValues[field]);
 		if (!refreshOrchestratorDefaults || changed.length === 0) return;
 		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
-		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...Object.fromEntries(fields.map((field) => [field, initialValues[field]])) });
+		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...pickFields(initialValues, fields) });
 		saved.current = JSON.stringify(refreshed(baseline, changed));
 		const isReviewer = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
 		setDraft((current) => {
@@ -195,17 +196,20 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: () => orchestratorRefreshVersion.current,
-		onSuccess: (result, values, startedAtVersion) => {
-			const newerRefresh = refreshOrchestratorDefaults && startedAtVersion !== undefined && startedAtVersion !== orchestratorRefreshVersion.current;
+		onMutate: () => ({ version: orchestratorRefreshVersion.current, reviews: upstreamReviews.current }),
+		onSuccess: (result, values, started) => {
+			const newerRefresh = refreshOrchestratorDefaults && started !== undefined && started.version !== orchestratorRefreshVersion.current;
 			const latest = upstreamOrchestrator.current;
-			const normalized = newerRefresh
-				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
-				: result.values ?? values;
+			const newerReviews = refreshOrchestratorDefaults && started ? REVIEW_FIELDS.filter((field) => started.reviews[field] !== upstreamReviews.current[field]) : [];
+			const normalized = {
+				...(result.values ?? values),
+				...(newerRefresh ? { orchestratorAgent: latest.agent, orchestratorModel: latest.model } : {}),
+				...pickFields(upstreamReviews.current, newerReviews),
+			};
 			saved.current = JSON.stringify(normalized);
 			failedKey.current = undefined;
 			setDraft((current) => {
-				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
+				if (JSON.stringify(current) === JSON.stringify(values)) return { ...normalized, ...pickFields(current, newerReviews) };
 				if (!newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
 					return { ...current, orchestratorAgent: normalized.orchestratorAgent, orchestratorModel: normalized.orchestratorModel, orchestratorMode: normalized.orchestratorMode, orchestratorEffort: normalized.orchestratorEffort, orchestratorPermissions: normalized.orchestratorPermissions };
 				}

@@ -5081,7 +5081,7 @@
 	"chat.reviewQuestion.startAll": "Relire les {{count}}",
 	"chat.reviewQuestion.startSome": "Relire {{count}}",
 	"chat.reviewQuestion.remember": "Relire chaque nouvelle PR à partir de maintenant ?",
-	"chat.reviewQuestion.rememberDetail": "Relit chaque push sur {{prs}} et sur toute PR que vos workers ouvriront ensuite dans ce projet.",
+	"chat.reviewQuestion.rememberDetail": "Relit chaque push sur {{prs}} et sur toute PR que vos workers ouvriront ensuite dans ce projet. La question reste posée pour les workers qui ont d’autres PR ouvertes. Pour l’arrêter sur un worker en cours, utilisez son onglet Revues.",
 	"chat.reviewQuestion.rememberAll": "Retenir pour toutes",
 	"chat.reviewQuestion.skip": "Ignorer pour l’instant",
 	"chat.reviewQuestion.rememberOn": "{{agent}} relit désormais chaque nouvelle PR de ce projet",

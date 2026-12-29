@@ -5081,7 +5081,7 @@
 	"chat.reviewQuestion.startAll": "Revisar los {{count}}",
 	"chat.reviewQuestion.startSome": "Revisar {{count}}",
 	"chat.reviewQuestion.remember": "¿Revisar cada PR nuevo a partir de ahora?",
-	"chat.reviewQuestion.rememberDetail": "Revisa cada push a {{prs}} y a cualquier PR que tus workers abran después en este proyecto.",
+	"chat.reviewQuestion.rememberDetail": "Revisa cada push a {{prs}} y a cualquier PR que tus workers abran después en este proyecto. Con los workers que tengan otros PR abiertos se te seguirá preguntando. Para detenerlo en un worker en marcha, usa su pestaña Revisiones.",
 	"chat.reviewQuestion.rememberAll": "Recordar para todos",
 	"chat.reviewQuestion.skip": "Omitir por ahora",
 	"chat.reviewQuestion.rememberOn": "{{agent}} revisa ahora cada PR nuevo de este proyecto",

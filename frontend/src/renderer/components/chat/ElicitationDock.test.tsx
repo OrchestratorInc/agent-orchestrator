@@ -786,7 +786,7 @@ describe("Review question card", () => {
 		await vi.waitFor(() => expect(button).toBeEnabled());
 		await userEvent.click(button);
 	};
-	const trigger = (number: number, reviewer: Record<string, unknown>) => [expect.stringContaining("/reviews/trigger"), { params: { path: { sessionId: `ao-${number}` } }, body: { ...reviewer, prUrl: pr(number).url, rejectReviewedHead: true, enableAutoInject: true } }];
+	const trigger = (number: number, reviewer: Record<string, unknown>) => [expect.stringContaining("/reviews/trigger"), { params: { path: { sessionId: `ao-${number}` } }, body: { ...reviewer, prUrl: pr(number).url, rejectReviewedHead: true } }];
 	const triggers = () => host.POST.mock.calls.filter(([path]) => path.endsWith("/reviews/trigger"));
 	const codex = { harness: "codex", agentConfig: { model: "gpt-6.3-astra", effort: "high" } };
 	let config: Record<string, unknown>;
@@ -850,7 +850,7 @@ describe("Review question card", () => {
 	});
 
 	it.each([
-		["Remember for all", { reviewer: codex, ask: true }, { remember: true, reviewer: codex }],
+		["Remember for all", { reviewer: codex, ask: true, prUrls: [pr(7).url] }, { remember: true, reviewer: codex }],
 		["Skip for now", { ask: false }, { remember: false }],
 	])("%s is saved for the project and starts no review itself", async (name, body, content) => {
 		const onResolve = vi.fn();

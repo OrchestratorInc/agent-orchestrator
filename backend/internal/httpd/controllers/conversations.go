@@ -1698,6 +1698,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_REVIEW_USER_ONLY", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrReviewQuestionChanged):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_QUESTION_CHANGED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):

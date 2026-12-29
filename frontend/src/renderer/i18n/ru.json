@@ -5091,7 +5091,7 @@
 	"chat.reviewQuestion.startAll": "Проверить все: {{count}}",
 	"chat.reviewQuestion.startSome": "Проверить: {{count}}",
 	"chat.reviewQuestion.remember": "Проверять теперь каждый новый PR?",
-	"chat.reviewQuestion.rememberDetail": "Проверяется каждый push в {{prs}} и в любой PR, который воркеры откроют позже в этом проекте.",
+	"chat.reviewQuestion.rememberDetail": "Проверяется каждый push в {{prs}} и в любой PR, который воркеры откроют позже в этом проекте. Для воркеров с другими открытыми PR вопрос останется. Чтобы отключить проверку у работающего воркера, откройте его вкладку «Ревью».",
 	"chat.reviewQuestion.rememberAll": "Запомнить для всех",
 	"chat.reviewQuestion.skip": "Пока пропустить",
 	"chat.reviewQuestion.rememberOn": "{{agent}} теперь проверяет каждый новый PR в этом проекте",

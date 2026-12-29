@@ -4876,7 +4876,7 @@
 	"chat.reviewQuestion.startAll": "{{count}} PR'nin tümünü incele",
 	"chat.reviewQuestion.startSome": "{{count}} PR'yi incele",
 	"chat.reviewQuestion.remember": "Bundan sonra her yeni PR incelensin mi?",
-	"chat.reviewQuestion.rememberDetail": "{{prs}} ve çalışanlarınızın bu projede daha sonra açacağı her PR için her push incelenir.",
+	"chat.reviewQuestion.rememberDetail": "{{prs}} ve çalışanlarınızın bu projede daha sonra açacağı her PR için her push incelenir. Başka açık PR’si olan çalışanlar için yine sorulur. Çalışan birinde durdurmak için onun İncelemeler sekmesini kullanın.",
 	"chat.reviewQuestion.rememberAll": "Tümü için hatırla",
 	"chat.reviewQuestion.skip": "Şimdilik atla",
 	"chat.reviewQuestion.rememberOn": "{{agent}} artık bu projedeki her yeni PR'yi inceliyor",

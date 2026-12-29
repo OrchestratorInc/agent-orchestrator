@@ -140,11 +140,12 @@ type SetPermissionsInput struct {
 	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
 }
 
-// SetReviewsInput answers how the project's ready pull requests are reviewed. Reviewer reviews every one of them, now
-// and later; without it, Ask says whether to ask the user about each.
+// SetReviewsInput answers how the project's ready pull requests are reviewed. Reviewer reviews those the user was shown
+// and every later one; without it, Ask says whether to ask the user about each.
 type SetReviewsInput struct {
 	Reviewer *domain.ReviewerConfig `json:"reviewer,omitempty"`
 	Ask      bool                   `json:"ask"`
+	PRURLs   []string               `json:"prUrls,omitempty" description:"The open pull requests the user agreed to. A running worker with any other open one keeps its own review settings."`
 }
 
 // SetInstructionsInput updates one or both per-project instruction fields

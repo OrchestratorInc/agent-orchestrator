@@ -4934,7 +4934,7 @@
 	"chat.reviewQuestion.startAll": "Alle {{count}} prüfen",
 	"chat.reviewQuestion.startSome": "{{count}} prüfen",
 	"chat.reviewQuestion.remember": "Ab jetzt jeden neuen PR prüfen?",
-	"chat.reviewQuestion.rememberDetail": "Prüft jeden Push zu {{prs}} und zu jedem PR, den deine Worker später in diesem Projekt öffnen.",
+	"chat.reviewQuestion.rememberDetail": "Prüft jeden Push zu {{prs}} und zu jedem PR, den deine Worker später in diesem Projekt öffnen. Bei Workern mit anderen offenen PRs wirst du weiterhin gefragt. Um es für einen laufenden Worker zu beenden, öffne dessen Tab „Reviews“.",
 	"chat.reviewQuestion.rememberAll": "Für alle merken",
 	"chat.reviewQuestion.skip": "Vorerst überspringen",
 	"chat.reviewQuestion.rememberOn": "{{agent}} prüft jetzt jeden neuen PR in diesem Projekt",

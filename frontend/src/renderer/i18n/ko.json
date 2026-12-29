@@ -4934,7 +4934,7 @@
 	"chat.reviewQuestion.startAll": "{{count}}개 모두 리뷰",
 	"chat.reviewQuestion.startSome": "{{count}}개 리뷰",
 	"chat.reviewQuestion.remember": "앞으로 모든 새 PR을 리뷰할까요?",
-	"chat.reviewQuestion.rememberDetail": "{{prs}}와 이 프로젝트에서 워커가 앞으로 여는 PR의 모든 푸시를 리뷰합니다.",
+	"chat.reviewQuestion.rememberDetail": "{{prs}}와 이 프로젝트에서 워커가 앞으로 여는 PR의 모든 푸시를 리뷰합니다. 다른 열린 PR이 있는 워커는 계속 물어봅니다. 실행 중인 워커에서 중지하려면 해당 워커의 리뷰 탭을 사용하세요.",
 	"chat.reviewQuestion.rememberAll": "모두 기억",
 	"chat.reviewQuestion.skip": "지금은 건너뛰기",
 	"chat.reviewQuestion.rememberOn": "이제 {{agent}}이(가) 이 프로젝트의 모든 새 PR을 리뷰합니다",

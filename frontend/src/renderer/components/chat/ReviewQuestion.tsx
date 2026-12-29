@@ -86,7 +86,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 		if (!requestId || isStarted(pr)) return;
 		const { error: refused } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
 			params: { path: { sessionId: pr.sessionId } },
-			body: { ...reviewer, prUrl: pr.url, rejectReviewedHead: true, enableAutoInject: true },
+			body: { ...reviewer, prUrl: pr.url, rejectReviewedHead: true },
 		});
 		if (refused) {
 			const { message } = apiErrorException(refused, t("inspector.unableStartReview"));
@@ -107,7 +107,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: {
 	async function answer(yes: boolean): Promise<Record<string, unknown>> {
 		const offered = offer.prs.map((pr) => pr.url);
 		if (offer.remember) {
-			await setProjectReviews(yes ? { reviewer, ask: true } : { ask: false });
+			await setProjectReviews(yes ? { reviewer, ask: true, prUrls: offered } : { ask: false });
 			return { question_0: yes ? t("chat.reviewQuestion.rememberOn", { agent }) : t("chat.reviewQuestion.rememberOff"), prs: offered, offered, remember: yes, ...(yes ? { reviewer } : {}) };
 		}
 		if (yes) await startReviews();

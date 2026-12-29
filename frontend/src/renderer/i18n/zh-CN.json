@@ -4916,7 +4916,7 @@
 	"chat.reviewQuestion.startAll": "审查全部 {{count}} 个",
 	"chat.reviewQuestion.startSome": "审查 {{count}} 个",
 	"chat.reviewQuestion.remember": "以后审查每个新 PR 吗？",
-	"chat.reviewQuestion.rememberDetail": "审查 {{prs}} 以及工作会话之后在此项目中打开的任何 PR 的每次推送。",
+	"chat.reviewQuestion.rememberDetail": "审查 {{prs}} 以及工作会话之后在此项目中打开的任何 PR 的每次推送。有其他未关闭 PR 的工作会话仍会询问。要为运行中的工作会话停止审查，请使用其“评审”标签页。",
 	"chat.reviewQuestion.rememberAll": "全部记住",
 	"chat.reviewQuestion.skip": "暂时跳过",
 	"chat.reviewQuestion.rememberOn": "{{agent}} 现在会审查此项目的每个新 PR",

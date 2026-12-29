@@ -591,7 +591,11 @@ UPDATE sessions SET auto_review_enabled = ?, updated_at = ? WHERE id = ?;
 -- name: EnableProjectAutoReview :exec
 UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = sqlc.arg(updated_at)
 WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
-  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1);
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+  AND NOT EXISTS (
+      SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+        AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(sqlc.arg(pr_urls) AS TEXT)) WHERE value IS NOT NULL)
+  );
 
 -- name: HasWorkerReviewerPermissions :one
 SELECT EXISTS (
@@ -599,6 +603,10 @@ SELECT EXISTS (
     WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
       AND (auto_inject_ci = 1 OR auto_inject_review = 1)
       AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+      AND NOT EXISTS (
+          SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+            AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(sqlc.arg(pr_urls) AS TEXT)) WHERE value IS NOT NULL)
+      )
 );
 
 -- name: SetSessionProvisionedWorkspace :execrows

@@ -550,13 +550,17 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 }
 
 // SetProjectReviews turns the project's review question on or off, or has reviewer review every pull request of its
-// current and future workers.
-func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *domain.ReviewerConfig, ask bool, now time.Time) (domain.ProjectRecord, bool, error) {
+// current and future workers. A worker with an open pull request outside prURLs keeps its own settings.
+func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *domain.ReviewerConfig, ask bool, prURLs []string, now time.Time) (domain.ProjectRecord, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	urls, err := encodePRURLs(prURLs)
+	if err != nil {
+		return domain.ProjectRecord{}, false, err
+	}
 	var row domain.ProjectRecord
 	var updated bool
-	err := s.inTx(ctx, "set project reviews", func(q *gen.Queries) error {
+	err = s.inTx(ctx, "set project reviews", func(q *gen.Queries) error {
 		stored, err := q.GetProject(ctx, domain.ProjectID(id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -570,7 +574,7 @@ func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *doma
 		}
 		row.Config = row.Config.WithReviews(reviewer, ask)
 		if reviewer != nil {
-			if err := q.EnableProjectAutoReview(ctx, gen.EnableProjectAutoReviewParams{UpdatedAt: now, ProjectID: optionalProjectID(domain.ProjectID(id))}); err != nil {
+			if err := q.EnableProjectAutoReview(ctx, gen.EnableProjectAutoReviewParams{UpdatedAt: now, ProjectID: optionalProjectID(domain.ProjectID(id)), PRUrls: urls}); err != nil {
 				return err
 			}
 		}
@@ -588,12 +592,24 @@ func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *doma
 
 // HasWorkerReviewerPermissions reports whether a worker whose reviewer SetProjectReviews would replace has a permission
 // mode saved for it.
-func (s *Store) HasWorkerReviewerPermissions(ctx context.Context, id domain.ProjectID) (bool, error) {
-	saved, err := s.qr.HasWorkerReviewerPermissions(ctx, optionalProjectID(id))
+func (s *Store) HasWorkerReviewerPermissions(ctx context.Context, id domain.ProjectID, prURLs []string) (bool, error) {
+	urls, err := encodePRURLs(prURLs)
+	if err != nil {
+		return false, err
+	}
+	saved, err := s.qr.HasWorkerReviewerPermissions(ctx, gen.HasWorkerReviewerPermissionsParams{ProjectID: optionalProjectID(id), PRUrls: urls})
 	if err != nil {
 		return false, errors.Errorf("read worker reviewer permissions in %s: %w", id, err)
 	}
 	return saved, nil
+}
+
+func encodePRURLs(urls []string) (string, error) {
+	encoded, err := json.Marshal(append([]string{}, urls...))
+	if err != nil {
+		return "", errors.Errorf("encode pull request urls: %w", err)
+	}
+	return string(encoded), nil
 }
 
 // SetProjectInstructions serializes a focused read-modify-write of worker

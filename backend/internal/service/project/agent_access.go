@@ -52,11 +52,11 @@ func (m *Service) limitsCaller(ctx context.Context) (bool, error) {
 
 // refuseAgentReviewerReplacement keeps an Orchestrator V2 agent from dropping a permission mode saved for the reviewer
 // of one of the project's workers, which naming one reviewer for all of them does.
-func (m *Service) refuseAgentReviewerReplacement(ctx context.Context, id domain.ProjectID) error {
+func (m *Service) refuseAgentReviewerReplacement(ctx context.Context, id domain.ProjectID, prURLs []string) error {
 	if limited, err := m.limitsCaller(ctx); err != nil || !limited {
 		return err
 	}
-	saved, err := m.store.HasWorkerReviewerPermissions(ctx, id)
+	saved, err := m.store.HasWorkerReviewerPermissions(ctx, id, prURLs)
 	if err != nil {
 		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load the project's reviewers")
 	}
