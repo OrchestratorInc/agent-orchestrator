@@ -72,13 +72,21 @@ export function devProcesses(psOutput, checkoutFrontendDir, platform = process.p
 		const [, pid, command] = match;
 		if (command === executable || command.startsWith(`${executable} `)) {
 			if (!command.includes(" --type=")) electron.push(Number(pid));
-		} else {
-			const [runtime, script, subcommand] = command.split(/\s+/);
-			const isForgeStart = script === startScript || (launchers.includes(script) && subcommand === "start");
-			if (/^node(\.exe)?$/.test(path.basename(runtime)) && isForgeStart) forge.push(Number(pid));
+		} else if (isForgeStart(command, launchers, startScript)) {
+			forge.push(Number(pid));
 		}
 	}
 	return { electron, forge };
+}
+
+function isForgeStart(command, launchers, startScript) {
+	for (const script of [...launchers, startScript]) {
+		const at = command.indexOf(` ${script}`);
+		if (at < 0 || !/(^|\/)node(\.exe)?$/.test(command.slice(0, at))) continue;
+		const rest = command.slice(at + 1 + script.length);
+		if (script === startScript ? rest === "" || rest.startsWith(" ") : rest === " start" || rest.startsWith(" start ")) return true;
+	}
+	return false;
 }
 
 function processAlive(pid) {

@@ -33,6 +33,12 @@ describe("devProcesses", () => {
 	test("finds only this checkout's Electron main process and Forge start, never other worktrees, the installed app or commands that mention Forge", () => {
 		assert.deepEqual(devProcesses(ps, frontend, "darwin"), { electron: [101], forge: [103, 104] });
 	});
+
+	test("matches Forge start in a checkout path with spaces", () => {
+		const spaced = "/tmp/ao work/frontend";
+		const lines = [`  401 /opt/homebrew/bin/node ${spaced}/node_modules/.bin/electron-forge start`, `  402 /opt/homebrew/bin/node ${spaced}/node_modules/.bin/electron-forge package`].join("\n");
+		assert.deepEqual(devProcesses(lines, spaced, "darwin"), { electron: [], forge: [401] });
+	});
 });
 
 describe("stopProcesses", () => {
