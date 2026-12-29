@@ -208,6 +208,8 @@ export function createBrowserViewHost(
   const agentTabPrimeMs = options.agentTabPrimeMs ?? DEFAULT_AGENT_TAB_PRIME_MS;
   const agentIdleReleaseMs = options.agentIdleReleaseMs ?? DEFAULT_AGENT_IDLE_RELEASE_MS;
   const entries = new Map<string, BrowserSessionEntry>();
+  const clearingCookiePartitions = new Set<string>();
+  const nativeOperations = new Map<Promise<unknown>, string>();
   const historyFaviconCache = new WeakMap<
     Session,
     Map<string, Promise<string | undefined>>
@@ -440,6 +442,9 @@ export function createBrowserViewHost(
     phase?: BrowserAgentActivityState["phase"],
     reveal?: boolean,
   ): void => {
+    if (active && clearingCookiePartitions.has(session.profilePartition)) {
+      throw browserError("BROWSER_PROFILE_ACTIVE", "This profile is clearing site cookies.");
+    }
     const wasIdle = session.agentBrowserCommands === 0;
     session.agentBrowserCommands = Math.max(
       0,
@@ -1196,10 +1201,9 @@ export function createBrowserViewHost(
     // poison the session queue. Keep the tail chained to the actual operation,
     // even when an aborted caller stops awaiting it, so later native work can
     // never overtake an operation already in progress.
-    session.nativeOperationQueue = queued.then(
-      () => undefined,
-      () => undefined,
-    );
+    nativeOperations.set(queued, session.profilePartition);
+    const settled = () => { nativeOperations.delete(queued); };
+    session.nativeOperationQueue = queued.then(settled, settled);
     return abortableBrowserResult(queued, signal);
   };
 
@@ -3778,6 +3782,10 @@ export function createBrowserViewHost(
   registerBrowserIpcHandlers({
     options,
     entries,
+    clearingCookiePartitions,
+    isPartitionBusy: partition =>
+      [...nativeOperations.values()].includes(partition) ||
+      [...entries.values()].some(session => session.profilePartition === partition && session.agentBrowserCommands > 0),
     ipcDisposers,
     shellWebContents,
     historyFaviconCache,

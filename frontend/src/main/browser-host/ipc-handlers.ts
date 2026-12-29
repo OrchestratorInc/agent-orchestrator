@@ -4,6 +4,7 @@ import type {
   Session,
   WebContents,
 } from "electron";
+import { getDomain } from "tldts";
 import type {
   BrowserAnnotationActionInput,
   BrowserAnnotationCompleteInput,
@@ -14,6 +15,7 @@ import type {
   BrowserAnnotationSession,
 } from "../../shared/browser-annotations";
 import type { BrowserDownloadActionInput } from "../../shared/browser-downloads";
+import type { BrowserCookieTarget } from "../../shared/browser-profiles";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
@@ -56,6 +58,8 @@ import { viewerRuns } from "./webcontents-wiring";
 export type BrowserIpcContext = {
   options: BrowserViewHostOptions;
   entries: Map<string, BrowserSessionEntry>;
+  clearingCookiePartitions: Set<string>;
+  isPartitionBusy: (partition: string) => boolean;
   ipcDisposers: Array<() => void>;
   shellWebContents: WebContents;
   historyFaviconCache: WeakMap<Session, Map<string, Promise<string | undefined>>>;
@@ -146,6 +150,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
   const {
     options,
     entries,
+    clearingCookiePartitions,
     ipcDisposers,
     shellWebContents,
     historyFaviconCache,
@@ -301,6 +306,40 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       ? invokeNav(viewId, "stop", true)
       : emptyNavState(viewId),
   );
+  function cookieTarget(event: IpcMainInvokeEvent, viewId: string) {
+    const session = isRendererOwned(event, viewId) ? entries.get(viewId) : undefined;
+    const tab = session?.tabs.get(session.activeTabId);
+    const contents = tab?.view.webContents;
+    const origin = originOf(contents?.getURL() ?? "");
+    if (!session || !tab || tab.agentTab !== undefined || !contents?.session ||
+        session.profileSwitching || !origin || !canOpenInUserBrowser(origin)) {
+      throw browserError("BROWSER_URL_FORBIDDEN", "Cannot clear cookies for this tab.");
+    }
+    if (clearingCookiePartitions.has(session.profilePartition) || ctx.isPartitionBusy(session.profilePartition)) {
+      throw browserError("BROWSER_PROFILE_ACTIVE", "This browser profile is busy.");
+    }
+    const host = new URL(origin).hostname;
+    const site = getDomain(host, { allowPrivateDomains: true }) ?? host;
+    const target: BrowserCookieTarget = { viewId, webContentsId: contents.id, tabId: tab.tabId, profileId: session.profileId, site };
+    return { target, session, partition: contents.session, origin };
+  }
+  handle("browser:cookieTarget", (event, viewId: string) => cookieTarget(event, viewId).target);
+  handle("browser:clearSiteCookies", async (event, input: BrowserCookieTarget) => {
+    const { target, session, partition, origin } = cookieTarget(event, input.viewId);
+    if (target.webContentsId !== input.webContentsId || target.tabId !== input.tabId ||
+        target.profileId !== input.profileId || target.site !== input.site) {
+      throw browserError("BROWSER_URL_FORBIDDEN", "The browser tab, site or profile changed.");
+    }
+    const { profilePartition } = session;
+    clearingCookiePartitions.add(profilePartition);
+    try {
+      await withBrowserOperation(session, () => partition.clearData({
+        dataTypes: ["cookies"], origins: [origin], originMatchingMode: "origin-in-all-contexts",
+      }));
+    } finally {
+      clearingCookiePartitions.delete(profilePartition);
+    }
+  });
   handle("browser:userBrowser", async () => (await options.describeUserBrowser?.()) ?? null);
   // The page comes from the tab itself, never from the renderer.
   handle("browser:openInUserBrowser", async (event, viewId: string): Promise<UserBrowser> => {

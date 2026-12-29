@@ -64,6 +64,14 @@ export type BrowserProfileListState = {
 	error?: BrowserProfileStoreError;
 };
 
+export type BrowserCookieTarget = {
+	viewId: string;
+	webContentsId: number;
+	tabId: string;
+	profileId: BrowserProfileId | null;
+	site: string;
+};
+
 export type BrowserProfileViewState = {
 	viewId: string;
 	profileId: BrowserProfileId | null;

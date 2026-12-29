@@ -253,6 +253,7 @@ export type BrowserWebContents = Pick<
     | "on"
     | "removeListener"
     | "downloadURL"
+    | "clearData"
     | "setPermissionCheckHandler"
     | "setPermissionRequestHandler"
     | "setCertificateVerifyProc"

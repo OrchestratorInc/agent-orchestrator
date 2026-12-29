@@ -339,6 +339,8 @@ export const aoBridge: AoBridge =
 			historySuggestions: async () => [],
 			historyFavicon: async () => undefined,
 			userBrowser: async () => null,
+			cookieTarget: async () => { throw new AoError("DESKTOP_ONLY", "Clearing cookies requires the desktop app."); },
+			clearSiteCookies: async () => { throw new AoError("DESKTOP_ONLY", "Clearing cookies requires the desktop app."); },
 			openInUserBrowser: async () => ({ name: "", chrome: false }),
 			clear: async (viewId: string) => ({
 				viewId,

@@ -119,6 +119,7 @@ import type {
 } from "./shared/browser-annotations";
 import type {
 	BrowserProfile,
+	BrowserCookieTarget,
 	BrowserProfileListState,
 	BrowserProfileUsageResult,
 	BrowserProfileDeleteResult,
@@ -850,6 +851,8 @@ const api = {
 		stop: (viewId: string) => ipcRenderer.invoke("browser:stop", viewId) as Promise<BrowserNavState>,
 		/** The person's own browser (Chrome when installed), or null when unavailable. */
 		userBrowser: () => ipcRenderer.invoke("browser:userBrowser") as Promise<UserBrowser | null>,
+		cookieTarget: (viewId: string) => ipcRenderer.invoke("browser:cookieTarget", viewId) as Promise<BrowserCookieTarget>,
+		clearSiteCookies: (target: BrowserCookieTarget) => ipcRenderer.invoke("browser:clearSiteCookies", target) as Promise<void>,
 		/** Open the view's current page in the person's own browser. */
 		openInUserBrowser: (viewId: string) => ipcRenderer.invoke("browser:openInUserBrowser", viewId) as Promise<UserBrowser>,
 		getFindState: (viewId: string) =>

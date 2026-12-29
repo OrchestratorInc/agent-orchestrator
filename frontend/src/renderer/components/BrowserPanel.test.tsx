@@ -903,6 +903,23 @@ describe("BrowserPanel", () => {
 		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("Opened in Chrome"));
 	});
 
+	it("requires confirmation before clearing cookies across the site's subdomains", async () => {
+		hookState.navState = { ...hookState.navState, url: "https://mail.google.com/mail/u/1/" };
+		const target = { viewId: "42:sess-1", webContentsId: 1, tabId: "t1", profileId: null, site: "google.com" };
+		vi.spyOn(window.ao!.browser, "cookieTarget").mockResolvedValue(target);
+		const clear = vi.spyOn(window.ao!.browser, "clearSiteCookies").mockResolvedValue(undefined);
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		await openBrowserControls();
+		await userEvent.click(screen.getByRole("menuitem", { name: "Clear site cookies" }));
+		await screen.findByText("Clear cookies for google.com?");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(clear).not.toHaveBeenCalled();
+		await openBrowserControls();
+		await userEvent.click(screen.getByRole("menuitem", { name: "Clear site cookies" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Clear site cookies" }));
+		expect(clear).toHaveBeenCalledWith(target);
+	});
+
 	it("offers to open a page elsewhere only for ordinary web pages", async () => {
 		hookState.navState = { ...hookState.navState, url: "" };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);

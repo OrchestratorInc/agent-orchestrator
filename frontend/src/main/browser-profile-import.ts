@@ -701,12 +701,12 @@ export class BrowserProfileImportService {
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
 			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
-			const cookies: ImportedCookie[] = [];
+			const cookies: ImportedCookie[][] = [];
 			const warnings: BrowserImportWarning[] = [];
 			for (const profile of selected) {
 				throwIfImportAborted(signal);
 				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
-				cookies.push(...data.cookies);
+				cookies.push(data.cookies);
 				warnings.push(...data.warnings.filter((warning) => OMITTED_COOKIE_WARNINGS.has(warning.code)));
 			}
 			throwIfImportAborted(signal);
@@ -810,7 +810,7 @@ export class BrowserProfileImportService {
 				created.push(profile);
 				throwIfImportAborted(signal);
 				const history = group.data.flatMap((data) => data.history);
-				const cookieSelection = dedupeCookies(group.data.flatMap((data) => data.cookies));
+				const cookieSelection = dedupeCookies(group.data.map((data) => data.cookies));
 				const historyOutcome = request.includeHistory
 					? await this.options.historyStore.mergeImportedEntries(profile.id, history)
 					: { imported: 0, truncated: 0 };
@@ -833,6 +833,7 @@ export class BrowserProfileImportService {
 					importedCookies: cookieOutcome.imported,
 					skippedCookies: group.data.reduce((total, data) => total + data.skippedCookies, 0)
 						+ cookieSelection.truncated
+						+ cookieSelection.skipped
 						+ cookieOutcome.skipped,
 					importedHistoryEntries: historyOutcome.imported,
 					warnings: mergeWarnings([
@@ -1462,6 +1463,9 @@ export function isAntiBotCookie(name: string): boolean {
 	return ANTI_BOT_COOKIE.test(name);
 }
 
+const GOOGLE_DOMAIN = /(?:^|\.)google\.com$/;
+const GOOGLE_BROWSER_COOKIES = new Set(["SIDCC", "__Secure-1PSIDCC", "__Secure-3PSIDCC", "__Secure-STRP", "AEC"]);
+
 function normalizeCookieRows(
 	rows: Array<Record<string, unknown>>,
 	now: Date,
@@ -1469,7 +1473,7 @@ function normalizeCookieRows(
 	const cookies: ImportedCookie[] = [];
 	let expired = 0;
 	let invalid = 0;
-	let antiBot = 0;
+	let browserBound = 0;
 	for (const row of rows) {
 		const domain = stringValue(row.domain).trim().toLowerCase();
 		const hostname = domain.replace(/^\.+/, "");
@@ -1483,8 +1487,8 @@ function normalizeCookieRows(
 			invalid += 1;
 			continue;
 		}
-		if (isAntiBotCookie(name)) {
-			antiBot += 1;
+		if (isAntiBotCookie(name) || (GOOGLE_DOMAIN.test(hostname) && GOOGLE_BROWSER_COOKIES.has(name))) {
+			browserBound += 1;
 			continue;
 		}
 		const expirationDate = typeof row.expires === "number" && Number.isFinite(row.expires) && row.expires > 0 ? row.expires : undefined;
@@ -1518,7 +1522,7 @@ function normalizeCookieRows(
 	const warnings: BrowserImportWarning[] = [];
 	if (expired > 0) warnings.push({ code: "expired-cookies-skipped", count: expired });
 	if (invalid > 0) warnings.push({ code: "invalid-cookies-skipped", count: invalid });
-	return { cookies, skipped: expired + invalid + antiBot, warnings };
+	return { cookies, skipped: expired + invalid + browserBound, warnings };
 }
 
 function readFirefoxHistory(file: string): { history: BrowserHistoryEntry[]; warnings: BrowserImportWarning[] } {
@@ -1693,19 +1697,29 @@ function booleanValue(value: unknown): boolean {
 	return value === true || value === 1 || value === 1n;
 }
 
-function dedupeCookies(cookies: ImportedCookie[]): { cookies: ImportedCookie[]; truncated: number } {
+function dedupeCookies(profiles: ImportedCookie[][]) {
 	const byKey = new Map<string, ImportedCookie>();
-	for (const cookie of cookies) {
-		// profileIds order is user-selected order. For an identity collision,
-		// retain the first selected profile's cookie rather than silently mixing
-		// account state based on expiration timestamps.
-		if (!byKey.has(cookie.dedupeKey)) byKey.set(cookie.dedupeKey, cookie);
+	let skipped = 0;
+	// Gmail and Google sign-in share a session across hosts. Prefer the first signed-in profile.
+	const isGoogleCookie = (cookie: ImportedCookie) => GOOGLE_DOMAIN.test(cookie.domain ?? new URL(cookie.url).hostname);
+	const googleProfile = profiles.find((cookies) => cookies.some((cookie) =>
+		cookie.domain === ".google.com" && cookie.value && /^(?:SID|__Secure-[13]PSID)$/.test(cookie.name ?? ""),
+	)) ?? profiles.find((cookies) => cookies.some(isGoogleCookie));
+	for (const cookies of profiles) {
+		for (const cookie of cookies) {
+			if (cookies !== googleProfile && googleProfile && isGoogleCookie(cookie)) {
+				skipped += 1;
+				continue;
+			}
+			if (!byKey.has(cookie.dedupeKey)) byKey.set(cookie.dedupeKey, cookie);
+		}
 	}
 	const unique = [...byKey.values()].sort(
 		(a, b) => (b.expirationDate ?? 0) - (a.expirationDate ?? 0) || a.dedupeKey.localeCompare(b.dedupeKey),
 	);
 	return {
 		cookies: unique.slice(0, BROWSER_IMPORT_MAX_COOKIES),
+		skipped,
 		truncated: Math.max(0, unique.length - BROWSER_IMPORT_MAX_COOKIES),
 	};
 }

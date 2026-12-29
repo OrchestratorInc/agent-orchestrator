@@ -176,6 +176,8 @@ function setupBridge() {
 		historySuggestions: vi.fn(async () => []),
 		historyFavicon: vi.fn(async () => undefined),
 		userBrowser: vi.fn(async () => ({ name: "Chrome", chrome: true })),
+		cookieTarget: vi.fn(),
+		clearSiteCookies: vi.fn(),
 		openInUserBrowser: vi.fn(async () => ({ name: "Chrome", chrome: true })),
 		captureScreenshot: vi.fn(async () => undefined),
 		downloads: {

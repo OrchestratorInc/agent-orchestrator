@@ -610,6 +610,14 @@ async function run(): Promise<void> {
 		assert.equal((getTabs(sender, viewId) as BrowserTabsState).tabs.length, 2);
 		process.stdout.write("browser popup handle, cross-origin messaging, shared browser profile and self-close integration passed\n");
 
+		const cookies = opener.session.cookies;
+		await cookies.set({ url: fixtureURL, name: "local", value: "test" });
+		await cookies.set({ url: popupURL, name: "popup", value: "test" });
+		const target = await ipcHandlers.get("browser:cookieTarget")!(sender, viewId);
+		await ipcHandlers.get("browser:clearSiteCookies")!(sender, target);
+		assert.equal((await cookies.get({ url: fixtureURL, name: "local" })).length, 0);
+		assert.equal((await cookies.get({ url: popupURL, name: "popup" })).length, 1);
+
 		host.destroyAll();
 		const opened: string[] = [];
 		const linkHost = createBrowserViewHost({

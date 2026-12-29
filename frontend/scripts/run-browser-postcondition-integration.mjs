@@ -53,7 +53,7 @@ try {
 	await build({
 		configFile: false,
 		logLevel: "error",
-		ssr: { noExternal: ["ws"] },
+		ssr: { noExternal: ["ws", "tldts", "tldts-core"] },
 		build: {
 			emptyOutDir: true,
 			outDir: outputDirectory,
