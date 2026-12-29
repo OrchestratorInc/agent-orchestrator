@@ -81,14 +81,15 @@ function SavedTerminalScreen({ saved, onFullScreen }: { saved: SavedTerminal; on
 			term.resize(Math.min(saved.cols || DEFAULT_COLS, Math.max(2, Math.floor(host.clientWidth / cell.width))), Math.max(1, Math.floor(host.clientHeight / cell.height)));
 		};
 		let observer: ResizeObserver | undefined;
-		term.write(Uint8Array.from(atob(saved.data ?? ""), (char) => char.charCodeAt(0)), () => {
+		term.write(Uint8Array.from(atob(saved.data ?? ""), (char) => char.charCodeAt(0)), () => queueMicrotask(() => {
+			// Not in the callback itself: a resize there makes xterm write the same output again.
 			if (termRef.current !== term) return;
 			onFullScreen(term.buffer.active.type === "alternate");
 			fit();
 			term.scrollToBottom();
 			observer = new ResizeObserver(fit);
 			observer.observe(host);
-		});
+		}));
 		return () => {
 			observer?.disconnect();
 			termRef.current = null;
@@ -100,7 +101,7 @@ function SavedTerminalScreen({ saved, onFullScreen }: { saved: SavedTerminal; on
 		if (termRef.current) termRef.current.options.theme = buildTerminalThemes()[theme];
 	}, [theme]);
 	return (
-		<div className="h-full overflow-hidden bg-terminal-opaque p-3">
+		<div className="terminal-surface h-full overflow-hidden bg-terminal-opaque p-3">
 			<div ref={hostRef} role="document" aria-label={t("projectBots.chat.savedTerminal")} className="h-full overflow-hidden" />
 		</div>
 	);
