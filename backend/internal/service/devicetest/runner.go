@@ -59,8 +59,9 @@ type Runner struct {
 	TrustedArtifactHost string
 	HTTPClient          *http.Client
 
-	mu   sync.Mutex
-	runs map[string]*run
+	mu           sync.Mutex
+	runs         map[string]*run
+	precancelled map[string]bool
 }
 
 type run struct {
@@ -76,9 +77,10 @@ type run struct {
 
 func NewRunner(android, ios Platform) *Runner {
 	return &Runner{
-		Android: android,
-		IOS:     ios,
-		runs:    make(map[string]*run),
+		Android:      android,
+		IOS:          ios,
+		runs:         make(map[string]*run),
+		precancelled: make(map[string]bool),
 	}
 }
 
@@ -105,6 +107,12 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		default:
 			return Status{Running: true}, nil
 		}
+	}
+
+	if r.precancelled[req.RequestID] {
+		delete(r.precancelled, req.RequestID)
+		r.mu.Unlock()
+		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "request revoked before start"}}, nil
 	}
 
 	if !req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt) {
@@ -199,6 +207,9 @@ func (r *Runner) removeRun(requestID string) {
 func (r *Runner) CancelTest(requestID string) {
 	r.mu.Lock()
 	rn, ok := r.runs[requestID]
+	if !ok {
+		r.precancelled[requestID] = true
+	}
 	r.mu.Unlock()
 	if ok {
 		rn.cancelled.Store(true)

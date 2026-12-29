@@ -1210,3 +1210,60 @@ func TestCancelDuringDownloadBeforeInstall(t *testing.T) {
 		t.Fatal("cancelled download should not pass")
 	}
 }
+
+func TestCancelBeforeStartRejectsLateStart(t *testing.T) {
+	runner := NewRunner(&fakePlatform{runResult: Result{Passed: true, Summary: "should not run"}}, nil)
+	reqID := "00000000-0000-0000-0000-000000000060"
+
+	runner.CancelTest(reqID)
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Cancelled {
+		t.Fatal("start after pre-cancel should report cancelled")
+	}
+	if status.Result == nil || status.Result.Passed {
+		t.Fatal("pre-cancelled start should not pass")
+	}
+	if !strings.Contains(status.Result.Summary, "revoked before start") {
+		t.Fatalf("summary = %q, want 'revoked before start'", status.Result.Summary)
+	}
+}
+
+func TestCancelBeforeStartThenSecondStartWorks(t *testing.T) {
+	runner := NewRunner(&fakePlatform{runResult: Result{Passed: true, Summary: "ok"}}, nil)
+	reqID1 := "00000000-0000-0000-0000-000000000061"
+	reqID2 := "00000000-0000-0000-0000-000000000062"
+
+	runner.CancelTest(reqID1)
+
+	status, _ := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID1, Platform: "android", DeviceID: "serial-X",
+		BuildRef: "build-1", TestPlan: "com.test/runner",
+	})
+	if !status.Cancelled {
+		t.Fatal("first request should be pre-cancelled")
+	}
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID2, Platform: "android", DeviceID: "serial-X",
+		BuildRef: "build-1", TestPlan: "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Cancelled {
+		t.Fatal("second unrelated request should not be cancelled")
+	}
+	if !status.Running {
+		t.Fatal("second request should be running")
+	}
+}
