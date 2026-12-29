@@ -438,12 +438,10 @@ func TestRenameWhileRegisteringASavedFileKeepsTheArtifact(t *testing.T) {
 	}
 
 	files, err := h.cap.Track(h.ctx, h.sess, rows)
-	if err != nil || len(files) != 2 {
-		t.Fatalf("Track = %+v, %v", files, err)
+	if err != nil || len(files) != 2 || files[0].Path != "report.html" || files[1].Path != "shot.png" {
+		t.Fatalf("Track = %+v, %v, want report.html and shot.png", files, err)
 	}
-	for _, file := range files {
-		if !file.Registered || (file.Path == "report.html" && file.ID != before.ID) {
-			t.Fatalf("file = %+v, want it registered and report.html to keep ID %s", file, before.ID)
-		}
+	if files[0].ID != before.ID || !files[0].Registered || !files[1].Registered {
+		t.Fatalf("files = %+v, want both registered and report.html to keep ID %s", files, before.ID)
 	}
 }
