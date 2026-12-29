@@ -73,6 +73,10 @@ export function createBrowserControl(onChange: (sessionId: string, fresh: boolea
     /** The person gives the browser back. With `holdId`, only that hold ends. */
     giveBack: (sessionId: string, holdId?: string): void => end(sessionId, "returned", holdId),
     /** The session's browser closed: anyone waiting stops waiting. */
-    close: (sessionId: string): void => end(sessionId, "closed"),
+    close(sessionId: string): void {
+      end(sessionId, "closed");
+      agentTurns.delete(sessionId);
+      lastHolds.delete(sessionId);
+    },
   };
 }

@@ -34,4 +34,17 @@ describe("createBrowserControl", () => {
     control.close("s1");
     await expect(hold.ended).resolves.toBe("closed");
   });
+
+  it("forgets a closed session that nobody held", () => {
+    const control = createBrowserControl(() => undefined);
+    const before = control.agentSignal("s1");
+    control.take("s1");
+    control.giveBack("s1");
+    control.close("s1");
+    expect(control.claimReturn("s1")).toBeUndefined();
+    const signal = control.agentSignal("s1");
+    expect(signal).not.toBe(before);
+    control.close("s1");
+    expect(control.agentSignal("s1")).not.toBe(signal);
+  });
 });

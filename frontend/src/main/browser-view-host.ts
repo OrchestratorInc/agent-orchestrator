@@ -529,7 +529,7 @@ export function createBrowserViewHost(
     control.take(sessionId);
     control.touch(sessionId, entry.tabId);
   };
-  // The run binds to the tab in front before it opens its own, so a tab counts once the agent moves to it or ends there.
+  // The run binds to the tab in front before it opens its own, so a tab counts once the agent asks for it, sends it a command, moves to it or ends there.
   const recordTurnTab = (session: BrowserSessionEntry, tabId: string | undefined): void => {
     if (!tabId) return;
     (session.turnTabIds ??= new Set()).add(tabId);
@@ -1140,7 +1140,9 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
-    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry));
+    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry), () => {
+      if (session.agentBrowserCommands > 0) (session.turnTabIds ??= new Set()).add(entry.tabId);
+    });
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
       () =>

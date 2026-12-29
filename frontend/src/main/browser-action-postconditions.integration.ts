@@ -1392,6 +1392,29 @@ async function run(): Promise<void> {
 				assert.equal(fetchRes.output.trim(), "200 cookie:sid=local\n200 cookie:none", JSON.stringify(fetchRes));
 				process.stdout.write("REPL fetch() reaches 127.0.0.1 and sends no cookies to a non-local host passed\n");
 				await clickHost.execute("repl-e2e-limits", "__destroy-session");
+
+				// A person's click on their own front tab, during a turn's first script.
+				const person = { sender: shellWebContents };
+				for (const [label, code, takes] of [
+					["opens only its own tab", `await openTab(${JSON.stringify(limitsUrl)});`, false],
+					["attached that tab", "await attachActiveBrowserTab();", true],
+					["used that tab as page", "await page.title();", true],
+				] as const) {
+					const sessionId = `repl-e2e-takeover-${takes}-${label.length}`;
+					const { viewId } = (await ipcHandlers.get("browser:ensure")!(person, sessionId)) as { viewId: string };
+					await ipcHandlers.get("browser:navigate")!(person, { viewId, url: limitsUrl });
+					const front = activeWebContents();
+					await ipcHandlers.get("browser:agentTurns")!(person, [{ sessionId, turn: true, composer: true }]);
+					const script = clickHost.execute(sessionId, "run", { code: `${code} await sleep(1500); console.log("went on");` });
+					await new Promise((resolve) => setTimeout(resolve, 1_000));
+					front.emit("before-mouse-event", {}, { type: "mouseDown" });
+					await ipcHandlers.get("browser:agentTurns")!(person, [{ sessionId, turn: true, composer: true, userMessageAt: "2026-01-01T00:00:00Z" }]);
+					const result = (await script) as { output: string; userControl?: string };
+					assert.equal(result.userControl, takes ? "interrupted" : undefined, `${label}: ${JSON.stringify(result)}`);
+					assert.equal(result.output.includes("went on"), !takes, `${label}: ${JSON.stringify(result)}`);
+					await clickHost.execute(sessionId, "__destroy-session");
+				}
+				process.stdout.write("REPL click on the user's front tab during the first script passed\n");
 			} finally {
 				clickHost.destroyAll();
 				await clickHost.dispose();

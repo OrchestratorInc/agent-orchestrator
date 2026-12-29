@@ -11,11 +11,13 @@ function fakePage() {
   });
   const key = (key: string, more = {}) => contents.emit("before-input-event", {}, { type: "keyDown", key, ...more });
   const onPerson = vi.fn();
+  const onAgent = vi.fn();
   const agent = watchPersonInput(
     Object.assign(contents, { debugger: { sendCommand, isAttached: () => true } }) as never,
     onPerson,
+    onAgent,
   )!;
-  return { press, key, onPerson, agent };
+  return { press, key, onPerson, onAgent, agent };
 }
 
 describe("watchPersonInput", () => {
@@ -26,6 +28,14 @@ describe("watchPersonInput", () => {
     page.press();
     page.key("a");
     expect(page.onPerson).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports each command the agent sends the page, and none of the person's input", async () => {
+    const page = fakePage();
+    page.press();
+    expect(page.onAgent).not.toHaveBeenCalled();
+    await page.agent.sendCommand("Runtime.evaluate", { expression: "1" });
+    expect(page.onAgent).toHaveBeenCalledTimes(1);
   });
 
   it("still reports a person who presses while the agent's press is in flight", async () => {

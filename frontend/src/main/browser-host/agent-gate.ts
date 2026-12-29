@@ -39,14 +39,17 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedE
     const taken = control.agentSignal(sessionId);
     const started = !taken.aborted;
     let from = pageUrl(sessionId);
-    taken.addEventListener("abort", () => { from = pageUrl(sessionId); }, { once: true });
     if (started) {
+      const onTaken = () => { from = pageUrl(sessionId); };
+      taken.addEventListener("abort", onTaken, { once: true });
       const both = signal ? AbortSignal.any([signal, taken]) : taken;
       try {
         const result = await execute(sessionId, action, args, both);
         if (!taken.aborted) return result;
       } catch (error) {
         if (!taken.aborted) throw error;
+      } finally {
+        taken.removeEventListener("abort", onTaken);
       }
     }
     throwIfAborted(signal);

@@ -351,6 +351,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while selecting it");
       liveSession.agentTargetTabId = entry.tabId;
       liveSession.nativeActiveTabId = entry.tabId;
+      (liveSession.turnTabIds ??= new Set()).add(entry.tabId);
       onAgentActivityTabChange?.(liveSession, entry.tabId);
     };
     const forgetAgentTab = (liveSession: BrowserSessionEntry, targetId: string) => {

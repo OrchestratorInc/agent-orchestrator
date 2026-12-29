@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { gateAgentCommands } from "./agent-gate";
 import { createBrowserControl } from "./browser-control";
@@ -22,6 +23,12 @@ function setup(maxWaitMs = 10_000) {
 describe("gateAgentCommands", () => {
   it("runs commands while the agent has control", async () => {
     await expect(setup().gated("s1", "run", { code: "1" })).resolves.toBe("done");
+  });
+
+  it("leaves no listener behind when commands finish", async () => {
+    const { control, gated } = setup();
+    for (let i = 0; i < 3; i++) await gated("s1", "tabs", {}, new AbortController().signal);
+    expect(getEventListeners(control.agentSignal("s1"), "abort")).toHaveLength(0);
   });
 
   it("stops a running script on takeover and reports the interruption once given back", async () => {
