@@ -108,7 +108,7 @@ export type FolderSignal = {
 function FolderSignalMarks({ signal }: { signal: FolderSignal }) {
 	if (signal.marker) return <SessionStatusDot indicator={signal.marker.indicator} session={signal.marker.session} />;
 	return (
-		<span aria-hidden="true" className="relative z-[1] inline-flex shrink-0 items-center gap-1.5 px-1.5" data-folder-marks="">
+		<span aria-hidden="true" className="relative z-1 inline-flex shrink-0 items-center gap-1.5 px-1.5" data-folder-marks="">
 			{signal.waiting > 0 ? (
 				<span className="inline-flex items-center gap-0.5" data-folder-waiting="">
 					<SessionMarkerIcon marker="input" />
