@@ -12,9 +12,13 @@ type Case struct {
 // Cases covers current runs and unfinished checks.
 func Cases() []Case {
 	failed := run("lint", "FAILURE", 1, 1)
+	failedAgain := run("lint", "FAILURE", 2, 1)
 	passed := run("lint", "SUCCESS", 2, 1)
 	running := run("build", "", 1, 1)
 	running["status"], running["isRequired"] = "IN_PROGRESS", false
+	cancelledGate := run("ci-ok", "CANCELLED", 1, 1)
+	replacement := run("build", "", 2, 1)
+	replacement["status"] = "IN_PROGRESS"
 	unkeyedFailure := run("lint", "FAILURE", 1, 1)
 	delete(unkeyedFailure, "checkSuite")
 	unkeyedRunning := run("build", "", 1, 1)
@@ -24,6 +28,9 @@ func Cases() []Case {
 		{"optional check running", rollup("FAILURE", failed, running), contract.CIFailing, contract.CIPending},
 		{"new run passed", rollup("FAILURE", failed, passed), contract.CIPassing, contract.CIPassing},
 		{"new attempt passed", rollup("FAILURE", failed, run("lint", "SUCCESS", 1, 2)), contract.CIPassing, contract.CIPassing},
+		{"cancelled check, new run unfinished", rollup("FAILURE", cancelledGate, replacement), contract.CIPending, contract.CIPending},
+		{"cancelled check, new run failed", rollup("FAILURE", cancelledGate, replacement, failedAgain), contract.CIFailing, contract.CIPending},
+		{"cancelled check, new run finished without it", rollup("FAILURE", cancelledGate, passed), contract.CIFailing, contract.CIFailing},
 		{"source refused, readable failure", rollup("", unkeyedFailure), contract.CIFailing, contract.CIFailing},
 		{"source refused, readable running", rollup("", unkeyedFailure, unkeyedRunning), contract.CIFailing, contract.CIPending},
 	}

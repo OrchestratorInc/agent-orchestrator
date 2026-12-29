@@ -1904,11 +1904,10 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		wantFailed []string
 	}{
 		{
-			name:       "newest cancelled gate still fails while sibling jobs rerun",
+			name:       "cancelled gate waits while sibling jobs rerun",
 			nodes:      append(slices.Clone(cancelledRun), running("Go", "lint", 10), running("Go", "backend-core (0)", 11)),
 			wantStatus: domain.PRCheckCancelled,
-			wantCI:     domain.CIFailing,
-			wantFailed: []string{"build-test"},
+			wantCI:     domain.CIPending,
 		},
 		{
 			name:       "cancelled run with no replacement fails",
