@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
@@ -13,9 +13,10 @@ const sessions = [{ id: "w1", title: "Login", kind: "worker", status: "needs_inp
 
 function render() {
 	const client = new QueryClient();
-	return renderHook(() => useNeedsYou("p1", { cloudOrgId: "org-1" }, sessions, true), {
+	const view = renderHook(() => useNeedsYou("p1", { cloudOrgId: "org-1" }, sessions, true), {
 		wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
+	return { ...view, client };
 }
 
 describe("useNeedsYou in Cloud", () => {
@@ -44,5 +45,14 @@ describe("useNeedsYou in Cloud", () => {
 		cloud.listNeedsYou.mockRejectedValue(new Error("offline"));
 		const { result } = render();
 		await waitFor(() => expect(result.current.map((item) => item.id)).toEqual(["question:w1"]));
+	});
+
+	it("adds what the session list says once the list can no longer be read", async () => {
+		const known = { id: "failed:w2", kind: "failed", sessionId: "w2", sessionName: "Theme" };
+		cloud.listNeedsYou.mockResolvedValueOnce({ items: [known] }).mockRejectedValue(new Error("offline"));
+		const { result, client } = render();
+		await waitFor(() => expect(result.current.map((item) => item.id)).toEqual(["failed:w2"]));
+		await act(() => client.invalidateQueries());
+		await waitFor(() => expect(result.current.map((item) => item.id)).toEqual(["failed:w2", "question:w1"]));
 	});
 });

@@ -73,8 +73,11 @@ export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessi
 		if (active) void queryClient.invalidateQueries({ queryKey: ["orchestrator-needs-you", owner, projectId] }, { cancelRefetch: false });
 	}, [active, owner, projectId, queryClient, sessions]);
 	const derived = cloudOrgId ? !active || (isError && !data) : data === null;
+	const stale = Boolean(cloudOrgId) && isError;
 	return useMemo(() => {
 		if (!enabled) return NONE;
-		return derived ? needsYouFromSessions(sessions) : (data ?? NONE);
-	}, [data, derived, enabled, sessions]);
+		if (derived) return needsYouFromSessions(sessions);
+		const items = data ?? NONE;
+		return stale ? [...items, ...needsYouFromSessions(sessions).filter((row) => !items.some((item) => item.sessionId === row.sessionId))] : items;
+	}, [data, derived, enabled, sessions, stale]);
 }

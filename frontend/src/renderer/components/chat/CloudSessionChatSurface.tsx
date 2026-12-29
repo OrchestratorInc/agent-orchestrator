@@ -1494,9 +1494,10 @@ export function CloudSessionChatSurface({
 }) {
 	const cloud = session.cloud;
 	useEffect(() => {
+		if (!onSelectChat) return;
 		const key = sessionUiKey(session.id);
 		const comeForward = () => {
-			if (takeSessionSearchReveal(key)) onSelectChat?.();
+			if (takeSessionSearchReveal(key)) onSelectChat();
 		};
 		comeForward();
 		return subscribeSessionSearchReveal(key, comeForward);
