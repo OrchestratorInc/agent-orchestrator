@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +17,46 @@ const statusJSON = `{
 
 func fixedRunner(out string, err error) TailscaleRunner {
 	return func(ctx context.Context, args ...string) ([]byte, error) { return []byte(out), err }
+}
+
+func TestTailscaleCommandSetsCLIModeOnDarwin(t *testing.T) {
+	t.Setenv("AO_TAILSCALE_KEEP", "kept")
+	t.Setenv("TAILSCALE_BE_CLI", "0")
+	cmd := tailscaleCommand(context.Background(), "status", "--json")
+	if cmd.Err != nil && !errors.Is(cmd.Err, exec.ErrNotFound) {
+		t.Fatal(cmd.Err)
+	}
+	if runtime.GOOS != "darwin" {
+		if cmd.Env != nil {
+			t.Fatal("non-darwin tailscale command replaced the inherited environment")
+		}
+		return
+	}
+	if got := envValue(cmd.Env, "TAILSCALE_BE_CLI"); got != "1" {
+		t.Fatalf("TAILSCALE_BE_CLI = %q, want 1", got)
+	}
+	if got := envValue(cmd.Env, "AO_TAILSCALE_KEEP"); got != "kept" {
+		t.Fatalf("AO_TAILSCALE_KEEP = %q, want kept", got)
+	}
+	n := 0
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "TAILSCALE_BE_CLI=") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("TAILSCALE_BE_CLI entries = %d, want 1", n)
+	}
+}
+
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return strings.TrimPrefix(entry, prefix)
+		}
+	}
+	return ""
 }
 
 func TestQueryTailscaleParsesNameAndCerts(t *testing.T) {

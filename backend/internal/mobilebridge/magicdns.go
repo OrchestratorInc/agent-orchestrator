@@ -3,7 +3,9 @@ package mobilebridge
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,7 +24,7 @@ type TailscaleRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 // execTailscale is the production TailscaleRunner.
 func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
-	out, err := aoprocess.CommandContext(ctx, "tailscale", args...).Output()
+	out, err := tailscaleCommand(ctx, args...).Output()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
@@ -30,6 +32,29 @@ func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	return out, err
+}
+
+func tailscaleCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := aoprocess.CommandContext(ctx, "tailscale", args...)
+	if env := tailscaleChildEnv(os.Environ()); env != nil {
+		cmd.Env = env
+	}
+	return cmd
+}
+
+func tailscaleChildEnv(inherited []string) []string {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	const key = "TAILSCALE_BE_CLI="
+	out := make([]string, 0, len(inherited)+1)
+	for _, entry := range inherited {
+		if strings.HasPrefix(entry, key) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, key+"1")
 }
 
 // TailscaleInfo is what the local daemon can tell us about this node.
