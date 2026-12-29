@@ -2356,6 +2356,10 @@ describe("Orchestrator V2 chat", () => {
 			const joined = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }, later(80, ask)], ["t4"]), { session: cloudSession });
 			expect(workingRows()).toHaveLength(1);
 			joined.unmount();
+			const hidden = show(running("t3", [wake, busy, typed("t3", "Noted privately."), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			hidden.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
