@@ -195,6 +195,31 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
+	it("keeps the count live while the inspector is hidden and warms the latest diff when shown", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		const sessionId = "hidden-inspector";
+		const key = sessionWorkspaceFilesQueryKey(sessionId);
+		queryClient.setQueryData(key, workspace([file("README.md")]));
+		const view = renderHook((visible) => useSessionWorkspaceFilesChangedCount(sessionId, undefined, visible), {
+			initialProps: false,
+			wrapper: ({ children }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		try {
+			expect(view.result.current).toBe(1);
+			const files = [file("README.md"), file("index.ts")];
+			queryClient.setQueryData(key, workspace(files, { workspaceVersion: "workspace-2" }));
+			await vi.waitFor(() => expect(view.result.current).toBe(2));
+			expect(queryClient.getQueryCache().findAll({ queryKey: ["session-workspace-diffs", sessionId] })).toHaveLength(0);
+
+			view.rerender(true);
+			const diff = sessionWorkspaceDiffsQueryKey(sessionId, "combined", ["README.md", "index.ts"], 3, false, "workspace-2");
+			await vi.waitFor(() => expect(queryClient.getQueryData(diff)).toBeDefined());
+		} finally {
+			view.unmount();
+			queryClient.clear();
+		}
+	});
+
 	it("warms matching 24-file batches and refills an evicted later batch", async () => {
 		const files = Array.from({ length: 57 }, (_, index) => file(`src/file-${index}.ts`));
 		const data = workspace(files);

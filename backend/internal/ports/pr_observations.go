@@ -16,20 +16,22 @@ var ErrSCMPRNotFound = ErrSCMNotFound
 // read it as "PR closed". Checks/Comments are observation DTOs, not persistence
 // rows; the PR Manager owns mapping them into stored domain.PullRequest rows.
 type PRObservation struct {
-	Fetched      bool
-	URL          string
-	Number       int
-	Title        string
-	SourceBranch string
-	TargetBranch string
-	Draft        bool
-	Merged       bool
-	Closed       bool
-	CI           domain.CIState
-	Review       domain.ReviewDecision
-	Mergeability domain.Mergeability
-	Checks       []PRCheckObservation
-	Comments     []PRCommentObservation
+	Fetched                  bool
+	URL                      string
+	Number                   int
+	Title                    string
+	SourceBranch             string
+	TargetBranch             string
+	Draft                    bool
+	Merged                   bool
+	Closed                   bool
+	CI                       domain.CIState
+	Review                   domain.ReviewDecision
+	Mergeability             domain.Mergeability
+	ProviderMergeable        string
+	ProviderMergeStateStatus string
+	Checks                   []PRCheckObservation
+	Comments                 []PRCommentObservation
 }
 
 // PRCheckObservation is one SCM check result on the observed PR.

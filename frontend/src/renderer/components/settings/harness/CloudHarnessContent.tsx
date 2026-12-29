@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, KeyRound } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
-import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
+import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
@@ -130,7 +130,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const selected = selectedAgentId;
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedOnEndpoint = selected ? !selectedConnected && endpointHarnesses.has(selected) : false;
-	const selectedVersion = selected ? describeCloudHarness(versions.data, selected)?.currentVersion : undefined;
+	const selectedVersion = selected ? cloudHarnessVersion(versions.data, selected) : undefined;
 	// Only a harness whose release Cloud manages has a version to report; others
 	// run whatever their image ships (AO #9201 moves this to Cloud's answer).
 	const selectedVersioned = selected ? CLOUD_VERSIONED_HARNESSES.has(selected) : false;

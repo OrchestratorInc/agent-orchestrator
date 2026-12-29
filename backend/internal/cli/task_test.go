@@ -2712,6 +2712,8 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 	}{
 		{"flag agent skips the worker role's model", taskSession{Harness: "codex", Model: "opus"}, cfg, taskStartOptions{worker: true, agent: "codex"},
 			[]string{"agent: codex (--agent)", "model: opus", "effort: agent default"}},
+		{"resolved agent differs from the flag", taskSession{Harness: "opencode-v2"}, cfg, taskStartOptions{worker: true, agent: "opencode"},
+			[]string{"agent: opencode-v2", "model: agent default", "effort: agent default"}},
 		{"project model", taskSession{Harness: "codex", Model: "sonnet"}, cfg, taskStartOptions{worker: true, agent: "codex"},
 			[]string{"agent: codex (--agent)", "model: sonnet (project model)", "effort: agent default"}},
 		{"an orchestrator may predate the settings, so it names no source", taskSession{Harness: "codex", Effort: "low"}, cfg, taskStartOptions{},

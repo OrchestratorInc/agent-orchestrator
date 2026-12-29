@@ -105,6 +105,13 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setBusy(true);
 		setFormError("");
 		try {
+			const onlyRenamed = editing?.hostId && cloudBaseUrl && !password && nextUrl === editing.url && nextLabel !== editing.label;
+			if (onlyRenamed && await aoBridge.remotes.rename(editing.url, nextLabel)) {
+				await load();
+				resetForm();
+				requestRemoteHostsRefresh();
+				return;
+			}
 			// Old saved records have no identity, so re-pair them through add.
 			const health = editing?.hostId
 				? await aoBridge.remotes.update(editing.url, {

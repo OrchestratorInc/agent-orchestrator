@@ -20,6 +20,7 @@ type AgentAuthService interface {
 	Plans(context.Context) []agentauth.Plan
 	Start(ctx context.Context, agentID string) (agentauth.StartResult, error)
 	Logout(ctx context.Context, agentID string) (agentauth.StartResult, error)
+	Connect(ctx context.Context, agentID string) (agentauth.StartResult, error)
 }
 
 // AgentUILoginService exposes background authentication without raw output or
@@ -37,7 +38,7 @@ type AgentUILoginService interface {
 type ProviderKeyService interface {
 	ProviderKeys(context.Context) ([]agentauth.ProviderKey, error)
 	SaveProviderKey(ctx context.Context, name, secret string, device bool) (agentauth.ProviderKey, error)
-	RemoveProviderKey(ctx context.Context, name string) (agentauth.ProviderKey, error)
+	RemoveProviderKey(ctx context.Context, name, expectedRevision string) (agentauth.ProviderKey, error)
 	CheckProviderKey(ctx context.Context, name, secret string) (agentauth.ProviderKeyCheck, error)
 }
 
@@ -75,6 +76,7 @@ func (c *AgentAuthController) Register(r chi.Router) {
 	r.Delete("/agents/{agent}/endpoint", c.clearEndpoint)
 	r.Post("/agents/{agent}/auth", c.start)
 	r.Post("/agents/{agent}/logout", c.logout)
+	r.Post("/agents/{agent}/connect", c.connect)
 	c.registerUILogin(r)
 }
 
@@ -253,27 +255,23 @@ func (c *AgentAuthController) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *AgentAuthController) start(w http.ResponseWriter, r *http.Request) {
-	c.startFlow(w, r, false)
+	c.startFlow(w, r, "/api/v1/agents/{agent}/auth", AgentAuthService.Start)
 }
 
 func (c *AgentAuthController) logout(w http.ResponseWriter, r *http.Request) {
-	c.startFlow(w, r, true)
+	c.startFlow(w, r, "/api/v1/agents/{agent}/logout", AgentAuthService.Logout)
 }
 
-func (c *AgentAuthController) startFlow(w http.ResponseWriter, r *http.Request, logout bool) {
+func (c *AgentAuthController) connect(w http.ResponseWriter, r *http.Request) {
+	c.startFlow(w, r, "/api/v1/agents/{agent}/connect", AgentAuthService.Connect)
+}
+
+func (c *AgentAuthController) startFlow(w http.ResponseWriter, r *http.Request, path string, start func(AgentAuthService, context.Context, string) (agentauth.StartResult, error)) {
 	if c.Svc == nil {
-		path := "/api/v1/agents/{agent}/auth"
-		if logout {
-			path = "/api/v1/agents/{agent}/logout"
-		}
 		apispec.NotImplemented(w, r, http.MethodPost, path)
 		return
 	}
-	start := c.Svc.Start
-	if logout {
-		start = c.Svc.Logout
-	}
-	result, err := start(r.Context(), chi.URLParam(r, "agent"))
+	result, err := start(c.Svc, r.Context(), chi.URLParam(r, "agent"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -331,7 +329,7 @@ func (c *AgentAuthController) removeProviderKey(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	key, err := svc.RemoveProviderKey(r.Context(), chi.URLParam(r, "name"))
+	key, err := svc.RemoveProviderKey(r.Context(), chi.URLParam(r, "name"), r.URL.Query().Get("revision"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

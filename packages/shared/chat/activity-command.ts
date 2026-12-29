@@ -44,6 +44,21 @@ export function commandCategory(text: string): CommandCategory {
 	return "run";
 }
 
+/**
+ * Parsed once per activity, like its label (`activityCommandStep`): a live run is
+ * drawn again on every step, and each draw asks for the category of all its commands.
+ */
+const activityCategories = new WeakMap<StepActivity, CommandCategory>();
+
+export function activityCommandCategory(activity: StepActivity): CommandCategory {
+	let category = activityCategories.get(activity);
+	if (!category) {
+		category = commandCategory(activity.detail?.command ?? activity.summary);
+		activityCategories.set(activity, category);
+	}
+	return category;
+}
+
 /** The command's binary, normalized so `/bin/sed` and `sed` classify alike. */
 export function commandBinaryLabel(command: string): string | undefined {
 	const trimmed = command.trim();

@@ -55,6 +55,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
+import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { CloudCpError } from "../lib/cloud-cp";
 import { CODER_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
@@ -466,7 +467,7 @@ export function CreateProjectFlow({
 					return;
 				} catch (err) {
 					setValidationScan({ path, repos: [] });
-					setError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+					setError(ipcErrorMessage(err, t("createProject.couldNotAdd")));
 					setFolderPickerOpen(true);
 					return;
 				}
@@ -480,7 +481,7 @@ export function CreateProjectFlow({
 				}
 			}
 		} catch (err) {
-			reportProjectError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+			reportProjectError(ipcErrorMessage(err, t("createProject.couldNotAdd")));
 		} finally {
 			setIsChoosingPath(false);
 		}

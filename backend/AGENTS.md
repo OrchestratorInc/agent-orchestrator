@@ -44,11 +44,11 @@ go test -race ./...              # CI runs with -race
 - Create a migration with `npm run migration:create -- <snake_case_name>` from the repo root, then append its ID and filename to `shippedMigrations` in `internal/storage/sqlite/migrate_burned_versions_test.go`. Never edit a merged one.
 - Never hand-edit `internal/storage/sqlite/gen/`. Change `queries/` or add a migration, then run `npm run sqlc`.
 - Change events come from DB triggers into `change_log`. Do not emit CDC events from store methods.
-- Status is derived at read time from `activity_state`, `is_terminated` and PR facts. Never store it.
+- Status is derived at read time from `activity_state`, `is_terminated`, open approvals and questions, and PR facts. Never store it.
 
 ## Network listeners
 
-- **Primary listener:** `127.0.0.1`, unauthenticated. The one opt-in exception is a caller that presents an agent token (`Authorization: Bearer aoa_...`, set by `AO_TOKEN`): `internal/httpd/access_gate.go` holds it to that token's grant. A caller without a token stays unlimited, and no route may come to need a token.
+- **Primary listener:** `127.0.0.1`, unauthenticated. `loopbackHostGuard` refuses any Host that is not loopback or `*.localhost`; the LAN listener shares the router without that guard. The one opt-in exception is a caller that presents an agent token (`Authorization: Bearer aoa_...`, set by `AO_TOKEN`): `internal/httpd/access_gate.go` holds it to that token's grant. A caller without a token stays unlimited, and no route may come to need a token.
 - **LAN listener ("Connect Mobile"):** binds `0.0.0.0` only while the user has enabled it, and only behind the bearer-password `authMiddleware`. It never serves the loopback-gated control routes (`/shutdown`, internal telemetry control, mobile control). Direct LAN transport is plaintext, for trusted home networks.
 - **Exactly two routes skip `authMiddleware`.** Any other needs its own ADR.
   - `GET /api/v1/identity` returns an opaque host ID and the mobile contract version, so a phone can confirm the machine before it sends a credential. Exact path, `GET` only, checked ahead of the lockout ([ADR 0003](../docs/adr/0003-unauthenticated-identity-probe.md)).

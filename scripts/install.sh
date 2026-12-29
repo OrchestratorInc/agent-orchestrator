@@ -136,7 +136,9 @@ tls_only() { # url
 }
 fetch() { # url output
 	# shellcheck disable=SC2046 # tls_only prints separate flags, no spaces in any
-	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
+	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1" || return
+	# With --retry, macOS 27's curl exits 0 on an HTTP error such as a 404, but writes no file.
+	[ -s "$2" ]
 }
 exists() { # url [max_time]: a HEAD request, nothing downloaded
 	probe_max="${2:-$NIGHTLY_PROBE_TIMEOUT}"
@@ -397,7 +399,7 @@ awk -v list="$stage/list" '
 mkdir "$stage/unpacked"
 tar -xzf "$archive" -C "$stage/unpacked"
 resources="$stage/unpacked/resources"
-for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin/node tmux/bin/tmux; do
+for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin/node; do
 	[ -f "$resources/$required" ] || die "the package is incomplete: resources/$required is missing"
 	[ -x "$resources/$required" ] || die "the package is broken: resources/$required is not executable"
 done
@@ -419,7 +421,6 @@ runs_here "$resources/daemon/ao" version
 new_version="$(printf '%s' "$ran" | awk 'NR == 1 {print $1}')"
 [ -n "$new_version" ] || die "the downloaded ao did not report a version"
 runs_here "$resources/acp-runtime/node/bin/node" --version
-runs_here "$resources/tmux/bin/tmux" -V
 
 # --- install --------------------------------------------------------------
 # Same layout as scripts/setup-self-hosted.sh, so either can upgrade the other.
@@ -455,8 +456,8 @@ ao_processes() {
 		for p in /proc/[0-9]*; do
 			exe="$(readlink "$p/exe" 2>/dev/null)" || continue
 			case "${exe##*/}" in ao|ao-*|'ao (deleted)') printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; *)
-				# The bundled tmux and Node run from a release too, and tmux outlives
-				# the daemon that started it.
+				# The bundled Node runs from a release too, and so does the tmux an
+				# older release brought, which outlives the daemon that started it.
 				case "$exe" in "$host_real"/releases/*) printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; esac ;;
 			esac
 		done
@@ -469,8 +470,8 @@ ao_processes() {
 		# proves nothing: lsof exits 1 when one process cannot be read, or nothing
 		# matches, though the rest of the scan is complete.
 		scan="$("$lsof_bin" -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || true
-		# Programs named ao, and any other (the bundled tmux and Node) that runs
-		# from a release: tmux outlives the daemon that started it.
+		# Programs named ao, and any other that runs from a release: the bundled
+		# Node, and the tmux an older release brought.
 		printf '%s\n' "$scan" | awk -v self="$$" -v releases="$host_real/releases/" '
 			/^p/ { pid = substr($0, 2); if (pid == self) seen = 1 }
 			/^c/ { cmd = substr($0, 2) }
@@ -533,8 +534,8 @@ case "$status_json" in
 esac
 
 # --- put ao on PATH (prepared now, published after the switch) ---------------
-# A small script, not a symlink: the daemon finds its Node runtime and tmux next
-# to the path it was started from, and macOS reports that path unresolved.
+# A small script, not a symlink: the daemon finds its Node runtime next to the
+# path it was started from, and macOS reports that path unresolved.
 # Through ~/.ao/host/current it also keeps working across upgrades.
 link="$BIN_DIR/ao"
 link_target="$HOST_ROOT/current/resources/daemon/ao"
@@ -691,7 +692,7 @@ if [ "$link" = "$BIN_DIR/ao" ]; then
 	fi
 fi
 
-# Sessions run in git worktrees; the package brings its own Node and tmux, not git.
+# Sessions run in git worktrees; the package brings its own Node, not git.
 command -v git >/dev/null 2>&1 || warn "git was not found. Orchestrator needs it for projects and worktrees: install git before running ao setup."
 
 printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"

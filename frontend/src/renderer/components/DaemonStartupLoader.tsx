@@ -9,7 +9,7 @@ import { useOnboardingStep } from "../lib/onboarding-telemetry";
 import type { OnboardingMissing } from "../lib/onboarding-telemetry-schema";
 
 /** Which blocking requirements are missing, as the funnel's closed names. */
-const DEPENDENCY_MISSING: Record<string, OnboardingMissing> = { git: "git", tmux: "tmux", harness: "agent" };
+const DEPENDENCY_MISSING: Record<string, OnboardingMissing> = { git: "git", harness: "agent" };
 
 /**
  * Whether first-run onboarding has not been seen yet. The dependency dialog

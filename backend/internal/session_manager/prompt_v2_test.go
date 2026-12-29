@@ -55,8 +55,12 @@ func TestV2PromptsNeverSayProject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const routineGate = "requires CI to pass on the latest push before reporting done"
+			if !strings.Contains(routine, routineGate) || strings.Contains(prompts["worker"], routineGate) {
+				t.Error("only scheduled workers should require CI before reporting their PR done")
+			}
 			prompts["routine worker"] = routine
-			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", false)
+			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", subagentRole(false, false))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -119,7 +123,7 @@ func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *t
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
-	for _, want := range []string{"A done worker stops its own monitors, so don't message it to.", "On a wake, only what you write after your last command reaches the user"} {
+	for _, want := range []string{"A done worker stops its own monitors, so don't message it to.", "End every wake with one reply after your last command."} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
 		}
@@ -127,10 +131,10 @@ func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *t
 	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
 		t.Error("the V1 orchestrator's stop-monitors rule changed")
 	}
-	if w := workerSystemPrompt(project, true, "", false, false, true, true, false); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+	if w := workerSystemPrompt(project, true, "", false, false, true, true, false, false); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
 		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
 	}
-	if w := workerSystemPrompt(project, true, "", false, false, false, false, false); !strings.Contains(w, "when the orchestrator asks") {
+	if w := workerSystemPrompt(project, true, "", false, false, false, false, false, false); !strings.Contains(w, "when the orchestrator asks") {
 		t.Error("the V1 worker's rule changed")
 	}
 }
@@ -149,6 +153,17 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 			}
 		}
 		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		for version, prompt := range []string{v1, v2} {
+			if !strings.Contains(prompt, "wait and recheck in the foreground at intervals") {
+				t.Errorf("chat=%v: V%d worker cannot confirm required results while CI is pending", chat, version+1)
+			}
+			if !strings.Contains(prompt, "unless the user explicitly requests a watcher") {
+				t.Errorf("chat=%v: V%d worker should leave monitoring to Orchestrator by default", chat, version+1)
+			}
+			if !strings.Contains(prompt, "Pending or unknown CI and reviews do not block completion") || strings.Contains(prompt, "When CI passes and your task is complete") {
+				t.Errorf("chat=%v: V%d worker should finish with checks pending", chat, version+1)
+			}
+		}
 		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
 			t.Errorf("chat=%v: V1 worker prompt changed", chat)
 		}
@@ -211,6 +226,25 @@ func TestEveryOrchestratorKeepsItsSetupToItself(t *testing.T) {
 			if strings.Contains(prompt, orchestratorv2.SetupGuard) != want {
 				t.Errorf("v2=%v %s: setup guard present = %v, want %v", v2, role, !want, want)
 			}
+		}
+	}
+}
+
+func TestWorkerPromptWaitsOnPRsByBackgroundCISetting(t *testing.T) {
+	const foreground, waiting = "wait and recheck in the foreground at intervals", "after running `ao report --waiting --note"
+	for _, v2 := range []bool{false, true} {
+		build := func(on bool) string {
+			return buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", V2: v2, BackgroundCI: on, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		}
+		if off := build(false); !strings.Contains(off, foreground) || strings.Contains(off, "pr_watch") || strings.Contains(off, "ao pr watch") {
+			t.Errorf("v2=%v: a worker without Background CI must wait in the foreground", v2)
+		}
+		on := build(true)
+		if strings.Contains(on, foreground) || !strings.Contains(on, "subscribe with `pr_watch` (or `ao pr watch --on <event>") {
+			t.Errorf("v2=%v: a worker with Background CI must subscribe instead of polling", v2)
+		}
+		if strings.Contains(on, waiting) != v2 {
+			t.Errorf("v2=%v: only a V2 worker reports --waiting before it ends its turn on a watch", v2)
 		}
 	}
 }

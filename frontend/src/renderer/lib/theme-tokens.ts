@@ -1,4 +1,4 @@
-import { contrastRatio, mixColor, relativeLuminance, withAlpha } from "./theme-color";
+import { contrastRatio, ensureContrast, mixColor, overlay, relativeLuminance, withAlpha } from "./theme-color";
 import { THEMES, type ThemeDefinition, type ThemePalette } from "./theme-palettes";
 
 type Mode = "dark" | "light";
@@ -54,6 +54,15 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode, bubble: UserBubbl
 	// and In review. Palettes have no pink role, and `p.cyan` would not do: it
 	// equals blue in Dracula and Monokai and green in Rosé Pine.
 	const validating = mixColor(p.red, p.purple, 0.5);
+	// Merged is a word as well as an icon, so it must read on every surface that
+	// carries it: cards, popovers and their hover, a selected sidebar row, and the
+	// PR tab's tinted pill. The sidebar and the centre panel swap plates by mode.
+	const [rowPlate, panelPlate] = dark ? [p.bg, p.sidebar] : [p.sidebar, p.bg];
+	const merged = ensureContrast(p.purple, (color) => [
+		p.panel, popover, p.element,
+		overlay(withAlpha(p.text, dark ? 0.11 : 0.07), rowPlate),
+		overlay(withAlpha(color, 0.15), panelPlate),
+	], 4.5, dark ? "#ffffff" : "#000000");
 	const [bubbleFill, bubbleText] = userBubble(p, mode, bubble);
 
 	return {
@@ -104,7 +113,7 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode, bubble: UserBubbl
 		"--color-status-validating": validating,
 		"--color-status-in-review": inReview,
 		"--color-status-ready": p.green,
-		"--color-status-merged": p.purple,
+		"--color-status-merged": merged,
 		"--color-project-accent-violet": p.purple,
 
 		// ANSI black collapses into the plate in terminal-themes.ts; white is the

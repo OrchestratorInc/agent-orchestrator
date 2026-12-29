@@ -1,5 +1,6 @@
 import { useNavigation, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { useEffect, useLayoutEffect } from "react";
+import { useRefreshActions } from "./useRefreshActions";
 import { StyleSheet, View } from "react-native";
 import { haptics } from "./haptics";
 import { captureMobileException } from "./sentry";
@@ -31,6 +32,7 @@ export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 	const router = useRouter();
 	const navigation = useNavigation();
 	useReportOnShow(error, "screen");
+	const recovery = useRefreshActions(retry);
 	// Header options belong to the navigator, so a header button the route set
 	// outlives it and would act on a screen that is no longer there. A successful
 	// retry remounts the route, which sets its own again.
@@ -46,10 +48,10 @@ export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 			<EmptyState
 				icon="alert-triangle"
 				title="This screen hit an unexpected error"
-				message={canGoBack ? "Try again, or go back and open it again." : "Try again, or go to the board."}
+				message={canGoBack ? "You can also go back and reopen this screen." : undefined}
 				action={
 					<View style={styles.actions}>
-						<Button title="Try again" icon="refresh-cw" variant="secondary" onPress={() => void retry()} />
+						<Button title="Try again" icon="refresh-cw" variant="secondary" loading={recovery.retrying} onPress={recovery.retry} />
 						{canGoBack ? null : <Button title="Go to board" icon="workers" variant="primary" onPress={() => router.replace("/")} />}
 					</View>
 				}
