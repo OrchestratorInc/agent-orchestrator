@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestConfigureSelectsWorkspaceCustomAgent(t *testing.T) {

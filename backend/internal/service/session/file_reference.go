@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 )
 
 // FileReferenceResolution is derived on demand. Captured code is never rewritten.
@@ -154,25 +155,10 @@ func memoizeFileReferenceRead(path func() string, readSource func(WorkspaceFileB
 	}
 }
 
-// A File-view capture is verified against one revision's text, not a diff. Its
-// top-level side may still be "old" to name the historical revision, so the rows
-// carry the capture mode.
-func isFileViewCapture(ref ports.ChatFileReference) bool {
-	if ref.Side == "file" {
-		return true
-	}
-	for _, row := range ref.Lines {
-		if row.Side != "file" {
-			return false
-		}
-	}
-	return len(ref.Lines) > 0
-}
-
 // A range is navigable only when its complete row sequence is still one
 // continuous diff interval. Independent exact matches on each side are not enough.
 func (s *Service) verifyFileReferenceDiff(ctx context.Context, id domain.SessionID, ref ports.ChatFileReference, result FileReferenceResolution, read func(WorkspaceFileBlobSide) (WorkspaceFileRevision, error)) FileReferenceResolution {
-	if isFileViewCapture(ref) || (result.State != "unchanged" && result.State != "moved") || ref.Source.Kind == "artifact" {
+	if workspacereader.IsFileViewCapture(ref) || (result.State != "unchanged" && result.State != "moved") || ref.Source.Kind == "artifact" {
 		return result
 	}
 	var patch string
@@ -204,108 +190,20 @@ func (s *Service) verifyFileReferenceDiff(ctx context.Context, id domain.Session
 	before, beforeErr := read(WorkspaceBlobBefore)
 	after, afterErr := read(WorkspaceBlobAfter)
 	if beforeErr == nil && afterErr == nil {
-		if verified, ok := resolveCapturedDiffInterval(ref, result, patch, before, after); ok {
-			return verified
+		if verified, ok := workspacereader.ResolveCapturedDiffInterval(ref, workspacereader.Resolution(result), patch, capturedFileRevision(before), capturedFileRevision(after)); ok {
+			return FileReferenceResolution(verified)
 		}
 	}
 	return changed
 }
 
-// Each side keeps its own line numbering. A recorded match wins before relocation.
+func capturedFileRevision(revision WorkspaceFileRevision) workspacereader.Revision {
+	return workspacereader.Revision{Exists: revision.Exists, Content: revision.Content, Binary: revision.Binary, Truncated: revision.Truncated}
+}
+
 func resolveCapturedFileRows(ref ports.ChatFileReference, read func(WorkspaceFileBlobSide) (WorkspaceFileRevision, error)) FileReferenceResolution {
-	if ref.Truncated {
-		return FileReferenceResolution{State: "unavailable", Reason: "truncated"}
-	}
-	// Earlier snapshots did not distinguish a unified context row from a split
-	// old-side context row. Keep their captured preview when that distinction matters.
-	if ref.Side == "old" && ref.EndSide == "" {
-		for _, row := range ref.Lines {
-			if row.Kind == "context" && row.Side == "" && row.OldNo != nil && row.NewNo != nil && *row.OldNo != *row.NewNo {
-				return FileReferenceResolution{State: "unavailable", Reason: "incomplete_source"}
-			}
-		}
-	}
-	type rowAt struct {
-		number int
-		text   string
-	}
-	groups := map[WorkspaceFileBlobSide][]rowAt{}
-	for _, row := range ref.Lines {
-		side, number := WorkspaceBlobAfter, row.NewNo
-		if row.Side == "old" || (row.Side != "new" && (row.Kind == "del" || (ref.Side == "old" && row.Kind != "add"))) {
-			side, number = WorkspaceBlobBefore, row.OldNo
-		}
-		if number == nil {
-			return FileReferenceResolution{State: "changed"}
-		}
-		groups[side] = append(groups[side], rowAt{*number, row.Text})
-	}
-	offsets := map[WorkspaceFileBlobSide]int{}
-	for _, side := range []WorkspaceFileBlobSide{WorkspaceBlobBefore, WorkspaceBlobAfter} {
-		rows := groups[side]
-		if len(rows) == 0 {
-			continue
-		}
-		revision, err := read(side)
-		if err != nil || !revision.Exists || revision.Binary || revision.Truncated {
-			return FileReferenceResolution{State: "unavailable"}
-		}
-		lines := strings.Split(strings.ReplaceAll(revision.Content, "\r\n", "\n"), "\n")
-		matches := func(offset int) bool {
-			for _, row := range rows {
-				n := row.number + offset
-				if n < 1 || n > len(lines) || lines[n-1] != row.text {
-					return false
-				}
-			}
-			return true
-		}
-		if matches(0) {
-			continue
-		}
-		// Anchor at the rarest captured row, avoiding repeated scans of common blank lines.
-		occurrences := map[string][]int{}
-		for _, row := range rows {
-			occurrences[row.text] = nil
-		}
-		for i, line := range lines {
-			if _, ok := occurrences[line]; ok {
-				occurrences[line] = append(occurrences[line], i+1)
-			}
-		}
-		anchor := rows[0]
-		for _, row := range rows {
-			if len(occurrences[row.text]) < len(occurrences[anchor.text]) {
-				anchor = row
-			}
-		}
-		count, offset := 0, 0
-		for _, position := range occurrences[anchor.text] {
-			candidate := position - anchor.number
-			if matches(candidate) {
-				count++
-				offset = candidate
-				if count > 1 {
-					return FileReferenceResolution{State: "changed", Reason: "ambiguous"}
-				}
-			}
-		}
-		if count != 1 {
-			return FileReferenceResolution{State: "changed"}
-		}
-		offsets[side] = offset
-	}
-	state := "unchanged"
-	if offsets[WorkspaceBlobBefore] != 0 || offsets[WorkspaceBlobAfter] != 0 {
-		state = "moved"
-	}
-	first, last := ref.Lines[0], ref.Lines[len(ref.Lines)-1]
-	firstSide, lastSide := WorkspaceBlobAfter, WorkspaceBlobAfter
-	if first.Side == "old" || (first.Side != "new" && (first.Kind == "del" || (ref.Side == "old" && first.Kind != "add"))) {
-		firstSide = WorkspaceBlobBefore
-	}
-	if last.Side == "old" || (last.Side != "new" && (last.Kind == "del" || (ref.Side == "old" && last.Kind != "add"))) {
-		lastSide = WorkspaceBlobBefore
-	}
-	return FileReferenceResolution{State: state, Path: ref.Path, Line: ref.Line + offsets[firstSide], EndLine: ref.EndLine + offsets[lastSide], Side: ref.Side, OldLineOffset: offsets[WorkspaceBlobBefore], NewLineOffset: offsets[WorkspaceBlobAfter]}
+	return FileReferenceResolution(workspacereader.ResolveCapturedFileRows(ref, func(side workspacereader.Side) (workspacereader.Revision, error) {
+		revision, err := read(WorkspaceFileBlobSide(side))
+		return capturedFileRevision(revision), err
+	}))
 }

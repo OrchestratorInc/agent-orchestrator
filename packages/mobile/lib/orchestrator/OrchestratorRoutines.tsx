@@ -1,16 +1,16 @@
 import { Switch } from "@expo/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { listProjectRoutines, setRoutinePaused, type OrchestratorRoutine } from "../api";
+import type { OrchestratorRoutine } from "../api";
 import { switchModifiers } from "../chat/elicitation-native-controls";
-import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
-import { Button } from "../ui";
+import { InlineBanner } from "../InlineBanner";
+import type { OrchestratorBackend } from "./backend";
 
 /** What went wrong with a routine's last run, in the desktop's words; a run that went well says nothing. */
 const WENT_WRONG: Record<string, string> = {
@@ -19,7 +19,7 @@ const WENT_WRONG: Record<string, string> = {
 };
 
 /** An orchestrator's routines, once it has any: what each does and when, and a switch that pauses it. */
-export function OrchestratorRoutines({ config, projectId }: { config: ServerConfig; projectId: string }) {
+export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnly = false }: { backend: OrchestratorBackend; projectId: string; revision?: number; readOnly?: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const { scheme } = useThemeState();
 	const [routines, setRoutines] = useState<OrchestratorRoutine[]>([]);
@@ -27,34 +27,42 @@ export function OrchestratorRoutines({ config, projectId }: { config: ServerConf
 	const [error, setError] = useState<string>();
 	const [readError, setReadError] = useState<string>();
 	const latestRead = useRef(0);
-	const read = useCallback(() => {
+	const [retrying, setRetrying] = useState(false);
+	const read = useCallback((retry = false) => {
 		const id = ++latestRead.current;
 		const isLatest = () => id === latestRead.current;
-		setReadError(undefined);
-		listProjectRoutines(config, projectId)
-			.then((next) => { if (isLatest()) setRoutines(next); })
-			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); });
+		if (!retry) setReadError(undefined);
+		setRetrying(retry);
+		backend.listRoutines(projectId)
+			.then((next) => { if (isLatest()) { setReadError(undefined); setRoutines(next); } })
+			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); })
+			.finally(() => { if (isLatest()) setRetrying(false); });
 		return () => { latestRead.current += 1; };
-	}, [config, projectId]);
-	useEffect(() => read(), [read]);
+	}, [backend, projectId]);
+	useEffect(() => read(), [read, revision]);
 	if (routines.length === 0) {
 		return readError ? (
-			<>
-				<Text style={styles.section}>Routines</Text>
-				<Text accessibilityRole="alert" style={styles.error}>{readError}</Text>
-				<Button title="Retry" variant="secondary" onPress={() => { read(); }} />
-			</>
+			<InlineBanner
+				tone="muted"
+				icon="history"
+				title="Couldn't load routines"
+				body={readError}
+				action="Retry"
+				progress={retrying ? "Loading routines…" : undefined}
+				onPress={retrying ? undefined : () => { read(true); }}
+				accessibilityRole="alert"
+			/>
 		) : null;
 	}
 
 	const show = (id: string, paused: boolean) => setRoutines((current) => current.map((routine) => (routine.id === id ? { ...routine, paused } : routine)));
 	const setPaused = async ({ id }: OrchestratorRoutine, paused: boolean) => {
-		if (saving.has(id)) return;
+		if (saving.has(id) || readOnly) return;
 		setError(undefined);
 		show(id, paused);
 		setSaving((current) => new Set(current).add(id));
 		try {
-			await setRoutinePaused(config, projectId, id, paused);
+			await backend.setRoutinePaused(projectId, id, paused);
 		} catch (cause) {
 			haptics.error();
 			show(id, !paused);
@@ -73,10 +81,10 @@ export function OrchestratorRoutines({ config, projectId }: { config: ServerConf
 						key={routine.id}
 						testID={`details-routine-${routine.id}`}
 						accessible
-						accessibilityRole="switch"
+						accessibilityRole={readOnly ? "text" : "switch"}
 						accessibilityLabel={`${routine.name}. ${routine.scheduleText}`}
-						accessibilityState={{ checked: !routine.paused }}
-						accessibilityActions={[{ name: "activate" }]}
+						accessibilityState={readOnly ? undefined : { checked: !routine.paused }}
+						accessibilityActions={readOnly ? undefined : [{ name: "activate" }]}
 						onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "activate") void setPaused(routine, !routine.paused); }}
 						style={styles.row}
 					>
@@ -85,11 +93,13 @@ export function OrchestratorRoutines({ config, projectId }: { config: ServerConf
 							<Text style={styles.schedule} numberOfLines={1}>{routine.paused ? `${routine.scheduleText} · Paused` : routine.scheduleText}</Text>
 							{wrong ? <Text style={styles.wrong}>{wrong}</Text> : null}
 						</View>
-						<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-							<InlineHost matchContents colorScheme={scheme}>
-								<Switch value={!routine.paused} onValueChange={(on) => void setPaused(routine, !on)} modifiers={switchModifiers} />
-							</InlineHost>
-						</View>
+						{readOnly ? null : (
+							<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+								<InlineHost matchContents colorScheme={scheme}>
+									<Switch value={!routine.paused} onValueChange={(on) => void setPaused(routine, !on)} modifiers={switchModifiers} />
+								</InlineHost>
+							</View>
+						)}
 					</View>
 				);
 			})}

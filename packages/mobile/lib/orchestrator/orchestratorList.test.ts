@@ -27,21 +27,29 @@ describe("orchestratorListSections", () => {
 		const linux = row("infra", "linux", null);
 		const { orchestrators, projects } = orchestratorListSections([older, linux, newer], v2);
 		expect(orchestrators.map((entry) => [entry.name, entry.preview, entry.unread, entry.look])).toEqual([
-			["release bot", "Ship tonight?", false, "violet.listener"],
-			["site bot", "Reviewed #812.", true, "violet.listener"],
+			["release bot", "Ship tonight?", undefined, "violet.listener"],
+			["site bot", "Reviewed #812.", "1", "violet.listener"],
 		]);
 		expect(projects).toEqual([linux]);
 	});
-	it("says what a busy, waiting or unstarted orchestrator is doing", () => {
+	it("shows the newest message while it works or waits, and says when its chat has none", () => {
 		const { orchestrators } = orchestratorListSections([
-			row("a", "mac", { status: "working", latestMessage: "x", activityAt: "2026-12-21T12:00:00Z" }),
-			row("b", "mac", { status: "needs_input", activityAt: "2026-12-21T11:00:00Z" }),
-			row("c", "mac", null),
-		], v2);
-		expect(orchestrators.map((entry) => [entry.preview, entry.state])).toEqual([
-			["Working", "working"],
-			["Needs your input", "needs-you"],
-			["Not started", "off"],
+			row("a", "mac", { status: "working", latestMessage: "old", activityAt: "2026-12-21T12:00:00Z" }),
+			row("b", "mac", { status: "needs_input", latestMessage: "old", activityAt: "2026-12-21T11:00:00Z" }),
+			row("c", "mac", { status: "idle", activityAt: "2026-12-21T10:00:00Z" }),
+			row("d", "mac", { status: "idle", latestMessage: "Hiii", activityAt: "2026-12-21T09:00:00Z" }),
+			row("e", "mac", null),
+		], v2, new Map([
+			['["mac","a-1"]', { text: "Where are we?", at: "2026-12-21T12:30:00Z", replies: [], truncated: false }],
+			['["mac","b-1"]', null],
+			['["mac","c-1"]', null],
+		]));
+		expect(orchestrators.map((entry) => [entry.preview, entry.state, entry.at])).toEqual([
+			["Where are we?", "working", "2026-12-21T12:30:00Z"],
+			["No messages yet", "needs-you", "2026-12-21T11:00:00Z"],
+			["No messages yet", "idle", "2026-12-21T10:00:00Z"],
+			["Hiii", "idle", "2026-12-21T09:00:00Z"],
+			["Not started", "off", null],
 		]);
 	});
 });

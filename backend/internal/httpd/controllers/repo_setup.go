@@ -192,6 +192,8 @@ func folderSetupAPIError(err error, details map[string]any, code func(string) st
 		return apierr.Conflict(code("REPO_SETUP_HAS_SECRETS"), err.Error(), map[string]any{"files": secrets.Files})
 	}
 	switch {
+	case errors.Is(err, reposetup.ErrStagingChanged):
+		return apierr.Conflict(code("REPO_SETUP_STAGING_KEPT"), err.Error(), details)
 	case errors.Is(err, reposetup.ErrFolderTooLarge):
 		return apierr.Invalid(code("REPO_FOLDER_TOO_LARGE"), err.Error(), nil)
 	case errors.Is(err, reposetup.ErrFolderNeedsConfirm):

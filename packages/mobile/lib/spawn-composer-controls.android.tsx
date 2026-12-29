@@ -63,6 +63,7 @@ export function SpawnComposerControls({
 	fast,
 	ultracode,
 	settingsTemplate,
+	accounts,
 	focused,
 	onChoosePhoto,
 	onChooseFile,
@@ -77,8 +78,6 @@ export function SpawnComposerControls({
 	onSpawn,
 	busy,
 	disabled,
-	sendLabel,
-	hideRunSettings,
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
@@ -143,7 +142,7 @@ export function SpawnComposerControls({
 			{/* The chat's pickers, over the keyboard in a window of their own. */}
 			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
 			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
-			<ModelWheelHost {...pickers.model} busy={busy} />
+			<ModelWheelHost {...pickers.model} busy={busy} accounts={accounts} />
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
@@ -161,8 +160,6 @@ export function SpawnComposerControls({
 					onSpawn={onSpawn}
 					busy={busy}
 					disabled={disabled}
-					sendLabel={sendLabel}
-					hideSettings={hideRunSettings}
 					settings={
 						<ComposerControlsRow
 							// Who runs the task: the harness's mark and the model it runs. A

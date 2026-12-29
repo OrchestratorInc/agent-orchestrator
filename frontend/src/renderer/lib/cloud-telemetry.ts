@@ -42,7 +42,7 @@ let currentOffering: { orgId?: string; orgKind: string; billingMode: string } | 
 const billedPlans = new Map<string, { plan: CloudPlan; paid: boolean; trial: boolean }>();
 /** Per hashed org id, the plan last seen, so a change can be reported across launches. */
 const LAST_PLANS_KEY = "ao.telemetry.cloudPlans";
-const PLAN_RANKS = new Map<unknown, number>([["free", 0], ["starter", 1], ["pro", 2], ["enterprise", 3]]);
+const PLAN_RANKS = new Map<unknown, number>([["free", 0], ["starter", 1], ["pro", 2], ["scale", 3], ["enterprise", 4]]);
 
 function errorCode(error: unknown): string {
 	const code = (error as { code?: unknown } | null)?.code;
@@ -181,7 +181,8 @@ export function reportCloudOffering(me: CloudCpMeResponse): void {
  * the Checkout it may start: the Settings rail (settings), Upgrade opened by a
  * plan or limit refusal (plan_refusal, limit_refusal), the chat's plan-limit
  * notice (limit_notice), the artifact share limit (artifact_limit), the free
- * hour used (free_cloud_used), or Stripe's return link (checkout_return).
+ * hour used (free_cloud_used), the Coder settings page (own_coder), or Stripe's
+ * return link (checkout_return).
  */
 export type CloudUpgradeSource =
 	| "settings"
@@ -190,6 +191,7 @@ export type CloudUpgradeSource =
 	| "limit_notice"
 	| "artifact_limit"
 	| "free_cloud_used"
+	| "own_coder"
 	| "checkout_return"
 	| "nudge";
 /** A noted source counts for a Plans page that opens within this long. */

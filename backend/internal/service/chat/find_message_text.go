@@ -2,10 +2,12 @@ package chat
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -116,6 +118,20 @@ func withoutTurnContext(text string) string {
 	return text
 }
 
+// Hide only references the renderer turns into attachment tiles.
+func findStagedReference(line string) bool {
+	path, label, named := strings.Cut(line, " (name ")
+	if !findStagedPath.MatchString(path) {
+		return false
+	}
+	if !named {
+		return true
+	}
+	encoded, closed := strings.CutSuffix(label, ")")
+	var name string
+	return closed && json.Unmarshal([]byte(encoded), &name) == nil && attachmentstore.ValidDisplayName(name)
+}
+
 func findMessageText(message domain.ConversationMessage) string {
 	source := message.Text
 	if message.Role != domain.MessageRoleUser {
@@ -134,7 +150,7 @@ func findMessageText(message domain.ConversationMessage) string {
 		}
 		valid := true
 		for _, line := range strings.Split(strings.TrimRight(source[match[2]:match[3]], "\n"), "\n") {
-			if !findStagedPath.MatchString(strings.TrimPrefix(line, "- ")) {
+			if !findStagedReference(strings.TrimPrefix(line, "- ")) {
 				valid = false
 				break
 			}

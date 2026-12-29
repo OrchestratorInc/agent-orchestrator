@@ -166,6 +166,21 @@ type DeviceStreamTuner interface {
 	SetStreamQuality(ctx context.Context, device DeviceInfo, quality DeviceStreamQuality) error
 }
 
+// DeviceABILister is implemented by a provider that can tell which processors
+// a device runs native code for ("arm64-v8a"), best first.
+type DeviceABILister interface {
+	ABIs(ctx context.Context, device DeviceInfo) ([]string, error)
+}
+
+// DeviceDevServer is implemented by a provider that can point an installed
+// debug app at a dev server on this machine. SetDevServer stops the app if it
+// runs, as the address is read when it starts. ClearDevServer undoes it, and
+// succeeds for an app that is gone.
+type DeviceDevServer interface {
+	SetDevServer(ctx context.Context, device DeviceInfo, appID string, port int) error
+	ClearDevServer(ctx context.Context, device DeviceInfo, appID string, port int) error
+}
+
 // DeviceWirelessPairer is implemented by a provider that can pair an Android
 // phone for Wireless debugging the way Android Studio does: the phone scans a
 // QR code naming a pairing service and its code, then offers that service on
@@ -338,4 +353,33 @@ type DeviceMaker interface {
 	// DeleteMade deletes the device and its data. It checks for itself that the
 	// device is there, is the one made and is off, and refuses otherwise.
 	DeleteMade(ctx context.Context, made MadeDevice) error
+}
+
+var (
+	// ErrStoredDeviceGone means no device with that id is on this machine.
+	ErrStoredDeviceGone = errors.New("the device is not there")
+	// ErrStoredDeviceRunning means the device is on and so not deleted.
+	ErrStoredDeviceRunning = errors.New("the device is running")
+)
+
+// StoredDevice is a simulator or emulator on this machine's disk, whoever
+// made it. ID is the simulator UDID or the AVD name.
+type StoredDevice struct {
+	Platform DevicePlatform
+	ID       string
+	Name     string
+	Version  string
+	Bytes    int64
+	Booted   bool
+	UsedAt   time.Time
+}
+
+// DeviceStore is implemented by a provider that can say what the simulators
+// and emulators here take on disk, and delete any of them.
+type DeviceStore interface {
+	// StoredDevices lists them all, with why a platform could not be read.
+	StoredDevices(ctx context.Context) ([]StoredDevice, map[DevicePlatform]string)
+	// DeleteStored deletes one that is off. It looks for itself, and fails with
+	// ErrStoredDeviceGone or ErrStoredDeviceRunning.
+	DeleteStored(ctx context.Context, platform DevicePlatform, id string) error
 }

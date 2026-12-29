@@ -211,7 +211,7 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 		if !before.SetUp && identity.SetUp {
 			config.SeedObjectiveRoutines(identity.ObjectiveTemplate, now)
 		}
-		config.UpdateObjectiveRoutines(before.Objective != identity.Objective, morningBrief, now)
+		config.UpdateObjectiveRoutines(before.Objective != identity.Objective || before.ObjectiveTemplate != identity.ObjectiveTemplate, morningBrief, now)
 		encoded, err := encodeConfigOver(row.Config, config)
 		if err != nil {
 			return err
@@ -222,6 +222,9 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 			// Without PR Watch nothing may keep polling or waking it for a PR, and a new objective starts with no watches
 			// of the old one.
 			_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(now.UTC()), ProjectID: id})
+		}
+		if err == nil && updated && identity.Color == "" {
+			err = saveDefaultColors(ctx, q)
 		}
 		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
 			return err

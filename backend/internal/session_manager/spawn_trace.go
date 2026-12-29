@@ -268,6 +268,7 @@ func osErrorCause(err error) string {
 
 // agentStartCause names why a terminal agent or Chat controller did not start:
 // not_logged_in, killed, binary_missing, disk_full, permission, path_too_long,
+// invalid_settings,
 // a cause the chat adapter attached itself (agent_error: the agent answered
 // the start with an error; host_failed: AO's chat host process did not come
 // up), exited, no_response, incompatible or other.
@@ -286,6 +287,14 @@ func agentStartCause(err error) string {
 	case errors.Is(err, ports.ErrAgentBinaryNotFound), errors.Is(err, exec.ErrNotFound),
 		strings.Contains(text, "executable file not found"), strings.Contains(text, "not a valid win32 application"):
 		return "binary_missing"
+	}
+	// Claude's ACP adapter refuses a start whose settings files Claude Code
+	// skipped, and a Claude Code too old for the adapter.
+	switch {
+	case strings.Contains(text, "skipped the invalid settings file"), strings.Contains(text, "skipped an invalid settings file"):
+		return "invalid_settings"
+	case strings.Contains(text, "cannot take a session's mcp servers and settings over stdin"):
+		return "incompatible"
 	}
 	if cause := osErrorCause(err); cause != "" {
 		return cause

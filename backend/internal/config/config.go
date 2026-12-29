@@ -24,10 +24,9 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
-// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
-// canvas (Developer mode) was on as the session started; the server then
-// offers the canvas tools.
-const EnvCanvas = "AO_CANVAS"
+// EnvBackgroundCI is set to "1" on a chat session's `ao mcp` server when
+// Background CI was on as the session started; the server then offers pr_watch.
+const EnvBackgroundCI = "AO_BACKGROUND_CI"
 
 // EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
 const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
@@ -635,7 +634,7 @@ var telemetryEnvKeys = []string{
 
 // ScrubTelemetryEnv removes the telemetry export variables from the process
 // environment after Load has consumed them. Every child the daemon starts
-// (tmux and pty shells, ACP agents, git) inherits os.Environ(), so without this
+// (terminal shells, ACP agents, git) inherits os.Environ(), so without this
 // an agent working on the AO repo that boots a test daemon with a scratch
 // AO_DATA_DIR inherits the export settings and the host app's version, mints a
 // fresh install id, and reports to the production PostHog project as a new

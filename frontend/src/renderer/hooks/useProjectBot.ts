@@ -1,17 +1,21 @@
-import { useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useRef } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
+import { apiErrorCode } from "../lib/api-client";
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
+import { sendOrchestratorMode } from "../lib/orchestrator-mode-hosts";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
+import { type Settings, settingsQueryKey } from "./useSettings";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
@@ -75,11 +79,37 @@ export function useProjectRepos(projectId: string, target: OrchestratorTarget = 
 				const { repositories } = await client.listProjectRepositories(target.cloudOrgId, projectId);
 				return repositories.map(cloudProjectRepo);
 			}
-			const { data, error } = await clientForSessionHost(target.hostId).GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
-			if (error) throw error;
-			return data.repos ?? [];
+			return daemonProjectRepos(projectId, target.hostId);
 		},
 		enabled: enabled && Boolean(projectId),
+	});
+}
+
+async function daemonProjectRepos(projectId: string, hostId?: string): Promise<ProjectRepo[]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
+	if (error) throw error;
+	return data.repos ?? [];
+}
+
+export type RepoFolder = { path: string; name: string };
+
+const NO_REPO_FOLDERS: RepoFolder[] = [];
+
+function addedRepoFolders(results: readonly { data?: ProjectRepo[]; isPending: boolean }[]): RepoFolder[] {
+	// All at once, so a row never moves or changes the default under the person.
+	if (results.some((result) => result.isPending)) return NO_REPO_FOLDERS;
+	return results.flatMap((result) => (result.data ?? []).flatMap((repo) => (repo.origin === "added" && repo.sourcePath ? [{ path: repo.sourcePath, name: repo.name }] : [])));
+}
+
+/** The folders a machine's V2-made orchestrators took as repos: their own project folder is Orchestrator's. */
+export function useOrchestratorRepoFolders(workspaces: readonly WorkspaceSummary[], hostId?: string, exceptProjectId?: string): RepoFolder[] {
+	const ids = useMemo(
+		() => workspaces.filter((workspace) => workspace.rootManaged && workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== exceptProjectId).map((workspace) => workspace.id),
+		[workspaces, hostId, exceptProjectId],
+	);
+	return useQueries({
+		queries: ids.map((id) => ({ queryKey: projectReposQueryKey(id, { hostId }), queryFn: () => daemonProjectRepos(id, hostId) })),
+		combine: addedRepoFolders,
 	});
 }
 
@@ -141,12 +171,21 @@ function ensureChatRetryDelay(attempt: number, error: unknown): number {
 	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
 }
 
+/** Read from the host itself: this window's list may predate one another computer started. */
+async function hostRunsOrchestrator(hostId: string, projectId: string, signal: AbortSignal): Promise<boolean> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions", { params: { query: { project: projectId, orchestratorOnly: true, active: true } }, signal });
+	if (error) throw error;
+	return (data.sessions ?? []).some((session) => session.provisionState !== "failed");
+}
+
 /**
  * Brings the project's orchestrator to Chat and keeps asking while a switch
  * runs or the orchestrator is busy. The daemon (or the control plane) does
  * the work; asking again joins a switch already under way. A cloud project
  * that names no orchestrator agent starts one on the agent cloud
- * orchestrators prefer.
+ * orchestrators prefer. With switchToV2 the project, or the self-hosted
+ * machine it is on, is put in V2 first: an orchestrator that starts in V1
+ * never says hello. A machine where one already runs keeps its mode.
  */
 export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
 	const queryClient = useQueryClient();
@@ -183,6 +222,14 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				}
 				return result;
 			}
+			const opened = `${orchestratorTargetKey(target)}/${projectId}`;
+			if (switchToV2 && target.hostId && switched.current !== opened) {
+				const { hostId } = target;
+				const stillWanted = async (signal: AbortSignal) =>
+					!(await hostRunsOrchestrator(hostId, projectId, signal)) && queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v1";
+				if (await sendOrchestratorMode(hostId, "v2", stillWanted)) void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
+				switched.current = opened;
+			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
 			if (error) throw error;
 			if (data.state === "ready") void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
@@ -203,7 +250,19 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
  * A new orchestrator's name, look token and, when one was picked or written, its objective. A picked ready objective
  * keeps its setup even when the user adds to its text.
  */
-export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+/** The agent a new orchestrator runs on, with the model (or launch mode) and effort it starts with; empty ones are the agent's own. */
+export type OrchestratorAgentPick = { harness: string; model: string; mode: string; effort: string };
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; agent?: OrchestratorAgentPick };
+
+/** A project config's orchestrator role for the picked agent, sending only what was set. */
+export function orchestratorRoleConfig(agent: OrchestratorAgentPick, cloud = false) {
+	const agentConfig = {
+		...(agent.model ? { model: agent.model } : {}),
+		...(agent.mode && !cloud ? { mode: agent.mode } : {}),
+		...(agent.effort ? { effort: agent.effort } : {}),
+	};
+	return { agent: agent.harness, ...(Object.keys(agentConfig).length ? { agentConfig } : {}) };
+}
 
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
@@ -213,13 +272,15 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
-			const template = objectiveTemplate ? { objectiveTemplate } : {};
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
-				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
+		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
+			const create = (template: { objectiveTemplate?: string }) => clientForSessionHost(hostId).POST("/api/v1/projects", {
+				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) }, ...(agent ? { orchestrator: orchestratorRoleConfig(agent) } : {}) } },
 			});
-			if (error) throw error;
-			return data.project.id;
+			let answer = await create(objectiveTemplate ? { objectiveTemplate } : {});
+			// A host on an older version refuses the template field before making anything; it still takes the objective.
+			if (objective && objectiveTemplate && apiErrorCode(answer.error) === "INVALID_JSON") answer = await create({});
+			if (answer.error) throw answer.error;
+			return answer.data.project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 	});
@@ -234,7 +295,7 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(orgId));
 	return useMutation({
-		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 			let template = {};
 			if (objective && objectiveTemplate) {
@@ -242,7 +303,7 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 				const me = await client.me();
 				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
 			}
-			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}), ...(agent ? { config: { orchestrator: orchestratorRoleConfig(agent, true) } } : {}) });
 			return project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),

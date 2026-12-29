@@ -105,6 +105,8 @@ type sessionDTO struct {
 	StatusReadiness string `json:"statusReadiness,omitempty"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
+	// StartedByUser marks, on a subagent, a chat the user opened in a tab.
+	StartedByUser bool `json:"startedByUser,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
@@ -170,7 +172,9 @@ func (c *commandContext) sessionURL(ctx context.Context, id string) string {
 }
 
 type deleteSessionResponse struct {
-	SessionID string `json:"sessionId"`
+	SessionID   string        `json:"sessionId"`
+	ClosedLinks []deletedLink `json:"closedLinks,omitempty"`
+	LiveLinks   []deletedLink `json:"liveLinks,omitempty"`
 }
 
 // killSessionRequest names the AO session running the command, so the session
@@ -741,10 +745,18 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
-	return writeClaimPRResult(cmd, res, opts.review)
+	asked := ""
+	if c.daemonHosted() {
+		asked = resolvedRef
+	}
+	return writeClaimPRResult(cmd, res, opts.review, asked)
 }
 
 func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (projectDetails, error) {
+	if c.host != "" && c.daemonHosted() {
+		defer func(host string) { c.host = host }(c.host)
+		c.host = ""
+	}
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
 		return projectDetails{}, err
@@ -752,9 +764,13 @@ func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (pr
 	return res.Project, nil
 }
 
-func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool) error {
+func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool, asked string) error {
 	out := cmd.OutOrStdout()
-	if len(res.PRs) == 0 {
+	if len(res.PRs) == 0 && asked != "" {
+		if _, err := fmt.Fprintf(out, "asked session %s to claim PR %s; it runs the claim itself\n", res.SessionID, asked); err != nil {
+			return err
+		}
+	} else if len(res.PRs) == 0 {
 		if _, err := fmt.Fprintf(out, "session %s claimed PR\n", res.SessionID); err != nil {
 			return err
 		}
@@ -1072,8 +1088,21 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 			return err
 		}
 	}
+	var links []linkToClose
+	closesLinks := opts.deleteArtifacts && !c.onCloud() && !c.dryRun
+	if closesLinks {
+		var err error
+		if links, err = c.linksToClose(ctx, id); err != nil {
+			return err
+		}
+	}
 	out := cmd.OutOrStdout()
 	if !opts.yes {
+		if len(links) > 0 {
+			if _, err := fmt.Fprintf(out, "Its published links stop opening too:%s\n", listLinks(links)); err != nil {
+				return err
+			}
+		}
 		what := " and its history"
 		if opts.deleteArtifacts {
 			what = ", its history and its artifact files"
@@ -1085,6 +1114,17 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 		if !confirmed {
 			_, err := fmt.Fprintln(out, "aborted")
 			return err
+		}
+		if closesLinks {
+			shown := links
+			if links, err = c.linksToClose(ctx, id); err != nil {
+				return err
+			}
+			if added := linksNotIn(links, shown); len(added) > 0 {
+				if _, err := fmt.Fprintf(out, "Published since you were asked, so these links stop opening too:%s\n", listLinks(added)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	params := url.Values{}
@@ -1100,11 +1140,20 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	if err := c.deleteJSON(ctx, apiPath("sessions/"+url.PathEscape(id), params), &res); err != nil {
 		return err
 	}
+	closed, live, liveErr := c.closeLinks(ctx, id, links)
+	res.ClosedLinks, res.LiveLinks = deletedLinks(closed), deletedLinks(live)
 	if opts.json {
-		return writeJSON(out, res)
+		return cmp.Or(writeJSON(out, res), liveErr)
 	}
-	_, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID)
-	return err
+	if _, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID); err != nil {
+		return err
+	}
+	if len(closed) > 0 {
+		if _, err := fmt.Fprintf(out, "Unpublished its links:%s\n", listLinks(closed)); err != nil {
+			return err
+		}
+	}
+	return liveErr
 }
 
 // restorePicks are the model and effort a restore relaunches on in place of
@@ -1150,9 +1199,17 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 }
 
 func (c *commandContext) postRestore(ctx context.Context, id string, picks restorePicks) (restoreSessionResponse, error) {
-	var res restoreSessionResponse
-	err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res)
-	return res, err
+	var res struct {
+		restoreSessionResponse
+		OK bool `json:"ok"`
+	}
+	if err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res); err != nil {
+		return restoreSessionResponse{}, err
+	}
+	if !res.OK || res.SessionID != id || res.Session.ID != id || res.Session.IsTerminated || res.Session.ProvisionState == "failed" {
+		return restoreSessionResponse{}, fmt.Errorf("restore of session %s was not confirmed. Check %s before retrying", id, c.sessionGetCommand(id))
+	}
+	return res.restoreSessionResponse, nil
 }
 
 func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {

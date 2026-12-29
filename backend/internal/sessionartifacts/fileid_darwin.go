@@ -11,7 +11,7 @@ import (
 
 // quickIdentity is the device, inode and birth time in info; macOS reports
 // all three from one stat.
-func quickIdentity(info fs.FileInfo) domain.FileIdentity {
+func quickIdentity(_ string, info fs.FileInfo) domain.FileIdentity {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return domain.FileIdentity{}
@@ -23,6 +23,6 @@ func quickIdentity(info fs.FileInfo) domain.FileIdentity {
 	}
 }
 
-func fullIdentity(_ string, info fs.FileInfo) domain.FileIdentity {
-	return quickIdentity(info)
+func fullIdentity(path string, info fs.FileInfo) domain.FileIdentity {
+	return quickIdentity(path, info)
 }

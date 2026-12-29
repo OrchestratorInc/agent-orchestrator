@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createReplyPacer, receiveReplyText, stepReplyPacer } from "./replyPacer";
-import { glideStep, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor } from "./timelineScroll";
+import { contentEnd, glideStep, heldAtEnd, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor, withinEnd } from "./timelineScroll";
 
 const FRAME_MS = 1000 / 60;
 
@@ -41,6 +41,60 @@ describe("glideStep", () => {
 		// Always moving forward, never a step back, never a jump.
 		expect(Math.min(...steps.slice(1))).toBeGreaterThanOrEqual(0);
 		expect(Math.max(...steps)).toBeLessThanOrEqual(3 * FRAME_MS + 1e-9);
+	});
+
+	// A row above the screen grew by 24 as a glide ran: iOS moved the list with
+	// it, and the next step, taken from before that, put the text 24 back.
+	it("keeps the distance left when the list is moved as a row above grows", () => {
+		const at = 14393;
+		const end = contentEnd(15410, 678, -100);
+		const grown = contentEnd(15434, 678, -100);
+		expect(grown).toBe(end + 24);
+		expect(glideStep(at + 24, grown, FRAME_MS) - (at + 24)).toBeCloseTo(glideStep(at, end, FRAME_MS) - at, 6);
+	});
+});
+
+describe("contentEnd", () => {
+	it("is what does not fit on screen", () => {
+		expect(contentEnd(1000, 800, -100)).toBe(200);
+	});
+	it("never goes above where a short conversation rests, under the header", () => {
+		expect(contentEnd(500, 800, -100)).toBe(-100);
+		expect(contentEnd(750, 800, -100)).toBe(-50);
+	});
+});
+
+describe("withinEnd", () => {
+	// JS asked for the end of content that iOS had just shrunk: the glide jumped
+	// 350 past what was left and drew an empty chat for a third of a second.
+	it("steps no further than the end the content has now", () => {
+		expect(withinEnd(14088.7, 16740, contentEnd(16389.3, 678, -100))).toBeCloseTo(15711.3, 6);
+	});
+	it("leaves a step short of the end, and a glide back from past it, alone", () => {
+		expect(withinEnd(100, 150, 300)).toBe(150);
+		expect(withinEnd(400, 350, 300)).toBe(350);
+	});
+	it("goes no further past an end it is already past", () => {
+		expect(withinEnd(400, 450, 300)).toBe(400);
+	});
+});
+
+describe("heldAtEnd", () => {
+	// Recorded on an iPhone as rows above shrank by 704: iOS pulled the list back 700 to
+	// its new end, then moved it 704 more, so the text dropped 700 until a glide brought it back.
+	it("undoes the part of a shrink iOS counts twice", () => {
+		const before = 27391;
+		const end = contentEnd(27647, 956, -100);
+		expect(heldAtEnd(25987, before - end, end)).toBe(before - 704);
+	});
+	it("never goes past the end, and leaves a list already there alone", () => {
+		expect(heldAtEnd(250, 100, 300)).toBe(300);
+		expect(heldAtEnd(300, 100, 300)).toBe(300);
+	});
+	// Recorded on a simulator: the height comes as a 32-bit float, so a list at its end reads just short of it.
+	it("leaves a list at its end alone when the height is rounded", () => {
+		const offset = 14242.666666666666;
+		expect(heldAtEnd(offset, 300, contentEnd(Math.fround(15000.666666666666), 758, 0))).toBe(offset);
 	});
 });
 

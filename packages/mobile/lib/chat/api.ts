@@ -1,3 +1,4 @@
+import type { BotMention } from "./botMentions";
 import { fetch as expoFetch } from "expo/fetch";
 import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions, SESSION_SWITCH_TIMEOUT_MS } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
@@ -22,6 +23,7 @@ import type {
 	DecisionOption,
 	TurnSettings,
 } from "./types";
+import { readInputResponse } from "./inputResponse";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import { parseSseFrame, readSseFrameSeq, takeSseFrames, type ConversationEvent } from "./sse";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
@@ -133,7 +135,7 @@ type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns">
 	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
 };
 
-export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[] };
+export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[]; botMentions?: BotMention[]; continuation?: boolean };
 export type SendMessageResult = { turnId?: string; providerTurnId?: string; state?: string; duplicate: boolean };
 
 export async function getConversationPage(
@@ -148,6 +150,17 @@ export async function getConversationPage(
 		cfg,
 		`${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`,
 	);
+	return toSnapshot((await res.json()) as WireSnapshot);
+}
+
+/** The daemon's smallest command-output cap: only a tail's messages are read. */
+const TAIL_OUTPUT_LIMIT = 64;
+
+/** A few of a conversation's messages, without the output of the work between them. */
+export async function getConversationTail(cfg: ServerConfig, sessionId: string, limit: number, beforeSequence?: number): Promise<ConversationPage> {
+	const query = new URLSearchParams({ limit: String(limit), outputLimit: String(TAIL_OUTPUT_LIMIT) });
+	if (beforeSequence !== undefined) query.set("beforeSequence", String(beforeSequence));
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`);
 	return toSnapshot((await res.json()) as WireSnapshot);
 }
 
@@ -257,9 +270,8 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 
 /**
  * What the machine holds under a send's id: "received" (as a message or a
- * steer), "missing" when it never arrived, so sending it again cannot deliver
- * it twice, and "unknown" when the machine cannot say (an older one answers
- * every miss as uncertain). Never sends anything.
+ * steer), "missing" when it has no receipt yet, and "unknown" when it cannot
+ * say. A delayed request can still arrive after a miss. Retry under the same id.
  */
 export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
 	try {
@@ -306,6 +318,11 @@ export async function cancelQueuedConversationTurn(cfg: ServerConfig, sessionId:
 
 export async function promoteQueuedConversationTurn(cfg: ServerConfig, sessionId: string, turnId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/steer`), { method: "POST" });
+}
+
+/** Tells the daemon whether this chat's composer holds unsent text. */
+export async function reportComposerDraft(cfg: ServerConfig, sessionId: string, hasDraft: boolean): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/composer-draft"), { method: "PUT", body: JSON.stringify({ hasDraft }) }, undefined, { priority: "background" });
 }
 
 /** Sends a failed turn's prompt again, as a new turn. */
@@ -543,6 +560,14 @@ export async function resolveWorkspacePath(cfg: ServerConfig, sessionId: string,
 }
 
 export async function getWorkspacePaths(cfg: ServerConfig, sessionId: string): Promise<{ paths: string[]; truncated: boolean }> {
+	try {
+		const listed = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/paths`);
+		const body = (await listed.json()) as { paths?: string[]; truncated?: boolean };
+		return { paths: body.paths ?? [], truncated: Boolean(body.truncated) };
+	} catch (cause) {
+		if ((cause as { status?: number })?.status !== 404) throw cause;
+	}
+	// A daemon from before the list of paths alone.
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/files`);
 	const body = (await res.json()) as { files?: Array<{ path: string; status?: string }>; truncated?: boolean };
 	return { paths: (body.files ?? []).filter((file) => file.status !== "deleted").map((file) => file.path), truncated: Boolean(body.truncated) };
@@ -705,7 +730,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	// row twice, and every read compared and saved both copies.
 	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
 	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
+	const activities = (wireActivities ?? []).filter((activity) => activity.detail?.event !== "steer_returned").map((activity): ConversationActivity => {
 		const detail = (activity.detail ?? {}) as ActivityDetail;
 		return {
 			...activity,
@@ -714,6 +739,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			status: activity.status as ActivityStatus,
 			detail,
 			decisions: readDecisions(detail),
+			inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		};
 	});
 	return {

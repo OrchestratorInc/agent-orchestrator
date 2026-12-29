@@ -27,6 +27,7 @@ export function workingPhrase(step: { kind: string; icon?: StepIcon; verb?: stri
 	if (step.kind === "reasoning") return "thinking";
 	if (step.kind === "file_change") return "editing";
 	// The pull-request mark also covers reading and listing them.
-	if (step.icon === "pr") return step.verb?.startsWith("Opening") ? "openingPr" : "working";
+	if (step.icon === "pr") return /^Open(?:ing|ed) /.test(step.verb ?? "") ? "openingPr" : "working";
+	if (step.icon === "commit" && step.verb?.startsWith("View")) return "reading";
 	return (step.icon && BY_ICON[step.icon]) ?? "working";
 }
