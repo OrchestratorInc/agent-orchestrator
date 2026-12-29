@@ -63,7 +63,7 @@ export async function attachUploadFiles(key: string, maxBytes: number, embedText
 			if (slot && !live.includes(slot)) return undefined;
 			const bytes = asset.size ?? 0;
 			if (bytes > maxBytes) throw new Error(`${asset.name} is larger than ${Math.round(maxBytes / (1 << 20))} MB, the most this session takes.`);
-			const text = embedText && fits && bytes > 0 && bytes <= MAX_EMBEDDED_FILE_BYTES && EMBEDDABLE_TYPE.test(asset.mimeType ?? "")
+			const text = embedText && fits && asset.size !== undefined && bytes <= MAX_EMBEDDED_FILE_BYTES && EMBEDDABLE_TYPE.test(asset.mimeType ?? "")
 				? await fetch(asset.uri).then((response) => response.text())
 				: undefined;
 			return { id: slot?.id ?? `document-${++sequence}`, kind: "resource", name: asset.name, bytes, resource: {
