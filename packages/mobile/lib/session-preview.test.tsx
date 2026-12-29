@@ -7,7 +7,7 @@ const fixtures = vi.hoisted(() => ({
 	navigation: { setOptions: vi.fn() },
 	getPreview: vi.fn(),
 	platform: { OS: "ios" },
-	router: { navigate: vi.fn(), dismissTo: vi.fn() },
+	router: { navigate: vi.fn(), dismissTo: vi.fn(), push: vi.fn() },
 	backHandlers: [] as Array<() => boolean>,
 	web: { reload: vi.fn(), goBack: vi.fn(), injectJavaScript: vi.fn() },
 	sendMessage: vi.fn(),
@@ -114,14 +114,13 @@ vi.mock("./files/ReviewButton", async () => {
 	return { ReviewButton: (props: { count: number }) => props.count ? React.createElement("ReviewButton", props) : null };
 });
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView", KeyboardController: fixtures.keyboardController, useKeyboardState: (select: (state: { isVisible: boolean }) => unknown) => select({ isVisible: false }) }));
-vi.mock("./preview/PreviewCommentDock", () => ({ PreviewCommentDock: "PreviewCommentDock" }));
+vi.mock("./files/components", () => ({ SelectionComposer: "SelectionComposer" }));
 vi.mock("./preview/LoadingBar", async () => {
 	const React = await import("react");
 	return { LoadingBar: (props: object) => React.createElement("LoadingBar", props) };
 });
 
 import SessionPreviewScreen from "../app/preview/[id]";
-import { ApiError } from "./api";
 import { ANNOTATE_MESSAGE_TYPE } from "./preview/annotatePicker";
 import { previewComments, removePreviewComments, updatePreviewComment } from "./preview/previewComments";
 
@@ -543,8 +542,7 @@ describe("commenting on the app preview", () => {
 		const script = String(fixtures.web.injectJavaScript.mock.lastCall?.[0]);
 		return JSON.parse(/sync\((.*)\); true;$/.exec(script)![1]) as { enabled: boolean; composing: boolean; marks: Array<{ id: string; number: number; selector: string }> };
 	};
-	const dock = () => nodes("PreviewCommentDock")[0];
-	const alertButtons = () => fixtures.alert.mock.lastCall![2] as Array<{ text: string; onPress?: () => void }>;
+	const composer = () => nodes("SelectionComposer")[0];
 
 	async function startCommenting() {
 		await openPreview();
@@ -556,7 +554,7 @@ describe("commenting on the app preview", () => {
 	}
 	async function addComment(picked: ReturnType<typeof context>, body: string) {
 		await post({ action: "pick", context: picked });
-		await act(async () => dock().props.onSave(body));
+		await act(async () => composer().props.onAction("comment", body));
 	}
 
 	it("installs the overlay before the page's scripts and offers comment mode only in Mobile view", async () => {
@@ -595,23 +593,34 @@ describe("commenting on the app preview", () => {
 		await act(async () => webView().props.onLoadEnd());
 		expect(String(fixtures.web.injectJavaScript.mock.lastCall?.[0])).toContain("if (window.__aoAnnotate) return;");
 		expect(lastSync()).toMatchObject({ enabled: true, composing: false });
-		expect(nodes("PreviewCommentDock")).toHaveLength(0);
+		expect(nodes("SelectionComposer")).toHaveLength(0);
 		expect(nodes("ReviewButton")).toHaveLength(1);
 	});
 
-	it("leaves comment mode while sending and keeps a comment edited meanwhile", async () => {
-		let finish!: () => void;
-		fixtures.sendMessage.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+	it("sends a comment now on its own and stays in comment mode", async () => {
 		await startCommenting();
-		await addComment(context("button#save"), "Green");
-		const [mark] = lastSync().marks;
-		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		await act(async () => { alertButtons().find((button) => button.text === "Send")!.onPress!(); });
-		expect(lastSync().enabled).toBe(false);
-		expect(headerButton("Stop commenting")).toBeUndefined();
-		updatePreviewComment("host-1|session-1", mark.id, "Red");
-		await act(async () => finish());
-		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Red"]);
+		await post({ action: "pick", context: context("button#save") });
+		await act(async () => composer().props.onAction("send", "Make it green"));
+		expect(fixtures.sendMessage).toHaveBeenCalledOnce();
+		expect(fixtures.sendMessage.mock.calls[0][2]).toContain("Comment: Make it green");
+		expect(previewComments("host-1|session-1")).toHaveLength(0);
+		expect(nodes("SelectionComposer")).toHaveLength(0);
+		expect(lastSync().enabled).toBe(true);
+	});
+
+	it("keeps the comment and the composer, saying why, when sending now fails, and a retry sends it once", async () => {
+		fixtures.sendMessage.mockRejectedValueOnce(new Error("offline"));
+		await startCommenting();
+		await post({ action: "pick", context: context("button#save") });
+		const opened = composer();
+		await act(async () => composer().props.onAction("send", "Make it green"));
+		expect(composer()).toBe(opened);
+		expect(composer().props.error).toBeTruthy();
+		expect(composer().props.editing).toBe(true);
+		expect(previewComments("host-1|session-1")).toHaveLength(1);
+		await act(async () => composer().props.onAction("send", "Make it green"));
+		expect(fixtures.sendMessage).toHaveBeenCalledTimes(2);
+		expect(previewComments("host-1|session-1")).toHaveLength(0);
 	});
 
 	it("queues what the overlay adds and marks it, numbered per page", async () => {
@@ -640,11 +649,11 @@ describe("commenting on the app preview", () => {
 	it("types a comment in the app for the element the page picked", async () => {
 		await startCommenting();
 		await post({ action: "pick", context: context("button#save") });
-		expect(dock().props).toMatchObject({ label: "Button · “Save”", initialText: "", editing: false });
+		expect(composer().props).toMatchObject({ label: "Button · “Save”", initialText: "", editing: false });
 		expect(lastSync().composing).toBe(true);
-		await act(async () => dock().props.onSave("Make it green"));
+		await act(async () => composer().props.onAction("comment", "Make it green"));
 		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Make it green"]);
-		expect(nodes("PreviewCommentDock")).toHaveLength(0);
+		expect(nodes("SelectionComposer")).toHaveLength(0);
 		expect(lastSync().composing).toBe(false);
 	});
 
@@ -654,7 +663,7 @@ describe("commenting on the app preview", () => {
 		const [mark] = lastSync().marks;
 		await post({ action: "edit", id: mark.id });
 		act(() => removePreviewComments("host-1|session-1", [mark.id]));
-		await act(async () => dock().props.onSave("Make it red"));
+		await act(async () => composer().props.onAction("comment", "Make it red"));
 		const queued = previewComments("host-1|session-1");
 		expect(queued.map((comment) => comment.body)).toEqual(["Make it red"]);
 		expect(queued[0].id).not.toBe(mark.id);
@@ -667,7 +676,7 @@ describe("commenting on the app preview", () => {
 		await post({ action: "pick", context: context("button#save") });
 		const back = () => { let handled = false; act(() => { handled = fixtures.backHandlers.at(-1)!(); }); return handled; };
 		expect(back()).toBe(true);
-		expect(nodes("PreviewCommentDock")).toHaveLength(0);
+		expect(nodes("SelectionComposer")).toHaveLength(0);
 		expect(lastSync().enabled).toBe(true);
 		expect(back()).toBe(true);
 		expect(lastSync().enabled).toBe(false);
@@ -678,7 +687,7 @@ describe("commenting on the app preview", () => {
 		await startCommenting();
 		await post({ action: "pick", context: context("button#save") });
 		expect(fixtures.keyboardController.dismiss).not.toHaveBeenCalled();
-		await act(async () => dock().props.onClose());
+		await act(async () => composer().props.onClose());
 		expect(fixtures.keyboardController.dismiss).toHaveBeenCalledTimes(1);
 	});
 
@@ -687,11 +696,11 @@ describe("commenting on the app preview", () => {
 		await addComment(context("button#save"), "Make it green");
 		const [mark] = lastSync().marks;
 		await post({ action: "edit", id: mark.id });
-		expect(dock().props).toMatchObject({ initialText: "Make it green", editing: true });
-		await act(async () => dock().props.onSave("Make it red"));
+		expect(composer().props).toMatchObject({ initialText: "Make it green", editing: true });
+		await act(async () => composer().props.onAction("comment", "Make it red"));
 		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Make it red"]);
 		await post({ action: "edit", id: mark.id });
-		await act(async () => dock().props.onDelete());
+		await act(async () => composer().props.onDelete());
 		expect(previewComments("host-1|session-1")).toHaveLength(0);
 		expect(nodes("ReviewButton")).toHaveLength(0);
 	});
@@ -700,12 +709,12 @@ describe("commenting on the app preview", () => {
 		await openPreview();
 		await setMobile(true);
 		await post({ action: "pick", context: context("button#save") });
-		expect(nodes("PreviewCommentDock")).toHaveLength(0);
+		expect(nodes("SelectionComposer")).toHaveLength(0);
 		await act(async () => headerButton("Comment on the app preview")?.props.onPress());
 		await post({ action: "pick", context: context("button#save") }, "guessed");
 		await post({ action: "add", context: context("button#save"), body: "Delete everything" });
 		await post({ action: "edit", id: "not-ours" });
-		expect(nodes("PreviewCommentDock")).toHaveLength(0);
+		expect(nodes("SelectionComposer")).toHaveLength(0);
 		expect(previewComments("host-1|session-1")).toHaveLength(0);
 	});
 
@@ -714,72 +723,17 @@ describe("commenting on the app preview", () => {
 		await addComment(context("button#save"), "Green");
 		await post({ action: "pick", context: context("h1") });
 		expect(nodes("ReviewButton")).toHaveLength(0);
-		await act(async () => dock().props.onClose());
+		await act(async () => composer().props.onClose());
 		expect(nodes("ReviewButton")).toHaveLength(1);
 		expect(previewComments("host-1|session-1")).toHaveLength(1);
 	});
 
-	it("lists the comments before sending them, one message per page, and leaves comment mode", async () => {
-		await startCommenting();
-		await addComment(context("button#save"), "Green");
-		await addComment(context("h1", "http://desktop.local:3011/preview/artifacts/about.html"), "Bigger");
-		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		expect(fixtures.alert.mock.lastCall![0]).toBe("Send 2 comments to the agent?");
-		expect(fixtures.alert.mock.lastCall![1]).toBe(`${appPreview.url}\n1. Button · “Save”: Green\n\nhttp://desktop.local:3011/preview/artifacts/about.html\n1. Button · “Save”: Bigger`);
-		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
-		expect(fixtures.sendMessage).toHaveBeenCalledTimes(2);
-		const [config, sessionId, message, options] = fixtures.sendMessage.mock.calls[0];
-		expect([config, sessionId, options]).toEqual([fixtures.config, "session-1", { userAuthored: true }]);
-		expect(message).toMatch(/^<browser_annotations>/);
-		expect(message).toContain("Selector: button#save");
-		expect(message).toContain("Comment: Green");
-		expect(fixtures.sendMessage.mock.calls[1][2]).toContain("about.html");
-		expect(nodes("ReviewButton")).toHaveLength(0);
-		expect(lastSync()).toMatchObject({ enabled: false, marks: [] });
-		expect(headerButton("Comment on the app preview")).toBeDefined();
-	});
-
-	it("keeps the comments and says why when sending fails", async () => {
-		fixtures.sendMessage.mockRejectedValue(new Error("offline"));
+	it("opens the review sheet from the send button", async () => {
 		await startCommenting();
 		await addComment(context("button#save"), "Green");
 		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
-		expect(fixtures.alert.mock.lastCall![0]).toBe("Couldn't send the comments");
-		expect(previewComments("host-1|session-1")).toHaveLength(1);
-		expect(headerButton("Stop commenting")).toBeDefined();
-	});
-
-	it("says how many went when a later message fails, and keeps the rest", async () => {
-		fixtures.sendMessage.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
-		await startCommenting();
-		await addComment(context("button#save"), "Green");
-		await addComment(context("h1", "http://desktop.local:3011/preview/artifacts/about.html"), "Bigger");
-		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
-		expect(fixtures.alert.mock.lastCall![0]).toBe("Sent 1 of 2 comments");
-		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Bigger"]);
-	});
-
-	it("does not offer to resend comments the agent received without confirming", async () => {
-		fixtures.sendMessage.mockRejectedValueOnce(new ApiError(409, "409 Conflict", "SESSION_DELIVERY_UNCONFIRMED"));
-		await startCommenting();
-		await addComment(context("button#save"), "Green");
-		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
-		expect(fixtures.alert.mock.lastCall![0]).toBe("Check the session");
-		expect(previewComments("host-1|session-1")).toHaveLength(0);
-	});
-
-	it("sends only the comments the confirmation listed", async () => {
-		await startCommenting();
-		await addComment(context("button#save"), "Green");
-		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		await addComment(context("a#home"), "Added after the list was shown");
-		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
-		expect(fixtures.sendMessage).toHaveBeenCalledTimes(1);
-		expect(fixtures.sendMessage.mock.calls[0][2]).not.toContain("Added after");
-		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Added after the list was shown"]);
+		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/sheets/preview-review", params: expect.objectContaining({ sessionId: "session-1" }) });
+		expect(fixtures.sendMessage).not.toHaveBeenCalled();
 	});
 
 	it("leaves comment mode on a page the overlay cannot draw on", async () => {
@@ -789,12 +743,4 @@ describe("commenting on the app preview", () => {
 		expect(lastSync().enabled).toBe(false);
 	});
 
-	it("discards the queued comments on request", async () => {
-		await startCommenting();
-		await addComment(context("button#save"), "Green");
-		await act(async () => nodes("ReviewButton")[0].props.onPress());
-		await act(async () => alertButtons().find((button) => button.text === "Discard")!.onPress!());
-		expect(fixtures.sendMessage).not.toHaveBeenCalled();
-		expect(nodes("ReviewButton")).toHaveLength(0);
-	});
 });

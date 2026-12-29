@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, parseBrowserAnnotationMessage, utf8Length, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
-import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewCommentSummary, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewCommentRows, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
 
 function context(url: string, overrides: Partial<BrowserAnnotationContext> = {}): BrowserAnnotationContext {
 	return {
@@ -103,7 +103,7 @@ describe("previewCommentMessages", () => {
 		expect(previewCommentMarks(comments, "http://10.0.0.5:3000/checkout").map((mark) => [mark.id, mark.number])).toEqual([[first.id, 1], [second.id, 2]]);
 		const { messages } = previewCommentMessages(comments);
 		expect(messages.map(({ message, comments: sent }) => [sent, parseBrowserAnnotationMessage(message)!.items.map((item) => item.number)])).toEqual([[[first], [1]], [[second], [2]]]);
-		expect(previewCommentSummary(comments)).toBe("http://localhost:3000/checkout\n1. Button · “Save”: one\n\nhttp://127.0.0.1:3000/checkout\n2. Button · “Save”: two");
+		expect(previewCommentRows(comments).map((row) => row.label)).toEqual(["1 · Button · “Save”", "2 · Button · “Save”"]);
 	});
 
 	it("keeps a comment that cannot fit whole instead of cutting it", () => {
@@ -179,17 +179,18 @@ describe("previewCommentLabel", () => {
 	});
 });
 
-describe("previewCommentSummary", () => {
+describe("previewCommentRows", () => {
 	const comment = (url: string, body: string, title = "Checkout") => ({ id: body, context: context(url, { title }), body, pageURL: url.replace(/#(?!!?\/).*$/, ""), createdAt: "" });
+	const labels = (comments: ReturnType<typeof comment>[]) => previewCommentRows(comments).map((row) => `${row.label}: ${row.feedback}`);
 
 	it("numbers comments as their markers are, naming pages only when there are several", () => {
-		expect(previewCommentSummary([comment("http://app/", "Green"), comment("http://app/#top", "Bigger")])).toBe("1. Button · “Save”: Green\n2. Button · “Save”: Bigger");
-		expect(previewCommentSummary([comment("http://app/", "Green"), comment("http://app/about", "Bigger", "About"), comment("http://app/", "Round")]))
-			.toBe("Checkout\n1. Button · “Save”: Green\n2. Button · “Save”: Round\n\nAbout\n1. Button · “Save”: Bigger");
+		expect(labels([comment("http://app/", "Green"), comment("http://app/#top", "Bigger")])).toEqual(["1 · Button · “Save”: Green", "2 · Button · “Save”: Bigger"]);
+		expect(labels([comment("http://app/", "Green"), comment("http://app/about", "Bigger", "About"), comment("http://app/", "Round")]))
+			.toEqual(["Checkout · 1 · Button · “Save”: Green", "About · 1 · Button · “Save”: Bigger", "Checkout · 2 · Button · “Save”: Round"]);
 	});
 
 	it("names pages that share a title by their address", () => {
-		expect(previewCommentSummary([comment("http://app/a", "Green"), comment("http://app/b", "Bigger")]))
-			.toBe("http://app/a\n1. Button · “Save”: Green\n\nhttp://app/b\n1. Button · “Save”: Bigger");
+		expect(labels([comment("http://app/a", "Green"), comment("http://app/b", "Bigger")]))
+			.toEqual(["http://app/a · 1 · Button · “Save”: Green", "http://app/b · 1 · Button · “Save”: Bigger"]);
 	});
 });

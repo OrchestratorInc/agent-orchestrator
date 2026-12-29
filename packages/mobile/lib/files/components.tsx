@@ -243,6 +243,10 @@ export function SelectionComposer({
 	initialText,
 	onAction,
 	onCopy,
+	onDelete,
+	editing = false,
+	autoFocus = false,
+	closeLabel = "Clear selection",
 	onClose,
 	onRise,
 }: {
@@ -253,6 +257,12 @@ export function SelectionComposer({
 	onAction: (action: ComposerAction, text: string) => void;
 	/** Copies what the comment is about; without it there is no copy button. */
 	onCopy?: () => void;
+	/** Removes the comment being edited; without it there is no delete button. */
+	onDelete?: () => void;
+	/** Editing a queued comment: the add button keeps the change instead. */
+	editing?: boolean;
+	autoFocus?: boolean;
+	closeLabel?: string;
 	onClose: () => void;
 	/**
 	 * How far its top stands above the bottom of the screen, the keyboard's lift
@@ -296,7 +306,12 @@ export function SelectionComposer({
 							<AppSymbol name="copy" size={iconSize.md} color={t.textSecondary} />
 						</Pressable>
 					) : null}
-					<Pressable accessibilityRole="button" accessibilityLabel="Clear selection" onPress={onClose} android_ripple={iconFeedback.android_ripple} style={({ pressed }) => [styles.composerIcon, pressed && iconFeedback.pressed]}>
+					{onDelete ? (
+						<Pressable accessibilityRole="button" accessibilityLabel="Delete comment" onPress={onDelete} android_ripple={iconFeedback.android_ripple} style={({ pressed }) => [styles.composerIcon, pressed && iconFeedback.pressed]}>
+							<AppSymbol name="delete" size={iconSize.md} color={t.textSecondary} />
+						</Pressable>
+					) : null}
+					<Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} android_ripple={iconFeedback.android_ripple} style={({ pressed }) => [styles.composerIcon, pressed && iconFeedback.pressed]}>
 						<AppSymbol name="close" size={iconSize.md} color={t.textSecondary} />
 					</Pressable>
 				</View>
@@ -307,6 +322,7 @@ export function SelectionComposer({
 					<View style={styles.composerRow}>
 						<TextInput
 							ref={field}
+							autoFocus={autoFocus}
 							value={text}
 							onChangeText={(next) => { latestText.current = next; setText(next); }}
 							onBlur={blurred}
@@ -321,15 +337,15 @@ export function SelectionComposer({
 						/>
 						<Pressable
 							accessibilityRole="button"
-							accessibilityLabel="Add comment to review"
-							accessibilityHint="Queues the comment so several can be sent together"
+							accessibilityLabel={editing ? "Save comment" : "Add comment to review"}
+							accessibilityHint={editing ? undefined : "Queues the comment so several can be sent together"}
 							accessibilityState={{ disabled: !ready }}
 							disabled={!ready}
 							onPress={() => act("comment")}
 							android_ripple={iconFeedback.android_ripple}
 							style={({ pressed }) => [styles.composerPlain, !ready && styles.disabled, pressed && iconFeedback.pressed]}
 						>
-							<AppSymbol name={{ ios: "plus.bubble", android: "add_comment" }} size={iconSize.lg} color={t.textSecondary} />
+							<AppSymbol name={editing ? "checkmark" : { ios: "plus.bubble", android: "add_comment" }} size={iconSize.lg} color={t.textSecondary} />
 						</Pressable>
 						<Pressable
 							accessibilityRole="button"

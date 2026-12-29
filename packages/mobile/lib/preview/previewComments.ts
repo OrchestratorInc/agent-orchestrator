@@ -111,23 +111,22 @@ export function previewCommentMarks(comments: readonly PreviewComment[], shownUR
 	}));
 }
 
-export function previewCommentLabel(context: BrowserAnnotationContext): string {
+export function previewCommentLabel(context: BrowserAnnotationContext, maxName = 40): string {
 	const kind = annotationElementKind(context);
 	const name = (context.ariaLabel || context.visibleText || "").replace(/\s+/g, " ").trim();
 	if (!name) return kind;
-	return `${kind} · “${name.length > 40 ? `${name.slice(0, 39).trimEnd()}…` : name}”`;
+	return `${kind} · “${name.length > maxName ? `${name.slice(0, maxName - 1).trimEnd()}…` : name}”`;
 }
 
-// Numbered as the markers are; pages are named only when there is more than one.
-export function previewCommentSummary(comments: readonly PreviewComment[]): string {
+// The review sheet's rows, numbered as the markers are; pages are named only when there is more than one.
+export function previewCommentRows(comments: readonly PreviewComment[]): { id: string; label: string; feedback: string }[] {
 	const numbers = markerNumbers(comments);
-	const pages = [...byPage(comments, sentPage).values()].map((onPage) => ({ url: onPage[0].pageURL, onPage, title: onPage.find((comment) => comment.context.title)?.context.title }));
-	const shared = (title: string) => pages.filter((page) => page.title === title).length > 1;
-	return pages.map(({ url, onPage, title }) => {
-		const lines = onPage.map((comment) => `${numbers.get(comment)}. ${previewCommentLabel(comment.context)}: ${comment.body}`);
-		if (pages.length === 1) return lines.join("\n");
-		return [title && !shared(title) ? title : url, ...lines].join("\n");
-	}).join("\n\n");
+	const pages = [...byPage(comments, viewedPage).entries()].map(([url, onPage]) => ({ url, title: onPage.find((comment) => comment.context.title)?.context.title }));
+	const names = new Map(pages.map(({ url, title }) => [url, title && pages.filter((page) => page.title === title).length === 1 ? title : url]));
+	return comments.map((comment) => {
+		const label = `${numbers.get(comment)} · ${previewCommentLabel(comment.context, 24)}`;
+		return { id: comment.id, label: pages.length > 1 ? `${names.get(viewedPage(comment))} · ${label}` : label, feedback: comment.body };
+	});
 }
 
 export type PreviewPageSource = { url: string; source: "file" | "artifact" | "url"; sourceUrl?: string };

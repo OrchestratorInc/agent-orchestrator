@@ -89,6 +89,7 @@ const ROUTES: Record<string, Surface> = {
 	"files/[sessionId]/folder": "files",
 	"files/[sessionId]/file": "file_viewer",
 	"files/[sessionId]/review": "files_review",
+	"sheets/preview-review": "preview",
 	"sheets/files-branch": "files_branch",
 	"sheets/files-changes": "files_changes",
 	"artifacts/[sessionId]": "artifacts",

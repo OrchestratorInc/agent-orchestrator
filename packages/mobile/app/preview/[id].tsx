@@ -1,13 +1,12 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { KeyboardAvoidingView, KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardController } from "react-native-keyboard-controller";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
-import { ApiError, getPreview, sendMessage } from "../../lib/api";
+import { getPreview } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
-import { AoError } from "../../../shared/telemetry/ao-error";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
@@ -23,8 +22,9 @@ import type { BrowserAnnotationContext } from "../../../shared/browser/browser-a
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { PreviewCommentDock } from "../../lib/preview/PreviewCommentDock";
-import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, previewCommentSummary, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
+import { SelectionComposer, type ComposerAction } from "../../lib/files/components";
+import { usePreviewCommentSender } from "../../lib/preview/previewCommentSender";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewComments, removePreviewComments, updatePreviewComment, type PreviewComment } from "../../lib/preview/previewComments";
 import { HostScope, useApp, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -148,31 +148,28 @@ function SessionPreviewContent() {
 	}, [config]);
 
 	const [commenting, setCommenting] = useState(false);
-	const [draft, setDraft] = useState<{ context: BrowserAnnotationContext; editing?: string }>();
+	// `key` names one opening of the composer: sending it now turns it into an edit without remounting it.
+	const [draft, setDraft] = useState<{ context: BrowserAnnotationContext; editing?: string; key: number }>();
+	const draftKeys = useRef(0);
 	const composing = Boolean(draft);
-	// Turned off only once the keyboard is gone: switching it off mid-animation leaves its padding behind.
-	const keyboardOpen = useKeyboardState((state) => state.isVisible);
-	const [avoidingKeyboard, setAvoidingKeyboard] = useState(false);
+	// How far the composer stands over the page, keyboard included: the page shrinks above it.
+	const [composerRise, setComposerRise] = useState(0);
 	const wasComposing = useRef(false);
 	useEffect(() => {
 		// Android leaves the keyboard up when the focused comment field goes away.
 		if (wasComposing.current && !composing) void KeyboardController.dismiss();
 		wasComposing.current = composing;
 	}, [composing]);
-	useEffect(() => {
-		if (composing) setAvoidingKeyboard(true);
-		else if (!keyboardOpen) setAvoidingKeyboard(false);
-	}, [composing, keyboardOpen]);
-	const [commentBusy, setCommentBusy] = useState(false);
 	const [commentNotice, setCommentNotice] = useState<string>();
 	const commentsKey = reviewKey(currentHostId ?? undefined, sessionID);
-	const queuedComments = usePreviewComments(commentsKey);
+	const sender = usePreviewCommentSender(config, sessionID, commentsKey);
+	const queuedComments = sender.comments;
 	const commentMode = commenting && showingApp;
 	const shownPreview = useRef(preview);
 	shownPreview.current = preview;
 	const overlayToken = useMemo(() => `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`, []);
 	const overlayScript = useMemo(() => annotateOverlayScript(overlayToken), [overlayToken]);
-	const overlayTheme = useMemo((): AnnotateTheme => ({ background: t.bgElevated, foreground: t.textPrimary }), [t]);
+	const overlayTheme = useMemo((): AnnotateTheme => ({ background: t.bgElevated, foreground: t.textPrimary, accent: t.accent, onAccent: t.onAccent, accentTint: t.accentTint }), [t]);
 	const showsSendButton = !composing && queuedComments.length > 0;
 	const shownPage = webPage ?? appURL;
 	const marks = useMemo(() => previewCommentMarks(queuedComments, commentMode ? shownPage : undefined), [commentMode, queuedComments, shownPage]);
@@ -203,13 +200,13 @@ function SessionPreviewContent() {
 		switch (message.action) {
 			case "pick":
 				haptics.select();
-				setDraft({ context: message.context });
+				setDraft({ context: message.context, key: ++draftKeys.current });
 				return;
 			case "edit": {
 				const comment = previewComments(commentsKey).find((queued) => queued.id === message.id);
 				if (!comment) return;
 				haptics.select();
-				setDraft({ context: comment.context, editing: comment.id });
+				setDraft({ context: comment.context, editing: comment.id, key: ++draftKeys.current });
 				return;
 			}
 			case "unsupported":
@@ -219,72 +216,41 @@ function SessionPreviewContent() {
 				return;
 		}
 	}, [commentMode, commentsKey, overlayToken]);
-	const sendQueued = useCallback(async (pending: readonly PreviewComment[]) => {
-		const target = currentConfig.current;
-		if (!pending.length) return;
-		const wasCommenting = commenting;
-		setCommentBusy(true);
-		setCommenting(false);
-		setDraft(undefined);
-		let sent = 0;
-		try {
-			if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
-			const { messages, tooLong } = previewCommentMessages(pending);
-			for (const { message, comments } of messages) {
-				try {
-					await sendMessage(target, sessionID, message, { userAuthored: true });
-				} catch (cause) {
-					// Written to the agent but not confirmed: sending it again would write it twice.
-					if (!(cause instanceof ApiError && cause.code === "SESSION_DELIVERY_UNCONFIRMED")) throw cause;
-					removeSentPreviewComments(commentsKey, comments);
-					haptics.error();
-					Alert.alert("Check the session", "Your comments reached the agent, but it didn't confirm it started on them. Look in the session before writing them again.");
-					return;
-				}
-				removeSentPreviewComments(commentsKey, comments);
-				sent += comments.length;
-			}
-			if (tooLong.length) {
-				haptics.error();
-				setCommenting(wasCommenting);
-				const one = tooLong.length === 1;
-				Alert.alert(one ? "A comment is too long to send" : `${tooLong.length} comments are too long to send`, `With this page's details, ${one ? "it goes" : "they go"} over the limit for one message. Shorten ${one ? "it" : "them"} and send again.`);
-				return;
-			}
-			haptics.success();
-			setCommentNotice("Sent. The agent's reply appears in the session.");
-		} catch (cause) {
-			haptics.error();
-			setCommenting(wasCommenting);
-			if (sent) Alert.alert(`Sent ${sent} of ${pending.length} comments`, `${userFacingError(cause)}\n\nThe rest are still here.`);
-			else Alert.alert("Couldn't send the comments", userFacingError(cause, "Your comments are still here. Try again."));
-		} finally {
-			setCommentBusy(false);
-		}
-	}, [commenting, commentsKey, sessionID]);
-	const saveDraft = useCallback((body: string) => {
-		if (!draft) return;
+	// Keeps the comment queued, a new one or the edit, and returns it as queued.
+	const queueDraft = useCallback((body: string): PreviewComment | undefined => {
+		if (!draft) return undefined;
 		// A comment sent or discarded while it was being edited comes back as a new one.
-		if (!draft.editing || !updatePreviewComment(commentsKey, draft.editing, body)) addPreviewComment(commentsKey, draft.context, body, (page) => agentPageURL(page, shownPreview.current));
-		haptics.success();
-		setDraft(undefined);
+		if (draft.editing && updatePreviewComment(commentsKey, draft.editing, body)) return previewComments(commentsKey).find((comment) => comment.id === draft.editing);
+		return addPreviewComment(commentsKey, draft.context, body, (page) => agentPageURL(page, shownPreview.current));
 	}, [commentsKey, draft]);
+	const { send: sendComments, clearError: clearSendError } = sender;
+	const actOnDraft = useCallback(async (action: ComposerAction, text: string) => {
+		const body = text.trim();
+		const comment = body ? queueDraft(body) : undefined;
+		if (!comment) return;
+		if (action === "comment") {
+			haptics.success();
+			setDraft(undefined);
+			return;
+		}
+		// Sent on its own; until it goes, it stays queued and the composer keeps editing it.
+		setDraft((current) => current && { ...current, editing: comment.id });
+		if (!await sendComments([comment])) return;
+		setDraft(undefined);
+		setCommentNotice("Sent. The agent's reply appears in the session.");
+	}, [queueDraft, sendComments]);
 	const deleteDraft = useCallback(() => {
 		if (draft?.editing) removePreviewComments(commentsKey, [draft.editing]);
 		setDraft(undefined);
 	}, [commentsKey, draft]);
 	const closeDraft = useCallback(() => setDraft(undefined), []);
+	useEffect(() => {
+		if (!draft) clearSendError();
+	}, [clearSendError, draft]);
 	const reviewQueued = useCallback(() => {
-		const pending = previewComments(commentsKey);
-		if (!pending.length || commentBusy) return;
-		const noun = pending.length === 1 ? "comment" : "comments";
-		const summary = previewCommentSummary(pending);
-		Alert.alert(`Send ${pending.length} ${noun} to the agent?`, summary, [
-			{ text: "Cancel", style: "cancel" },
-			{ text: "Discard", style: "destructive", onPress: () => removeSentPreviewComments(commentsKey, pending) },
-			{ text: "Send", style: "default", onPress: () => void sendQueued(pending) },
-		]);
-	}, [commentBusy, commentsKey, sendQueued]);
+		if (!previewComments(commentsKey).length || sender.sending) return;
+		router.push({ pathname: "/sheets/preview-review", params: { sessionId: sessionID, hostId: routeHostId } });
+	}, [commentsKey, routeHostId, router, sender.sending, sessionID]);
 
 	// Reload and the choice between the two views, as native items in the bar.
 	// Memoized: each new element re-registers the header's items, and the page
@@ -360,10 +326,9 @@ function SessionPreviewContent() {
 	if (!preview && machine === "offline") return <View style={styles.center}><MachineOfflineState message="This preview loads once the app reconnects." /></View>;
 	if (!config && !preview && !browserHeld) return <View style={styles.center}><EmptyState busy title="Connecting to this machine…" /></View>;
 
-	// The keyboard pane stays a native view: Android flattens it otherwise, and the keyboard lift is then measured from the screen top.
 	return <View style={[styles.screen, { paddingTop: glassInset }]}>
 		{headerItems}
-		{refreshingResponsive ? <View style={styles.center}><EmptyState busy title="Loading mobile preview…" /></View> : !showingApp ? <BrowserLivePane sessionID={sessionID} onDisabled={onBrowserDisabled} onTitle={setBrowserTitle} headerItem={modeMenu} /> : appWaits ? <View style={styles.center}>{machine === "rejected" ? <MachineRejectedState /> : <EmptyState busy title="Connecting to this machine…" />}</View> : <KeyboardAvoidingView behavior="padding" automaticOffset collapsable={false} enabled={avoidingKeyboard} style={styles.appPane}>
+		{refreshingResponsive ? <View style={styles.center}><EmptyState busy title="Loading mobile preview…" /></View> : !showingApp ? <BrowserLivePane sessionID={sessionID} onDisabled={onBrowserDisabled} onTitle={setBrowserTitle} headerItem={modeMenu} /> : appWaits ? <View style={styles.center}>{machine === "rejected" ? <MachineRejectedState /> : <EmptyState busy title="Connecting to this machine…" />}</View> : <View style={[styles.appPane, composing && { paddingBottom: composerRise }]}>
 			<WebView
 				ref={web}
 				source={appSource ?? { uri: preview.url }}
@@ -406,17 +371,21 @@ function SessionPreviewContent() {
 				<Text style={styles.commentHintText}>{commentNotice}</Text>
 			</View> : null}
 			{showsSendButton ? <ReviewButton count={queuedComments.length} onPress={reviewQueued} /> : null}
-			{draft ? <PreviewCommentDock
-				key={draft.editing ?? "new"}
+			{draft ? <SelectionComposer
+				key={draft.key}
 				label={previewCommentLabel(draft.context)}
+				busy={sender.sending}
+				error={sender.error}
 				initialText={draft.editing ? previewComments(commentsKey).find((comment) => comment.id === draft.editing)?.body ?? "" : ""}
 				editing={Boolean(draft.editing)}
-				bottomInset={insets.bottom}
-				onSave={saveDraft}
-				onDelete={deleteDraft}
+				autoFocus
+				closeLabel="Close comment"
+				onAction={(action, text) => void actOnDraft(action, text)}
+				onDelete={draft.editing ? deleteDraft : undefined}
 				onClose={closeDraft}
+				onRise={setComposerRise}
 			/> : null}
-		</KeyboardAvoidingView>}
+		</View>}
 	</View>;
 }
 
@@ -440,18 +409,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		paddingLeft: space.md,
 		paddingVertical: space.xxs,
 	},
-	commentHint: {
-		position: "absolute",
-		alignSelf: "center",
-		borderRadius: radius.lg,
-		borderCurve: "continuous",
-		borderWidth: rowDividerWidth,
-		borderColor: t.borderSubtle,
-		backgroundColor: t.bgElevated,
-		paddingHorizontal: space.md,
-		paddingVertical: space.sm,
-	},
-	commentHintText: { color: t.textPrimary, fontFamily: font.medium, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	// The artifact viewer's notice, so the two pages say things the same way.
+	commentHint: { position: "absolute", alignSelf: "center", backgroundColor: t.bgElevated, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, paddingHorizontal: space.lg, paddingVertical: space.sm },
+	commentHintText: { fontFamily: font.medium, fontSize: type.footnote.fontSize, color: t.textPrimary },
 	webErrorText: { flex: 1, color: t.textSecondary, fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });
 

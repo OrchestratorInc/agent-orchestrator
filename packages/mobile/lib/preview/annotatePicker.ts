@@ -14,7 +14,7 @@ const STYLE_KEYS: Array<keyof BrowserAnnotationComputedStyle> = [
 	"flexDirection", "alignItems", "justifyContent", "columnGap", "rowGap",
 ];
 
-export type AnnotateTheme = Partial<Record<"background" | "foreground", string>>;
+export type AnnotateTheme = Partial<Record<"background" | "foreground" | "accent" | "onAccent" | "accentTint", string>>;
 
 export type AnnotateMark = { id: string; number: number; url: string; selector: string };
 
@@ -147,12 +147,15 @@ export function annotateOverlayScript(token: string): string {
 		return ":host{all:initial;" +
 			"--bg:" + safeColor(t.background, "oklch(0.210 0.002 250)") + ";" +
 			"--fg:" + safeColor(t.foreground, "oklch(0.970 0.002 250)") + ";" +
+			"--accent:" + safeColor(t.accent, "#4d8dff") + ";" +
+			"--on-accent:" + safeColor(t.onAccent, "#ffffff") + ";" +
+			"--accent-tint:" + safeColor(t.accentTint, "rgba(77,141,255,.10)") + ";" +
 			"--radius:8px;" +
 			"font-family:system-ui,-apple-system,sans-serif;color:var(--fg);-webkit-tap-highlight-color:transparent}" +
-		".hover{position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);background:rgba(77,141,255,.10);pointer-events:none;transition:left .2s ease-in-out,top .2s ease-in-out,width .2s ease-in-out,height .2s ease-in-out}" +
-		".marker{position:fixed;width:22px;height:22px;box-sizing:border-box;border:2px solid var(--bg);border-radius:50%;background:#74b98a;color:#101512;padding:0;display:flex;align-items:center;justify-content:center;font:600 11px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.28);cursor:pointer}" +
+		".hover{position:fixed;box-sizing:border-box;border:2px solid var(--accent);border-radius:var(--radius);background:var(--accent-tint);box-shadow:0 0 0 1px var(--bg),inset 0 0 0 1px var(--bg);pointer-events:none;transition:left .2s ease-in-out,top .2s ease-in-out,width .2s ease-in-out,height .2s ease-in-out}" +
+		".marker{position:fixed;width:22px;height:22px;box-sizing:border-box;border:2px solid var(--bg);border-radius:50%;background:var(--accent);color:var(--on-accent);padding:0;display:flex;align-items:center;justify-content:center;font:600 11px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.28);cursor:pointer}" +
 		".marker::after{content:'';position:absolute;inset:-11px}" +
-		".marker.orphan{background:var(--bg);color:var(--fg);border:1.5px dashed #74b98a}" +
+		".marker.orphan{background:var(--bg);color:var(--fg);border:1.5px dashed var(--accent)}" +
 		"@media(prefers-reduced-motion:reduce){*{transition:none!important}}";
 	}
 	function ensureOverlay() {
