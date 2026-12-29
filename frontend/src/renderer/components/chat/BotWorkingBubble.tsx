@@ -86,7 +86,7 @@ function useBotWords(now: BotRowWords, immediate: boolean): { words: BotRowWords
 			: { settled: false, held: above.words, until: Date.now() + BOT_SEND_HOLD_MS };
 	});
 	const [row] = useState<BotRow>(() => ({ words: state.held ?? now, immediate, sweepAt: above?.sweepAt ?? Date.now() }));
-	if (state.held && immediate) setState({ settled: false });
+	if (immediate && (state.held || state.settled)) setState({ settled: false });
 	const held = immediate ? undefined : state.held;
 	const until = held && state.until;
 	const { text, working, resting } = held ?? now;
