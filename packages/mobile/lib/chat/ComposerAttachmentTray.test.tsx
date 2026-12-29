@@ -5,6 +5,7 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: () => "#000000" }),
 	tap: vi.fn(),
 	tileAt: { x: 24, y: 760 },
+	thumbnail: vi.fn(),
 }));
 
 vi.mock("../ThemeProvider", () => ({
@@ -27,6 +28,8 @@ vi.mock("react-native", async () => {
 	});
 	return {
 		Dimensions: { get: () => ({ width: 400, height: 860 }) },
+		NativeModules: { AOImagePaste: { thumbnailForContent: fixtures.thumbnail } },
+		ActivityIndicator: host("ActivityIndicator"),
 		Image: host("Image"),
 		Platform: { OS: "android" },
 		Pressable: host("Pressable"),

@@ -91,6 +91,8 @@
         ],
         "buildFromSource": [
           "expo-camera",
+          "expo-document-picker",
+          "expo-image-picker",
           "expo-sharing",
           "expo-ui"
         ]

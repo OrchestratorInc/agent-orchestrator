@@ -24,9 +24,8 @@ import { COMPOSER_MAX_CHARS } from "./longPaste";
 import { useSettledField } from "./useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import type { ChatImage, ChatResource } from "./types";
-import { pickWithPreviews } from "./pickedPhotos";
 import { deliveryUncertain } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, attachPickedMedia, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
 
@@ -91,11 +90,15 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		setError("");
 		dismissAttachmentNotice();
 		try {
-			const assets = source === "camera"
-				? await takeAttachmentPhoto({ base64: true })
-				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
-			if (!assets) return;
-			attachPickedMedia(key, assets);
+			const attach = (assets: Parameters<typeof attachPickedMedia>[1]) => {
+				if (currentScope()) attachPickedMedia(key, assets);
+			};
+			if (source === "camera") {
+				attach(await takeAttachmentPhoto({ base64: true }) ?? []);
+				return;
+			}
+			const { picked, previewed } = await pickAttachmentPhotos({ base64: true, selectionLimit: 4 }, attach);
+			if (picked && !previewed) attach(picked);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this photo.";
 			if (!currentScope()) return;

@@ -89,9 +89,8 @@ import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { attachUploadFiles } from "./pickedDocuments";
-import { pickWithPreviews } from "./pickedPhotos";
 import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, attachPickedMedia, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
@@ -887,13 +886,18 @@ function Composer({
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			const assets = source === "camera"
-				? await takeAttachmentPhoto({ base64: true })
-				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
-			if (!assets) return;
-			attachPickedMedia(key, assets, fileUploads?.maxBytes);
+			const attach = (assets: Parameters<typeof attachPickedMedia>[1]) => {
+				if (currentScope()) attachPickedMedia(key, assets, fileUploads?.maxBytes);
+			};
+			if (source === "camera") {
+				attach(await takeAttachmentPhoto({ base64: true }) ?? []);
+				return;
+			}
+			const { picked, previewed } = await pickAttachmentPhotos({ base64: true, selectionLimit: 4 }, attach);
+			if (picked && !previewed) attach(picked);
 		} catch (cause) {
 			const notice = userFacingError(cause, source === "camera" ? "Couldn't open the camera." : "Couldn't open your photo library.");
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};

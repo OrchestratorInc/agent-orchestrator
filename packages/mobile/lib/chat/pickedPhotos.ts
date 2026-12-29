@@ -2,6 +2,7 @@ import * as ImagePicker from "expo-image-picker";
 import { checkedThumbnail } from "./usePreviewItems";
 import { localPreview } from "./localPreview";
 import type { ComposerImageAsset } from "./composerImages";
+import { pickedVideo, type PickedVideo } from "./pickedVideo";
 
 type Selection = { token: string; count: number; index: number; thumbnail?: string; uri?: string; mimeType?: string };
 type Picker = { addListener(name: string, callback: (selection: Selection) => void): { remove(): void } };
@@ -10,8 +11,8 @@ let pick = 0;
 export async function pickWithPreviews(options: ImagePicker.ImagePickerOptions, preview: (assets: ComposerImageAsset[]) => void) {
 	const token = `${Date.now()}-${++pick}`;
 	const picker = (globalThis as { expo?: { modules?: { ExponentImagePicker?: Picker } } }).expo?.modules?.ExponentImagePicker;
-	let finish!: (assets: ImagePicker.ImagePickerAsset[]) => void;
-	const result = new Promise<ImagePicker.ImagePickerAsset[]>((resolve) => { finish = resolve; });
+	let finish!: (assets: (ImagePicker.ImagePickerAsset | PickedVideo)[]) => void;
+	const result = new Promise<(ImagePicker.ImagePickerAsset | PickedVideo)[]>((resolve) => { finish = resolve; });
 	let supply: ((uri: string) => void)[] | undefined;
 	let listening = true;
 	const subscription = picker?.addListener?.("onLocalSelection", (event) => {
@@ -31,8 +32,9 @@ export async function pickWithPreviews(options: ImagePicker.ImagePickerOptions, 
 	try {
 		const request = { ...options, localSelectionToken: token };
 		const picked = await ImagePicker.launchImageLibraryAsync(request);
-		if (!picked.canceled) finish(picked.assets);
-		return { picked, previewed: Boolean(supply) };
+		const assets = picked.canceled ? null : await Promise.all(picked.assets.map((asset) => asset.type === "video" ? pickedVideo(asset) : asset));
+		if (assets) finish(assets);
+		return { picked, assets, previewed: Boolean(supply) };
 	} finally {
 		listening = false;
 		subscription?.remove();

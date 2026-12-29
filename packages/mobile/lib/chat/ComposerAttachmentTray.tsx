@@ -1,7 +1,7 @@
 import { usePreviewItems } from "./usePreviewItems";
 import { Image } from "expo-image";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Dimensions, Pressable, ScrollView, StyleSheet, Text, View, type ViewInstance } from "react-native";
+import { ActivityIndicator, Dimensions, Pressable, ScrollView, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
@@ -14,7 +14,7 @@ import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } fro
 import { claimPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoArrived, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
 
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
-export type ComposerTrayItem = { key: string; name: string; previewUri?: string; /** Set on a video, whose preview is its first frame. */ video?: { seconds: number | null } };
+export type ComposerTrayItem = { key: string; name: string; previewUri?: string; pending?: boolean; /** Set on a video, whose preview is its first frame. */ video?: { seconds: number | null } };
 
 export const TRAY_TILE_SIZE = touchTarget + iconSize.xxl;
 // The pill's corner is its inset plus the tile's, so the two curves run
@@ -50,7 +50,7 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 	const [viewingKey, setViewingKey] = useState<string>();
 	const viewing = viewingKey === undefined ? undefined : items.find((item) => item.key === viewingKey && item.previewUri);
 	useEffect(() => { if (viewingKey !== undefined && !viewing) setViewingKey(undefined); }, [viewingKey, viewing]);
-	const landingKey = usePhotoLanding(items);
+	const landingKey = usePhotoLanding(sources);
 	const tiles = useRef(new Map<string, ViewInstance>());
 	// Say where the tile is once it is laid out: a frame after it mounts.
 	useEffect(() => {
@@ -124,7 +124,8 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 					const preview = item.previewUri;
 					const landing = item.key === landingKey;
 					const length = item.video?.seconds ? formatMediaTime(item.video.seconds) : undefined;
-					const picture = landing && !arrived ? <View style={styles.thumbImage} /> : <Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} onDisplay={() => photoTileShown(item.key)} style={styles.thumbImage} />;
+					const picture = landing && !arrived ? <View style={styles.thumbImage} /> : <Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="none" enforceEarlyResizing recyclingKey={item.key} onDisplay={() => photoTileShown(item.key)} style={styles.thumbImage} />;
+					const progress = item.pending ? <ActivityIndicator pointerEvents="none" accessibilityLabel={`Preparing ${item.name}`} size="small" color={preview ? onImage.mark : t.textSecondary} style={preview ? styles.progress : styles.fileProgress} /> : null;
 					return preview ? (
 						<View
 							key={item.key}
@@ -133,10 +134,10 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 						>
 							{item.video ? <View accessible accessibilityRole="image" accessibilityLabel={["Video", item.name, length].filter(Boolean).join(", ")}>
 								{picture}
-								<View style={styles.videoMark}>
+								{item.pending ? null : <View style={styles.videoMark}>
 									<AppSymbol name={VIDEO_SYMBOL} size={iconSize.xs} color={onImage.mark} />
 									{length ? <Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.videoLength}>{length}</Text> : null}
-								</View>
+								</View>}
 							</View> : <Pressable
 								accessibilityRole="imagebutton"
 								accessibilityLabel={`Open ${item.name}`}
@@ -146,11 +147,12 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 							>
 								{picture}
 							</Pressable>}
+							{progress}
 							{remove}
 						</View>
 					) : (
 						<View key={item.key} style={styles.fileTile}>
-							<AppSymbol name={item.video ? VIDEO_SYMBOL : "fileText"} size={iconSize.lg} color={t.textSecondary} />
+							{progress ?? <AppSymbol name={item.video ? VIDEO_SYMBOL : "fileText"} size={iconSize.lg} color={t.textSecondary} />}
 							<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} ellipsizeMode="tail" style={styles.fileName}>{item.name}</Text>
 							{remove}
 						</View>

@@ -1,7 +1,9 @@
 import * as ImagePicker from "expo-image-picker";
 import { beginPanelAsk, endPanelAsk, hasAttachPanelHost, openPhotoPanel, type CapturedPhoto } from "./attachPanelStore";
 import { askForPhotoLibrary, PHOTO_PANEL_AVAILABLE } from "./photoLibrary";
-import { videoPoster, type PickedVideo } from "./pickedVideo";
+import type { ComposerImageAsset } from "./composerImages";
+import { pickWithPreviews } from "./pickedPhotos";
+import type { PickedVideo } from "./pickedVideo";
 
 /** A photo from the panel or the system picker, in the shape the composers' image gates read. */
 export type PickedPhoto = CapturedPhoto | ImagePicker.ImagePickerAsset;
@@ -15,6 +17,9 @@ export type PhotoPickOptions = {
 	compatible?: boolean;
 };
 
+type PhotoPreview = (assets: ComposerImageAsset[]) => void;
+type PhotoPick = { picked: (PickedPhoto | PickedVideo)[] | null; previewed: boolean };
+
 /**
  * Picks saved photos and videos to attach. On iOS, with access to the whole library, that
  * is the app's own recent photos panel (see ./PhotoPanel), which grows out of
@@ -22,9 +27,11 @@ export type PhotoPickOptions = {
  * With limited or no access the system picker opens straight away: it shows
  * every photo without needing access, where the panel would only ever have the
  * few that were shared once. Android always uses the system picker: Google Play keeps a
- * chat app out of the library itself. Resolves to null when nothing is picked.
+ * chat app out of the library itself. `picked` is null when
+ * nothing is. The system picker's choices reach `preview` as soon as they are
+ * made, each with a `prepare` that waits for its data; `previewed` says it was called.
  */
-export async function pickAttachmentPhotos(options: PhotoPickOptions): Promise<(PickedPhoto | PickedVideo)[] | null> {
+export async function pickAttachmentPhotos(options: PhotoPickOptions, preview: PhotoPreview): Promise<PhotoPick> {
 	// Begun before the first await, so the attach menu that asked sees it at once.
 	beginPanelAsk();
 	try {
@@ -32,40 +39,25 @@ export async function pickAttachmentPhotos(options: PhotoPickOptions): Promise<(
 			const access = await askForPhotoLibrary().catch(() => "none" as const);
 			if (access === "all") {
 				const choice = await openPhotoPanel({ base64: options.base64 });
-				if (choice !== "library") return choice ? [choice] : null;
+				if (choice !== "library") return { picked: choice ? [choice] : null, previewed: false };
 			}
 		}
 		// The attach menu closes as the system picker comes up over it.
 		endPanelAsk();
-		return await launchSystemPicker(options);
+		return await launchSystemPicker(options, preview);
 	} finally {
 		endPanelAsk();
 	}
 }
 
-async function launchSystemPicker({ base64, selectionLimit, compatible }: PhotoPickOptions): Promise<(ImagePicker.ImagePickerAsset | PickedVideo)[] | null> {
-	const result = await ImagePicker.launchImageLibraryAsync({
+async function launchSystemPicker({ base64, selectionLimit, compatible }: PhotoPickOptions, preview: PhotoPreview): Promise<PhotoPick> {
+	const { assets, previewed } = await pickWithPreviews({
 		mediaTypes: ["images", "videos"],
 		base64,
 		quality: 0.82,
 		allowsMultipleSelection: true,
 		selectionLimit,
 		...(compatible ? { preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible } : {}),
-	});
-	return result.canceled ? null : Promise.all(result.assets.map((asset) => asset.type === "video" ? pickedVideo(asset) : asset));
-}
-
-async function pickedVideo(asset: ImagePicker.ImagePickerAsset): Promise<PickedVideo> {
-	const mimeType = asset.mimeType || "video/mp4";
-	return {
-		kind: "video",
-		uri: asset.uri,
-		width: asset.width,
-		height: asset.height,
-		mimeType,
-		fileName: asset.fileName || `video.${mimeType === "video/quicktime" ? "mov" : "mp4"}`,
-		bytes: asset.fileSize ?? 0,
-		seconds: asset.duration ? asset.duration / 1000 : null,
-		poster: await videoPoster(asset.uri),
-	};
+	}, preview);
+	return { picked: assets, previewed };
 }

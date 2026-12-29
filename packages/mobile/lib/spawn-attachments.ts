@@ -1,4 +1,5 @@
 import type { ComposerTrayItem } from "./chat/ComposerAttachmentTray";
+import { localPreview } from "./chat/localPreview";
 import type { ComposerImageAsset } from "./chat/composerImages";
 import { isPickedVideo, type PickedVideo } from "./chat/pickedVideo";
 import { attachmentSizeLabel } from "./cloud/attachments";
@@ -75,6 +76,7 @@ export function pendingSpawnItems(files: readonly PickedSpawnAttachment[], maxFi
 		const next = appendSpawnAttachments(admitted, [{ name: file.name, mimeType: file.mimeType, bytes: file.bytes, data: "" }], maxFileBytes);
 		if (next.error) return { ...tile, previewUri: undefined };
 		admitted = next.attachments;
+		if (file.video) return { ...tile, previewUri: file.video.poster ?? undefined, video: { seconds: file.video.seconds } };
 		const previewUri = file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri)
 			? file.previewUri : localPreview(file.previewUri, file.mimeType);
 		return { ...tile, previewUri };
@@ -103,7 +105,7 @@ export async function readSpawnAttachments(
 			continue;
 		}
 		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}), ...(item.video ? { video: item.video } : {}) };
-		const next = appendSpawnAttachments(attachments, [candidate], maxFileBytes);
+		const next = appendSpawnAttachments(selected(), [candidate], maxFileBytes);
 		if (next.error) {
 			errors.set(item, next.error);
 			continue;
@@ -143,7 +145,7 @@ export type PickedPhotoFile = { size: number; base64(): Promise<string> };
  * The type is corrected from the bytes in `readSpawnAttachments`.
  */
 export function photoPickerAttachment(
-	asset: { uri: string; fileName?: string | null; mimeType?: string } | PickedVideo,
+	asset: { uri: string; fileName?: string | null; mimeType?: string; fileSize?: number | null } | PickedVideo,
 	index: number,
 	file: PickedPhotoFile | null,
 ): PickedSpawnAttachment {
@@ -151,10 +153,14 @@ export function photoPickerAttachment(
 	return {
 		name: asset.fileName || `photo-${index + 1}.${mimeType.split("/")[1] || "jpg"}`,
 		mimeType,
-		bytes: file.size,
-		previewUri: asset.uri,
+		// An empty native result keeps its position, but has no file to open.
+		bytes: file?.size ?? (isPickedVideo(asset) ? asset.bytes : asset.fileSize) ?? 0,
+		previewUri: asset.uri || undefined,
 		...(isPickedVideo(asset) ? { video: { poster: asset.poster, seconds: asset.seconds } } : {}),
-		readData: () => file.base64(),
+		readData: async () => {
+			if (!file) throw new Error("Could not read the selected photo.");
+			return file.base64();
+		},
 	};
 }
 

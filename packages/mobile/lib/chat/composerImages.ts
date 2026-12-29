@@ -1,5 +1,6 @@
 import { sniffImageMimeType } from "../imageMime";
-import { updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
+import { discardPreview, localPreview } from "./localPreview";
+import { readComposerAttachments, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
 import { isPickedVideo, MAX_VIDEO_BYTES, videoTooLarge, type PickedVideo } from "./pickedVideo";
 import type { ChatImage } from "./types";
 
@@ -104,6 +105,10 @@ function acceptVideos(count: number, videos: readonly PickedVideo[], maxBytes: n
  * each where the session takes less than MAX_VIDEO_BYTES.
  */
 export function attachPickedMedia(key: string, assets: readonly (ComposerImageAsset | PickedVideo)[], uploadLimit = MAX_VIDEO_BYTES): void {
+	if (assets.some((asset) => "prepare" in asset && asset.prepare)) {
+		prepareComposerImages(key, assets, undefined, uploadLimit);
+		return;
+	}
 	attachComposerImages(key, assets.filter((asset): asset is ComposerImageAsset => !isPickedVideo(asset)));
 	const videos = assets.filter(isPickedVideo);
 	if (!videos.length) return;
@@ -115,4 +120,76 @@ export function attachPickedMedia(key: string, assets: readonly (ComposerImageAs
 
 function joinNotices(first: string | undefined, second: string | undefined): string | undefined {
 	return second && !first?.includes(second) ? [first, second].filter(Boolean).join(" ") : first;
+}
+
+let sequence = 0;
+
+// Reserve order immediately. Only the matching live slot may be promoted
+// after native preparation, even if the same draft key has been reused.
+export function prepareComposerImages(key: string, assets: readonly ComposerImageAsset[], overflow?: PasteOverflow, uploadLimit = MAX_VIDEO_BYTES): boolean {
+	const current = readComposerAttachments(key);
+	const slots: ComposerAttachment[] = [];
+	function reserve(asset: ComposerImageAsset): ComposerAttachment {
+		asset.retainForDraft?.();
+		const pending: ComposerAttachment = {
+			id: `local-image-${++sequence}`, name: asset.fileName || "Image", kind: "preparing",
+			bytes: asset.fileSize ?? 0, cancel: asset.cancel,
+			previewUri: localPreview(asset.uri, asset.mimeType, !!asset.prepare),
+		};
+		const index = slots.push(pending) - 1;
+		void asset.preview?.then((previewUri) => {
+			const slot = slots[index];
+			updateComposerAttachments(key, (state) => {
+				if (!state.items.includes(slot)) {
+					discardPreview(previewUri);
+					return state;
+				}
+				const replacement = { ...slot, previewUri };
+				slots[index] = replacement;
+				return { ...state, items: state.items.map((item) => item === slot ? replacement : item) };
+			});
+		});
+		return pending;
+	}
+	assets.slice(0, Math.max(0, MAX_ATTACHMENTS - current.items.length)).forEach(reserve);
+	const limit = overflow ?? (!slots.length && assets.length ? "count" : undefined);
+	updateComposerAttachments(key, (state) => ({ items: [...state.items, ...slots], notice: limit && OVERFLOW_NOTICES[limit] }));
+	async function prepare() {
+		for (const [index, slot] of slots.entries()) {
+			if (!readComposerAttachments(key).items.includes(slot)) continue;
+			let asset = assets[index];
+			try {
+				if (asset.prepare) asset = await asset.prepare();
+			} catch {
+				asset = { ...asset, base64: undefined };
+			}
+			updateComposerAttachments(key, (state) => {
+				const at = state.items.indexOf(slots[index]);
+				if (at < 0) return state;
+				const others = state.items.filter((item) => item !== slots[index] && item.kind !== "preparing");
+				const accepted = isPickedVideo(asset) ? acceptVideos(others.length, [asset], Math.min(uploadLimit, MAX_VIDEO_BYTES)) : acceptImageAssets(others, [asset]);
+				const { added } = accepted;
+				const error = asset.overflow ? OVERFLOW_NOTICES[asset.overflow] : accepted.error;
+				const items = [...state.items];
+				if (added.length) items[at] = { ...added[0], id: slot.id, ...(isPickedVideo(asset) ? {} : { previewUri: localPreview(asset.uri, asset.mimeType) }) };
+				else {
+					items.splice(at, 1);
+					// Only a rejected live slot frees capacity for another candidate.
+					// Append to the queue so earlier selections are still admitted first.
+					if (slots.length < assets.length) {
+						const last = items.findLastIndex(item => slots.includes(item));
+						items.splice(Math.max(at, last + 1), 0, reserve(assets[slots.length]));
+					}
+				}
+				const skipped = index === slots.length - 1 && slots.length < assets.length;
+				let notice = state.notice;
+				for (const message of [error, skipped && OVERFLOW_NOTICES.count]) {
+					if (message && !notice?.includes(message)) notice = [notice, message].filter(Boolean).join(" ");
+				}
+				return { items, notice };
+			});
+		}
+	}
+	void prepare();
+	return slots.length > 0;
 }

@@ -1,3 +1,4 @@
+import type { ImagePickerAsset } from "expo-image-picker";
 import type { VideoPlayer, VideoThumbnail } from "expo-video";
 import { attachmentSizeLabel } from "../cloud/attachments";
 
@@ -70,4 +71,20 @@ async function firstFrame(player: VideoPlayer): Promise<VideoThumbnail | undefin
 		await new Promise((resolve) => setTimeout(resolve, FRAME_RETRY_MS));
 	}
 	return undefined;
+}
+
+/** A video from the system picker, with its first frame. */
+export async function pickedVideo(asset: ImagePickerAsset): Promise<PickedVideo> {
+	const mimeType = asset.mimeType || "video/mp4";
+	return {
+		kind: "video",
+		uri: asset.uri,
+		width: asset.width,
+		height: asset.height,
+		mimeType,
+		fileName: asset.fileName || `video.${mimeType === "video/quicktime" ? "mov" : "mp4"}`,
+		bytes: asset.fileSize ?? 0,
+		seconds: asset.duration ? asset.duration / 1000 : null,
+		poster: await videoPoster(asset.uri),
+	};
 }

@@ -6,7 +6,8 @@ import { afterDraftWrites, attachmentFingerprint } from "./pendingSend";
 import type { ChatImage, ChatResource } from "./types";
 
 export type ComposerAttachment =
-	| { id: string; kind: "image"; name: string; bytes: number; image: ChatImage }
+	| { id: string; kind: "image"; name: string; bytes: number; image: ChatImage; previewUri?: string }
+	| { id: string; kind: "preparing"; cancel?: () => void; name: string; bytes: number; previewUri?: string }
 	| { id: string; kind: "resource"; name: string; bytes: number; resource: ChatResource; video?: { poster: string | null; seconds: number | null } };
 
 /** A session's unsent attachments, and what the last pick had to say about them. */
@@ -147,9 +148,13 @@ export function removeComposerAttachment(key: string, id: string): void {
  * callers memoize this on the attachments rather than building it per render.
  */
 export function composerTrayItems(items: readonly ComposerAttachment[]): ComposerTrayItem[] {
-	return items.map((item) => item.kind === "image"
-		? { key: item.id, name: item.name, previewUri: `data:${item.image.mimeType};base64,${item.image.data}` }
-		: { key: item.id, name: item.name, ...(item.video ? { previewUri: item.video.poster ?? undefined, video: { seconds: item.video.seconds } } : {}) });
+	return items.map((item) => {
+		const tile = { key: item.id, name: item.name };
+		if (item.kind === "preparing") return { ...tile, previewUri: item.previewUri, pending: true };
+		if (item.kind === "image") return { ...tile, previewUri: item.previewUri ?? `data:${item.image.mimeType};base64,${item.image.data}` };
+		if (item.video) return { ...tile, previewUri: item.video.poster ?? undefined, video: { seconds: item.video.seconds } };
+		return { ...tile, previewUri: localPreview(item.resource.uri, item.resource.mimeType) };
+	});
 }
 
 /**
