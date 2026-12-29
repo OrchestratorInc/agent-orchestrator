@@ -109,8 +109,9 @@ type DueEvent struct {
 	Key  string
 	Text string
 	// Why says in one line why this event woke the orchestrator.
-	Why    string
-	Commit func(context.Context) error
+	Why string
+	// Commit runs once the event's message is accepted into turnID.
+	Commit func(ctx context.Context, turnID string) error
 }
 
 // WakeTrigger is what opened a wake that is not a report batch.
@@ -150,8 +151,6 @@ type Wake struct {
 type WakeComposer interface {
 	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
 	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
-	// SubagentNote says how to answer an orchestrator's subagent results; it is empty in V1.
-	SubagentNote(ctx context.Context) string
 	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
 	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
 }
@@ -240,10 +239,10 @@ func validDeliveryKey(key string) bool {
 	return true
 }
 
-func commitDueEvents(ctx context.Context, events []DueEvent) {
+func commitDueEvents(ctx context.Context, events []DueEvent, turnID string) {
 	for _, e := range events {
 		if e.Commit != nil {
-			_ = e.Commit(ctx)
+			_ = e.Commit(ctx, turnID)
 		}
 	}
 }
@@ -578,7 +577,7 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 	}
 	subagentsOnly := fromSubagents == len(reporters)
 	for _, rec := range recs {
-		if rec.IsTaskPreparation || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
+		if rec.IsTaskPreparation || rec.IsTabChat() || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
 			continue
 		}
 		if rec.ParentSessionID != lane.Target && (lane.Target != "" || rec.Kind == domain.KindSubagent) {
@@ -667,9 +666,9 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
 			message = wake.Text
 		}
-	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
-		if note := c.composer.SubagentNote(ctx); note != "" {
-			message += "\n\n" + note
+	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerSubagent}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
+			message = wake.Text
 		}
 	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, message, delivery)
@@ -699,7 +698,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
@@ -881,7 +880,7 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
 		return errors.Join(err, deferErr)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	if len(batch.Reports) > 0 {
 		if _, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID); err != nil {
 			return err

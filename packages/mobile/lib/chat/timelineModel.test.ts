@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, carriedTurns, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -222,6 +222,7 @@ describe("mobile Chat timeline model", () => {
 		expect(newestLiveGroupIndex(groups)).toBe(1);
 		expect(newestLiveGroupIndex(groups.slice(0, 2))).toBe(1);
 		expect(newestLiveGroupIndex([])).toBe(-1);
+		expect(newestLiveGroupIndex(groups, groups[2]!.turnId)).toBe(2);
 	});
 
 	it("shows a starting session's opening brief as sent instead of queued", () => {
@@ -327,6 +328,26 @@ describe("partitionTurnItems", () => {
 		expect(ids(part.prompt)).toEqual(["u"]);
 		expect(ids(part.work)).toEqual(["ls", "note", "cat"]);
 		expect(ids(part.final)).toEqual(["done"]);
+	});
+
+	it("keeps both split replies visible on either side of a steer while folding pre-tool narration", () => {
+		const value = snapshot();
+		value.turns = [turn("completed")];
+		value.items = [
+			message("note", 1, "assistant", "Checking"),
+			activity("tool", 2),
+			message("start", 3, "assistant", "There are 30 items per page."),
+			activity("thought", 4, { activityKind: "reasoning" }),
+			message("end", 5, "assistant", "Tests passed."),
+			activity("steer", 6, { activityKind: "system", detail: { event: "steer", text: "And the next page?" } }),
+			message("second-start", 7, "assistant", "Send the cursor."),
+			activity("second-thought", 8, { activityKind: "reasoning" }),
+			message("second-end", 9, "assistant", "Stop when the cursor is empty."),
+		];
+		value.latestSequence = 9;
+		const parts = groupConversationByTurn(value).map((group) => partitionTurnItems(group.items, group.turn, group.replyStart)!);
+		expect(parts.map((part) => ids(part.final))).toEqual([["start", "end"], ["second-start", "second-end"]]);
+		expect(parts.map((part) => ids(part.work))).toEqual([["note", "tool"], []]);
 	});
 
 	it("keeps a running turn's work inline with no final reply", () => {
@@ -537,10 +558,28 @@ describe("steers split a turn", () => {
 	// The early copy of a steer just sent has its own id; keyed by the send's key,
 	// its part keeps its row when the real steer replaces it.
 	it("keys a steer's part by the send's key when it has one", () => {
-		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
-		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 6, { clientMessageId: "mobile-k" })]));
+		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
+		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 6, { clientMessageId: "mobile-k" })]));
 		expect(early.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:mobile-k"]);
 		expect(real.map((group) => group.key)).toEqual(early.map((group) => group.key));
+	});
+
+	it("clubs consecutive steers with no agent work between them into one segment", () => {
+		const afterWork = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), steer("s2", 12), steer("s3", 14)]));
+		expect(afterWork.map(ids)).toEqual([["u", "ls"], ["s1", "s2", "s3"]]);
+		expect(afterWork.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1"]);
+		expect(afterWork.map((group) => group.turn?.state)).toEqual(["completed", "running"]);
+
+		const beforeWork = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 10), steer("s2", 12)]));
+		expect(beforeWork.map(ids)).toEqual([["u", "s1", "s2"]]);
+		expect(beforeWork.map((group) => group.key)).toEqual(["turn-t"]);
+
+		const settledWithEmptyPlaceholder = groupConversationByTurn(chat("completed", [user("u", 1, "go"), reply("empty", 2, "   "), steer("s1", 10), reply("r1", 12, "Done")]));
+		expect(settledWithEmptyPlaceholder.map(ids)).toEqual([["u", "empty", "s1", "r1"]]);
+		const part = partitionTurnItems(settledWithEmptyPlaceholder[0].items, settledWithEmptyPlaceholder[0].turn)!;
+		expect(part.prompt.map((item) => item.id)).toEqual(["u", "s1"]);
+		expect(part.work).toEqual([]);
+		expect(part.final.map((item) => item.id)).toEqual(["r1"]);
 	});
 
 	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {
@@ -651,6 +690,61 @@ describe("steers split a turn", () => {
 			const [page, joined] = load(value, [value.items.slice(2), value.items]);
 			expect(rows(page)).toEqual([["loose-3", ["x3"]], ["turn-t", ["u"]]]);
 			expect(rows(joined)).toEqual([["loose-1", ["x1", "x2"]], ["loose-3", ["x3"]], ["turn-t", ["u"]]]);
+		});
+	});
+
+	describe("messages delivered together", () => {
+		const queued = (id: string, sequence: number, turnId = id): ConversationItem => ({ ...user(id, sequence, id), turnId });
+		const together = (value: ConversationSnapshot, ...turnIds: string[]): ConversationSnapshot =>
+			({ ...value, batchedDeliveries: turnIds.map((turnId) => ({ turnId, deliveredWithTurnId: "t" })) });
+		const shown = (value: ConversationSnapshot) => groupConversationByTurn(value).map((group) => [group.key, ids(group)]);
+
+		it("draws each one above the reply that answers them all", () => {
+			const base = chat("completed", [
+				queued("setup-screens", 1, "busy"), user("last-message", 4, "Do we show the last message"), queued("why-plain", 6, "follower"),
+				{ ...reply("five-fixed", 8, "All five are fixed"), turnId: "busy" },
+				command("tests", 9), reply("both-fixed", 10, "Both are fixed"), queued("go-on", 12, "next"),
+			]);
+			const turn = (id: string): ConversationTurn => ({ id, state: "completed", providerTurnId: `p-${id}`, requestedAt: at(0) });
+			const value = together({ ...base, turns: [turn("busy"), ...base.turns, turn("next")] }, "follower");
+			expect(shown(value)).toEqual([
+				["turn-busy", ["setup-screens", "five-fixed"]],
+				["turn-t", ["last-message", "why-plain", "tests", "both-fixed"]],
+				["turn-next", ["go-on"]],
+			]);
+			const answered = groupConversationByTurn(value)[1];
+			const parts = partitionTurnItems(answered.items, answered.turn)!;
+			expect([parts.prompt, parts.work, parts.final].map((items) => items.map((item) => item.id))).toEqual([["last-message", "why-plain"], ["tests"], ["both-fixed"]]);
+		});
+
+		it("draws those a steer carried under that steer, in the order it sent them", () => {
+			const base = chat("completed", [user("u", 1, "go"), queued("a", 2), queued("b", 3), command("ls", 4), steer("s1", 10, { providerInputSourceTurnIds: ["b", "a"] }), reply("r", 11, "Done")]);
+			const value = { ...base, batchedDeliveries: ["a", "b"].map((turnId) => ({ turnId, deliveredWithTurnId: "t", steerActivityId: "s1" })) };
+			expect(shown(value)).toEqual([["turn-t", ["u", "ls"]], ["turn-t:steer:s1", ["s1", "b", "a", "r"]]]);
+		});
+
+		it("leaves a message in its own row when another agent's steer carried it, since that steer folds with the work", () => {
+			const base = chat("completed", [user("u", 1, "go"), queued("a", 2), steer("s1", 10, { senderSessionId: "other" }), reply("r", 11, "Done")]);
+			const value = { ...base, batchedDeliveries: [{ turnId: "a", deliveredWithTurnId: "t", steerActivityId: "s1" }] };
+			expect(shown(value)).toEqual([["turn-t", ["u", "s1", "r"]], ["turn-a", ["a"]]]);
+		});
+
+		it("leaves a message in its own row while the turn that answered it is not loaded", () => {
+			const value = { ...chat("completed", [queued("a", 2)]), turns: [], batchedDeliveries: [{ turnId: "a", deliveredWithTurnId: "t" }] };
+			expect(shown(value)).toEqual([["turn-a", ["a"]]]);
+		});
+
+		it("keeps the reader's rows when an older page brings the message that led", () => {
+			const value = together(chat("completed", [user("u", 1, "go"), queued("second", 2), command("ls", 3), reply("r", 4, "Done")]), "second");
+			let seams = nextPageSeams({ seams: new Set() }, []);
+			const [page, joined] = [value.items.slice(1), value.items].map((loaded) => {
+				const part = { ...value, items: loaded };
+				const items = readableConversationItems(part);
+				seams = nextPageSeams(seams, items, carriedTurns(part));
+				return groupConversationByTurn(part, items, seams.seams).map((group) => [group.key, ids(group)]);
+			});
+			expect(page).toEqual([["turn-t", ["second", "ls", "r"]]]);
+			expect(joined).toEqual([["turn-t@u", ["u"]], ["turn-t", ["second", "ls", "r"]]]);
 		});
 	});
 

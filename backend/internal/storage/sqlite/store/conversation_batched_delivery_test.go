@@ -40,6 +40,23 @@ func TestSnapshotCarriesBatchedDeliveries(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A follow-up whose wake waited in that queue belongs to the turn that took it.
+	rec, _, err := s.GetSession(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateOrchestratorFollowUp(ctx, domain.OrchestratorFollowUp{
+		ID: "follow-up-1", ProjectID: rec.ProjectID, Kind: domain.FollowUpTimer, DueAt: histClock, Instruction: "look again", CreatedAt: histClock,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOrchestratorFollowUpFiredTurn(ctx, "follow-up-1", batch[1].TurnID); err != nil {
+		t.Fatal(err)
+	}
+	if followUps, err := s.ListOrchestratorFollowUps(ctx, rec.ProjectID); err != nil || len(followUps) != 1 || followUps[0].FiredTurnID != batch[0].TurnID {
+		t.Fatalf("follow-ups = %+v, %v; want fired turn %s", followUps, err, batch[0].TurnID)
+	}
+
 	// A row with no detail at all, as a provider's reasoning step can be, must not
 	// break reading the steers.
 	reasoning := domain.ConversationActivity{ID: "reasoning-1", Kind: domain.ActivityKindReasoning, Status: domain.ActivityStatusCompleted}

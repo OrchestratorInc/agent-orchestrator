@@ -208,8 +208,10 @@ func TestPaneSplitRunRefusesANonTerminalTab(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	t.Setenv("AO_BROWSER_CAPABILITY", "cap-aa-47")
 	setConfigEnv(t)
-	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "pane", "split", "file:README.md", "--run", "ls"); err == nil || !strings.Contains(err.Error(), "needs a terminal") {
-		t.Fatalf("err = %v", err)
+	for _, tab := range []string{"file:README.md", "session:aa-48"} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "pane", "split", tab, "--run", "ls"); err == nil || !strings.Contains(err.Error(), "needs a terminal") {
+			t.Fatalf("%s: err = %v", tab, err)
+		}
 	}
 }
 

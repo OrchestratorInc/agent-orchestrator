@@ -55,7 +55,7 @@ var fullRate atomic.Bool
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
 var plan atomic.Pointer[string]
 
-var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "scale": {}, "enterprise": {}, "none": {}, "unknown": {}}
 
 // SetPlan records the plan; a value outside the vocabulary is "unknown".
 func SetPlan(value string) {
@@ -74,7 +74,7 @@ func currentPlan() string {
 
 func isPaidPlan(p string) bool {
 	switch p {
-	case "starter", "pro", "enterprise":
+	case "starter", "pro", "scale", "enterprise":
 		return true
 	}
 	return false
@@ -198,6 +198,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
 	"AGENT_AUTH_WORKSPACE_UNAVAILABLE":          {},
+	"AGENT_CONNECT_HOME_UNAVAILABLE":            {},
 	"AUTOMATION_CREATE_FAILED":                  {},
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
@@ -211,6 +212,8 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
 	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
+	"GITHUB_AUTH_CHECK_FAILED":                  {},
+	"GITHUB_AUTH_CHECK_UNAVAILABLE":             {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
 	"HOOKS_UNAVAILABLE":                         {},
 	"HOOK_CALL_FAILED":                          {},
@@ -249,6 +252,7 @@ var safeErrorCodes = map[string]struct{}{
 	"CONVERSATION_READ_FAILED":                  {},
 	"ORCHESTRATOR_SPAWN_FAILED":                 {},
 	"RUNTIME_CREATE_FAILED":                     {},
+	"SHELL_TERMINAL_NO_AGENT_LOOKUP":            {},
 	"SHELL_TERMINAL_NO_PROJECT_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},
@@ -279,6 +283,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
@@ -303,6 +308,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REGEN":                        {},
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_VIEW_ONLY":                    {},
 	"MOBILE_SECURE_PAIRING":               {},
 	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
@@ -314,11 +320,13 @@ var safeErrorCodes = map[string]struct{}{
 	"PR_OPERATION_FAILED":                 {},
 	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
+	"PR_SUBSCRIPTIONS_UNAVAILABLE":        {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
 	"SCM_UNSUPPORTED":                     {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
@@ -327,6 +335,7 @@ var safeErrorCodes = map[string]struct{}{
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 	"TRANSFER_FAILED":                     {},
 	"TRANSFER_UNAVAILABLE":                {},
+	"VIEW_ONLY_UNAVAILABLE":               {},
 }
 
 // Config configures the daemon Sentry client.

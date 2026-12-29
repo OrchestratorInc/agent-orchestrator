@@ -109,8 +109,8 @@ func loadModels() []modelSpec {
 	}
 	result := make([]modelSpec, 0, 2+len(catalog.Models))
 	result = append(result, []modelSpec{
-		{id: "phonon-2.5", name: "Phonon 2.5 · 25 languages", repo: "FermionResearch__Phonon-2.5", directory: "model_phonon25_f25x1_48k_int6", bytes: 156181652},
-		{id: "phonon-2.5-en", name: "Phonon 2.5 English", repo: "FermionResearch__Phonon-2.5-English", directory: "model_phonon25_en_pen2u1125_int6", bytes: 157616598},
+		{id: "phonon-2.5", name: "Phonon 2.5 · 25 languages", repo: "FermionResearch__Phonon-2.5", directory: "model_phonon25_f25x1_48k_int6", bytes: 156181652, languages: []string{"bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"}},
+		{id: "phonon-2.5-en", name: "Phonon 2.5 English", repo: "FermionResearch__Phonon-2.5-English", directory: "model_phonon25_en_pen2u1125_int6", bytes: 157616598, languages: []string{"en"}},
 	}...)
 	for _, m := range catalog.Models {
 		result = append(result, modelSpec{id: m.ID, name: m.Name, bytes: m.Size, revision: m.Revision, filename: m.Filename, checksum: m.SHA256, description: m.Description, license: m.License, languages: m.Languages})
@@ -506,7 +506,7 @@ func (s *Service) stopWorker() {
 	}
 }
 func (s *Service) env(offline bool) []string {
-	env := append(os.Environ(), "FERMION_CACHE_DIR="+filepath.Join(s.root, "models"), "HF_HOME="+filepath.Join(s.root, "cache", "hf"), "XDG_CACHE_HOME="+filepath.Join(s.root, "cache"), "UV_CACHE_DIR="+filepath.Join(s.root, "cache", "uv"), "UV_PYTHON_INSTALL_DIR="+filepath.Join(s.root, "python"), "PYTHONNOUSERSITE=1", "UV_PYTHON_PREFERENCE=only-managed")
+	env := append(os.Environ(), "FERMION_CACHE_DIR="+filepath.Join(s.root, "models"), "HF_HOME="+filepath.Join(s.root, "cache", "hf"), "HF_HUB_DISABLE_IMPLICIT_TOKEN=1", "XDG_CACHE_HOME="+filepath.Join(s.root, "cache"), "UV_CACHE_DIR="+filepath.Join(s.root, "cache", "uv"), "UV_PYTHON_INSTALL_DIR="+filepath.Join(s.root, "python"), "PYTHONNOUSERSITE=1", "UV_PYTHON_PREFERENCE=only-managed")
 	if offline {
 		env = append(env, "HF_HUB_OFFLINE=1", "HF_DATASETS_OFFLINE=1", "TRANSFORMERS_OFFLINE=1")
 	}

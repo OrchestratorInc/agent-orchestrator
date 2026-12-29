@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -112,6 +113,10 @@ func newAgentDefaultStandaloneCommand(ctx *commandContext) *cobra.Command {
 when it names none. Without a standalone agent, the app keeps the last agent used.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			value.Agent = strings.TrimSpace(value.Agent)
+			if clearDefault && (cmd.Flags().Changed("model") || cmd.Flags().Changed("effort")) {
+				return usageError{fmt.Errorf("--clear cannot be combined with --model or --effort")}
+			}
 			if clearDefault {
 				value = standaloneDefaultDTO{}
 			} else if value.Agent == "" {

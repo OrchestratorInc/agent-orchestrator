@@ -223,6 +223,9 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 			// of the old one.
 			_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(now.UTC()), ProjectID: id})
 		}
+		if err == nil && updated && identity.Color == "" {
+			err = saveDefaultColors(ctx, q)
+		}
 		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
 			return err
 		}

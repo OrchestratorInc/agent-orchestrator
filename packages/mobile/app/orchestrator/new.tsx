@@ -1,47 +1,27 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
+import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../lib/cloud/mapping";
-import { useCloudProjectOffer } from "../../lib/cloud/useCanCreateCloudProject";
-import { connectedSpawnHosts } from "../../lib/hostRoute";
-import { useOrchestratorModes } from "../../lib/orchestratorMode";
 import { NewOrchestratorFlow } from "../../lib/orchestrator/NewOrchestratorFlow";
-import { PlaceChoice } from "../../lib/orchestrator/PlaceChoice";
+import { useOrchestratorPlaces } from "../../lib/orchestrator/useOrchestratorPlaces";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { EmptyState } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
-/**
- * New orchestrator, on the machine named by `hostId` or the first connected V2
- * machine. With somewhere else to choose, its first step offers it: another V2
- * machine, or a V1 machine or Orchestrator Cloud, which make a project instead.
- */
+/** New orchestrator, on a V2 machine or in Orchestrator Cloud: `hostId`'s first, when it can hold one. */
 export default function NewOrchestratorScreen() {
 	const t = useTheme();
 	const router = useRouter();
 	const navigation = useNavigation();
-	const params = useLocalSearchParams<{ hostId?: string }>();
-	const { hostStates, refreshHost } = useApp();
-	const cloudOffered = useCloudProjectOffer() === "yes";
-	const modeOf = useOrchestratorModes();
-	const open = useMemo(() => connectedSpawnHosts(hostStates), [hostStates]);
-	const v2 = open.filter((item) => modeOf(item.id) === "v2");
-	const [chosenId, setChosenId] = useState<string>();
-	const hostId = chosenId ?? (v2.find((item) => item.id === params.hostId) ?? v2[0])?.id;
-	// Held from the first one shown, so a reconnect never swaps the machine under what was entered.
-	useEffect(() => { if (hostId && !chosenId) setChosenId(hostId); }, [chosenId, hostId]);
-	const live = hostStates.find((item) => item.hostId === hostId);
-	const lastConfig = useRef(live?.config);
-	if (live?.config) lastConfig.current = live.config;
-	const config = live?.config ?? lastConfig.current;
-
-	const places = [...v2, ...open.filter((item) => modeOf(item.id) !== "v2"), ...(cloudOffered ? [{ id: CLOUD_HOST_ID, label: "Cloud" }] : [])];
-	const choosePlace = (id: string) => {
-		if (v2.some((item) => item.id === id)) setChosenId(id);
-		else router.push({ pathname: "/cloud/new-project", params: id === CLOUD_HOST_ID ? { placement: "cloud" } : { placement: "local", hostId: id } });
-	};
+	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
+	const { refreshHost } = useApp();
+	const { refreshProjects, refreshSessions } = useCloud();
+	const [making, setMaking] = useState<string>();
+	const { places, offline, cloud, elsewhere } = useOrchestratorPlaces();
+	const newProject = (id: string) => router.push({ pathname: "/cloud/new-project", params: id === CLOUD_HOST_ID ? { placement: "cloud" } : { placement: "local", hostId: id } });
 
 	// Setup can finish while another page is over this one: it goes on once this one shows again, and never after Back.
 	const waiting = useRef<(() => void) | undefined>(undefined);
@@ -54,36 +34,35 @@ export default function NewOrchestratorScreen() {
 		waiting.current = undefined;
 		go?.();
 	}, []));
-	const onCreated = useCallback(async (projectId: string, sessionId: string) => {
-		if (!hostId) return;
-		// Read the machine again first, so its chat opens under the new name and face.
-		await Promise.race([refreshHost(hostId).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
-		whenShown(() => router.replace({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId } }));
-	}, [hostId, refreshHost, router, whenShown]);
-	const onSetUpFailed = useCallback((projectId: string, message: string) => {
-		if (!hostId) return;
+	const onCreated = useCallback(async (placeId: string, projectId: string, sessionId: string) => {
+		// Read its place again first, so its chat opens under the new name and face.
+		const read = placeId === CLOUD_HOST_ID ? Promise.all([refreshProjects(), refreshSessions()]) : refreshHost(placeId);
+		await Promise.race([read.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
+		whenShown(() => router.replace({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: placeId, made: "1" } }));
+	}, [refreshHost, refreshProjects, refreshSessions, router, whenShown]);
+	const onSetUpFailed = useCallback((placeId: string, projectId: string, message: string) => {
 		whenShown(() => {
 			Alert.alert("Its chat didn't start", message);
-			router.replace({ pathname: "/project/[id]", params: { id: projectId, hostId } });
+			router.replace({ pathname: "/project/[id]", params: { id: projectId, hostId: placeId } });
 		});
-	}, [hostId, router, whenShown]);
+	}, [router, whenShown]);
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
-			<Stack.Screen options={{ title: "New orchestrator" }} />
-			{hostId && live && config ? (
+			<Stack.Screen options={{ title: making ?? "New orchestrator" }} />
+			{places.length ? (
 				<NewOrchestratorFlow
-					key={hostId}
-					config={config}
-					hostId={hostId}
-					connected={v2.some((item) => item.id === hostId)}
-					machineName={live.name}
-					places={places.length > 1 ? <PlaceChoice places={places} selected={hostId} onSelect={choosePlace} /> : undefined}
-					projects={live.projects}
+					places={places}
+					offline={offline}
+					cloudReadiness={cloud}
+					initialPlaceId={(places.find((item) => item.id === hostId) ?? places.find((item) => item.connected) ?? places[0]).id}
+					elsewhere={elsewhere}
+					onElsewhere={newProject}
+					onMaking={setMaking}
 					onCreated={onCreated}
 					onSetUpFailed={onSetUpFailed}
 				/>
 			) : (
-				<EmptyState icon="unplug" title="No Orchestrator V2 machine connected" />
+				<EmptyState icon="unplug" title="Nowhere to make an orchestrator" />
 			)}
 		</View>
 	);

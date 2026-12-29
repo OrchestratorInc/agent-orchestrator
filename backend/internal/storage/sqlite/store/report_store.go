@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sort"
 	"time"
 
@@ -158,20 +159,35 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
 }
 
-// AcknowledgeReportBatch completes only the project batch holding token.
+// AcknowledgeReportBatch completes only the project batch holding token, and records turnID on the watches its reports fired.
 func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
+	acknowledged := 0
+	err := s.inTx(ctx, "acknowledge project report batch", func(q *gen.Queries) error {
+		rows, err := q.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
+			ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
+		})
+		if err != nil {
+			return err
+		}
+		acknowledged = len(rows)
+		if turnID == "" || len(rows) == 0 {
+			return nil
+		}
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		return q.SetReportWatchesFiredTurn(ctx, gen.SetReportWatchesFiredTurnParams{FiredTurnID: turnID, ReportIds: ids})
 	})
 	if err != nil {
-		return 0, errors.Errorf("acknowledge project report batch: %w", err)
+		return 0, err
 	}
-	return len(rows), nil
+	return acknowledged, nil
 }
 
 // ReleaseReportBatch returns the matching project batch to pending without
@@ -658,6 +674,46 @@ func (s *Store) SubagentOutcomes(ctx context.Context, id domain.SessionID) ([]do
 		out[i] = domain.SubagentOutcome{
 			TurnID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FinalMessage: row.FinalMessage, FromUser: row.FromUser != 0,
 		}
+	}
+	return out, nil
+}
+
+const sessionsAwaitingUserSQL = `
+SELECT CAST(wanted.value AS TEXT) FROM json_each(?) AS wanted
+WHERE EXISTS (
+  SELECT 1 FROM conversation_activities a
+  WHERE a.conversation_id = (
+      SELECT c.id FROM conversations c
+      WHERE c.current_session_id = wanted.value
+      ORDER BY c.scope = 'project' DESC, c.created_at DESC, c.id DESC LIMIT 1)
+    AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id = a.turn_id AND t.rolled_back_at IS NOT NULL))`
+
+// ListSessionsAwaitingUser returns which of the given sessions have an open
+// approval or question in the conversation they drive.
+func (s *Store) ListSessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error) {
+	out := make(map[domain.SessionID]bool)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.readDB.QueryContext(ctx, sessionsAwaitingUserSQL, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("list sessions awaiting the user: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, errors.Errorf("list sessions awaiting the user: %w", err)
+		}
+		out[domain.SessionID(id)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errors.Errorf("list sessions awaiting the user: %w", err)
 	}
 	return out, nil
 }

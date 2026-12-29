@@ -15,11 +15,21 @@ translatedFrom: 282b3a04bf68
 <span id="install-the-cli-only" />
 ## 只安装 CLI
 
-在 macOS 和 Linux（arm64 / x64）上，可以不安装桌面应用，只安装 `ao` 及其守护进程。安装脚本会从最新版本下载主机包，校验 SHA-256，安装到 `~/.ao/host`，并写入 `~/.local/bin/ao`。不需要 `sudo`。
+在 macOS、Linux 和 Windows（arm64 / x64）上，可以不安装桌面应用，只安装 `ao` 及其守护进程。安装脚本会从最新版本下载主机包，校验 SHA-256，安装到 `~/.ao/host`，并写入 `ao` 启动器（macOS 和 Linux 为 `~/.local/bin/ao`，Windows 为 `%USERPROFILE%\.local\bin\ao.cmd`）。不需要 `sudo`，也不需要管理员权限。
+
+在 macOS 和 Linux 上：
 
 ```bash
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
+
+在 Windows 上，请使用 PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
+```
+
+Windows 安装脚本会把它放置 `ao.cmd` 的文件夹加入你的用户 `PATH`，并提示你打开新的终端；加 `-NoPath` 则不修改 `PATH`。
 
 然后在仓库中运行 `ao setup`。之后用 `ao update` 更新。选项请参阅[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
 

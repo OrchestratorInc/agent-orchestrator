@@ -1,6 +1,6 @@
 package grokacp
 
-import acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+import acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 
 // hiddenCommands are Grok CLI built-ins kept out of the `/` menu.
 //

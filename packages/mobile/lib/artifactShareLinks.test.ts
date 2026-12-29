@@ -6,7 +6,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { parseArtifacts } from "./artifacts";
-import { forgetShare, forgetShareRecords, loadSharePageFiles, loadShareRecords, recordShare, rememberShareLinks, shareRecordsGeneration, verifyShareLinks } from "./artifactShareLinks";
+import { forgetShare, forgetShareRecords, loadSharePageFiles, loadShareRecords, recordShare, shareRecordsGeneration, verifyShareLinks } from "./artifactShareLinks";
 import type { CloudArtifactShareList } from "./cloud/types";
 
 const shares: CloudArtifactShareList = {
@@ -74,6 +74,19 @@ describe("verifyShareLinks", () => {
 	});
 });
 
+describe("records from before Cloud links needed a publish", () => {
+	it("keeps a machine's and drops Cloud's, which may be another session's link", async () => {
+		const machine = JSON.stringify(["host.1", "sess-1", "notes.md"]);
+		const cloud = JSON.stringify([JSON.stringify(["cloud", "https://cloud.example", "org"]), "sess-1", "notes.md"]);
+		vi.resetModules();
+		const { default: storage } = await import("@react-native-async-storage/async-storage");
+		vi.mocked(storage.getItem).mockImplementation(async (key) => key === "ao.artifactShareLinks.v1" ? JSON.stringify({ [machine]: "s1", [cloud]: "s2" }) : null);
+		const fresh = await import("./artifactShareLinks");
+		expect(await fresh.loadShareRecords()).toEqual({ [machine]: "s1" });
+		vi.mocked(storage.getItem).mockImplementation(async () => null);
+	});
+});
+
 describe("page file records", () => {
 	it("keeps the files a page link was published with until it is unpublished", async () => {
 		await recordShare("host-1", "sess-1", "site/index.html", "s1", { since: shareRecordsGeneration(), files: { "chart.png": "c".repeat(64) } });
@@ -92,8 +105,8 @@ describe("page file records", () => {
 	it("keeps every record when writes overlap", async () => {
 		const since = shareRecordsGeneration();
 		await Promise.all([
-			rememberShareLinks("host-1", "sess-a", [{ path: "a.md", shareId: "sa" }], since),
-			rememberShareLinks("host-1", "sess-b", [{ path: "b.md", shareId: "sb" }], since),
+			recordShare("host-1", "sess-a", "a.md", "sa", { since }),
+			recordShare("host-1", "sess-b", "b.md", "sb", { since }),
 			recordShare("host-1", "sess-c", "c.md", "sc", { since }),
 		]);
 		expect(Object.values(await loadShareRecords()).sort()).toEqual(["sa", "sb", "sc"]);
@@ -104,7 +117,6 @@ describe("page file records", () => {
 		const since = shareRecordsGeneration();
 		await forgetShareRecords();
 		await recordShare("host-1", "sess-1", "site/index.html", "s4", { since, files: { "chart.png": "c".repeat(64) } });
-		await rememberShareLinks("host-1", "sess-1", [{ path: "notes.md", shareId: "s5" }], since);
 		expect(await loadShareRecords()).toEqual({});
 		expect(await loadSharePageFiles()).toEqual({});
 	});

@@ -1,6 +1,9 @@
+import { Chat } from "@/components/app-icons";
 import { useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useSessionTabSessions } from "../hooks/useSessionTabSessions";
 import { setDockPanelHost } from "../lib/dock-panels";
+import { AgentAvatar } from "./AgentAvatar";
 import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 
 /** The center strip's tab for a sidebar panel docked beside the chat. */
@@ -28,6 +31,17 @@ export function DockedPanelChip({ active, icon, label, onActivate, onClose }: {
 			icon={<span className="inline-flex shrink-0 [&_svg]:size-icon-md">{icon}</span>}
 			label={label}
 			onClose={onClose}
+		/>
+	);
+}
+
+export function DockedSessionChip({ sessionId, ...chip }: { sessionId: string; active: boolean; onActivate: () => void; onClose: () => void }) {
+	const session = useSessionTabSessions([sessionId]).sessions[0];
+	return (
+		<DockedPanelChip
+			{...chip}
+			icon={session?.provider ? <AgentAvatar className="size-icon-md" decorative provider={session.provider} /> : <Chat />}
+			label={session?.title || sessionId}
 		/>
 	);
 }

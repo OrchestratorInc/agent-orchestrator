@@ -28,6 +28,12 @@ type ReviewerChatProfile interface {
 	ReviewChatHarness() domain.AgentHarness
 }
 
+// ReviewerModelFixed marks a terminal reviewer that cannot run on a chosen
+// model, so an explicit choice is refused instead of ignored.
+type ReviewerModelFixed interface {
+	ReviewModelFixed()
+}
+
 // ReviewCancelMode names how AO should stop a running reviewer.
 type ReviewCancelMode string
 
@@ -204,6 +210,8 @@ type ReviewTask struct {
 	RunID     string
 	PRURL     string
 	TargetSHA string
+	// Instructions is the focus the requester gave this pass; empty means none.
+	Instructions string
 }
 
 // ReviewCommandSpec is how to launch a reviewer: the argv, any extra env, and

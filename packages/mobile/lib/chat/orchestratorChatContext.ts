@@ -6,6 +6,8 @@ export type OrchestratorChat = {
 	on: boolean;
 	/** The chat is a V2 orchestrator's: wake turns are hidden and its messages draw as replies. */
 	v2: boolean;
+	/** Its messages can mention orchestrators whatever kind of chat it is, so their answers draw here (Cloud). */
+	botReplies?: boolean;
 	/** The person's bubble colour in its chat (the orchestrator's, darkened for white text), when it has one. */
 	tint?: string;
 	/**
@@ -14,6 +16,12 @@ export type OrchestratorChat = {
 	 * steps, and every message going straight in.
 	 */
 	face?: { name: string; look: string; character: BotCharacter };
+	/** It is still on its way to its hello (useOrchestratorSetup). */
+	settingUp?: boolean;
+	/** Its turn is over, but agents it started are still at work (useWaitsOnAgents). */
+	waitsOnAgents?: boolean;
+	/** The look of another orchestrator on its machine, for the answers it brings here. */
+	lookOf?(projectId: string): string | undefined;
 	/** Shown as V1, the project has an orchestrator identity: its chat's V2 stretches keep their V2 look. */
 	hadOrchestrator?: boolean;
 };

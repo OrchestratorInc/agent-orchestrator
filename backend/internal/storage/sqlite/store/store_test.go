@@ -533,7 +533,9 @@ func TestSessionPersistsResolvedEffort(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
-	created, err := s.CreateSession(ctx, sampleRecord("mer"))
+	rec := sampleRecord("mer")
+	rec.BrowserTemporary = true
+	created, err := s.CreateSession(ctx, rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,6 +549,9 @@ func TestSessionPersistsResolvedEffort(t *testing.T) {
 	}
 	if got.Metadata.Effort != "high" {
 		t.Fatalf("effort = %q, want high", got.Metadata.Effort)
+	}
+	if !got.BrowserTemporary {
+		t.Fatal("the session lost its temporary browser")
 	}
 }
 
@@ -1049,6 +1054,32 @@ func TestSessionCreateAssignsPerProjectID(t *testing.T) {
 	}
 	if all, _ := s.ListAllSessions(ctx); len(all) != 3 {
 		t.Fatalf("list all = %d, want 3", len(all))
+	}
+}
+
+func TestHarnessSessionUsageMatchesRetainedSessions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "mer")
+	newest := time.Date(2026, 12, 12, 3, 0, 0, 123456789, time.UTC)
+	for i, at := range []time.Time{newest.Add(-time.Nanosecond), newest, newest.Add(-time.Hour).In(time.FixedZone("east", 5*3600)), newest.Add(time.Hour)} {
+		rec := sampleRecord("mer")
+		rec.CreatedAt = at
+		rec.IsTerminated = i == 1
+		if i == 2 {
+			rec.ProjectID = ""
+		}
+		if i == 3 {
+			rec.Harness = domain.HarnessCodex
+		}
+		if _, err := s.CreateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usage, err := s.ListHarnessSessionUsage(ctx, []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessGoose})
+	got := usage[domain.HarnessClaudeCode]
+	if err != nil || len(usage) != 1 || got.Count != 3 || !got.LastUsedAt.Equal(newest) {
+		t.Fatalf("usage = %+v, %v", usage, err)
 	}
 }
 
@@ -2733,6 +2764,42 @@ func TestSessionArtifactsHaveNoSessionLimit(t *testing.T) {
 	got, _, err := st.AddSessionArtifacts(ctx, sess.ID, artifactRegistrations(paths...), time.Now())
 	if err != nil || len(got) != len(paths) {
 		t.Fatalf("registered %d of %d, %v", len(got), len(paths), err)
+	}
+}
+
+func TestRegisteringAnArtifactRegistersTheSessionsSavedFiles(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, st, "p1")
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	var ids []domain.SessionID
+	for range 2 {
+		sess, err := st.CreateSession(ctx, sampleRecord("p1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+			{ID: string(sess.ID) + "-notes", Path: "notes.md", CreatedAt: now},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkSessionArtifactSaved(ctx, sess.ID, domain.SessionArtifactRegistration{Path: "shot.png"}, now); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sess.ID)
+	}
+	got, _, err := st.AddSessionArtifacts(ctx, ids[0], artifactRegistrations("report.md"), now)
+	if err != nil || !slices.Equal(got, []string{"report.md", "shot.png"}) {
+		t.Fatalf("registered = %v, %v", got, err)
+	}
+	other, err := st.ListSessionArtifacts(ctx, ids[1])
+	if err != nil || len(other) != 2 {
+		t.Fatalf("other session = %+v, %v", other, err)
+	}
+	for _, row := range other {
+		if row.RegisteredAt != nil || (row.SavedAt != nil) != (row.Path == "shot.png") {
+			t.Fatalf("other session = %+v", other)
+		}
 	}
 }
 

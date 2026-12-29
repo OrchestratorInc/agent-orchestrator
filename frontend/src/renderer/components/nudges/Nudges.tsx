@@ -392,10 +392,10 @@ export function CloudChatNudge({ shared, orgId, sessionId, planPause }: {
 }) {
 	const paused = usePlanPausedNudge("chat", planPause, { shared, orgId });
 	const shown = useNearLimitNudge("chat", { shared, orgId });
-	if (paused && planPause) {
+	if (paused) {
 		// Keyed by the session: switching chats remounts it, so one session's
 		// answer, error or late reply never shows on another's strip.
-		return <PlanPausedBand key={sessionId ?? ""} shown={paused.shown} offers={paused.offers} pause={planPause} orgId={orgId} sessionId={sessionId} />;
+		return <PlanPausedBand key={sessionId ?? ""} shown={paused.shown} offers={paused.offers} pause={paused.pause} orgId={orgId} sessionId={sessionId} />;
 	}
 	return shown ? <NearLimitBand shown={shown} /> : null;
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -299,13 +301,46 @@ func TestKillDoesNotWaitForProviderSend(t *testing.T) {
 		sent <- err
 	}()
 	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	err := h.svc.Stop(ctx, testSession)
-	close(release)
-	<-sent
-	if err != nil {
-		t.Fatalf("Kill waited for the provider call: %v", err)
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.svc.Stop(context.Background(), testSession) }()
+	select {
+	case err := <-stopped:
+		close(release)
+		<-sent
+		if err != nil {
+			t.Fatalf("Kill during a provider call: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		<-sent
+		t.Fatal("Kill waited for the provider call")
+	}
+}
+
+func TestHoldSendsDeliversOnceControllerStarts(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
+		Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString})
+	t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
+	release := svc.HoldSends(testSession)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "early", ClientMessageID: "early-send"})
+		sent <- err
+	}()
+	select {
+	case err := <-sent:
+		t.Fatalf("held message returned early: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-sent; err != nil {
+		t.Fatalf("held message: %v", err)
 	}
 }
 

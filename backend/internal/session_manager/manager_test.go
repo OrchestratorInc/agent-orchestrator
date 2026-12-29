@@ -70,6 +70,7 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 }
 
 type fakeStore struct {
+	deleteWorktreesErr                 error
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -577,6 +578,9 @@ func (f *fakeStore) ListSessionWorktrees(_ context.Context, id domain.SessionID)
 func (f *fakeStore) DeleteSessionWorktrees(_ context.Context, id domain.SessionID) error {
 	if f.sharedLog != nil {
 		*f.sharedLog = append(*f.sharedLog, "DeleteSessionWorktrees:"+string(id))
+	}
+	if f.deleteWorktreesErr != nil {
+		return f.deleteWorktreesErr
 	}
 	delete(f.worktrees, id)
 	return nil
@@ -1874,24 +1878,40 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	}
 }
 
-// A moved session's artifact files must be in place before its agent can look.
+// A moved session's artifact files must be in place before its agent can look,
+// and a move cancelled by then must not leave a session here.
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	rt := &fakeRuntime{}
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	ws := &fakeWorkspace{}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
 	var before domain.SessionRecord
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) {
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
 		if rt.created != 0 {
 			t.Error("the agent started first")
 		}
 		before = rec
+		return nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if before.ID != rec.ID || before.Metadata.ArtifactDir == "" {
 		t.Fatalf("called with %q and artifact directory %q; want %q with one", before.ID, before.Metadata.ArtifactDir, rec.ID)
+	}
+
+	cancelled := errors.New("cancelled")
+	_, _, _, err = m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
+		before = rec
+		return cancelled
+	}})
+	if !errors.Is(err, cancelled) || rt.created != 1 || ws.destroyed != 1 {
+		t.Fatalf("refused: %v, with %d agents started and %d worktrees removed; want the refusal, only the first agent and the second worktree", err, rt.created, ws.destroyed)
+	}
+	_, statErr := os.Stat(before.Metadata.ArtifactDir)
+	if _, kept := st.sessions[before.ID]; kept || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the refused session %s stayed (its artifact directory: %v)", before.ID, statErr)
 	}
 }
 
@@ -4731,6 +4751,49 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 	}
 }
 
+func TestKillMergedReportsTerminationDespiteMarkerFailure(t *testing.T) {
+	m, st, _, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.deleteWorktreesErr = errors.New("marker cleanup failed")
+	terminated, err := m.KillMerged(ctx, rec.ID, rec.ControllerOwner())
+	if !terminated || !st.sessions[rec.ID].IsTerminated || !errors.Is(err, st.deleteWorktreesErr) {
+		t.Fatalf("terminated=%v err=%v", terminated, err)
+	}
+}
+
+func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
+	for _, scenario := range []string{"replacement terminal", "replacement chat", "chat still starting", "new turn"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			rec := mkLive("mer-1")
+			rec.Activity.State = domain.ActivityIdle
+			if scenario != "replacement terminal" {
+				rec.Mode = domain.SessionModeChat
+				rec.Metadata.ControllerGeneration = "original"
+			}
+			owner := rec.ControllerOwner()
+			switch scenario {
+			case "replacement terminal":
+				rec.Metadata.RuntimeLaunchID = "replacement"
+			case "replacement chat":
+				rec.Metadata.ControllerGeneration = "replacement"
+			case "new turn":
+				rec.Activity.State = domain.ActivityActive
+			case "chat still starting":
+				m.asyncChatSpawns[rec.ID] = &asyncChatSpawnRun{}
+			}
+			st.sessions[rec.ID] = rec
+
+			terminated, err := m.KillMerged(ctx, rec.ID, owner)
+			if err != nil || terminated || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("stale merge teardown: terminated=%v runtime=%d workspace=%d err=%v", terminated, rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
@@ -5475,7 +5538,7 @@ func TestKill_WorkspaceProjectAlreadyAbsentStaysFreed(t *testing.T) {
 	}
 }
 
-func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
+func TestKill_WorkspaceProjectPreservesWorktreesOnUnregisteredChildRows(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
@@ -5492,17 +5555,17 @@ func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
 	}
 
 	freed, err := m.Kill(ctx, "mer-1")
-	if err == nil || !strings.Contains(err.Error(), "old-api") {
-		t.Fatalf("freed=%v err=%v, want unresolved historical row error", freed, err)
-	}
-	if freed {
-		t.Fatal("workspace must not be reported freed when historical rows are unresolved")
+	if err != nil || freed {
+		t.Fatalf("freed=%v err=%v, want the session archived with its workspace preserved", freed, err)
 	}
 	if len(ws.calls) != 0 {
 		t.Fatalf("destroy calls = %v, want none", ws.calls)
 	}
-	if st.sessions["mer-1"].IsTerminated {
-		t.Fatal("session must remain active when workspace rows cannot be resolved")
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("session must be terminated when a repo was removed from its project")
+	}
+	if rows := st.worktrees["mer-1"]; len(rows) != 3 {
+		t.Fatalf("worktree rows = %+v, want all three kept for a later cleanup", rows)
 	}
 }
 
@@ -12910,6 +12973,23 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("pane writes = %d, want 1", len(msg.msgs))
+	}
+}
+
+func TestFileSendIgnoresUnrelatedTerminalAcknowledgement(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{
+		ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1"},
+	})
+	receipts := newFakeSemanticReceiptStore(st)
+	receipts.accept("s1", "launch-1", "orbit")
+	msg := &fakeMessenger{}
+	m := New(Deps{Store: receipts, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}})
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "read the notes", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
+	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 1 {
+		t.Fatalf("delivery = %s, writes = %d, %v", state, len(msg.msgs), err)
 	}
 }
 
