@@ -3613,6 +3613,21 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(localModelReads()).toEqual([]);
 	});
 
+	it("keeps a saved effort when Cloud OpenCode only reports the provider model ID", async () => {
+		const pick = { model: "anthropic/sonnet", mode: "", effort: "high", effortChosen: true };
+		localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ "cloud-1": { lastAgent: "opencode", agents: { opencode: pick } } }));
+		const queryClient = cloudFixture("opencode", {}, [
+			{ id: "o", provider: "opencode", label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config: { credentialType: "anthropic_api_key" } },
+		]);
+		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
+		h.get.mockResolvedValue({ data: { agent: "opencode", selectionMode: "catalog", models: [{ id: pick.model, label: "Connected Sonnet", isDefault: true }], allowCustom: true } });
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Connected Sonnet"));
+		fireEvent.change(task(), { target: { value: "Use my preference" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession.mock.lastCall?.[1]).toMatchObject({ model: pick.model, reasoningEffort: "high" }));
+	});
+
 	it("keeps OpenCode's credential-scoped discovery when Cloud has no catalog for it", async () => {
 		const queryClient = cloudFixture("opencode", {}, [
 			{ id: "o", provider: "opencode", label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config: { credentialType: "anthropic_api_key" } },
@@ -3807,6 +3822,57 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Model" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Other" }));
 		expect(startTask()).toBeEnabled();
+	});
+
+	it.each(["low", "high"])("checks the configured %s effort against the Cloud row for a model variant", async (effort) => {
+		const queryClient = cloudFixture("claude-code", { model: "sonnet[1m]", effort });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "sonnet", displayName: "Sonnet", default: false, efforts: ["low"] },
+		]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Use the variant" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		const body = h.cloudCreateSession.mock.lastCall?.[1];
+		expect(body.model).toBe("sonnet[1m]");
+		expect(body.reasoningEffort).toBe(effort === "low" ? "low" : undefined);
+	});
+
+	it.each([{ efforts: ["low", "medium"] }, { efforts: [] }])("asks before replacing a remembered Cloud effort when a variant offers $efforts", async ({ efforts }) => {
+		const queryClient = cloudFixture("claude-code");
+		const key = "ao.taskComposer.preferences.v1";
+		const pick = { model: "sonnet[1m]", mode: "", effort: "high", effortChosen: true };
+		localStorage.setItem(key, JSON.stringify({ "cloud-1": { lastAgent: "claude-code", agents: { "claude-code": pick } } }));
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "sonnet", displayName: "Sonnet", default: false, efforts },
+		]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Use the saved variant" } });
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(JSON.parse(localStorage.getItem(key)!)["cloud-1"].agents["claude-code"]).toEqual(pick);
+		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+		if (efforts.length) await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		else await userEvent.click(screen.getByRole("menuitem", { name: "Clear effort" }));
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession.mock.lastCall?.[1].model).toBe("sonnet[1m]"));
+		expect(h.cloudCreateSession.mock.lastCall?.[1].reasoningEffort).toBe(efforts[0]);
+	});
+
+	it("rechecks the Cloud effort at dispatch when a refresh beats the next render", async () => {
+		const queryClient = cloudFixture("codex", { model: "same", effort: "high" });
+		const row = { id: "same", displayName: "Same", default: true };
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ ...row, efforts: ["low", "high"] }]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Start" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		act(() => {
+			queryClient.setQueriesData({ queryKey: ["cloud-agent-models"] }, accountCatalog([{ ...row, efforts: ["low"] }]));
+			fireEvent.click(startTask());
+		});
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 	});
 
 	it("preserves a configured model and effort when Cloud has no catalog", async () => {
