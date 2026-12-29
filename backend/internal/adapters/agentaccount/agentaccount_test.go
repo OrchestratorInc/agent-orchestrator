@@ -242,6 +242,28 @@ func TestCodexPrepareDoesNotMixSQLiteFilesAcrossHomes(t *testing.T) {
 	}
 }
 
+func TestCodexPrepareRejectsRedirectedAccountHome(t *testing.T) {
+	root, device := t.TempDir(), t.TempDir()
+	c := &Codex{DeviceHome: device}
+	t.Run("parent traversal", func(t *testing.T) {
+		home := root + string(filepath.Separator) + filepath.FromSlash("saved/../other")
+		if err := c.Prepare(home); !errors.Is(err, ports.ErrCodexSQLiteHome) {
+			t.Errorf("accepted a non-canonical account path: %v", err)
+		}
+		absent(t, filepath.Join(root, "other"))
+	})
+	t.Run("linked home", func(t *testing.T) {
+		home, target := filepath.Join(root, "linked"), t.TempDir()
+		if err := os.Symlink(target, home); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if err := c.Prepare(home); !errors.Is(err, ports.ErrCodexSQLiteHome) {
+			t.Errorf("accepted a linked account home: %v", err)
+		}
+		absent(t, filepath.Join(target, "sessions"))
+	})
+}
+
 func TestCodexSQLiteIsolationAcrossAccountSwitches(t *testing.T) {
 	device, first, second := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_SQLITE_HOME", device)
