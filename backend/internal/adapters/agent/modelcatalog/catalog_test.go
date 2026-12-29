@@ -1419,6 +1419,41 @@ gpt-oss-120b-medium  GPT-OSS 120B (Medium)
 	}
 }
 
+func TestDiscoverAgyModelsReportsASignedOutCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture requires a POSIX shell")
+	}
+	const signedOut = "echo 'Fetching available models...'; echo 'Error: Please sign in to view available models. Launch the CLI without arguments to sign in.'"
+	for _, tc := range []struct {
+		name         string
+		script       string
+		wantSignedIn bool
+		wantModels   int
+	}{
+		{name: "exit 1", script: signedOut + " >&2; exit 1"},
+		{name: "exit 0", script: signedOut},
+		{name: "other failure", script: "echo 'Error: connection refused' >&2; exit 1", wantSignedIn: true},
+		{name: "listing with a notice", script: signedOut + " >&2; echo 'gemini-4-neon-high  Gemini 4 Neon (High)'", wantSignedIn: true, wantModels: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			binary := filepath.Join(dir, "fake-agy")
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			catalog, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+				AgentID: "agy", Binary: binary, WorkingDir: dir,
+			})
+			if signedOut := errors.Is(err, ports.ErrAgentModelDiscoverySignInRequired); signedOut == tc.wantSignedIn {
+				t.Fatalf("Discover error = %v, want signed out %t", err, !tc.wantSignedIn)
+			}
+			if len(catalog.Models) != tc.wantModels || (tc.wantModels > 0 && err != nil) {
+				t.Fatalf("models = %#v, err = %v, want %d models", catalog.Models, err, tc.wantModels)
+			}
+		})
+	}
+}
+
 func TestDiscoverAgyModelsPassesGeminiDirFlag(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture requires a POSIX shell")

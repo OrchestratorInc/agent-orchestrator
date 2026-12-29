@@ -60,9 +60,10 @@ func (e *AgentVersionUnsupportedError) Error() string {
 }
 
 // ErrAgentModelDiscoverySignInRequired is returned by model discovery when the
-// agent's model-list command would start an interactive sign-in because the
-// CLI is not confirmed as signed in. It is not a discovery failure: callers
-// keep the last catalog and retry once the agent reports a login.
+// CLI is signed out: its model-list command said so, or would start an
+// interactive sign-in without a confirmed login. It is not a discovery
+// failure: callers keep the last catalog and retry once the agent reports a
+// login.
 var ErrAgentModelDiscoverySignInRequired = errors.New("agent: sign-in required to list models")
 
 // ErrAgentModelDiscoveryCredentialRejected marks a discovery failure caused by
