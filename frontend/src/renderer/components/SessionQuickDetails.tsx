@@ -44,6 +44,7 @@ import {
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
 import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
@@ -848,6 +849,7 @@ function QuickArtifactPreviewTile({
 		cloud: session.cloud,
 		hostId,
 	};
+	const { t } = useTranslation();
 	return (
 		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -865,8 +867,9 @@ function QuickArtifactPreviewTile({
 					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
 					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
 			</span>
-			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
-				{artifactTitle(artifact.name)}
+			<span className="flex min-w-0 gap-1 text-caption text-muted-foreground group-hover:text-foreground">
+				<span className="truncate">{artifactTitle(artifact.name)}</span>
+				<span className="shrink-0 text-passive">{artifactTypeLabel(t, artifact)}</span>
 			</span>
 		</Pressable>
 	);
