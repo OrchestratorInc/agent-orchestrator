@@ -52,6 +52,16 @@ function layout(card: HTMLElement) {
 
 type Layout = ReturnType<typeof layout>;
 
+/** Shows the user's width, made smaller when the layer is too small for it. */
+function fitWidth(card: HTMLElement) {
+	if (userWidth === null) return;
+	const layer = card.parentElement!;
+	const chrome = card.offsetHeight - card.offsetWidth / PREVIEW_ASPECT;
+	const room = layer.clientWidth - 2 * QUICK_DETAILS_INSET_PX;
+	const tallest = (layer.clientHeight - 2 * QUICK_DETAILS_INSET_PX - chrome) * PREVIEW_ASPECT;
+	card.style.width = `${Math.round(Math.max(MIN_WIDTH_PX, Math.min(userWidth, room, tallest)))}px`;
+}
+
 function clamp(point: Point, { bounds }: Layout): Point {
 	return {
 		x: Math.min(Math.max(point.x, bounds.minX), bounds.maxX),
@@ -147,7 +157,8 @@ export function ComputerUsePreview({
 	};
 	const rest = (animated: boolean) => {
 		const card = cardRef.current;
-		if (!card?.parentElement || drag.current?.moved) return;
+		if (!card?.parentElement || drag.current?.moved || resize.current) return;
+		fitWidth(card);
 		const target = restingSpot(layout(card), avoidRef.current);
 		if (animated) glide(target);
 		else {
@@ -159,10 +170,6 @@ export function ComputerUsePreview({
 	useLayoutEffect(() => {
 		reducedRef.current = reducedMotion;
 	}, [reducedMotion]);
-
-	useLayoutEffect(() => {
-		if (userWidth !== null && cardRef.current) cardRef.current.style.width = `${userWidth}px`;
-	}, []);
 
 	// Shows at once where it rests; the layer's size changing (the window, the
 	// sidebar) moves it at once too.
@@ -204,6 +211,10 @@ export function ComputerUsePreview({
 		const current = drag.current;
 		const card = cardRef.current;
 		if (!current || !card) return;
+		if ((event.buttons & 1) === 0) {
+			drag.current = null;
+			return;
+		}
 		const dx = event.clientX - current.pointerX;
 		const dy = event.clientY - current.pointerY;
 		if (!current.moved) {
@@ -297,6 +308,9 @@ export function ComputerUsePreview({
 			onDragStart={(event) => event.preventDefault()}
 			onPointerCancel={handlePointerEnd}
 			onPointerDown={handlePointerDown}
+			onPointerLeave={() => {
+				if (!drag.current?.moved) drag.current = null;
+			}}
 			onPointerMove={handlePointerMove}
 			onPointerUp={handlePointerEnd}
 			ref={cardRef}
@@ -310,8 +324,8 @@ export function ComputerUsePreview({
 					aria-label={t("common.close")}
 					className="shrink-0"
 					data-testid="computer-use-preview-dismiss"
-					onClick={() => {
-						if (!draggedRef.current) onDismiss();
+					onClick={(event) => {
+						if (event.detail === 0 || !draggedRef.current) onDismiss();
 					}}
 					size="icon-xs"
 				/>
@@ -320,8 +334,8 @@ export function ComputerUsePreview({
 				aria-label={t("computerUse.openPreview")}
 				className="grid aspect-16/10 w-full cursor-grab place-items-center bg-background group-data-[dragging]:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
 				data-testid="computer-use-preview-open"
-				onClick={() => {
-					if (!draggedRef.current) onOpen();
+				onClick={(event) => {
+					if (event.detail === 0 || !draggedRef.current) onOpen();
 				}}
 				title={shown?.label}
 				type="button"
