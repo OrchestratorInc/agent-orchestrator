@@ -56,14 +56,14 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 }
 
 describe("pullRequestChipLabel", () => {
-	it("makes a chip only of text that names the same PR", () => {
+	it("labels text that names a PR, with the link's own PR when it names another", () => {
 		expect(pullRequestChipLabel(PR, PR)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, `${PR}/`)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, "#12")).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, "PR #12")).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, "acme/api#12")).toEqual({ repo: "acme/api", number: 12 });
-		expect(pullRequestChipLabel(PR, "#13")).toBeUndefined();
-		expect(pullRequestChipLabel(PR, "other/api#12")).toBeUndefined();
+		expect(pullRequestChipLabel(PR, "#13")).toEqual({ repo: "acme/api", number: 12 });
+		expect(pullRequestChipLabel(PR, "other/api#12")).toEqual({ repo: "acme/api", number: 12 });
 		expect(pullRequestChipLabel(PR, "the share fix")).toBeUndefined();
 		expect(pullRequestChipLabel(`${PR}/files`, `${PR}/files`)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel("https://github.com/acme/api/issues/12", "#12")).toBeUndefined();

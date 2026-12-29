@@ -53,7 +53,7 @@ export const ComposerChipSourcesContext = createContext<ComposerChipSources>({})
  * A chip's label over the message's own text (`children`), which find, excerpts,
  * copy and screen readers use. The chip around it must be `relative`.
  */
-export function ChipLabel({ label, children, ...props }: { label: string; children: ReactNode } & ComponentProps<"span">) {
+export function ChipLabel({ label, children, ...props }: { label: ReactNode; children: ReactNode } & ComponentProps<"span">) {
 	return (
 		<>
 			<span {...props} aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>

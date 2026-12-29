@@ -112,7 +112,7 @@ import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { CommandRunOutput, RunCommandButton, useCommandSourceId } from "./CommandRuns";
 import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
-import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
+import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
 import { BubbleReplies } from "./BubbleReplies";
 import { LinkedSession } from "./LinkedSession";
 import { PlaceChipContent } from "./PlaceChip";
@@ -870,7 +870,7 @@ function SessionChipContent({ href, bare, children }: { href: string; bare: bool
 			{({ title, mark }) => (
 				<>
 					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}
-					{bare && title ? <ChipLabel label={title}>{words}</ChipLabel> : <span data-session-chip="" className="min-w-0 truncate">{words}</span>}
+					{bare && title ? <ChipLabel label={title}>{words}</ChipLabel> : <span data-session-chip="" data-link-words="" className="min-w-0 truncate">{words}</span>}
 				</>
 			)}
 		</LinkedSession>
@@ -890,6 +890,8 @@ function LinkedPlaceChipContent({ href, bare, children }: { href: string; bare: 
 
 /** Outside a bot's chat, longer link words wrap as an underlined link; a chip's single line would cut them off. */
 const LINK_CHIP_MAX_WORDS_LENGTH = 40;
+/** Words up to this long fit a chip in any chat; longer ones may be cut off, so they are its tooltip too. */
+const LINK_CHIP_UNCUT_WORDS_LENGTH = 24;
 
 /** Whether a link's text is just its address (`https://a.com/x`, `a.com/x/`), not words of its own. */
 function isBareLinkText(href: string, text: string): boolean {
@@ -902,6 +904,15 @@ function isBareLinkText(href: string, text: string): boolean {
 		}
 	};
 	return bare(text) !== "" && bare(text) === bare(href);
+}
+
+const SCHEMELESS_ADDRESS = /^(?:[a-z\d-]+\.)+(?:(?:com|net|org|io|dev|app|ai|co|gov|edu)(?::\d+)?|[a-z]{2,}(?::\d+)?[/?#]\S*)$/i;
+
+/** Whether a web link's words are themselves an address, which without its scheme counts only for another site. */
+function readsAsAddress(href: string, text: string): boolean {
+	const words = text.trim();
+	if (isWebLink(words)) return true;
+	return SCHEMELESS_ADDRESS.test(words) && linkSiteLabel(`https://${words}`) !== linkSiteLabel(href);
 }
 
 const FILE_POSITION = /(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?)$/i;
@@ -1003,9 +1014,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const pullRequestPage = Boolean(pullRequest && !isPullRequestLink(href!));
 	const text = labelText ?? hastLinkText(node);
 	// Words that are themselves an address may name another site, so the chip shows where the link really goes.
-	const addressText = text !== undefined && isWebLink(text.trim());
+	const addressText = Boolean(href && text !== undefined && readsAsAddress(href, text));
 	const chip = pullRequest && href && text !== undefined
-		? pullRequestChipLabel(href, text) ?? (addressText ? { number: pullRequest.number } : undefined)
+		? pullRequestChipLabel(href, text) ?? (addressText ? { repo: pullRequest.repo, number: pullRequest.number } : undefined)
 		: undefined;
 	// A session a person named in their own message keeps the chip it had in the composer.
 	const sentSessionChip = userMessage && route && isSessionLink(route) && !className && !linksImage(node) && text?.trim() ? text.trim() : undefined;
@@ -1027,6 +1038,12 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const artifact = bareArtifact || fitsChip ? artifactTarget : undefined;
 	const place = chippable && placeLink && (bareSession || fitsChip);
 	const linkChip = Boolean(site || worded || sessionChip || artifact || place);
+	const ownWords = linkChip && !site && !bareSession && !bareArtifact ? words?.trim() : undefined;
+	const chipTitle = [
+		ownWords && ownWords.length > LINK_CHIP_UNCUT_WORDS_LENGTH ? ownWords : undefined,
+		// A web chip hides the address, so it is one hover away.
+		pullRequestPage || ((site || worded) && !(pullRequest && linkPreviews)) ? href : undefined,
+	].filter(Boolean).join("\n");
 	// A link to a workspace file reads as that file's chip, as its name in inline code does:
 	// the file's icon, then the link's words (its path, when it has none of its own).
 	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !artifact && !linksImage(node));
@@ -1087,8 +1104,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			// A web chip hides the address, so it is one hover away.
-			title={pullRequestPage || ((site || worded) && !(pullRequest && linkPreviews)) ? href : undefined}
+			title={chipTitle || undefined}
 			data-chat-chip={fileChip || linkChip ? "" : undefined}
 			data-link-chip={linkChip ? "" : undefined}
 			data-message-token={sentSessionChip ? "session" : undefined}
@@ -1096,7 +1112,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			className={sentSessionChip
 				? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS)
 				: chip ? PULL_REQUEST_CHIP_CLASS
-				: linkChip ? cn(LINK_CHIP_CLASS, (sessionChip || place) && "max-w-64")
+				: linkChip ? cn(LINK_CHIP_CLASS, (sessionChip || place) && bareSession && "max-w-64")
 				: fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sentSessionChip && route ? (

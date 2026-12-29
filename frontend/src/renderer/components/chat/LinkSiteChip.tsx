@@ -66,11 +66,13 @@ export const LINK_CHIP_CLASS = cn(PULL_REQUEST_CHIP_CLASS, "relative max-w-full"
  */
 export function LinkSiteChipContent({ url, untrusted, children }: { url: string; untrusted?: boolean; children?: ReactNode }) {
 	const github = githubLinkLabel(url);
-	const label = github ?? linkSiteLabel(url);
+	// A host too long for the chip is cut from its start: its end says whose site it is.
+	const label = github ?? <bdi dir="ltr">{linkSiteLabel(url)}</bdi>;
+	const dir = github ? undefined : "rtl";
 	return (
 		<>
 			{github ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : untrusted ? <LinkFavicon className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={url} />}
-			{children ? <ChipLabel label={label} data-link-site="">{children}</ChipLabel> : <span data-link-site="" className="min-w-0 truncate">{label}</span>}
+			{children ? <ChipLabel label={label} data-link-site="" dir={dir}>{children}</ChipLabel> : <span data-link-site="" dir={dir} className="min-w-0 truncate">{label}</span>}
 		</>
 	);
 }

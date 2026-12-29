@@ -33,9 +33,9 @@ export function parsePullRequestLink(href: string): { url: string; repo: string;
 
 /**
  * What a pull request link's chip says, when its text only names the PR: the
- * URL itself, "#12", "PR #12" or "owner/name#12" for that same PR. A link the
- * writer put their own words on stays a text link. The repository shows only
- * when the text named it.
+ * URL itself, "#12", "PR #12" or "owner/name#12". A link the writer put their
+ * own words on has no such label. The repository shows only when the text named
+ * it, or named another PR than the one the link opens.
  */
 export function pullRequestChipLabel(href: string, text: string): { repo?: string; number: number } | undefined {
 	const link = parsePullRequestLink(href);
@@ -43,12 +43,11 @@ export function pullRequestChipLabel(href: string, text: string): { repo?: strin
 	const label = text.trim();
 	if (label.replace(/\/$/, "") === href.replace(/\/$/, "")) return { number: link.number };
 	const ref = /^(?:PR\s*)?#(\d+)$/i.exec(label);
-	if (ref) return Number(ref[1]) === link.number ? { number: link.number } : undefined;
+	if (ref) return Number(ref[1]) === link.number ? { number: link.number } : { repo: link.repo, number: link.number };
 	const repoRef = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(label);
-	if (repoRef && repoRef[1]!.toLowerCase() === link.repo.toLowerCase() && Number(repoRef[2]) === link.number) {
-		return { repo: repoRef[1], number: link.number };
-	}
-	return undefined;
+	if (!repoRef) return undefined;
+	const same = repoRef[1]!.toLowerCase() === link.repo.toLowerCase() && Number(repoRef[2]) === link.number;
+	return { repo: same ? repoRef[1] : link.repo, number: link.number };
 }
 
 /** GitHub's mark, in the text colour: the site's own icon for a PR whose state is not known yet. */

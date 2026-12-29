@@ -99,6 +99,19 @@ describe("inline links", () => {
 		expect(worded).toHaveAttribute("title", "https://evil.example/docs");
 	});
 
+	it.each([
+		["github.com/login", "https://evil.example/login", "evil.example"],
+		["paypal.com", "https://evil.example/", "evil.example"],
+		["o/r#12", "https://github.com/other/repo/pull/999", "other/repo#999"],
+		["www.example.com/docs", "https://example.com/docs/start", undefined],
+		["README.md", "https://example.com/README.md", undefined],
+		["node.js guide", "https://nodejs.org/", undefined],
+	])("reads [%s](%s) as %s", (words, url, label) => {
+		render(<ChatMarkdown text={`[${words}](${url})`} />);
+		const link = screen.getByRole("link");
+		expect(link.querySelector("[data-chip-label]")?.textContent ?? link.textContent).toBe(label ?? words);
+	});
+
 	it("leaves web links underlined outside a bot's chat, except a GitHub issue", () => {
 		const { container } = render(<ChatMarkdown text={REPLY} />, false);
 		const links = screen.getAllByRole("link");

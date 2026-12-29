@@ -965,12 +965,24 @@ describe("ChatMarkdown", () => {
 		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
+	it.each([
+		["the full migration guide for context isolation and sandboxed preloads", "https://example.com/x", "\nhttps://example.com/x"],
+		["the pull request that fixes the crash when a window closes early", "https://github.com/o/r/pull/12", ""],
+		["the worker that is fixing the broken links in the CLI guide", "ao://sessions/project/worker-1", ""],
+		["the page where you connect GitHub, Slack and other tools", "ao://settings/connectors", ""],
+	])("keeps the words a bot's chip may cut off in its tooltip: %s", (words, href, address) => {
+		renderWithQueries(<BubbleReplies.Provider value><ChatMarkdown text={`[${words}](${href})`} /></BubbleReplies.Provider>);
+		const link = screen.getByRole("link");
+		expect(link).toHaveAttribute("data-link-chip", "");
+		expect(link).toHaveAttribute("title", `${words}${address}`);
+	});
+
 	it("links only pull requests and in-app links in safe-origin text", () => {
 		renderWithQueries(<ChatMarkdown safeOrigin text={"PR https://github.com/o/r/pull/12, [the fix](https://github.com/o/r/pull/13), [https://github.com/login](https://github.com/o/r/pull/14). Not https://example.com/x, [a login](https://github.com/login), https://github.com/o/r/commit/3f2a91c or [pull](https://github.com.evil.example/o/r/pull/15)."} />);
 		expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
 			["#12", "https://github.com/o/r/pull/12"],
 			["the fix", "https://github.com/o/r/pull/13"],
-			["#14", "https://github.com/o/r/pull/14"],
+			["o/r#14", "https://github.com/o/r/pull/14"],
 		]);
 	});
 
