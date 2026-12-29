@@ -39,6 +39,11 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 	const listId = useId();
 	const done = files.filter((file) => viewed.has(file.path)).length;
 	const barRef = useRef<HTMLDivElement>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const closeList = () => {
+		triggerRef.current?.focus();
+		onListOpenChange(false);
+	};
 	const listShown = listOpen && !rail;
 	useEffect(() => {
 		if (!listShown) return;
@@ -55,7 +60,11 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 		<div
 			className={cn("@container/summary relative z-20 shrink-0 text-xs", !rail && "border-b border-border/70")}
 			data-testid="review-summary"
-			onKeyDown={listShown ? (event) => { if (event.key === "Escape") onListOpenChange(false); } : undefined}
+			onKeyDown={listShown ? (event) => {
+				if (event.key !== "Escape") return;
+				event.stopPropagation();
+				closeList();
+			} : undefined}
 			ref={barRef}
 		>
 			<div className={cn("flex min-h-8 min-w-0 items-center gap-2 pl-3 pr-1.5", rail && "flex-wrap pr-3")}>
@@ -65,6 +74,7 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 						aria-expanded={listOpen}
 						className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground"
 						onClick={() => onListOpenChange(!listOpen)}
+						ref={triggerRef}
 					>
 						<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform duration-normal motion-reduce:transition-none", listOpen && "rotate-90")} />
 						{progress}
@@ -124,7 +134,7 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 									className="size-3.5 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
 									onCheckedChange={(checked) => onToggleViewed(file, checked === true)}
 								/>
-								<Pressable className={cn("flex h-full min-w-0 flex-1 items-center gap-1.5 focus-visible:underline", isViewed && "opacity-60")} onClick={() => { onListOpenChange(false); onPickFile(file.path); }} title={file.path}>
+								<Pressable className={cn("flex h-full min-w-0 flex-1 items-center gap-1.5 focus-visible:underline", isViewed && "opacity-60")} onClick={() => { closeList(); onPickFile(file.path); }} title={file.path}>
 									<WorkspaceEntryIcon className="size-icon-sm shrink-0" kind="file" name={name} />
 									<span className="flex min-w-0 items-baseline">
 										{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}

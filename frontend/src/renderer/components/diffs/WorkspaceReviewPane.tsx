@@ -910,6 +910,7 @@ export function WorkspaceReviewPane({
 	) : null;
 
 	const readError = firstError ?? groupError;
+	const failedPaths = new Set(patchQueries.flatMap((query, index) => (query.error && !isStaleWorkspaceSnapshotError(query.error) ? batches[index] ?? [] : [])));
 	const fallbackFiles = files.filter((file) => file.binary || !metadataByPath.has(file.path));
 	// Keep non-text rows in Pierre's measured scroll content, including reviews
 	// with no text items. Its ResizeObserver tracks late image loads and collapse.
@@ -926,7 +927,7 @@ export function WorkspaceReviewPane({
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				// The one notice above already says the read failed and offers Retry.
-				const bodyShown = !collapsed && !(unavailable && firstError);
+				const bodyShown = !collapsed && !(unavailable && failedPaths.has(file.path));
 				return (
 					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
 						{/* Sticks like the text cards' headers (Pierre's stickyHeaders), with the
