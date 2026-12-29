@@ -116,7 +116,8 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 		"helper":       {ProjectID: "web", Kind: domain.KindSubagent},
 	}
 	mode, duringCheck := domain.OrchestratorModeV1, func() {}
-	m := project.NewWithDeps(project.Deps{Store: store,
+	hooked := &readHookStore{Store: store}
+	m := project.NewWithDeps(project.Deps{Store: hooked,
 		OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { duringCheck(); return mode, nil },
 		Session: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 			rec, ok := sessions[id]
@@ -195,5 +196,29 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 		if row, _, err := store.GetProject(user, "web"); err != nil || row.Config.Worker.Harness != domain.HarnessCodex {
 			t.Fatalf("%s: worker agent = %q, %v; want the one filled in during the check", route, row.Config.Worker.Harness, err)
 		}
+		reset()
+		hooked.afterRead = func() {
+			if _, _, err := store.FillProjectRoleAgents(user, "web", domain.HarnessCodex); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := write(user, stored); err != nil {
+			t.Fatalf("%s: a user's save during a fill: %v", route, err)
+		}
 	}
+}
+
+// readHookStore runs afterRead once, right after the next project read.
+type readHookStore struct {
+	project.Store
+	afterRead func()
+}
+
+func (s *readHookStore) GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+	row, ok, err := s.Store.GetProject(ctx, id)
+	if hook := s.afterRead; hook != nil {
+		s.afterRead = nil
+		hook()
+	}
+	return row, ok, err
 }

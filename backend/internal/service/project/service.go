@@ -997,12 +997,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := m.checkDefaultAgents(ctx, judged, next); err != nil {
 		return Project{}, err
 	}
-	// An agent may write only over the config its access was checked against; a user's save always lands.
-	checked := ""
-	if caller.From(ctx) != "" {
-		checked = row.ConfigRevision
-	}
-	updated, err := m.store.UpdateProjectSettingsAt(ctx, string(id), checked, inDisplayName, in.Config)
+	updated, err := m.store.UpdateProjectSettingsAt(ctx, string(id), checkedRevision(ctx, row), inDisplayName, in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
 		return Project{}, errConfigChanged()
 	}
@@ -1023,6 +1018,15 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	}
 	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
+}
+
+// checkedRevision holds an agent's write to the config its access was checked
+// against. A user's save has no such check and always lands.
+func checkedRevision(ctx context.Context, row domain.ProjectRecord) string {
+	if caller.From(ctx) == "" {
+		return ""
+	}
+	return row.ConfigRevision
 }
 
 func errConfigChanged() error {
@@ -1069,7 +1073,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := m.checkDefaultAgents(ctx, row, in.Config); err != nil {
 		return Project{}, err
 	}
-	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, cmp.Or(in.BaseRevision, row.ConfigRevision), in.Config)
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, cmp.Or(in.BaseRevision, checkedRevision(ctx, row)), in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
 		return Project{}, errConfigChanged()
 	}
