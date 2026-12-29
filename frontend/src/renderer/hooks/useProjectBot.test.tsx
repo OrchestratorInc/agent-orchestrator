@@ -1,11 +1,16 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { CloudCpError } from "../lib/cloud-cp";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
-import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "./useProjectBot";
+import { keepTerminalDraft } from "../lib/kept-terminal-draft";
+import { settingsQueryKey } from "./useSettings";
+import type { WorkspaceSummary } from "../types/workspace";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useEnsureChatOrchestrator, useOrchestratorRepoFolders } from "./useProjectBot";
 
-const { postMock, getMock, deleteMock, hostPost } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn() }));
+const { postMock, getMock, deleteMock, hostPost, hostGet, hostPatch } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn(), hostPatch: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
@@ -15,12 +20,13 @@ vi.mock("../lib/api-client", () => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
+	clientForHost: () => ({ POST: hostPost, GET: hostGet, PATCH: hostPatch }),
+	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
 }));
 
 const cloud = vi.hoisted(() => ({
 	grants: [] as { githubRepositoryId: string; htmlUrl: string }[],
-	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn() },
+	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn(), listUserProviderConnections: vi.fn(), ensureChatOrchestrator: vi.fn() },
 }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud.client }) }));
 vi.mock("./useCloudGitHubAppRepositories", () => ({
@@ -112,6 +118,136 @@ describe("useCreateCloudOrchestrator", () => {
 	});
 });
 
+describe("useEnsureChatOrchestrator on a self-hosted machine", () => {
+	let hostMode: string;
+	let startedIn: string[];
+	beforeEach(() => {
+		hostMode = "v1";
+		startedIn = [];
+		window.localStorage.clear();
+		hostGet.mockReset().mockImplementation(async () => ({ data: { orchestratorMode: hostMode } }));
+		hostPatch.mockReset().mockImplementation(async (_path: string, { body }: { body: { mode: string } }) => {
+			hostMode = body.mode;
+			return { data: {} };
+		});
+		// The daemon greets only when its own mode is V2 as the orchestrator starts.
+		hostPost.mockReset().mockImplementation(async () => {
+			startedIn.push(hostMode);
+			return { data: { state: "ready", session: { id: "nova-1" } } };
+		});
+	});
+	const open = () => renderHook(() => useEnsureChatOrchestrator("nova", { hostId: "box" }, true, true), { wrapper });
+
+	it("starts it in V2 when the machine went back to V1 after this computer last switched it", async () => {
+		window.localStorage.setItem("ao.orchestratorMode.hosts", JSON.stringify({ box: "v2" }));
+		const { result } = open();
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(startedIn).toEqual(["v2"]);
+		// Someone puts the machine back in V1 while this page still asks: their choice stands.
+		hostMode = "v1";
+		await act(() => result.current.refetch());
+		expect(hostPatch).toHaveBeenCalledTimes(1);
+		expect(hostMode).toBe("v1");
+	});
+
+	it("starts nothing while the machine can't be switched, and starts in V2 on Retry", async () => {
+		hostPatch.mockResolvedValueOnce({ error: { message: "database is locked" } });
+		const { result } = open();
+		await waitFor(() => expect(result.current.error).toEqual({ message: "database is locked" }));
+		expect(startedIn).toEqual([]);
+		await act(() => result.current.refetch());
+		expect(startedIn).toEqual(["v2"]);
+	});
+
+	it("asks the machine itself, and keeps its mode when an orchestrator this window's list lacks already runs there", async () => {
+		const sessions = vi.fn().mockResolvedValueOnce({ error: { message: "database is locked" } }).mockResolvedValue({ data: { sessions: [{ id: "nova-1", kind: "orchestrator" }] } });
+		hostGet.mockImplementation(async (path: string, options: object) => path === "/api/v1/sessions" ? sessions(options) : { data: { orchestratorMode: hostMode } });
+		const { result } = open();
+		await waitFor(() => expect(result.current.error).toEqual({ message: "database is locked" }));
+		expect(startedIn).toEqual([]);
+		await act(() => result.current.refetch());
+		expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ params: { query: { project: "nova", orchestratorOnly: true, active: true } } }));
+		expect(hostPatch).not.toHaveBeenCalled();
+		expect(startedIn).toEqual(["v1"]);
+	});
+
+	it("does not switch the machine once this computer went to V1 during the check", async () => {
+		const queryClient = new QueryClient();
+		let answer = (_: object) => {};
+		hostGet.mockImplementation((path: string) => path === "/api/v1/sessions" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({ data: { orchestratorMode: hostMode } }));
+		const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { hostId: "box" }, true, true), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		await waitFor(() => expect(hostGet).toHaveBeenCalledTimes(2));
+		queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v1" });
+		answer({ data: { sessions: [] } });
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(hostPatch).not.toHaveBeenCalled();
+	});
+});
+
+describe("a terminal's unsent text", () => {
+	const old = { id: "ao-1", createdAt: "2026-12-29T05:00:00Z" };
+	const box = (session: { id: string; createdAt: string }) => readChatSessionDraft({ sessionId: session.id, incarnation: session.createdAt }).composer.text;
+	const open = () => renderHook(() => useEnsureChatOrchestrator("ao"), { wrapper });
+	beforeEach(() => {
+		localStorage.clear();
+		postMock.mockReset();
+	});
+
+	it("is in the message box before the daemon is told it was kept", async () => {
+		let atAck = "";
+		postMock.mockImplementation(async (_path: string, init: { body?: { keptDraft?: string } }) => {
+			if (!init.body) return { data: { state: "waiting", reasonCode: "TERMINAL_DRAFT", draft: "ship it", session: old } };
+			atAck = box(old);
+			return { data: { state: "ready", session: old } };
+		});
+		const { result } = open();
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(postMock.mock.calls[1][1].body).toEqual({ keptDraft: "ship it" });
+		expect(atAck).toBe("ship it");
+	});
+
+	it("follows the orchestrator that replaces the terminal", async () => {
+		const next = { id: "ao-2", createdAt: "2026-12-29T06:00:00Z" };
+		postMock.mockImplementation(async (_path: string, init: { body?: object }) => ({ data: init.body
+			? { state: "ready", session: next } : { state: "waiting", reasonCode: "TERMINAL_DRAFT", draft: "ship it", session: old } }));
+		const { result } = open();
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect([box(old), box(next)]).toEqual(["", "ship it"]);
+	});
+
+	it("keeps what the message box holds, and one copy of text edited since", () => {
+		writeChatComposerText({ sessionId: old.id, incarnation: old.createdAt }, "mine");
+		keepTerminalDraft(old, "ship");
+		keepTerminalDraft(old, "ship it");
+		expect(box(old)).toBe("mine\n\nship it");
+	});
+});
+
+it("asks again what Cloud offers when that read fails, and starts nothing until it knows", async () => {
+	const providers = { providerConnections: [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }] };
+	cloud.client.listUserProviderConnections.mockReset().mockResolvedValueOnce(providers).mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(providers);
+	cloud.client.me.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ chatHarnesses: ["grok"] });
+	cloud.client.ensureChatOrchestrator.mockReset().mockResolvedValue({ state: "ready", session: { id: "s-1" } });
+	const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { cloudOrgId: "org-1" }), { wrapper });
+	for (const failures of [1, 2]) {
+		await waitFor(() => expect(result.current.failureCount).toBe(failures), { timeout: 5_000 });
+		expect(result.current.isError).toBe(false);
+		expect(cloud.client.ensureChatOrchestrator).not.toHaveBeenCalled();
+	}
+	await waitFor(() => expect(result.current.data?.state).toBe("ready"), { timeout: 5_000 });
+	expect(cloud.client.ensureChatOrchestrator).toHaveBeenCalledExactlyOnceWith("org-1", "nova", { harness: "grok" });
+}, 15_000);
+
+it("starts on the project's own agent when the control plane has no provider list", async () => {
+	cloud.client.listUserProviderConnections.mockReset().mockRejectedValue(new CloudCpError("Not Found", { status: 404 }));
+	cloud.client.ensureChatOrchestrator.mockReset().mockResolvedValue({ state: "ready", session: { id: "s-1" } });
+	const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { cloudOrgId: "org-1" }), { wrapper });
+	await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+	expect(cloud.client.ensureChatOrchestrator).toHaveBeenCalledExactlyOnceWith("org-1", "nova", {});
+});
+
 it("makes and fills a new orchestrator on the self-hosted machine given, never here", async () => {
 	postMock.mockReset();
 	getMock.mockReset();
@@ -127,6 +263,15 @@ it("makes and fills a new orchestrator on the self-hosted machine given, never h
 	expect(hostPost.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects", "/api/v1/projects/{id}/repos"]);
 	expect(postMock).not.toHaveBeenCalled();
 	expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([]);
+});
+
+it("makes a template's orchestrator with its objective on a machine that predates templates", async () => {
+	hostPost.mockReset().mockImplementation(async (_path: string, { body }: { body: { config: { identity: object } } }) =>
+		"objectiveTemplate" in body.config.identity ? { error: { code: "INVALID_JSON", message: "Invalid JSON body" } } : { data: { project: { id: "nova" } } });
+	const { result } = renderHook(() => useCreateOrchestratorProject("box"), { wrapper });
+	const made = { name: "Nova", color: "violet", objective: "Keep my PR review queue clear" };
+	await act(async () => expect(await result.current.mutateAsync({ ...made, objectiveTemplate: "pr-reviewer" })).toBe("nova"));
+	expect(hostPost.mock.calls.at(-1)?.[1].body.config.identity).toEqual({ ...made, setUp: true });
 });
 
 it("adds folders that share a name, and the rest when one is refused, then names the refused one", async () => {
@@ -208,4 +353,33 @@ it("adds one at a time again once a retry removes the Cloud orchestrator's only 
 	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b", "c"]));
 	pending.get("c")!();
 	await added;
+});
+
+it("lists the folders this computer's other orchestrators took as repos, never a scanned one or a plain project's", async () => {
+	let finishSecond = () => {};
+	const secondHeld = new Promise<void>((resolve) => { finishSecond = resolve; });
+	getMock.mockReset().mockImplementation(async (_route: string, { params }: { params: { path: { id: string } } }) => {
+		if (params.path.id === "second") await secondHeld;
+		return {
+			data: {
+				repos: params.path.id === "first"
+					? [{ name: "my-app", relativePath: "my-app", sourcePath: "/src/my-app", origin: "added" }, { name: "notes", relativePath: "notes", origin: "project" }]
+					: [{ name: "api", relativePath: "api", sourcePath: "/src/api", origin: "added" }],
+			},
+		};
+	});
+	const workspaces = [
+		{ id: "first", rootManaged: true },
+		{ id: "second", rootManaged: true },
+		{ id: "own", rootManaged: true },
+		{ id: "plain", path: "/src/plain" },
+		{ id: "remote", rootManaged: true, hostId: "box" },
+	] as WorkspaceSummary[];
+	const { result } = renderHook(() => useOrchestratorRepoFolders(workspaces, undefined, "own"), { wrapper });
+	await vi.waitFor(() => expect(getMock.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["first", "second"]));
+	// Nothing shows while one orchestrator is still being read, so the list arrives once, in order.
+	await act(async () => {});
+	expect(result.current).toEqual([]);
+	await act(async () => finishSecond());
+	await vi.waitFor(() => expect(result.current).toEqual([{ path: "/src/my-app", name: "my-app" }, { path: "/src/api", name: "api" }]));
 });

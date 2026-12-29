@@ -4,11 +4,7 @@ Open an iOS Simulator or Android Emulator for this AO session, put the app you
 built on it, and drive it. The user watches and taps the same device in the
 desktop Device tab and in the AO phone app.
 
-Devices are a Developer mode preview. If an `ao device` command answers
-`DEVICES_UNAVAILABLE`, tell the user it needs Developer mode in Orchestrator's
-Settings > General; do not try to work around it.
-
-Device support is also opt-in. If `ao device open` answers `DEVICES_DISABLED`,
+Device support is opt-in. If `ao device open` answers `DEVICES_DISABLED`,
 ask the user to turn it on in the Device tab or to run `ao device setup`; do
 not run setup yourself unless the user asked for device support.
 
@@ -26,27 +22,74 @@ not run setup yourself unless the user asked for device support.
    ```
 
    Reopening returns this session's existing device. Other sessions' devices
-   are never handed out. When none is free, AO makes one. See "A device of
+   are never handed out. You can open a connected Android phone only
+   after the user picked it for this session: ask them to pick it in the Device
+   tab, then run `ao device open --platform android`. When none is free, AO makes one. See "A device of
    your own" for `--own` and `--model`. To test on both platforms, open the other one too;
    see "Two devices" below.
 
-2. Build with the project's own tools and fix build errors yourself, aimed at
+2. In an Expo project, look for a saved build before building. Skip this, build
+   your own and install it with `--private` in two cases, because the
+   fingerprint that finds a saved build does not see them:
+
+   - You edited a generated `ios` or `android` folder, or a package in
+     `node_modules`, by hand.
+   - The project has Android flavors or several iOS schemes.
+
+   Otherwise run it in the app's folder (the one whose `package.json` has
+   `expo`):
+
+   ```bash
+   ao device install
+   ```
+
+   It installs the debug app another session of this project built from the same
+   native code, so you only start the dev server (step 3). `NO_SAVED_BUILD`
+   means there is none yet: build as below. Run it before building even when you
+   expect nothing: a build is saved for other sessions only when the native code
+   was the same before and after it.
+
+   Build with the project's own tools and fix build errors yourself, aimed at
    this session's device (the `Device id:` line `ao device open` printed, or
    `lease.device.id` with `--json`): for example
-   `npx expo run:ios --device <udid>`, `xcodebuild -destination id=<udid>`, or
-   `npx react-native run-android --deviceId <serial>`. Other sessions' devices
-   may be running too, and Android tools without a device install on every one
-   of them: `./gradlew installDebug` does, so build the APK
-   (`./gradlew assembleDebug`) and install it with `ao device install`, or set
-   `ANDROID_SERIAL=<serial>` for the Gradle run. When a build only produces an
-   artifact, install it:
+   `xcodebuild -destination id=<udid>`, or `./gradlew assembleDebug`. Other
+   sessions' devices may be running too, and Android tools without a device
+   install on every one of them: `./gradlew installDebug` does, so build the APK
+   and install it with `ao device install`, or set `ANDROID_SERIAL=<serial>` for
+   the Gradle run. Then install what you built:
 
    ```bash
    ao device install ios/build/Build/Products/Debug-iphonesimulator/App.app
-   ao device launch com.example.app
    ```
 
-3. Drive and verify with the agent-device command that `ao device open`
+   That also saves a debug app for the project's other sessions, or says why it
+   was not saved. `npx expo run:ios --device <udid>` and `npx react-native
+   run-android --deviceId <serial>` install by themselves and save nothing, so
+   run `ao device install <path>` on their build too. In the two
+   cases above, add `--private`, or other sessions would get your build.
+
+3. Start the app. A debug app loads its JavaScript from a dev server, and each
+   session needs its own port. Pick a free one, start the server on it for this
+   computer only, wait until it is ready, and pass the port on every launch:
+
+   ```bash
+   npx expo start --localhost --port 8090
+   ao device launch com.example.app --dev-server 8090
+   ```
+
+   Without `--dev-server` the app may load another session's code, or none. It
+   works for any React Native debug app and forwards the port on Android, so no
+   `adb reverse` is needed. Do not pass the agent-device command its own
+   `--metro-port` as well: it clears the address when it closes. Orchestrator
+   clears the address when the device is released. The server is yours: stop it
+   when you are done testing.
+
+   An app that uses `expo-dev-client` opens its own list of servers instead.
+   Launch it as above, then open
+   `<scheme>://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8090` with
+   the agent-device command's `open`, or pick the server on its screen.
+
+4. Drive and verify with the agent-device command that `ao device open`
    printed. It is already bound to this session's device, so concurrent
    sessions never collide: run it with a subcommand and nothing else. Use the
    exact path it printed; a login shell may not have it on `PATH`.
@@ -67,14 +110,13 @@ not run setup yourself unless the user asked for device support.
    Prefer snapshot refs over coordinates. Run `<agent-device> help workflow`
    for waits, recovery and platform limits. Do every tap, text entry, alert
    and screenshot through it so the user can watch. `xcrun simctl` and `adb`
-   stay fine for builds, installs, logs and port forwards, such as
-   `adb reverse tcp:8081 tcp:8081` for Metro on Android.
+   stay fine for builds, installs and logs.
 
    A foldable simulator (iPhone Duo) folds and opens with
    `<agent-device> fold closed` and `<agent-device> fold open`; the Device tab
    follows. Take a fresh `snapshot -i` after either.
 
-4. Release the device when you are done. `--shutdown` also powers it off:
+5. Release the device when you are done. `--shutdown` also powers it off:
 
    ```bash
    ao device close

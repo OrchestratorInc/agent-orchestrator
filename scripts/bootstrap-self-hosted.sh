@@ -119,7 +119,7 @@ else
 		export GOMAXPROCS=2 NODE_OPTIONS=--max-old-space-size=1536
 		npm ci
 		npm run build:daemon
-		npm run build:tmux
+		npm run build:tmux --if-present
 		npm run build:acp-runtime
 		npm run build:host
 	)

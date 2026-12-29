@@ -126,14 +126,15 @@ func TestReportSemanticDeliveryUsesAcceptedTUIBoundary(t *testing.T) {
 	}
 }
 
-func TestReportSemanticDeliveryMarksAComposerDraftAsBusy(t *testing.T) {
-	// The coordinator backs off a busy orchestrator instead of retrying it ahead
-	// of every other project, so the draft refusal must reach it as busy.
-	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send ao-1: %w", sessionmanager.ErrComposerBusy)}
+func TestReportSemanticDeliveryDefersWhileTerminalNeedsUser(t *testing.T) {
+	sessions := &reportDeliverySession{}
 	delivery := reportSemanticDelivery{sessions: sessions}
-	_, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
-	if !errors.Is(err, reportsvc.ErrOrchestratorBusy) || !errors.Is(err, sessionmanager.ErrComposerBusy) {
-		t.Fatalf("Submit error = %v, want ErrOrchestratorBusy wrapping ErrComposerBusy", err)
+	for _, refusal := range []error{sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision} {
+		sessions.sendErr = fmt.Errorf("send ao-1: %w", refusal)
+		_, err := delivery.Submit(t.Context(), "ao-1", "report context", "report-batch:abc123")
+		if !errors.Is(err, reportsvc.ErrOrchestratorBusy) || !errors.Is(err, refusal) {
+			t.Fatalf("Submit error = %v, want ErrOrchestratorBusy wrapping %v", err, refusal)
+		}
 	}
 
 	sessions.sendErr = sessionmanager.ErrTerminated
@@ -451,6 +452,30 @@ func TestReportDeliveryKeepsReportsOfAWithdrawnWakeForTheNextOne(t *testing.T) {
 			d.wantDelivered("R1", second)
 			d.wantDelivered("R2", second)
 		})
+	}
+}
+
+func TestReportDeliverySetsAsideTheUsersOwnReportsAsTheirs(t *testing.T) {
+	d := newRewordedDelivery(t)
+	reasons := map[string]string{"mine": domain.ReportReasonUserStarted, "asked": domain.ReportReasonUserAsked}
+	for id, reason := range reasons {
+		d.report(id, domain.ReportBlocked, reason)
+	}
+	d.report("R1", domain.ReportNeedsInput, "")
+	first := d.loseFirstAcknowledgement(d.runDue)
+	if err := d.st.CancelQueuedTurnByID(d.ctx, "conversation", first, d.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.runDue(); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.get("R1").FilterReason; got != domain.ReportHeldStopped {
+		t.Fatalf("R1 = %q, want set aside", got)
+	}
+	for id, reason := range reasons {
+		if got := d.get(id); got.DeliveryState != domain.ReportPending || got.FilterReason != reason {
+			t.Errorf("%s = %s %q, want pending as %q", id, got.DeliveryState, got.FilterReason, reason)
+		}
 	}
 }
 

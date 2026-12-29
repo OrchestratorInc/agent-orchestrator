@@ -352,8 +352,8 @@ func TestReminderInAnUnclearWakeIsNotSentAgain(t *testing.T) {
 			_ = h.Tick(f.ctx)
 			f.now = f.now.Add(time.Hour)
 			f.settle(h)
-			if len(f.delivery.sent) != 1 || f.followUp("timer").Status != domain.FollowUpFired {
-				t.Fatalf("timer = %s, sent %+v, want it fired in one wake", f.followUp("timer").Status, f.delivery.sent)
+			if got := f.followUp("timer"); len(f.delivery.sent) != 1 || got.Status != domain.FollowUpFired || got.FiredTurnID != "" {
+				t.Fatalf("timer = %s in turn %q, sent %+v, want it fired in one wake with no turn", got.Status, got.FiredTurnID, f.delivery.sent)
 			}
 		})
 	}

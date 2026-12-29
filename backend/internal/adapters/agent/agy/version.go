@@ -46,7 +46,9 @@ func CLIVersion(ctx context.Context, path string) (string, error) {
 		return "", errors.Errorf("agy --version: %w", err)
 	}
 	version := strings.TrimSpace(string(out))
-	cliVersions.Store(key, version)
+	if version != "" {
+		cliVersions.Store(key, version)
+	}
 	return version, nil
 }
 

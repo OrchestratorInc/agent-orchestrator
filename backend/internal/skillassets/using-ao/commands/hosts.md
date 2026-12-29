@@ -18,6 +18,7 @@ ao remote off
 ao remote pair
 ao remote devices
 ao remote devices revoke <ID> | --all
+ao remote view-only on|off
 ```
 
 ## Commands
@@ -35,6 +36,7 @@ ao remote devices revoke <ID> | --all
 | `remote pair` | Print the address and a one-time pairing code. One device can use the code, within 10 minutes; it gets its own token. |
 | `remote devices` | List what can reach this machine: devices with their own token, phones still on the pairing password, and the linked account's devices as one shared row. |
 | `remote devices revoke` | Revoke one device by its ID, or with `--all` every device and the pairing password. After `--all`, a signed-in machine is added back to the account. |
+| `remote view-only` | `on` lets the user's devices and the account's other machines see this machine's projects, sessions and terminals but not send, start, stop, type or change anything. Orchestrator Cloud agents also cannot start or message sessions here. `off` gives them full access again. Changing it is allowed only on this machine. |
 
 Releases before these commands name them `ao remote-host status`, `enable`,
 `disable`, `link`, `pair` and `devices`, and have no `ao login` or `ao hosts`.
@@ -107,7 +109,9 @@ non-root user with `sudo`. No inbound ports.
 
 7. Make the VM ready for work. Run each check over SSH and fix what it reports:
    - `~/.local/bin/ao agent ls --refresh` must show the user's coding agent
-     `installed` and `authorized`. You cannot install or sign in to an agent for
+     `installed` (or `built in`, for an agent that ships with Orchestrator) and
+     `authorized`. `configured (unverified)` is also enough: a sign-in is saved,
+     and the first task confirms it. You cannot install or sign in to an agent for
      them: ask them to open **Settings → Agents** in the desktop app, select
      the VM, and install and sign in there.
    - `gh auth status` must show a signed-in account, for private clones and pull

@@ -94,7 +94,7 @@ RETURNING *;
 UPDATE reports
 SET delivery_state = 'pending', available_at = sqlc.arg(available_at), delivery_batch_id = '',
     unacknowledged_attempts = 0, filter_decision = 'ride_along',
-    filter_reason = CASE WHEN filter_reason = sqlc.arg(user_started_reason) THEN filter_reason ELSE sqlc.arg(filter_reason) END,
+    filter_reason = CASE WHEN filter_reason IN (sqlc.arg(user_started_reason), sqlc.arg(user_asked_reason)) THEN filter_reason ELSE sqlc.arg(filter_reason) END,
     claim_token = '', claimed_at = NULL, last_error = sqlc.arg(last_error)
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
@@ -173,7 +173,7 @@ WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery
 -- session awaits it until that report is delivered.
 SELECT EXISTS (
     SELECT 1 FROM sessions child
-    WHERE child.parent_session_id = sqlc.arg(session_id) AND child.kind = 'subagent' AND child.is_terminated = 0
+    WHERE child.parent_session_id = sqlc.arg(session_id) AND child.kind = 'subagent' AND child.is_terminated = 0 AND child.started_by_user = 0
       AND NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.session_id = child.id AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (

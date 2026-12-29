@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, preferredAgentList, preferredAgentNeedsChecks } from "./agent-select-options";
+import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, listedAgentId, preferredAgentList, preferredAgentNeedsChecks, withOneOpenCode } from "./agent-select-options";
 
 type Agent = components["schemas"]["AgentReadinessSnapshot"];
 
@@ -229,6 +229,22 @@ describe("preferredAgentNeedsChecks", () => {
 		expect(preferredAgentNeedsChecks([agent("claude-code"), agent("codex", "unknown", "unknown")])).toBe(false);
 		expect(preferredAgentNeedsChecks([agent("claude-code", "not_installed"), agent("codex", "installed", "configured")])).toBe(false);
 		expect(preferredAgentNeedsChecks([])).toBe(false);
+	});
+});
+
+describe("one OpenCode entry", () => {
+	it.each([
+		["only 1.x", "installed", "not_installed", [["opencode", "OpenCode"]], "opencode", "opencode"],
+		["only 2.x", "not_installed", "installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
+		["both", "installed", "installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
+		["neither", "not_installed", "not_installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
+		["no 2.x, 1.x unchecked", "unknown", "not_installed", [["opencode", "OpenCode"]], "opencode", "opencode"],
+		["1.x and unchecked 2.x", "installed", "unknown", [["opencode", "OpenCode"]], "opencode", "opencode-v2"],
+	] as const)("with %s installed, lists it and keeps saved choices working", (_name, v1, v2, listed, savedV1, savedV2) => {
+		const agents = [agent("opencode", v1), agent("opencode-v2", v2)];
+		expect(withOneOpenCode(agents).map(({ id, label }) => [id, label])).toEqual(listed);
+		expect(listedAgentId("opencode", agents)).toBe(savedV1);
+		expect(listedAgentId("opencode-v2", agents)).toBe(savedV2);
 	});
 });
 

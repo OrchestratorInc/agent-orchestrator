@@ -200,9 +200,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const markRead = useCallback((readId: string, replyAt: string) => getAppState().setWorkerRead(readId, true, replyAt), [getAppState]);
 	useMarkChatRead(focused && !shellOnly && status === "open", boardSession, markRead);
 	const known = boardKnown ?? (!shellOnly && resolved?.id === sessionId ? resolved : null);
-	// Runtime handles are opaque. Native macOS PTYs are versioned (ptyhost-v1:),
-	// so using the session id here would incorrectly route the attach to legacy
-	// tmux. Older daemons omit terminalHandleId and retain the historical
+	// Runtime handles are opaque. macOS and Linux PTYs are versioned
+	// (ptyhost-v1:). Older daemons omit terminalHandleId and retain the historical
 	// session-id handle, which keeps the fallback backward-compatible.
 	const terminalHandleId = shellOnly ? id : known?.terminalHandleId || id;
 	// The mux socket and the PTY attached on it. Theme changes still replace the

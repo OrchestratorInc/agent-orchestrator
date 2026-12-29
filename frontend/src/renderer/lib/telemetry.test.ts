@@ -700,6 +700,9 @@ describe("telemetry sanitizers", () => {
 			await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "v2", to: "v1", source: "settings", project_id: "secret" }),
 		).toEqual({ from: "v2", to: "v1", source: "settings" });
 		expect(await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "x", to: 2, source: "cmdk" })).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.orchestrators.v2_intro_action", { action: "turn_on", opened_from: "offer", project_id: "secret" }),
+		).toEqual({ action: "turn_on", opened_from: "offer" });
 	});
 
 	it("keeps only bounded session-state fallback diagnostics", async () => {
@@ -1033,11 +1036,11 @@ describe("telemetry sanitizers", () => {
 
 	it("allowlists ao.setup.checked to booleans, bounded counts and registry ids", async () => {
 		expect(await sanitizeRendererProperties("ao.setup.checked", {
-			git: true, tmux: false, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
+			git: true, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
 			agents_installed_ids: "claude-code,codex", agents_signed_in_ids: "claude-code",
 			detail: "/Users/someone/bin/git", github_login: "someone",
 		})).toEqual({
-			git: true, tmux: false, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
+			git: true, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
 			agents_installed_ids: "claude-code,codex", agents_signed_in_ids: "claude-code",
 		});
 		expect(await sanitizeRendererProperties("ao.setup.checked", { git: "yes", agents_installed: -1, agents_installed_ids: "../../etc,Claude Code" })).toEqual({});

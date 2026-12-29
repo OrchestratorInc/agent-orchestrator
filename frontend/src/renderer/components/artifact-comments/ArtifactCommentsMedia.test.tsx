@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { artifactCommentAnchorKey, videoCommentAnchor } from "../../../shared/artifact-comments";
 import { forgetMediaPlayback, mediaPlaybackKey, mediaPlayerState, rememberMediaSource, rememberMediaTime } from "../../lib/media-playback";
 import { artifactCommentsKind } from "./ArtifactComments";
 import { ArtifactCommentsMedia, ArtifactVideoPlayer } from "./ArtifactCommentsMedia";
@@ -175,6 +176,40 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		expect(loaded()).toHaveStyle({ left: "0%", width: "25%" });
 		fireEvent.loadStart(video);
 		expect(loaded()).toBeNull();
+	});
+
+	it("keeps a timestamp selected before the first playable frame paused without a pause event", () => {
+		const state = stubVideo();
+		vi.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => {});
+		const anchor = videoCommentAnchor(12);
+		const player = (selected: string | null) => (
+			<ArtifactCommentsMedia autoPlay kind="video" onSelect={() => undefined} onSelection={() => undefined} picked={anchor} selected={selected} src="https://share.test/a.mp4" threads={[]} title="a.mp4" />
+		);
+		const view = render(player(null));
+		const video = screen.getByLabelText("a.mp4");
+		fireEvent.loadedMetadata(video);
+		view.rerender(player(artifactCommentAnchorKey(anchor)));
+		fireEvent.canPlay(video);
+		expect(state.time).toBe(12);
+		expect(state.paused).toBe(true);
+		expect(video).not.toHaveAttribute("autoplay");
+	});
+
+	it("offers manual play after browser refusal and respects a pause through rebuffering", async () => {
+		const state = stubVideo();
+		vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
+		render(<ArtifactVideoPlayer src="https://share.test/a.mp4" title="a.mp4" />);
+		const video = screen.getByLabelText("a.mp4");
+		await act(async () => { fireEvent.canPlay(video); });
+		fireEvent.canPlay(video);
+		expect(state.paused).toBe(true);
+		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Play" }));
+		expect(state.paused).toBe(false);
+		fireEvent.waiting(video);
+		await userEvent.click(screen.getByRole("button", { name: "Pause" }));
+		fireEvent.canPlay(video);
+		expect(state.paused).toBe(true);
 	});
 
 	it("shows the spinner until a pending autoplay starts, and whenever playback waits for data", () => {

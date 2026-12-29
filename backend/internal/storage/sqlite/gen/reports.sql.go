@@ -197,7 +197,7 @@ func (q *Queries) AssignPendingReportsToBatch(ctx context.Context, arg AssignPen
 const awaitsSubagents = `-- name: AwaitsSubagents :one
 SELECT EXISTS (
     SELECT 1 FROM sessions child
-    WHERE child.parent_session_id = ?1 AND child.kind = 'subagent' AND child.is_terminated = 0
+    WHERE child.parent_session_id = ?1 AND child.kind = 'subagent' AND child.is_terminated = 0 AND child.started_by_user = 0
       AND NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.session_id = child.id AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
@@ -1653,16 +1653,17 @@ const setAsideReportBatch = `-- name: SetAsideReportBatch :many
 UPDATE reports
 SET delivery_state = 'pending', available_at = ?1, delivery_batch_id = '',
     unacknowledged_attempts = 0, filter_decision = 'ride_along',
-    filter_reason = CASE WHEN filter_reason = ?2 THEN filter_reason ELSE ?3 END,
-    claim_token = '', claimed_at = NULL, last_error = ?4
-WHERE project_id = ?5 AND delivery_state = 'claimed'
-  AND claim_token = ?6
+    filter_reason = CASE WHEN filter_reason IN (?2, ?3) THEN filter_reason ELSE ?4 END,
+    claim_token = '', claimed_at = NULL, last_error = ?5
+WHERE project_id = ?6 AND delivery_state = 'claimed'
+  AND claim_token = ?7
 RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id, filter_decision, filter_reason, follow_up_id, wake_key
 `
 
 type SetAsideReportBatchParams struct {
 	AvailableAt       time.Time
 	UserStartedReason sql.NullString
+	UserAskedReason   sql.NullString
 	FilterReason      sql.NullString
 	LastError         string
 	ProjectID         string
@@ -1674,6 +1675,7 @@ func (q *Queries) SetAsideReportBatch(ctx context.Context, arg SetAsideReportBat
 	rows, err := q.db.QueryContext(ctx, setAsideReportBatch,
 		arg.AvailableAt,
 		arg.UserStartedReason,
+		arg.UserAskedReason,
 		arg.FilterReason,
 		arg.LastError,
 		arg.ProjectID,

@@ -155,7 +155,10 @@ func Launch(ctx context.Context, in io.Reader, out, errOut io.Writer, target, au
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-	return errors.WithStack(cmd.Run())
+	if err = cmd.Run(); err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return errors.WithStack(err)
 }
 
 // Relay passes MCP messages from in to the HTTP tool server at target and writes its answers on out, until in ends.

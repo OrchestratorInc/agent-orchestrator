@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/app-icons";
 import { FindBar } from "./FindBar";
 import { useAppShortcut, isSettingsPageOpen } from "../hooks/useAppShortcut";
 import { artifactFindOwner, claimArtifactFind, nativeArtifactFindFocused, registerArtifactFindRoot } from "../lib/artifact-find-focus";
@@ -271,11 +271,9 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 					onCompositionStart: () => { composing.current = true; cancel(); }, onCompositionEnd: () => { composing.current = false; invalidate(); },
 					onKeyDown: (event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) { event.preventDefault(); event.stopPropagation(); move(event.shiftKey ? -1 : 1); } },
 				}} disabled={state.phase !== "ready" || !state.total} onPrevious={() => move(-1)} onNext={() => move(1)} onClose={close}
-				status={<span role="status" aria-live="polite" title={warning} className="inline-flex min-h-4 min-w-16 max-w-24 shrink-0 items-center justify-end overflow-hidden px-2 whitespace-nowrap text-muted-foreground tabular-nums">
-					{state.phase === "searching" ? <><Loader2 aria-hidden="true" className="size-icon-md animate-spin" /><span className="sr-only">{t("command.searching")}</span></> : isEmptyFindQuery(query) ? "" : warning ? t("chat.find.incomplete") : state.total ? <><span aria-hidden="true">{active + 1}/{state.total}</span><span className="sr-only">{t("browser.find.matchCount", { active: active + 1, total: state.total })}</span></> : t("browser.find.noResults")}
-				</span>}>
-				{warning ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{warning}</span> : null}
-			</FindBar> : null}
+				status={state.phase === "searching" ? <><Loader2 aria-hidden="true" className="size-icon-md animate-spin motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null}
+				matches={state.phase === "ready" && !warning && !isEmptyFindQuery(query) ? { active: active + 1, total: state.total } : undefined}
+				error={warning} /> : null}
 		</div>
 	</AdapterContext.Provider>;
 }
