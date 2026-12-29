@@ -314,6 +314,79 @@ describe("the New task draft", () => {
 		expect(await flushing).toBe("dropped");
 	});
 
+	it.each([
+		{ action: "cancel", fails: false },
+		{ action: "cancel", fails: true },
+		{ action: "forget", fails: false },
+		{ action: "forget", fails: true },
+	])("drops Start on $action during a write (fails: $fails) without retrying", async ({ action, fails }) => {
+		const writing = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const owner = { hostId: "machine-a", accountId: null };
+		const request = { id: "req-1", payload: "{}", attachments: attachmentsKey([log]) };
+		let attempts = 0;
+		const saver = createSpawnDraftSaver(async (draft) => {
+			attempts++;
+			writing.resolve();
+			await finish.promise;
+			if (fails) throw new Error("storage busy");
+			await saveSpawnDraft(draft);
+		});
+		const starting = saveBeforeStart(saver, { prompt: "Ship it", attachments: [log], owner, request });
+		await writing.promise;
+		const cleanup = action === "cancel" ? saver.cancel() : forgetSpawnDraftFor({ hostId: owner.hostId });
+		finish.resolve();
+		const result = await starting;
+		await cleanup;
+		await saver.flush();
+		saver.release();
+		expect(result).toBe("dropped");
+		expect(attempts).toBe(1);
+		if (action === "forget") {
+			expect(await loadSpawnDraft()).toBeNull();
+			expect(draftFiles()).toEqual([]);
+		}
+	});
+
+	it.each([
+		{ page: "same", failures: 1 },
+		{ page: "same", failures: 2 },
+		{ page: "another", failures: 1 },
+		{ page: "another", failures: 2 },
+	])("keeps a newer draft (page: $page, failed Start saves: $failures)", async ({ page, failures }) => {
+		const writing = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const request = { id: "req-1", payload: "{}", attachments: attachmentsKey([image]) };
+		const sent = { prompt: "Ship it", attachments: [image], request };
+		const next = { prompt: "Next task", attachments: [log] };
+		const attempts: string[] = [];
+		const saver = createSpawnDraftSaver(async (draft) => {
+			if (draft.request) {
+				attempts.push(draft.request.id);
+				writing.resolve();
+				await finish.promise;
+				if (attempts.length <= failures) throw new Error("storage busy");
+			}
+			await saveSpawnDraft(draft);
+		});
+		const other = page === "same" ? saver : createSpawnDraftSaver();
+		const starting = saveBeforeStart(saver, sent);
+		await writing.promise;
+		other.schedule(next);
+		const queued = other === saver ? undefined : other.flush();
+		finish.resolve();
+		const saved = await starting;
+		await queued;
+		await saver.flush();
+		await clearStartedSpawnDraft(request.id, sent);
+		saver.release();
+		if (other !== saver) other.release();
+		expect(saved).toBe(failures === 1);
+		expect(attempts).toEqual([request.id, request.id]);
+		expect(await loadSpawnDraft()).toMatchObject(next);
+		expect(draftFiles()).toHaveLength(1);
+	});
+
 	// Two pages open: one's Start finishing must not delete the draft the other saved meanwhile.
 	it("clears the started draft only while the phone still holds it", async () => {
 		const request = { id: "req-1", payload: "{}", attachments: "" };

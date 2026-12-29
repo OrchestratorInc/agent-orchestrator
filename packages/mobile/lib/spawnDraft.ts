@@ -374,7 +374,7 @@ export async function forgetSpawnDraftFor(owner: ForgetOwner): Promise<void> {
 }
 
 type SpawnDraftSaverHandle = { forget(owner: ForgetOwner): Promise<void> };
-/** Saved, failed, or dropped by a cancel or a forget before it was written. */
+/** Saved, failed, or dropped by a cancel or a forget. */
 export type SpawnDraftSaveOutcome = boolean | "dropped";
 /** The savers of the pages open now, so forgetting reaches the saves they hold. */
 const draftSavers = new Set<SpawnDraftSaverHandle>();
@@ -384,9 +384,9 @@ const draftSavers = new Set<SpawnDraftSaverHandle>();
  * (leaving the app), and runs one save at a time (in the queue every saver
  * shares) so an older draft never lands last. `flush` resolves to whether the
  * save it ran (or the last one) reached the phone, or to "dropped" when a
- * cancel or a forget dropped it before it ran; it never rejects. A save that
- * failed stays waiting, unless a newer draft replaced it, so the next flush
- * (leaving the app) tries it again.
+ * cancel or a forget dropped it before it ran or during a Start. A failed
+ * background save stays waiting unless a newer draft replaced it, so the next
+ * flush (leaving the app) tries it again.
  */
 export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void> = saveSpawnDraft, delayMs = 500) {
 	let pending: SpawnDraft | null = null;
@@ -397,7 +397,7 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 	let last: Promise<SpawnDraftSaveOutcome> = Promise.resolve(true);
 	// Saves waiting behind the one running: a cancel or a forget drops them too.
 	const queued = new Set<{ draft: SpawnDraft; dropped: boolean }>();
-	const flush = (): Promise<SpawnDraftSaveOutcome> => {
+	const flush = (reason?: "start"): Promise<SpawnDraftSaveOutcome> => {
 		clearTimeout(timer);
 		timer = undefined;
 		if (!pending) return last;
@@ -405,14 +405,25 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 		pending = null;
 		queued.add(item);
 		const result = inDraftQueue(async (): Promise<SpawnDraftSaveOutcome> => {
-			if (item.dropped) return "dropped";
-			await save(item.draft);
-			return true;
-		}).catch(() => {
-			// Kept for the next flush, unless a newer draft, a cancel or a forget came since.
-			if (!item.dropped && !pending && item.order === scheduled) pending = item.draft;
+			// Keep a Start's retry and cleanup in this turn. Rejoining the queue
+			// could overwrite a later edit or delete another page's files.
+			for (let attempt = 0; attempt < 2; attempt++) {
+				if (item.dropped) return "dropped";
+				try {
+					await save(item.draft);
+					return true;
+				} catch {
+					if (reason === "start") continue;
+					if (!item.dropped && !pending && item.order === scheduled) pending = item.draft;
+					return false;
+				}
+			}
+			if (!item.dropped) await removeDraft().catch(() => {});
 			return false;
-		}).finally(() => { queued.delete(item); });
+		}).then((outcome): SpawnDraftSaveOutcome => {
+			queued.delete(item);
+			return reason === "start" && item.dropped ? "dropped" : outcome;
+		});
 		last = result;
 		chain = result.then(() => {});
 		return result;
@@ -465,14 +476,9 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
  * again. The page keeps the id in memory, so a Start sent again from it still
  * reuses the id. Resolves to whether the draft was saved, or to "dropped" when
  * the account changed or the draft's machine or account was forgotten while
- * the save waited: that cleanup dropped it, and the Start does not go.
+ * the save waited or ran. In that case the Start does not go.
  */
-export async function saveBeforeStart(saver: Pick<ReturnType<typeof createSpawnDraftSaver>, "schedule" | "flush">, draft: SpawnDraft): Promise<SpawnDraftSaveOutcome> {
-	for (let attempt = 0; attempt < 2; attempt++) {
-		saver.schedule(draft);
-		const outcome = await saver.flush();
-		if (outcome) return outcome;
-	}
-	await clearSpawnDraft().catch(() => {});
-	return false;
+export function saveBeforeStart(saver: Pick<ReturnType<typeof createSpawnDraftSaver>, "schedule" | "flush">, draft: SpawnDraft): Promise<SpawnDraftSaveOutcome> {
+	saver.schedule(draft);
+	return saver.flush("start");
 }
