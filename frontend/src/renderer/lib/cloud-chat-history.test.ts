@@ -137,6 +137,27 @@ describe("loadCloudChatHistory", () => {
 		expect(cp.listChatEvents).toHaveBeenCalledTimes(asks);
 	});
 
+	it("asks for nothing in later reads until a rate limit has passed, even once the whole read has failed", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		const limited = new CloudCpError("slow down", { status: 429, retryAfterMs: 60_000 });
+		cp.listChatEvents
+			.mockImplementationOnce(() => new Promise((_, reject) => { setTimeout(() => reject(new Error("dropped")), 20_000); }))
+			.mockRejectedValueOnce(limited)
+			.mockResolvedValue(back([event(40)], true));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const queryKey = cloudChatEventsKey(ORG, SESSION);
+		const observer = new QueryObserver(queryClient, { queryKey, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION), refetchInterval: 1_000 });
+		onTestFinished(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(70_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(2);
+		expect(observer.getCurrentResult().error).toBe(limited);
+		await vi.advanceTimersByTimeAsync(6_500);
+		expect(cp.listChatEvents.mock.calls.length).toBeGreaterThan(2);
+		expect(sequences(observer.getCurrentResult().data)).toEqual([40]);
+	});
+
 	it("asks again for a hung read only while the chat is open", async () => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });

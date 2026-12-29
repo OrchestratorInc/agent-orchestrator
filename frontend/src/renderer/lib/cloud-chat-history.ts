@@ -116,6 +116,10 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
 /** The newest read of each chat: one it replaced asks for nothing more. */
 const newestReads = new WeakMap<Query, symbol>();
 
+type Cooldown = { until: number; error: unknown };
+/** Until when the control plane asked each chat to wait, and the error that said so: a read before then fails with it and asks for nothing. */
+const cooldowns = new WeakMap<Query, Cooldown>();
+
 /** How long the control plane wants no such request again: for ever after a refusal, which would only repeat, except a 401 once the sign-in is renewed. */
 function askAgainAfterMs(error: unknown): number {
 	if (!(error instanceof CloudCpError)) return 0;
@@ -124,7 +128,9 @@ function askAgainAfterMs(error: unknown): number {
 }
 
 /** Asks again when no answer comes in time, or soon after a failure (no sooner than the control plane allows, and after a refusal only if the chat reopens) beside a request still running, so a hung request cannot stall the chat. Takes whichever answer lands first. While the chat is closed it only waits. */
-async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean; replaced: () => boolean; onReopen: (reopened: () => void) => () => void }): Promise<T> {
+async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean; replaced: () => boolean; onReopen: (reopened: () => void) => () => void; cooldown: () => Cooldown | undefined; coolDown: (cooldown: Cooldown) => void }): Promise<T> {
+	const cooldown = chat.cooldown();
+	if (cooldown && Date.now() < cooldown.until) throw cooldown.error;
 	const late = Symbol("late");
 	const asked: Promise<T>[] = [];
 	let askedAt = 0;
@@ -145,7 +151,9 @@ async function firstAnswer<T>(ask: () => Promise<T>, chat: { open: () => boolean
 				const timers: ReturnType<typeof setTimeout>[] = [];
 				const after = (ms: number) => new Promise<typeof late>((resolve) => { timers.push(setTimeout(() => resolve(late), ms)); });
 				const retry = (error: unknown) => {
-					notBefore = Math.max(notBefore, Date.now() + askAgainAfterMs(error));
+					const until = Date.now() + askAgainAfterMs(error);
+					notBefore = Math.max(notBefore, until);
+					if (until !== Infinity) chat.coolDown({ until, error });
 					return after(Math.min(CLOUD_CHAT_PAGE_RETRY_MS * 2 ** failures++, CLOUD_CHAT_PAGE_WAITS_MS[0]));
 				};
 				try {
@@ -202,6 +210,10 @@ export async function loadCloudChatHistory(queryClient: QueryClient, client: Cha
 		open: () => !query || query.isActive(),
 		replaced: () => query !== undefined && newestReads.get(query) !== thisRead,
 		onReopen: (reopened: () => void) => onChatReopen(queryClient, query, reopened),
+		cooldown: () => query && cooldowns.get(query),
+		coolDown: (cooldown: Cooldown) => {
+			if (query && cooldown.until > (cooldowns.get(query)?.until ?? 0)) cooldowns.set(query, cooldown);
+		},
 	};
 	const patient: ChatEventsClient = { listChatEvents: (...args) => firstAnswer(() => client.listChatEvents(...args), chat) };
 	const read = await readCloudChatEvents(patient, orgId, sessionId, queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey));
