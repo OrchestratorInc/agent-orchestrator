@@ -9951,6 +9951,40 @@ func TestPermissionPolicyUsesTheProvidersLaunchSandbox(t *testing.T) {
 	}
 }
 
+func TestHostedPermissionPolicyUsesTheLaunchSandbox(t *testing.T) {
+	t.Setenv("IS_SANDBOX", "")
+	var modeSandbox string
+	driver := NewHosted(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{Command: "fake", Env: map[string]string{"IS_SANDBOX": "1"}}, nil
+		},
+		SessionModeForAgent: func(cfg LaunchConfig, _ acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+			modeSandbox = cfg.Env["IS_SANDBOX"]
+			return nil
+		},
+		PermissionNotice: func(cfg LaunchConfig, _ ports.PermissionMode) string { return cfg.Env["IS_SANDBOX"] },
+	}, HostOptions{
+		StartProcess: func(_ context.Context, launch Launch, workdir string) (chatdriver.Transport, error) {
+			proc, err := fakeSpawn(&fakeAgent{})(launch, workdir)
+			if err != nil {
+				return chatdriver.Transport{}, err
+			}
+			return chatdriver.Transport{Input: proc.stdin, Output: proc.stdout, Stop: proc.stop}, nil
+		},
+	}, nil)
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	notice := opened.(*conversation).permissionNotice(ports.PermissionModeBypassPermissions)
+	if modeSandbox != "1" || notice != "1" {
+		t.Fatalf("IS_SANDBOX for mode = %q, notice = %q; want 1", modeSandbox, notice)
+	}
+}
+
 func TestHostedACPApprovalRedactsDisplayAndPreservesNativeChoice(t *testing.T) {
 	const secret = "HOSTED-ACP-SECRET"
 	agent := &fakeAgent{}
