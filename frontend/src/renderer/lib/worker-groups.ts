@@ -92,7 +92,8 @@ export function classifyWorker(child: OrchestratorChildView): ClassifiedWorker {
 		return { ...base, group: "ready", glyph: "ready", urgency: 0 };
 	}
 	if (open.length > 0) return { ...base, group: "in_review", glyph: "review", urgency: 0 };
-	if (child.prs.length > 0 || child.status === "merged") return { ...base, group: "done", glyph: "merged", urgency: 0 };
+	const merged = child.status === "merged" || child.prs.some((pr) => pr.state === "merged");
+	if (merged || child.prs.length > 0) return { ...base, group: "done", glyph: merged ? "merged" : "ended", urgency: 0 };
 	return { ...base, group: "idle", glyph: "idle", urgency: 0 };
 }
 

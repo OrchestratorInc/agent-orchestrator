@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 // Codex subagents, in the shape AO's chat already reads for Claude's.
@@ -98,6 +98,7 @@ func spawnDetail(it ThreadItem) []byte {
 // it. It only reads and rewrites events; it never drops a child's work, so a
 // thread it cannot place goes out exactly as it did before.
 type Router struct {
+	LinkAllEvents bool
 	// scope turns a native item id into the projected one. The parent id inside a
 	// detail payload is not touched by the conversation's own event scoping.
 	scope func(string) string
@@ -400,6 +401,7 @@ func (r *Router) adopt(thread string, ev ports.ChatEvent) []ports.ChatEvent {
 		return append(out, ports.ChatEvent{
 			Kind: ports.ChatEventActivityText, ProviderTurnID: ev.ProviderTurnID,
 			ProviderConversationID: ev.ProviderConversationID, ProviderItemID: ev.ProviderItemID, Delta: ev.Delta,
+			Detail: r.linkEvent(nil, parent, true),
 		})
 
 	case ports.ChatEventMessageCompleted:
@@ -420,11 +422,20 @@ func (r *Router) adopt(thread string, ev ports.ChatEvent) []ports.ChatEvent {
 		}}
 
 	case ports.ChatEventTurnCompleted:
+		ev.Detail = r.linkEvent(ev.Detail, parent, false)
 		// The report goes out before the turn ends, so the child never reads as
 		// finished without one.
 		return []ports.ChatEvent{r.handback(thread, parent, ev), ev}
 	}
+	ev.Detail = r.linkEvent(ev.Detail, parent, false)
 	return []ports.ChatEvent{ev}
+}
+
+func (r *Router) linkEvent(detail json.RawMessage, parent string, nested bool) json.RawMessage {
+	if r.LinkAllEvents {
+		return withParent(detail, parent, nested, nil)
+	}
+	return detail
 }
 
 // handback is the child's report to its launch: its last message when its turn

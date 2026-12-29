@@ -21,7 +21,7 @@ const missingTaskRoute = new AoError("BACKGROUND_TASKS_UNSUPPORTED", "This host 
 markApiError(missingTaskRoute);
 
 /** The daemon leaves a finished task out of readings this long after it ended. */
-const finishedTaskShownMs = 30_000;
+export const finishedTaskShownMs = 30_000;
 /** Corrects a change nobody reported. The daemon's own copy expires sooner. */
 const safetyReadMs = 60_000;
 

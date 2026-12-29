@@ -50,6 +50,10 @@ type reviewRun struct {
 	WorkerNoticeAttemptedAt *time.Time `json:"workerNoticeAttemptedAt,omitempty"`
 	FailureReason           string     `json:"failureReason,omitempty"`
 	CancelledBy             string     `json:"cancelledBy,omitempty"`
+	// ReviewerModel is nil from a daemon too old to report it.
+	ReviewerModel  *string `json:"reviewerModel,omitempty"`
+	ReviewerEffort string  `json:"reviewerEffort,omitempty"`
+	Instructions   string  `json:"instructions,omitempty"`
 }
 
 type reviewState struct {
@@ -87,6 +91,7 @@ type triggerReviewRequest struct {
 	RejectReviewedHead bool               `json:"rejectReviewedHead,omitempty"`
 	Rerun              bool               `json:"rerun,omitempty"`
 	EnableAutoInject   bool               `json:"enableAutoInject,omitempty"`
+	Instructions       string             `json:"instructions,omitempty"`
 }
 
 // reviewAgentConfig mirrors the model/effort subset of domain.AgentConfig a
@@ -143,6 +148,8 @@ type reviewTriggerOptions struct {
 	rerun    bool
 	noInject bool
 	json     bool
+
+	instructions string
 }
 
 // envReviewSessionID is set only inside reviewer panes (see
@@ -375,6 +382,10 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if reviewerWorker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID")); reviewerWorker != "" && session != reviewerWorker {
 		return errors.New("submit review: target worker does not match the reviewer worker")
 	}
+	bodyJSONPath := strings.TrimSpace(opts.bodyJSON)
+	if cmd.Flags().Changed("body-json") && bodyJSONPath == "" {
+		return usageError{errors.New("usage: --body-json requires a non-blank path or - for stdin")}
+	}
 	if strings.TrimSpace(opts.reviews) != "" {
 		return c.submitReviewBatch(cmd, session, opts)
 	}
@@ -386,7 +397,7 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if verdict == "" {
 		return usageError{errors.New("usage: --verdict is required (approved or changes_requested)")}
 	}
-	bodyPath, bodyJSONPath := strings.TrimSpace(opts.body), strings.TrimSpace(opts.bodyJSON)
+	bodyPath := strings.TrimSpace(opts.body)
 	if bodyPath != "" && bodyJSONPath != "" {
 		return usageError{errors.New("usage: use either --body or --body-json, not both")}
 	}
@@ -556,7 +567,14 @@ session) and reviews only it. The reviewer defaults to the session's reviewer
 choice, then the project's reviewer config, then the project's default worker
 agent and model; --agent, --model, and --effort override it for this pass only.
 A pass-only --agent override reviewer retires from the session's pane once its
-pass ends.
+pass ends. "ao agent models <agent>" lists the models --model takes. A named
+agent, model or effort is used exactly or the command fails before anything
+starts.
+
+--instructions tells the reviewer what to look at in this pass, for example
+"only the recovery and permission logic". The reviewer answers each area with a
+conclusion or says it could not verify it. It does not change the reviewer's
+rules, how it decides the verdict, or any later review.
 
 A head that is already being reviewed, or already has a review, is not reviewed
 again: the command fails and says why. Pass --rerun to review the same commit
@@ -583,6 +601,7 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.harness, "harness", "", "Reviewer agent / --agent for this pass only (e.g. claude-code, codex)")
 	f.StringVar(&opts.model, "model", "", "Reviewer model for this pass only")
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
+	f.StringVar(&opts.instructions, "instructions", "", "What this pass should focus on, or - to read it from stdin (at most 4000 characters)")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
 	ctx.bindJSON(cmd, &opts.json)
@@ -607,6 +626,24 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	if model, effort := strings.TrimSpace(opts.model), strings.TrimSpace(opts.effort); model != "" || effort != "" {
 		req.AgentConfig = &reviewAgentConfig{Model: model, Effort: effort}
 	}
+	if cmd.Flags().Changed("instructions") {
+		raw := opts.instructions
+		if raw == "-" {
+			body, err := io.ReadAll(cmd.InOrStdin())
+			if err != nil {
+				return usageError{fmt.Errorf("read instructions: %w", err)}
+			}
+			raw = string(body)
+		}
+		text, err := domain.NormalizeReviewInstructions(raw)
+		if err != nil {
+			return usageError{err}
+		}
+		if text == "" {
+			return usageError{errors.New("--instructions is empty; leave it out for a full review")}
+		}
+		req.Instructions = text
+	}
 	// A request from inside an AO session (a worker reviewing its own PR, or an
 	// orchestrator) is labelled as such, so it is never mistaken for a person.
 	if requester := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); requester != "" {
@@ -619,8 +656,12 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 		return err
 	}
 	out := cmd.OutOrStdout()
+	mismatch := reviewReceiptMismatch(session, req, res)
 	if opts.json {
-		return writeJSON(out, res)
+		return errors.Join(writeJSON(out, res), mismatch)
+	}
+	if mismatch != nil {
+		return mismatch
 	}
 	if !res.Created {
 		// Only reachable from an older daemon that ignores the same-commit
@@ -631,8 +672,11 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	if _, err := fmt.Fprintf(out, "started a new review for %s\n", session); err != nil {
 		return err
 	}
-	for _, run := range startedRuns(res) {
+	for _, run := range triggeredRuns(res) {
 		if _, err := fmt.Fprintf(out, "  %s reviewing %s at %s (run %s)\n", run.Harness, run.PRURL, shortReviewSHA(run.TargetSHA), run.ID); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprint(out, reviewReceiptDetails(req, run)); err != nil {
 			return err
 		}
 	}
@@ -647,6 +691,89 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	return nil
 }
 
+// reviewReceiptMismatch reports a started review that is not the one asked
+// for. A current daemon refuses before starting anything; an older one ignores
+// what it does not know, and that must not read as success.
+func reviewReceiptMismatch(session string, req triggerReviewRequest, res triggerReviewResponse) error {
+	var wrong []string
+	add := func(what, want, got string) {
+		if got == "" {
+			got = "not confirmed"
+		}
+		wrong = append(wrong, fmt.Sprintf("%s: asked for %s, got %s", what, want, got))
+	}
+	runs := triggeredRuns(res)
+	if len(runs) == 0 && req.Instructions != "" {
+		add("instructions", "a focus", "")
+	}
+	for _, run := range runs {
+		if req.PRURL != "" && !samePullRequest(run.PRURL, req.PRURL) {
+			add("pull request", req.PRURL, run.PRURL)
+		}
+		if req.Harness != "" && run.Harness != req.Harness {
+			add("agent", req.Harness, run.Harness)
+		}
+		if cfg := req.AgentConfig; cfg != nil && run.ReviewerModel != nil {
+			agentDefault := strings.EqualFold(cfg.Model, "default") && *run.ReviewerModel == ""
+			if cfg.Model != "" && !agentDefault && !strings.EqualFold(*run.ReviewerModel, cfg.Model) {
+				add("model", cfg.Model, *run.ReviewerModel)
+			}
+			if cfg.Effort != "" && !strings.EqualFold(run.ReviewerEffort, cfg.Effort) {
+				add("effort", cfg.Effort, run.ReviewerEffort)
+			}
+		}
+		if req.Instructions != "" && run.Instructions != req.Instructions {
+			add("instructions", "a focus", "")
+		}
+	}
+	if len(wrong) == 0 {
+		return nil
+	}
+	return fmt.Errorf("a review of %s started, but not as asked (%s). This Orchestrator is probably older than the ao command; stop the review with `ao review cancel %s`, update, and try again",
+		session, strings.Join(wrong, "; "), session)
+}
+
+var githubPullRequest = regexp.MustCompile(`^https?://(?:api\.)?([^/]+)/(?:api/v3/)?(?:repos/)?([^/]+/[^/]+)/pulls?/(\d+)$`)
+
+// samePullRequest compares two URLs of a pull request, web or GitHub API. Two
+// kinds of URL that cannot be compared pass; a missing one does not.
+func samePullRequest(got, want string) bool {
+	clean := func(raw string) string {
+		url := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+		return githubPullRequest.ReplaceAllString(url, "$1/$2#$3")
+	}
+	got, want = clean(got), clean(want)
+	known := func(ref string) bool {
+		return strings.Contains(ref, "#") || strings.Contains(ref, "/-/merge_requests/")
+	}
+	return got == want || (got != "" && (!known(got) || !known(want)))
+}
+
+// reviewReceiptDetails names what the pass really runs on.
+func reviewReceiptDetails(req triggerReviewRequest, run reviewRun) string {
+	model := "not reported by this Orchestrator version"
+	if cfg := req.AgentConfig; run.ReviewerModel == nil && cfg != nil {
+		if asked := strings.Join(strings.Fields(cfg.Model+" "+cfg.Effort), ", "); asked != "" {
+			model = "asked for " + asked + "; not confirmed by this Orchestrator version"
+		}
+	}
+	if run.ReviewerModel != nil {
+		model = *run.ReviewerModel
+		if model == "" {
+			model = "the agent's default"
+		}
+	}
+	details := "    model: " + domain.SanitizeControlChars(model)
+	if run.ReviewerEffort != "" {
+		details += ", effort: " + domain.SanitizeControlChars(run.ReviewerEffort)
+	}
+	details += "\n"
+	if run.Instructions != "" {
+		details += "    focus: " + domain.CapSingleLine(domain.SanitizeControlChars(run.Instructions), 200) + "\n"
+	}
+	return details
+}
+
 // reviewRunActive mirrors domain.ReviewRunStatus.IsActive for the CLI's
 // hand-mirrored DTOs.
 func reviewRunActive(status string) bool {
@@ -658,9 +785,18 @@ func reviewRunActive(status string) bool {
 	}
 }
 
-// startedRuns returns the active passes on the PR heads the trigger covered.
-func startedRuns(res triggerReviewResponse) []reviewRun {
+// triggeredRuns returns the passes this trigger started. The daemon lists them
+// first, as one batch; without a batch, the active passes stand in.
+func triggeredRuns(res triggerReviewResponse) []reviewRun {
 	var out []reviewRun
+	if res.Created && len(res.Runs) > 0 && res.Runs[0].BatchID != "" {
+		for _, run := range res.Runs {
+			if run.BatchID == res.Runs[0].BatchID {
+				out = append(out, run)
+			}
+		}
+		return out
+	}
 	for _, review := range res.Reviews {
 		if review.LatestRun != nil && reviewRunActive(review.LatestRun.Status) {
 			out = append(out, *review.LatestRun)

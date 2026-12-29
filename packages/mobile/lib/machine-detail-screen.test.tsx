@@ -58,6 +58,7 @@ vi.mock("expo-router", async () => {
 	};
 });
 vi.mock("react-native", () => ({
+	Text: "Text",
 	Alert: { alert: fixtures.alert },
 	Platform: fixtures.platform,
 	StyleSheet: { create: (styles: object) => styles },
