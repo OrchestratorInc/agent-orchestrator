@@ -30,7 +30,7 @@ it("retains drafts across tabs and saves both ordered lists with the latest unre
 	fireEvent.change(screen.getByLabelText("Step 2"), { target: { value: "echo updated" } });
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
 	expect(screen.getByLabelText("Step 1")).toHaveValue("docker compose down");
-	expect(screen.getByRole("button", { name: "Retry cleanup" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
 	fireEvent.change(screen.getByLabelText("Step 2"), { target: { value: "rm -rf .tmp" } });
 	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
 	expect(screen.getByLabelText("Step 2")).toHaveValue("echo updated");
@@ -40,18 +40,19 @@ it("retains drafts across tabs and saves both ordered lists with the latest unre
 	expect(putMock.mock.calls[0][1].body).toEqual({ displayName: "Renamed", config: {
 		...config, env: { TOKEN: "latest-value" }, postCreate: ["echo first", "echo updated"], preRemove: ["docker compose down", "rm -rf .tmp"],
 	} });
-	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+	expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
 	expect(screen.getByLabelText("Step 2")).toHaveValue("rm -rf .tmp");
-	expect(screen.getByRole("button", { name: "Retry cleanup" })).toBeEnabled();
+	await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
 });
 
 it("retries cleanup for this project and shows preserved workspaces", async () => {
 	renderScripts();
 	await userEvent.click(await screen.findByRole("tab", { name: "Cleanup" }));
-	await userEvent.click(screen.getByRole("button", { name: "Retry cleanup" }));
+	await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/cleanup", { params: { query: { project: "p" } } }));
-	expect(await screen.findByText(/session-2: workspace has uncommitted changes/)).toBeInTheDocument();
+	expect(await screen.findByText("session-2")).toBeInTheDocument();
+	expect(screen.getByText(/workspace has uncommitted changes/)).toBeInTheDocument();
 });
 
 it("clears resolved archive errors after cleanup retry", async () => {
@@ -66,7 +67,7 @@ it("clears resolved archive errors after cleanup retry", async () => {
 	}
 	renderScripts(client);
 	await userEvent.click(await screen.findByRole("tab", { name: "Cleanup" }));
-	await userEvent.click(screen.getByRole("button", { name: "Retry cleanup" }));
+	await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 	await screen.findByText("Cleaned 1; skipped 1.");
 	const remaining = client.getMutationCache().findAll({ mutationKey: terminateSessionMutationKey });
 	expect(remaining.map((mutation) => (mutation.state.variables as { id: string }).id)).toEqual(["session-2"]);
@@ -80,7 +81,7 @@ it("keeps unsaved edits and disables retry when saving fails", async () => {
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	expect(await screen.findByRole("alert")).toHaveTextContent("request failed");
 	expect(screen.getByLabelText("Step 1")).toHaveValue("echo fixed");
-	expect(screen.getByRole("button", { name: "Retry cleanup" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
 	expect(postMock).not.toHaveBeenCalled();
 });
 
@@ -90,7 +91,7 @@ it("allows scratch setup without enabling cleanup or changing its stored cleanup
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "echo scratch" } });
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
 	expect(screen.getByText(/Automatic cleanup commands are available for Git worktrees/)).toBeInTheDocument();
-	expect(screen.queryByRole("button", { name: "Retry cleanup" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 	expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
