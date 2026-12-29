@@ -275,18 +275,23 @@ export function markSessionLinks(markdown: string, titleOf: (target: SessionLink
 
 function trimSessionLinkCandidate(value: string, precedingText: string): string {
 	let candidate = value;
+	let leading = precedingText;
 	let previous = "";
 	while (candidate !== previous) {
 		previous = candidate;
-		if (precedingText.endsWith("&lt;") && candidate.endsWith("&gt;")) {
+		if (leading.endsWith("&lt;") && candidate.endsWith("&gt;")) {
 			candidate = candidate.slice(0, -"&gt;".length);
+			leading = leading.slice(0, -"&lt;".length);
 		}
 		candidate = candidate.replace(TRAILING_PUNCTUATION, "");
 		for (const [opening, closing] of TRAILING_DELIMITERS) {
 			if (!candidate.endsWith(closing)) continue;
-			const wrapsLink = precedingText.endsWith(opening);
 			const unbalanced = opening !== closing && count(candidate, opening) < count(candidate, closing);
-			if (wrapsLink || unbalanced) candidate = candidate.slice(0, -closing.length);
+			const wrapsSymmetric = opening === closing && leading.endsWith(opening);
+			if (unbalanced || wrapsSymmetric) {
+				candidate = candidate.slice(0, -closing.length);
+				if (wrapsSymmetric) leading = leading.slice(0, -opening.length);
+			}
 		}
 	}
 	return candidate;
@@ -307,6 +312,8 @@ export function remarkSessionLinks() {
 		visitMarkdown(tree, (text) => findSessionLinks(text).map((link) => ({ ...link, node: linkNode(link.text, link.text) })));
 }
 
+// CJK and Arabic sentence and bracket marks separate clauses without spaces.
+const PLAIN_TOKEN = /[^\s\u060C\u061B\u061F\u06D4\u3001\u3002\u3008-\u3011\u3014\u3015\uFF01\uFF08\uFF09\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF3B\uFF3D\uFF5B\uFF5D\uFF61-\uFF64]+/g;
 // Quotes and brackets around a word, and the prose punctuation after it.
 const LEADING_WRAP = /^[("'“‘[<]+/;
 const TRAILING_WRAP = /[)"'”’\]>.,;:!?]+$/;
@@ -321,7 +328,7 @@ const RELATIVE_PATH = /^[\w.-]+(?:\/[\w.@+-]+){2,}(?::\d+){0,2}$|^[\w.-]+\/[\w@+
  */
 export function findPlainReferences(text: string, sessionProjects: ReadonlyMap<string, string>): TextMatch[] {
 	const matches: TextMatch[] = [];
-	for (const word of text.matchAll(/\S+/g)) {
+	for (const word of text.matchAll(PLAIN_TOKEN)) {
 		const lead = LEADING_WRAP.exec(word[0])?.[0].length ?? 0;
 		const token = word[0].slice(lead).replace(TRAILING_WRAP, "");
 		if (!token) continue;
