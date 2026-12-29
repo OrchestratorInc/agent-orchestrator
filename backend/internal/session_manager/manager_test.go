@@ -4522,8 +4522,8 @@ func TestSpawn_RuntimeFailureCleansAgentWorkspaceAfterDestroy(t *testing.T) {
 	}
 }
 
-func TestWorkspaceCleanupRemovesCursorTrustAfterSwitchingAway(t *testing.T) {
-	data, workspace := t.TempDir(), t.TempDir()
+func TestWorkspaceCleanupRevokesCursorTrustFromAnySession(t *testing.T) {
+	data, workspace := t.TempDir(), filepath.Join(t.TempDir(), "mer-1")
 	plugin := cursor.New()
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
@@ -4533,25 +4533,38 @@ func TestWorkspaceCleanupRemovesCursorTrustAfterSwitchingAway(t *testing.T) {
 		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: data,
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
-	if err := plugin.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{SessionID: "mer-1", DataDir: data, WorkspacePath: workspace}); err != nil {
-		t.Fatalf("InstallWorkspaceTrust: %v", err)
+	neighbour := workspace + "0"
+	for _, trust := range []ports.WorkspaceHookConfig{
+		{WorkspacePath: workspace},
+		{WorkspacePath: filepath.Join(workspace, "packages", "app")},
+		{WorkspacePath: neighbour},
+	} {
+		trust.DataDir = data
+		if err := plugin.InstallWorkspaceTrust(ctx, trust); err != nil {
+			t.Fatalf("InstallWorkspaceTrust: %v", err)
+		}
 	}
-	markers := func() []string {
+	trusted := func() int {
 		t.Helper()
 		found, err := filepath.Glob(filepath.Join(data, "cursor", "projects", "*", ".workspace-trusted"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return found
+		return len(found)
 	}
 
-	m.cleanupAgentWorkspace(ctx, domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Harness: domain.HarnessCodex}, workspace)
-	if got := markers(); len(got) != 1 {
-		t.Fatalf("markers after another session's cleanup = %q, want mer-1's kept", got)
+	child := domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Harness: domain.HarnessCursor}
+	m.cleanupAgentWorkspace(ctx, child, child.Metadata.WorkspacePath)
+	if got := trusted(); got != 3 {
+		t.Fatalf("trusted folders after a subagent ended = %d, want 3: its parent still owns the folder", got)
 	}
 	m.cleanupAgentWorkspace(ctx, domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessCodex}, workspace)
-	if got := markers(); len(got) != 0 {
-		t.Fatalf("markers after cleanup = %q, want none", got)
+	if got := trusted(); got != 1 {
+		t.Fatalf("trusted folders after the workspace was removed = %d, want only the neighbour's", got)
+	}
+	m.cleanupAgentWorkspace(ctx, domain.SessionRecord{ID: "mer-10", ProjectID: "mer", Harness: domain.HarnessCodex}, neighbour)
+	if got := trusted(); got != 0 {
+		t.Fatalf("trusted folders after the neighbour was removed = %d, want none", got)
 	}
 }
 

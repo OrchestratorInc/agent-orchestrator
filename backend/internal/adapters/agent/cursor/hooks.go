@@ -359,18 +359,33 @@ func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookCo
 	return nil
 }
 
-// CleanupRecordedTrust removes the trust recorded for a session that may have since switched to another agent.
-func (p *Plugin) CleanupRecordedTrust(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	statePath := cursorWorkspaceTrustStatePath(cfg)
-	if statePath == "" {
+// RevokeWorkspaceTrust removes all AO-created trust in a removed workspace, whichever session or agent launch created it.
+func (p *Plugin) RevokeWorkspaceTrust(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if strings.TrimSpace(cfg.DataDir) == "" {
 		return nil
 	}
-	if _, err := os.Stat(statePath); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return errors.Errorf("stat trust state %s: %w", statePath, err)
+	if err := p.CleanupWorkspace(ctx, cfg); err != nil {
+		return err
 	}
-	return p.CleanupWorkspace(ctx, cfg)
+	root, err := filepath.Abs(cfg.WorkspacePath)
+	if err != nil {
+		return errors.Errorf("resolve workspace: %w", err)
+	}
+	projects := filepath.Join(cursorDataDir(cfg.DataDir), cursorProjectsDir)
+	entries, err := os.ReadDir(projects)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("read %s: %w", projects, err)
+	}
+	var errs []error
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), cursorWorkspaceProjectName(root)) {
+			errs = append(errs, removeCursorWorkspaceTrustAt(filepath.Join(projects, entry.Name(), cursorTrustedFile), root))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // AreHooksInstalled reports whether any AO Cursor hook is present in the
@@ -520,7 +535,8 @@ func removeCursorWorkspaceTrustAt(trustPath, absWorkspace string) error {
 	if err := json.Unmarshal(data, &trust); err != nil {
 		return errors.Errorf("decode %s: %w", trustPath, err)
 	}
-	if !trust.AOManaged || trust.WorkspacePath != absWorkspace {
+	rel, err := filepath.Rel(absWorkspace, trust.WorkspacePath)
+	if !trust.AOManaged || err != nil || !filepath.IsLocal(rel) {
 		return nil
 	}
 	if err := os.Remove(trustPath); err != nil && !errors.Is(err, os.ErrNotExist) {

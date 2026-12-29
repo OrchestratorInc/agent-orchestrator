@@ -379,7 +379,7 @@ func TestConfigureRemovesTheOldPluginFolders(t *testing.T) {
 	}
 }
 
-func TestSessionLaunchTrustsItsWorkspaceUntilCleanup(t *testing.T) {
+func TestSessionLaunchTrustsItsWorkspaceUntilRemoved(t *testing.T) {
 	ctx, data, workspace := context.Background(), t.TempDir(), t.TempDir()
 	plugin := cursor.New()
 	launch := configureTrusted(plugin, slog.New(slog.DiscardHandler))
@@ -425,8 +425,12 @@ func TestSessionLaunchTrustsItsWorkspaceUntilCleanup(t *testing.T) {
 		t.Fatalf("trusted workspaces = %q, want %q: Cursor refuses session/new without it", got, workspace)
 	}
 
-	if err := plugin.CleanupWorkspace(ctx, ports.WorkspaceHookConfig{SessionID: "s1", DataDir: data, WorkspacePath: workspace}); err != nil {
-		t.Fatalf("CleanupWorkspace: %v", err)
+	if records, err := filepath.Glob(filepath.Join(data, "cursor-trust", "*")); err != nil || len(records) != 0 {
+		t.Fatalf("session trust records = %q (%v), want none: a side chat's or subagent's would be orphaned", records, err)
+	}
+
+	if err := plugin.RevokeWorkspaceTrust(ctx, ports.WorkspaceHookConfig{SessionID: "owner", DataDir: data, WorkspacePath: workspace}); err != nil {
+		t.Fatalf("RevokeWorkspaceTrust: %v", err)
 	}
 	if got := trusted(); len(got) != 0 {
 		t.Fatalf("trusted workspaces after cleanup = %q, want none", got)

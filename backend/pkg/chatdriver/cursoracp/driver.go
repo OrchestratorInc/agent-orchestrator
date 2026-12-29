@@ -84,13 +84,13 @@ type workspaceTruster interface {
 	InstallWorkspaceTrust(context.Context, ports.WorkspaceHookConfig) error
 }
 
-// configureTrusted records workspace trust first: Cursor refuses session/new in an untrusted folder, and a chat switch installs no hooks.
+// configureTrusted trusts the folder first, or Cursor refuses session/new. It names no session: removing the workspace revokes the trust.
 func configureTrusted(plugin nativeacp.Plugin, log *slog.Logger) nativeacp.Configure {
 	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 		truster, ok := plugin.(workspaceTruster)
-		if ok && !cfg.Ephemeral && cfg.DataDir != "" && cfg.SessionID != "" {
+		if ok && !cfg.Ephemeral && cfg.DataDir != "" {
 			if err := truster.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{
-				SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
+				DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 			}); err != nil {
 				log.Warn("cursor: could not record workspace trust; Cursor may refuse to start",
 					"sessionID", cfg.SessionID, "workspacePath", cfg.WorkspacePath, "error", err)
