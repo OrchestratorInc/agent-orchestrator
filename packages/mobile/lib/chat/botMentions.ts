@@ -62,8 +62,17 @@ export const PROJECT_MARK = / \([0-9a-f]{8}\)/gi;
  */
 export function ambiguousMention(text: string, bots: readonly ComposerBot[] = []): string | undefined {
 	const listed = new Set(bots.map((bot) => bot.name.toLowerCase()));
-	const marks = new Set((text.match(PROJECT_MARK) ?? []).map((mark) => mark.toLowerCase()));
-	const unsure = bots.flatMap(({ name, sharedName }) => [...(sharedName ? [sharedName] : []), ...[...marks].map((mark) => name + mark)])
+	const lower = text.toLowerCase();
+	const marked = (name: string) => {
+		const words = new Set<string>();
+		const opening = `@${name.toLowerCase()} (`;
+		for (let at = lower.indexOf(opening); at >= 0; at = lower.indexOf(opening, at + 1)) {
+			const end = at + opening.length + "3f2a91bc)".length;
+			if (lower.slice(at + opening.length - 2, end).search(PROJECT_MARK) === 0) words.add(text.slice(at + 1, end));
+		}
+		return [...words];
+	};
+	const unsure = bots.flatMap(({ name, sharedName }) => [...(sharedName ? [sharedName] : []), ...marked(name)])
 		.filter((name) => !listed.has(name.toLowerCase()))
 		.map((name) => ({ projectId: "", name, look: "" }));
 	return unsure.length ? mentionedBots(text, [...bots, ...unsure]).find((mention) => !mention.projectId)?.name : undefined;

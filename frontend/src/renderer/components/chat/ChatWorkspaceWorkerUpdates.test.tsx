@@ -235,6 +235,9 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText("Ann · Web")).toBeInTheDocument();
 		expect(screen.getByText("Ready.")).toBeInTheDocument();
 		expect(screen.queryByText(/background update/)).not.toBeInTheDocument();
+		cleanup();
+		renderOrchestrator([{ ...relayed, text: "AO TASK TITLE UPDATE @Nova" }, command("t1", 1, 'ao session rename w-1 "Hidden"'), reply("t1", 2, "Ready.")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Another chat")).toBeInTheDocument();
 		// Only AO Cloud's own copy: a person's message can't take the form, and any other automated prompt stays a wake.
 		expect(daemonTurnIds(snapshot([{ ...relayed, clientMessageId: "wake:1" }, reply("t1", 1, "Ready.")]))).toEqual(new Set(["t1"]));
 	});

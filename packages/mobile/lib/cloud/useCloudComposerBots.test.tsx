@@ -56,7 +56,7 @@ describe("the orchestrators a Cloud chat can mention", () => {
 	});
 
 	it("are all of them, not only the first", async () => {
-		const orchestrators = ["Atlas", "Nova"].map((name) => ({ projectId: `p-${name}`, name, look: "violet" }));
+		const orchestrators = Array.from({ length: 11 }, (_, index) => ({ projectId: `p-${index}`, name: `Nova ${index}`, look: "violet" }));
 		// Cloud lists as many as the request's limit, which is 10 when it names none.
 		const fetch = (async (url: string) => new Response(
 			JSON.stringify({ people: [], teams: [], orchestrators: orchestrators.slice(0, Number(new URL(url).searchParams.get("limit") ?? 10)) }),

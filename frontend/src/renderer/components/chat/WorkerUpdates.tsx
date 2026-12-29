@@ -228,7 +228,7 @@ export function usePreloadSenderHosts(items: readonly ConversationItem[] | undef
 }
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
-	return item.kind === "message" && item.role === "user" && item.origin !== "human" && item.text.startsWith(TITLE_UPDATE);
+	return item.kind === "message" && item.role === "user" && item.origin !== "human" && !isRelayedMention(item) && item.text.startsWith(TITLE_UPDATE);
 }
 
 /** The title the orchestrator gave a new task, read from its `ao session rename`. */
