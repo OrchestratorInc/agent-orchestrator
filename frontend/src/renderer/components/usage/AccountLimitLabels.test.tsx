@@ -3,12 +3,14 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
+import type { CloudCpAgentAccountLimitWindow } from "../../lib/cloud-cp";
+import { cloudAccount, cloudReading, localAccount } from "../../test/usage-fixtures";
 import type { WorkspaceSession } from "../../types/workspace";
 import { SessionAccountSummary } from "../SessionAccountSummary";
 import { QuickAccountRow } from "../SessionQuickAccount";
 import { LimitMeters } from "../settings/AgentAccountsSection";
 
-const readings: Record<"local" | "cloud", AgentAccountLimitWindow[]> = { local: [], cloud: [] };
+const readings: { local: AgentAccountLimitWindow[]; cloud: CloudCpAgentAccountLimitWindow[] } = { local: [], cloud: [] };
 const loaded = { isSuccess: true, isPending: false, fetchStatus: "idle" } as const;
 
 vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useNavigate: () => vi.fn() }));
@@ -23,15 +25,15 @@ vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agen
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "owner" }));
 vi.mock("../../hooks/useAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useAgentAccounts")>(),
-	useAgentAccounts: () => ({ ...loaded, data: [{ id: "a", provider: "codex", email: "local@example.org", signedIn: true, limits: { windows: readings.local } }] }),
+	useAgentAccounts: () => ({ ...loaded, data: [localAccount("a", { email: "local@example.org", limits: { fetchedAt: new Date().toISOString(), windows: readings.local } })] }),
 	useSessionAgentAccounts: () => ({ ...loaded, data: { codex: "a" } }),
 	useAgentAccountLabel: () => vi.fn(),
 }));
 vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useCloudAgentAccounts")>(),
-	useCloudAgentAccounts: () => ({ ...loaded, data: [{ id: "a", agent: "codex", email: "cloud@example.org", validationState: "valid" }] }),
+	useCloudAgentAccounts: () => ({ ...loaded, data: [cloudAccount("a", { email: "cloud@example.org" })] }),
 	useCloudSessionAgentAccount: () => ({ ...loaded, data: { agent: "codex", accountId: "a" } }),
-	useCloudAgentAccountLimits: () => ({ ...loaded, data: [{ accountId: "a", windows: readings.cloud }] }),
+	useCloudAgentAccountLimits: () => ({ ...loaded, data: [cloudReading("a", new Date().toISOString(), readings.cloud)] }),
 }));
 
 function card(scope: "local" | "cloud") {
@@ -91,12 +93,23 @@ it.each(["local", "cloud"] as const)("expires %s labels while open, then accepts
 	expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 	expect(trigger).toHaveTextContent("Reset since this reading");
 	expect(trigger.title).not.toContain("%");
-	readings[scope] = [{ ...window, usedPercent: 0, resetsAt: "invalid" }];
+	for (const usedPercent of [0, 64]) {
+		readings[scope] = [{ ...window, usedPercent, resetsAt: "invalid" }];
+		rerender(card(scope));
+		expect(trigger).toHaveAccessibleDescription("Weekly: Usage unavailable");
+		expect(trigger.title).not.toContain("%");
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+	}
+	readings[scope] = [{ id: "weekly", label: "Weekly", usedPercent: 0 }];
 	rerender(card(scope));
 	expect(trigger).toHaveTextContent("Weekly 0%");
 	expect(trigger.title).toContain("Reset time unknown");
 	expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
-	readings[scope] = [{ ...window, usedPercent: NaN, resetsAt: null }];
+	readings[scope] = [{ id: "codex:Limit", label: "Limit", usedPercent: 0 }];
+	rerender(card(scope));
+	expect(trigger).toHaveTextContent("Limit 0%");
+	expect(screen.getByRole("progressbar")).toHaveAccessibleDescription("Reset time unknown");
+	readings[scope] = [{ id: "weekly", label: "Weekly", usedPercent: NaN }];
 	rerender(card(scope));
 	expect(trigger).toHaveTextContent("Usage unavailable");
 	expect(trigger.title).not.toContain("%");

@@ -3,6 +3,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isExpectedSentryError } from "../../../../../packages/shared/telemetry/ao-error";
+import type { AgentAccount } from "../../hooks/useAgentAccounts";
+import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
+import { cloudAccount, cloudReading, localAccount } from "../../test/usage-fixtures";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { UsageView } from "./UsageView";
@@ -18,17 +21,17 @@ const mocks = vi.hoisted(() => ({
 	cloudUsage: vi.fn(),
 	cloudRefetch: vi.fn(),
 	cloudEnabled: [] as boolean[],
-	cloudAccounts: [] as unknown[] | undefined,
+	cloudAccounts: [] as CloudCpAgentAccount[] | undefined,
 	baseUrl: "https://cloud.example.org",
 	userId: "first",
 	orgId: "team",
 	localRefresh: vi.fn(),
 	cloudRefreshLimits: vi.fn(),
-	cloudLimits: [] as unknown[] | null | undefined,
+	cloudLimits: [] as CloudCpAgentAccountLimits[] | null | undefined,
 	cloudError: null as Error | null,
 	cloudAccountsError: null as Error | null,
 	dataUpdatedAt: 0,
-	localAccounts: [] as unknown[] | undefined,
+	localAccounts: [] as AgentAccount[] | undefined,
 	localError: null as Error | null,
 	planAvailable: false,
 }));
@@ -379,7 +382,7 @@ describe("UsageView", () => {
 	it("keeps loaded Cloud subscriptions visible while the first limits request is pending and after it fails", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
-		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json", email: "work@example.org" }];
+		mocks.cloudAccounts = [cloudAccount("work", { email: "work@example.org" })];
 		mocks.cloudLimits = undefined;
 		renderView({ initialScope: "cloud" });
 		const account = within(screen.getByRole("group", { name: "work@example.org" }));
@@ -401,7 +404,7 @@ describe("UsageView", () => {
 		expect(screen.queryByText("work@example.org")).not.toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		mocks.cloudError = null;
-		mocks.cloudLimits = [{ accountId: "work", windows: [{ label: "Weekly", usedPercent: 0 }] }];
+		mocks.cloudLimits = [cloudReading("work", undefined, [{ id: "week", label: "Weekly", usedPercent: 0 }])];
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
@@ -415,7 +418,7 @@ describe("UsageView", () => {
 	] as const)("isolates refreshes from %s to %s when %s fails while inactive", async (first, second, failed) => {
 		mocks.cloudAvailable = true;
 		const pending = failed === first ? second : first;
-		const reads = { Local: Promise.withResolvers<void>(), Cloud: Promise.withResolvers<void>() };
+		const reads = { Local: Promise.withResolvers<AgentAccount[]>(), Cloud: Promise.withResolvers<CloudCpAgentAccountLimits[]>() };
 		const actions = { Local: mocks.localRefresh, Cloud: mocks.cloudRefreshLimits };
 		actions.Local.mockReturnValueOnce(reads.Local.promise);
 		actions.Cloud.mockReturnValueOnce(reads.Cloud.promise);
@@ -456,7 +459,7 @@ describe("UsageView", () => {
 		await select("Limits");
 		expect(refresh).toBeDisabled();
 		await select(failed);
-		reads[pending].resolve();
+		reads[pending].resolve([]);
 		await select(pending);
 		await waitFor(() => expect(refresh).toBeEnabled());
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -475,16 +478,16 @@ describe("UsageView", () => {
 		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
 		action.mockReturnValueOnce(delayed.promise);
 		mocks.cloudAccounts = [
-			...["0", "1", "2"].map((id) => ({ id, agent: "codex", credentialType: "auth_json", validationState: "valid" })),
-			{ id: "invalid", agent: "codex", credentialType: "auth_json", validationState: "invalid", email: "signed-out@example.org" },
-			{ id: "key", agent: "codex", credentialType: "api_key" },
+			...["0", "1", "2"].map((id) => cloudAccount(id)),
+			cloudAccount("invalid", { validationState: "invalid", email: "signed-out@example.org" }),
+			cloudAccount("key", { credentialType: "api_key" }),
 		];
 		const poll = (first: string, second: string, third?: string) => {
-			mocks.localAccounts = [first, second, third].map((fetchedAt, id) => ({ id: String(id), provider: "codex", signedIn: true, limits: fetchedAt ? { fetchedAt } : undefined }));
-			mocks.localAccounts.push({ id: "cli", provider: "claude", device: true, signedIn: false, loggedIn: false, refreshing: false });
+			mocks.localAccounts = [first, second, third].map((fetchedAt, id) => localAccount(String(id), { limits: fetchedAt ? { fetchedAt, windows: [] } : undefined }));
+			mocks.localAccounts.push(localAccount("cli", { provider: "claude", device: true, signedIn: false, loggedIn: false, refreshing: false }));
 			mocks.cloudLimits = [
-				...(third ? [first, second, third] : [first, second]).map((observedAt, id) => ({ accountId: String(id), observedAt })),
-				{ accountId: "invalid", observedAt: old, windows: [{ id: "week", label: "Weekly", usedPercent: 45 }] },
+				...(third ? [first, second, third] : [first, second]).map((observedAt, id) => cloudReading(String(id), observedAt)),
+				cloudReading("invalid", old, [{ id: "week", label: "Weekly", usedPercent: 45 }]),
 			];
 		};
 		const old = "2026-12-01T10:00:00Z";
@@ -519,8 +522,8 @@ describe("UsageView", () => {
 			expect(invalid.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
 		}
 		await switchTo("Spend");
-		mocks.localAccounts?.push({ id: "new", provider: "codex", signedIn: true });
-		mocks.cloudAccounts.push({ id: "new", agent: "codex", credentialType: "auth_json" });
+		mocks.localAccounts?.push(localAccount("new"));
+		mocks.cloudAccounts.push(cloudAccount("new"));
 		await switchTo("Limits");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
@@ -528,8 +531,8 @@ describe("UsageView", () => {
 	it.each(["local", "cloud"] as const)("clears a failed %s refresh after the last subscription is removed", async (initialScope) => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
-		mocks.localAccounts = [{ id: "work", provider: "codex", signedIn: true }];
-		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
+		mocks.localAccounts = [localAccount("work")];
+		mocks.cloudAccounts = [cloudAccount("work")];
 		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
 		action.mockRejectedValueOnce(new Error("No response"));
 		renderView({ initialScope });
@@ -541,8 +544,8 @@ describe("UsageView", () => {
 		await user.click(screen.getByRole("button", { name: "Limits" }));
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Spend" }));
-		mocks.localAccounts = [{ id: "home", provider: "codex", signedIn: true }];
-		mocks.cloudAccounts = [{ id: "home", agent: "codex", credentialType: "auth_json" }];
+		mocks.localAccounts = [localAccount("home")];
+		mocks.cloudAccounts = [cloudAccount("home")];
 		await user.click(screen.getByRole("button", { name: "Limits" }));
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
@@ -551,8 +554,8 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		const client = new QueryClient();
 		mocks.cloudAvailable = true;
-		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
-		mocks.cloudLimits = [{ accountId: "work", observedAt: "2026-12-01T10:00:00Z" }];
+		mocks.cloudAccounts = [cloudAccount("work")];
+		mocks.cloudLimits = [cloudReading("work")];
 		const read = Promise.withResolvers<void>();
 		mocks.cloudRefreshLimits.mockReturnValueOnce(read.promise);
 		const first = renderView({ initialScope: "cloud" }, client);
@@ -631,9 +634,9 @@ describe("UsageView", () => {
 		mocks.cloudAvailable = true;
 		mocks.planAvailable = true;
 		const at = "2026-12-01T10:00:00Z";
-		mocks.localAccounts = [{ id: "work", provider: "codex", signedIn: true, limits: { fetchedAt: at } }];
-		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
-		mocks.cloudLimits = [{ accountId: "work", observedAt: at }];
+		mocks.localAccounts = [localAccount("work", { limits: { fetchedAt: at, windows: [] } })];
+		mocks.cloudAccounts = [cloudAccount("work")];
+		mocks.cloudLimits = [cloudReading("work", at)];
 		const retry = Promise.withResolvers<unknown[] | undefined>();
 		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
 		action.mockRejectedValueOnce(new Error("Vendor unavailable")).mockReturnValueOnce(retry.promise);
@@ -679,7 +682,7 @@ describe("UsageView", () => {
 		mocks.cloudAvailable = true;
 		mocks.cloudAccounts = undefined;
 		mocks.cloudAccountsError = new Error("Accounts unavailable");
-		const reading = { accountId: "work", observedAt: "2026-12-01T10:00:00Z", windows: [{ id: "week", label: "Weekly", usedPercent: 45 }] };
+		const reading = cloudReading("work", undefined, [{ id: "week", label: "Weekly", usedPercent: 45 }]);
 		mocks.cloudLimits = [reading];
 		mocks.cloudRefreshLimits.mockRejectedValueOnce(new Error("Quota refresh failed"));
 		renderView({ initialScope: "cloud" }, client);
@@ -692,9 +695,9 @@ describe("UsageView", () => {
 
 		// The failed vendor refresh reloads accounts without replacing quotas.
 		mocks.cloudAccountsError = null;
-		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json", validationState: "valid" }];
+		mocks.cloudAccounts = [cloudAccount("work")];
 		if (recovery === "first reading for another subscription") {
-			mocks.cloudAccounts.push({ id: "home", agent: "codex", credentialType: "auth_json" });
+			mocks.cloudAccounts.push(cloudAccount("home"));
 		}
 		await click("Cloud");
 		expect(screen.getByRole("alert")).toHaveTextContent("Quota refresh failed");
@@ -719,7 +722,7 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.queryByText(/^Showing numbers from/)).not.toBeInTheDocument();
 		await click("Local");
-		mocks.cloudAccounts.push({ id: "new", agent: "codex", credentialType: "auth_json" });
+		mocks.cloudAccounts.push(cloudAccount("new"));
 		await click("Cloud");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(recovery === "successful retry" ? 2 : 1);
@@ -728,13 +731,13 @@ describe("UsageView", () => {
 	it("distinguishes a missing Cloud reading from an account removed since the failed refresh", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
-		mocks.cloudAccounts = ["work", "home"].map((id) => ({ id, agent: "codex", credentialType: "auth_json" }));
+		mocks.cloudAccounts = ["work", "home"].map((id) => cloudAccount(id));
 		mocks.cloudRefreshLimits.mockRejectedValueOnce(new Error("No response"));
 		renderView({ initialScope: "cloud" });
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("No response");
 		await user.click(screen.getByRole("button", { name: "Local" }));
-		mocks.cloudLimits = [{ accountId: "work", observedAt: "2026-12-01T10:00:00Z" }];
+		mocks.cloudLimits = [cloudReading("work")];
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		expect(screen.getByRole("alert")).toHaveTextContent("No response");
 		await user.click(screen.getByRole("button", { name: "Local" }));

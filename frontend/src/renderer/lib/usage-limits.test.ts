@@ -61,6 +61,17 @@ describe("usedPercent", () => {
 });
 
 describe("formatLimitWindow", () => {
+	it("accepts an omitted or nullable reset and rejects malformed timestamps even when Date.parse normalizes them", () => {
+		const now = new Date("2026-12-01T00:00:00Z");
+		const display = (resetsAt?: string | null) => formatLimitWindow({ usedPercent: 0, resetsAt }, now, "en");
+		expect(display()).toMatchObject({ used: 0, resetAt: null });
+		expect(display(null)).toEqual(display());
+		for (const value of ["", "0", "2027-02-30T00:00:00Z", "2027-02-03", "2026-12-02T24:00:00Z", "2026-12-02T00:00:00"]) {
+			expect(display(value)).toEqual({ used: null, status: "usage.limits.unknownUsage" });
+		}
+		expect(display("2026-12-02T05:30:00.123456+05:30")).toMatchObject({ used: 0, resetAt: Date.parse("2026-12-02T00:00:00.123Z") });
+	});
+
 	it("keeps used and remaining complementary without rounding a partial reading to either endpoint", () => {
 		const now = new Date("2026-12-01T00:00:00Z");
 		const display = (usedPercent: number) => formatLimitWindow({ usedPercent }, now, "en");

@@ -34,9 +34,17 @@ export function limitTone(used: number) {
 /** An elapsed window tells us nothing about usage after its reset. Only a
  * measured zero is empty. Round once so the two displayed shares agree. */
 export function formatLimitWindow(window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt">, now: Date, locale: string) {
-	const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-	if (reset <= now.getTime()) return { used: null, status: "usage.cloudLimits.resetSince" } as const;
-	if (!Number.isFinite(window.usedPercent)) return { used: null, status: "usage.limits.unknownUsage" } as const;
+	const unavailable = { used: null, status: "usage.limits.unknownUsage" } as const;
+	let resetAt: number | null = null;
+	if (window.resetsAt != null) {
+		const value = window.resetsAt;
+		// Date.parse alone accepts bare numbers and rolls impossible days into the next month.
+		if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) return unavailable;
+		resetAt = Date.parse(value);
+		if (!Number.isFinite(resetAt) || new Date(value.slice(0, 10)).getUTCDate() !== Number(value.slice(8, 10))) return unavailable;
+		if (resetAt <= now.getTime()) return { used: null, status: "usage.cloudLimits.resetSince" } as const;
+	}
+	if (!Number.isFinite(window.usedPercent)) return unavailable;
 	const used = usedPercent(window.usedPercent);
 	const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
 	const tenths = Math.round(used * 10);
@@ -46,7 +54,7 @@ export function formatLimitWindow(window: Pick<AgentAccountLimitWindow, "usedPer
 		if (partial && value === 1000) return `>${format.format(0.999)}`;
 		return format.format(value / 1000);
 	};
-	return { used, usedLabel: percent(tenths), remainingLabel: percent(1000 - tenths), resetAt: Number.isFinite(reset) ? reset : null };
+	return { used, usedLabel: percent(tenths), remainingLabel: percent(1000 - tenths), resetAt };
 }
 
 /**

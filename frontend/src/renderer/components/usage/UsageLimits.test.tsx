@@ -115,7 +115,7 @@ describe("UsageLimits", () => {
 	});
 
 	it("distinguishes almost exhausted, reset, and newly observed zero use", () => {
-		const view = (time: string, usedPercent: number, resetsAt: string) => (
+		const view = (time: string, usedPercent: number, resetsAt?: string | null) => (
 			<UsageLimits now={new Date(time)} accounts={[{
 				id: "a", provider: "codex", kind: "subscription", device: false, default: true, signedIn: true, loggedIn: true,
 				limits: { fetchedAt: usedPercent === 0 ? time : "2026-11-30T11:59:00Z", windows: [{ id: "weekly", label: "Weekly", usedPercent, resetsAt }] },
@@ -127,7 +127,13 @@ describe("UsageLimits", () => {
 		rerender(view(reset, 99.9, reset));
 		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-		rerender(view(reset, 0, "invalid"));
+		for (const used of [0, 64]) {
+			rerender(view(reset, used, "invalid"));
+			expect(screen.getByText("Usage unavailable")).toBeInTheDocument();
+			expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+			expect(screen.queryByText(/remaining|%/)).not.toBeInTheDocument();
+		}
+		rerender(view(reset, 0, null));
 		expect(screen.getByRole("progressbar", { name: "Weekly: 0% used" })).toHaveAccessibleDescription(/^100% remaining Reset time unknown/);
 	});
 

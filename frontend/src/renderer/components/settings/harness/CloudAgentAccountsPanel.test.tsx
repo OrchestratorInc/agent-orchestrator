@@ -82,7 +82,9 @@ describe("CloudAgentAccountsPanel", () => {
 			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: new Date(now - 60_000).toISOString(),
 			windows: [
 				{ id: "session", label: "Session", usedPercent: 99.9, resetsAt: new Date(now - 30_000).toISOString() },
-				{ id: "week", label: "Weekly", usedPercent: 0, resetsAt: new Date(now + 86_400_000).toISOString() },
+				{ id: "week", label: "Weekly", usedPercent: 0 },
+				{ id: "month", label: "Monthly", usedPercent: 0, resetsAt: "invalid" },
+				{ id: "day", label: "Daily", usedPercent: 45, resetsAt: "invalid" },
 			],
 		}] });
 		renderPanel();
@@ -90,6 +92,8 @@ describe("CloudAgentAccountsPanel", () => {
 		const limits = within(row("a-1"));
 		expect(await limits.findByRole("progressbar", { name: "Weekly, 0% used" })).toHaveAttribute("aria-valuenow", "0");
 		expect(limits.getAllByRole("progressbar")).toHaveLength(1);
+		expect(limits.getByRole("progressbar")).toHaveAccessibleDescription("Reset time unknown");
+		expect(limits.getAllByText("Usage unavailable")).toHaveLength(2);
 		expect(limits.getByText("Reset since this reading")).toBeInTheDocument();
 		expect(limits.queryByText(/^Checked /)).not.toBeInTheDocument();
 	});

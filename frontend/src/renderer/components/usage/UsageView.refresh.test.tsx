@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { agentAccountsQueryKey } from "../../hooks/useAgentAccounts";
 import { cloudAgentAccountLimitsQueryKey } from "../../hooks/useCloudAgentAccounts";
 import { CloudCpError } from "../../lib/cloud-cp";
+import { cloudAccount, cloudReading, localAccount } from "../../test/usage-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
 import { UsageView, type UsageScope } from "./UsageView";
 
@@ -14,7 +15,7 @@ const transport = vi.hoisted(() => ({
 	userId: "user",
 	local: vi.fn(),
 	listAgentAccountLimits: vi.fn(),
-	listAgentAccounts: async () => ({ agentAccounts: [{ id: "work", agent: "codex", credentialType: "auth_json", validationState: "valid" }] }),
+	listAgentAccounts: async () => ({ agentAccounts: [cloudAccount("work")] }),
 }));
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: transport.local }) }));
 vi.mock("../../hooks/useCloudCp", () => ({
@@ -32,8 +33,8 @@ function response(scope: UsageScope, usedPercent: number) {
 	const at = "2026-12-01T10:00:00Z";
 	const windows = [{ id: "week", label: "Weekly", usedPercent }];
 	return scope === "cloud"
-		? { agentAccountLimits: [{ accountId: "work", agent: "codex", observedAt: at, windows }] }
-		: { data: { accounts: [{ id: "work", provider: "codex", signedIn: true, limits: { fetchedAt: at, windows } }] } };
+		? { agentAccountLimits: [cloudReading("work", at, windows)] }
+		: { data: { accounts: [localAccount("work", { limits: { fetchedAt: at, windows } })] } };
 }
 
 beforeEach(() => {

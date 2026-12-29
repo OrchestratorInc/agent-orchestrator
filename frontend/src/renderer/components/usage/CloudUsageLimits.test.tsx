@@ -127,17 +127,26 @@ describe("CloudUsageLimits", () => {
 		expect(screen.getByText(/Checked 3 hours ago · May be out of date/)).toBeInTheDocument();
 	});
 
-	it("does not infer an empty window after a reset", () => {
-		render(<CloudUsageLimits
+	it("distinguishes expired, malformed and absent resets before accepting a new Cloud reading", () => {
+		const view = (usedPercent: number, resetsAt?: string) => <CloudUsageLimits
 			now={now}
 			accounts={[account({ email: "claude@example.com" })]}
-			limits={[reading({ windows: [
-				{ id: "five_hour", label: "Session (5h)", usedPercent: 80, durationMinutes: 300, resetsAt: "2026-11-30T11:30:00Z" },
-			] })]}
-		/>);
+			limits={[reading({ windows: [{ id: "weekly", label: "Weekly", usedPercent, resetsAt }] })]}
+		/>;
+		const { rerender } = render(view(80, "2026-11-30T11:30:00Z"));
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		expect(screen.queryByText(/remaining/)).not.toBeInTheDocument();
 		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
+		for (const used of [0, 64]) {
+			rerender(view(used, "invalid"));
+			expect(screen.getByText("Usage unavailable")).toBeInTheDocument();
+			expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+			expect(screen.queryByText(/remaining|%/)).not.toBeInTheDocument();
+		}
+		rerender(view(0));
+		expect(screen.getByRole("progressbar", { name: "Weekly: 0% used" })).toHaveAccessibleDescription(/^100% remaining Reset time unknown/);
+		rerender(view(99.9, "2026-12-03T09:00:00Z"));
+		expect(screen.getByRole("progressbar", { name: "Weekly: 99.9% used" })).toHaveAccessibleDescription(/^0.1% remaining Resets/);
 	});
 
 	it("warns when the vendor refuses the account until a time, and not once that time has passed", () => {
