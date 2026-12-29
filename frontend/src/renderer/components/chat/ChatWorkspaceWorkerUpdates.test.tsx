@@ -1832,7 +1832,10 @@ describe("the V1 → V2 marker", () => {
 	it("says V2 starts after the turn the switch found running, until that turn ends", () => {
 		const cut: ConversationItem[] = [{ ...automation("t1", 1, "Check usage."), sequence: 1 }, marker];
 		const { rerender } = render(chatOf(snapshot(cut, "running")));
-		expect(screen.getByRole("separator", { name: "Orchestrator V2 starts after this turn" })).toBeInTheDocument();
+		const pending = screen.getByRole("separator", { name: "Orchestrator V2 starts after this turn" });
+		const working = screen.getByTestId("live-working-label");
+		expect(working.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.queryByTestId("bot-face")).toBeNull();
 		rerender(chatOf(snapshot(cut, "completed")));
 		expect(screen.getByRole("separator", { name: "Switched to Juno" })).toBeInTheDocument();
 		rerender(chatOf(snapshot([marker, { ...automation("t2", 6, "What next?"), sequence: 12 }], "running")));

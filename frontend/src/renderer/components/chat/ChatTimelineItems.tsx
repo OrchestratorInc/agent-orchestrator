@@ -847,7 +847,7 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 		>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
-				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
+				{bot && !pending ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
 				{bot ? (
 					<div
 						className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", reveal === "closed" ? "grid-cols-[0fr]" : "grid-cols-[1fr]")}
