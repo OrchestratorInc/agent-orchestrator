@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { cloudAgentAccountName, hasCloudPlanLimits, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../../lib/cloud-cp";
 import { CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
-import { agentLabel } from "../../../lib/agent-options";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
@@ -120,7 +119,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 		/> : null}
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
-			description={t(removing.credentialType === "vm_login" ? "settings.agentAccounts.cloudRemoveInSessionDescription" : "settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t), agent: agentLabel(agent) })}
+			description={t("settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t) })}
 			busyLabel={t("settings.agentAccounts.removing")}
 			confirmLabel={t("settings.agentAccounts.remove")}
 			busy={busy === `remove:${removing.id}`}

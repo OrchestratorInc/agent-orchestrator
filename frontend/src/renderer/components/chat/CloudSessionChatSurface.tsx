@@ -12,7 +12,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
-import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels, unverifiedCatalogRefreshMs } from "../../hooks/useCloudModelCatalog";
+import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
@@ -1868,9 +1868,8 @@ export function CloudSessionChatSurface({
 	const catalogQuery = useQuery({
 		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: cloud?.orgId ?? "", agent: session.provider, connection }),
 		enabled: allowFallback && (!modelsQuery.data || session.provider === "agy"),
-		// Grok can be signed in from inside the session, often in a browser: its list is read until it is the account's.
-		refetchInterval: session.provider === "grok" ? unverifiedCatalogRefreshMs : false,
-		refetchOnWindowFocus: (query) => session.provider === "grok" && query.state.data?.source === "release" ? "always" : false,
+		refetchInterval: false,
+		refetchOnWindowFocus: false,
 	});
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
 	// A turn sent without a pick runs the session's own model: the last one its
