@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -996,7 +997,15 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := m.checkDefaultAgents(ctx, judged, next); err != nil {
 		return Project{}, err
 	}
-	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
+	// An agent may write only over the config its access was checked against; a user's save always lands.
+	checked := ""
+	if caller.From(ctx) != "" {
+		checked = row.ConfigRevision
+	}
+	updated, err := m.store.UpdateProjectSettingsAt(ctx, string(id), checked, inDisplayName, in.Config)
+	if errors.Is(err, domain.ErrProjectConfigChanged) {
+		return Project{}, errConfigChanged()
+	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
 	}
@@ -1014,6 +1023,10 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	}
 	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
+}
+
+func errConfigChanged() error {
+	return apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
 }
 
 // SetConfig replaces the project's stored config. The typed config is validated
@@ -1036,9 +1049,8 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
-	configChanged := apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
 	if in.BaseRevision != "" && in.BaseRevision != row.ConfigRevision {
-		return Project{}, configChanged
+		return Project{}, errConfigChanged()
 	}
 	if row.Kind.WithDefault() == domain.ProjectKindScratch {
 		if err := validateScratchProjectConfig(in.Config); err != nil {
@@ -1059,7 +1071,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, cmp.Or(in.BaseRevision, row.ConfigRevision), in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
-		return Project{}, configChanged
+		return Project{}, errConfigChanged()
 	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")

@@ -182,11 +182,18 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 	}
 	_, err = m.SetConfig(caller.With(user, "worker"), "web", project.SetConfigInput{Config: stale, BaseRevision: read.ConfigRevision})
 	wantCode(t, err, "PROJECT_CONFIG_CHANGED")
-	reset()
-	duringCheck = func() {
-		if _, err := store.SetProjectOrchestratorAgent(user, "web", domain.HarnessCodex); err != nil {
-			t.Error(err)
+	stored.Worker = domain.RoleOverride{}
+	for route, write := range routes {
+		reset()
+		duringCheck = func() {
+			if _, _, err := store.FillProjectRoleAgents(user, "web", domain.HarnessCodex); err != nil {
+				t.Error(err)
+			}
+		}
+		wantCode(t, write(caller.With(user, "worker"), edited(func(c *domain.ProjectConfig) { c.AgentRules = "be clear" })), "PROJECT_CONFIG_CHANGED")
+		duringCheck = func() {}
+		if row, _, err := store.GetProject(user, "web"); err != nil || row.Config.Worker.Harness != domain.HarnessCodex {
+			t.Fatalf("%s: worker agent = %q, %v; want the one filled in during the check", route, row.Config.Worker.Harness, err)
 		}
 	}
-	wantCode(t, routes["PUT /projects/{id}/config"](caller.With(user, "worker"), edited(func(c *domain.ProjectConfig) { c.AgentRules = "be clear" })), "PROJECT_CONFIG_CHANGED")
 }
