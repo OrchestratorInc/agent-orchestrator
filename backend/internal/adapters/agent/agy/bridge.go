@@ -47,7 +47,7 @@ var SignInFiles = []string{UnifiedSignInFile, UnifiedSignInSessionFile, SignInFi
 // session file's link, so a sign-in file beside that link is a renewed copy.
 // Any other session file means a sign-in made in the ACP folder: leave it alone.
 // agy ignores a unified sign-in without a session file, and reads SignInFile
-// only where there is no unified one.
+// only where there is no complete unified one.
 func ShareSignInWithACP(geminiHome string) error {
 	shareSignInMu.Lock()
 	defer shareSignInMu.Unlock()
