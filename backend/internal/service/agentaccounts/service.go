@@ -1376,6 +1376,11 @@ func (s *Service) StartSignInAgain(ctx context.Context, accountID string, req Lo
 	return s.startLogin(ctx, account.Provider, &account, req)
 }
 
+func (s *Service) newAccountPath(provider ports.AgentAccountProviderCLI) (id, home string) {
+	id = uuid.NewString()
+	return id, filepath.Join(s.root, string(provider.Provider()), id)
+}
+
 func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
 	if req.Method != "" {
 		return s.startUILogin(ctx, p, account, req)
@@ -1387,8 +1392,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	if provider == nil || terminals == nil {
 		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
 	}
-	id := uuid.NewString()
-	home := filepath.Join(s.root, string(p), id)
+	id, home := s.newAccountPath(provider)
 	title := map[domain.AgentAccountProvider]string{
 		domain.AgentAccountProviderClaude: "Add Claude account",
 		domain.AgentAccountProviderCodex:  "Add Codex account",
