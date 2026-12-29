@@ -2823,7 +2823,7 @@ func aoMCPServerConfig(endpoint string, headers map[string]string, ok bool) (por
 
 // The composer draft route reaches the Chat service through this wrapper.
 var _ interface {
-	SetComposerDraft(domain.SessionID, bool)
+	SetComposerDraft(domain.SessionID, string, bool)
 } = sessionConversationService{}
 
 // The routines controller finds the pause route's service by its interface.

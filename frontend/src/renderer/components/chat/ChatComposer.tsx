@@ -91,6 +91,7 @@ import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import type { HostId } from "../../lib/hosts";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
 import { AGENT_SWITCH_FAILED, SEND_REJECTION_CODES, sendRejectionCode, type ComposerErrorCode } from "../../lib/composer-send-failure";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
@@ -606,6 +607,7 @@ export const ChatComposer = memo(function ChatComposer({
 	handoffSessionId,
 	assetBaseUrl,
 	remoteHost = false,
+	remoteHostId,
 	cloud = false,
 	assetSessionId,
 	acceptedClientMessageIds,
@@ -861,6 +863,8 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl?: string;
 	/** The session belongs to a remote host, even if its proxy is disconnected. */
 	remoteHost?: boolean;
+	/** The remote host that owns the session, told while this composer holds a draft. */
+	remoteHostId?: HostId;
 	/** The session runs in Cloud, so this computer's daemon has never heard of it. */
 	cloud?: boolean;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
@@ -1877,8 +1881,8 @@ export const ChatComposer = memo(function ChatComposer({
 			onDraftEmptyChange(!hasDraft);
 		});
 	}, [hasDraft, onDraftEmptyChange]);
-	// A remote or Cloud session's queue lives on its own host, not this computer's daemon.
-	useComposerDraftSignal(remoteHost || cloud ? undefined : draftSessionId, hasDraft);
+	const draftWireSessionId = remoteHost ? remoteHostId && assetSessionId : draftSessionId;
+	useComposerDraftSignal(cloud || !draftSessionId ? undefined : draftWireSessionId, hasDraft, remoteHostId);
 	const savingQueuedEdit = Boolean(editingQueuedTurnId);
 	// What the chip holds can be sent on its own, but is not a draft: Stop, Continue and steering stay as they are.
 	const contextOnly = contextSendable && !savingQueuedEdit;
