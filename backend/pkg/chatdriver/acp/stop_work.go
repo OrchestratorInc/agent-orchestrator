@@ -83,6 +83,8 @@ func (c *conversation) endProvider() error {
 	c.mu.Lock()
 	c.sessionLost = true
 	c.mu.Unlock()
+	// Before the connection goes: losing it withdraws the open requests.
+	c.closeOpenRequests()
 	if c.proc.terminate != nil {
 		return c.proc.terminate()
 	}
@@ -128,18 +130,34 @@ func (c *conversation) reopenAsItWas(ctx context.Context) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
 	before := cloneConfigOptions(c.configOptions)
-	stale := c.optionsStale
+	stale, mode := c.optionsStale, c.nativeMode
 	c.mu.Unlock()
 	if stale {
 		// Reopening on stale options could bring back another model or a looser
 		// permission mode without anyone seeing it.
 		return errors.New("the session's current options are unknown since the daemon restarted")
 	}
+	if c.suppressSessionModes && mode == "" {
+		return errors.New("the session's permission mode is unknown")
+	}
+	c.mu.Lock()
+	c.nativeMode = "" // only the reopened session may confirm it
+	c.mu.Unlock()
 	resp, err := c.reopenSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	return c.restoreConfigOptions(ctx, sessionID, before, resp.ConfigOptions)
+	c.noteNativeMode(resp.ConfigOptions, resp.Modes)
+	if err := c.restoreConfigOptions(ctx, sessionID, before, resp.ConfigOptions); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	reopened := c.nativeMode
+	c.mu.Unlock()
+	if c.suppressSessionModes && reopened != mode {
+		return errors.Errorf("the resumed session's permission mode is %q, not %q", reopened, mode)
+	}
+	return nil
 }
 
 // holdOptions keeps option changes and the reopening of a stopped session
@@ -207,7 +225,7 @@ func (c *conversation) restoreConfigOptions(
 	} else if len(before) > 0 {
 		return errors.New("the resumed session did not state its options")
 	}
-	order := map[string]int{"provider": -2, "model": -1, "mode": 1}
+	order := map[string]int{"provider": -2, "model": -1}
 	slices.SortStableFunc(before, func(a, b ports.ChatConfigOption) int { return order[a.ID] - order[b.ID] })
 	for _, option := range before {
 		current := c.configOptionCurrent(option.ID)

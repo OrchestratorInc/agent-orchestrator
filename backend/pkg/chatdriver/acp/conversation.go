@@ -112,6 +112,8 @@ type conversation struct {
 	restoredEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
+	// nativeMode is the mode the agent last stated, kept while its picker is hidden; guarded by mu.
+	nativeMode string
 	// probeConfig, when set, collects config-option updates for a discovery
 	// probe; guarded by mu. See probe_settle.go.
 	probeConfig        *probeConfigRecorder
@@ -1600,8 +1602,9 @@ func (c *conversation) finishPrompt(
 				return // The host kept the Stop; the next daemon finishes it.
 			}
 			stopErr = c.endProvider()
+		} else {
+			c.closeOpenRequests()
 		}
-		c.closeOpenRequests()
 	}
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.

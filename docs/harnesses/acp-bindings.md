@@ -159,10 +159,11 @@ fx refuses `initialize` until `fx login` (or `AI_GATEWAY_API_KEY`) is set; AO
 surfaces that as an auth failure. fx's `session/cancel` ends the prompt but leaves
 its subagents working (checked on 0.0.19 and 0.0.21), so Stop also closes and
 resumes the session (`ReopenOnStop`), then restores the options picked since
-launch and checks that they all came back. If that fails, or the daemon restarted
-and those choices are unknown, AO stops the fx process before the turn settles,
-then starts a new one and sends it the messages queued since Stop. If fx cannot be
-confirmed stopped, the turn fails and says so. The persistent host keeps an
+launch and checks that they all came back and that fx still states the same
+permission mode. If that fails, or the daemon restarted and those choices are
+unknown, AO stops the fx process before the turn settles, then starts a new one
+and sends it the messages queued since Stop. If fx cannot be confirmed stopped,
+the turn fails and says so. The persistent host keeps an
 unfinished Stop, so a daemon that restarts in between completes it. Shell commands
 fx already moved to the background survive the reopen, but not a new process. AO
 hides fx's own mode picker: the mode is fixed at launch, and AO would not know of a

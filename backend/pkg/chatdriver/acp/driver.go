@@ -986,6 +986,7 @@ func (d *Driver) openNewSession(
 		return errors.New("ACP session/new returned no session id")
 	}
 	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	conv.noteNativeMode(resp.ConfigOptions, resp.Modes)
 	conv.start(
 		string(resp.SessionId), d.sessionCapabilities(init),
 		modeFor, optionsFor, permissionFor,
@@ -1328,6 +1329,7 @@ func (d *Driver) resumeSession(
 	}
 	conv.hasDurableTurns = cfg.HasPriorTurns
 	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	conv.noteNativeMode(configOptions, modes)
 	conv.start(
 		cfg.ProviderConversationID, d.sessionCapabilities(init),
 		modeFor, optionsFor, permissionFor,

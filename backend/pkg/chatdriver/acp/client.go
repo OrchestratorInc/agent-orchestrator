@@ -654,7 +654,7 @@ func (c *conversation) requestInputWithMode(
 	parked.turnID = turnID
 	if hasAccepted && accepted.Kind == persistentInteractionInput {
 		delete(c.accepted, requestID)
-	} else if c.turnInterruptedLocked(turnID) {
+	} else if c.stopping || c.turnInterruptedLocked(turnID) {
 		// Stop already closed this turn's questions; one that arrives after
 		// that scan would otherwise wait with no deadline.
 		stopping := c.stopping
@@ -695,6 +695,9 @@ func (c *conversation) requestInputWithMode(
 }
 
 func (c *conversation) providerDetaching() bool {
+	if c.providerEnded.Load() {
+		return false // AO ended the provider: no later daemon answers its requests.
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.closed && c.proc != nil && c.proc.terminate != nil && c.conn != nil {
@@ -1776,6 +1779,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		modeID := string(update.CurrentModeUpdate.CurrentModeId)
 		c.mu.Lock()
 		c.appliedMode = modeID
+		c.nativeMode = modeID
 		c.mu.Unlock()
 		if modeID != "" && c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID}) && !c.historyReplayActive() {
 			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})

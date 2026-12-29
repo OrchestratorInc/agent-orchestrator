@@ -2344,6 +2344,17 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 		h, stoppedConv, freshConv, wakeCalls := setup(t, false, nil)
 		stoppedCtrl := h.ctrl
 		stoppedConv.needsRefresh.Store(false)
+		stoppedConv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventApprovalRequested, ProviderTurnID: "provider-turn-1", ProviderItemID: "ask-1", RequestID: "ask-1",
+			ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusPending, Summary: "run it",
+			Decisions: []ports.ChatDecisionOption{{ID: "allow", Label: "Allow"}},
+		})
+		for open := false; !open; time.Sleep(time.Millisecond) {
+			var err error
+			if open, err = h.st.HasPendingConversationInteractions(ctx, stoppedCtrl.ConversationID()); err != nil {
+				t.Fatal(err)
+			}
+		}
 		h.advance(time.Second)
 		if err := h.svc.InterruptTurn(ctx, testSession, "turn-1"); err != nil {
 			t.Fatalf("InterruptTurn: %v", err)
@@ -2355,6 +2366,7 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 			t.Fatalf("Send while stopping: %v", err)
 		}
 		stoppedConv.needsRefresh.Store(true)
+		stoppedConv.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: "ask-1"})
 		stoppedConv.emit(ports.ChatEvent{
 			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted,
 		})

@@ -200,6 +200,7 @@ func (c *conversation) SetConfigOption(
 // has no options and is applied as given. It reports whether the catalog
 // differs from the one it replaced.
 func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) bool {
+	c.noteNativeMode(options, nil)
 	if c.suppressSessionModes {
 		options = withoutModeOptions(options)
 	}
@@ -214,6 +215,26 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
 	return changed
+}
+
+// noteNativeMode records the mode an agent states, which a hidden picker drops from configOptions.
+func (c *conversation) noteNativeMode(options []acpsdk.SessionConfigOption, modes *acpsdk.SessionModeState) {
+	stated := ""
+	if modes != nil {
+		stated = string(modes.CurrentModeId)
+	}
+	for _, option := range options {
+		if option.Select != nil && option.Select.Category != nil &&
+			*option.Select.Category == acpsdk.SessionConfigOptionCategoryMode {
+			stated = string(option.Select.CurrentValue)
+		}
+	}
+	if stated == "" {
+		return
+	}
+	c.mu.Lock()
+	c.nativeMode = stated
+	c.mu.Unlock()
 }
 
 // applyAcceptedConfigOption records a value the agent accepted but did not echo
