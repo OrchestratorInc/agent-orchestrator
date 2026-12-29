@@ -2120,8 +2120,8 @@ func TestSpawnReviewNoReviewersConfigured(t *testing.T) {
 		}
 		if spawnReq.Kind != "worker" || spawnReq.Harness != "claude-code" || !spawnReq.Review ||
 			spawnReq.Model != "opus" || spawnReq.DefaultModel || spawnReq.Effort != "high" ||
-			spawnReq.AgentMode != "" || spawnReq.ApprovalMode != "" {
-			t.Fatalf("spawnReq = %+v, want worker claude-code model=opus effort=high defaultModel=false agentMode=\"\" approvalMode=\"\"", spawnReq)
+			spawnReq.ApprovalMode != "" {
+			t.Fatalf("spawnReq = %+v, want worker claude-code model=opus effort=high defaultModel=false approvalMode=\"\"", spawnReq)
 		}
 		if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride {
 			t.Fatalf("effortOverride = %v, want false (inherited)", spawnReq.EffortOverride)
@@ -2166,26 +2166,6 @@ func TestSpawnReviewClaudeCodeInheritsEffortWithoutExplicitOverride(t *testing.T
 	}
 	if spawnReq.Harness != "claude-code" || spawnReq.Effort != "medium" || spawnReq.EffortOverride == nil || *spawnReq.EffortOverride {
 		t.Fatalf("spawnReq = %+v, want claude-code effort=medium effortOverride=false", spawnReq)
-	}
-}
-
-func TestSpawnReviewCopiesReviewerMode(t *testing.T) {
-	cfg := setConfigEnv(t)
-	var spawnReq spawnRequest
-	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
-		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"amp","agentConfig":{"mode":"ultra"}}]}}}`,
-		agentJSON:    authorizedAgentsJSON("amp"),
-		captureSpawn: &spawnReq,
-	})
-	writeRunFileFor(t, cfg, srv)
-
-	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
-	if err != nil {
-		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
-	}
-	if spawnReq.Harness != "amp" || spawnReq.AgentMode != "ultra" || !spawnReq.DefaultModel || !spawnReq.Review || spawnReq.ApprovalMode != "" {
-		t.Fatalf("spawnReq = %+v, want amp agentMode=ultra defaultModel=true review=true approvalMode=\"\"", spawnReq)
 	}
 }
 

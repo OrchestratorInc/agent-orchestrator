@@ -1618,6 +1618,36 @@ func TestUnrealDirectSpawnCanChooseBypassAboveProjectDefault(t *testing.T) {
 	}
 }
 
+func TestSpawnReviewInChatStepsDownPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		harness domain.AgentHarness
+		modes   []ports.PermissionMode
+		want    ports.PermissionMode
+	}{
+		{domain.HarnessKimi, []ports.PermissionMode{ports.PermissionModeDefault}, ports.PermissionModeDefault},
+		{domain.HarnessOpenInterpreter, nil, ports.PermissionModeDefault},
+	} {
+		t.Run(string(tc.harness), func(t *testing.T) {
+			launcher := &recordingLauncher{permissionModes: tc.modes}
+			mgr, _, _ := newChatManager(t, launcher)
+			_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       tc.harness,
+				RequestedMode: domain.SessionModeChat,
+				Review:        true,
+				Prompt:        "review pr",
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			if len(launcher.started) != 1 || launcher.started[0].Permissions != tc.want {
+				t.Fatalf("started controllers = %#v, want one %q controller", launcher.started, tc.want)
+			}
+		})
+	}
+}
+
 // A TUI spawn must never reach the chat launcher, even when one is wired.
 func TestTUISpawnNeverTouchesTheChatLauncher(t *testing.T) {
 	launcher := &recordingLauncher{}

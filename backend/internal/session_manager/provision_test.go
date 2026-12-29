@@ -1128,7 +1128,6 @@ func TestResolveReviewSpawnDefaultsAndInheritedEffort(t *testing.T) {
 	for harness, want := range map[domain.AgentHarness]ports.PermissionMode{
 		domain.HarnessClaudeCode:            ports.PermissionModeAuto,
 		domain.HarnessCodex:                 ports.PermissionModeAuto,
-		domain.HarnessOpenCode:              ports.PermissionModeDefault,
 		domain.HarnessCursor:                ports.PermissionModeDefault,
 		domain.HarnessCopilot:               ports.PermissionModeDefault,
 		domain.HarnessKilocode:              ports.PermissionModeDefault,
@@ -1143,7 +1142,6 @@ func TestResolveReviewSpawnDefaultsAndInheritedEffort(t *testing.T) {
 		domain.HarnessMiMoCode:              ports.PermissionModeDefault,
 		domain.HarnessStakpak:               ports.PermissionModeDefault,
 		domain.AgentHarness("future-agent"): ports.PermissionModeDefault,
-		domain.HarnessOpenCodeV2:            ports.PermissionModeAcceptEdits,
 	} {
 		if got := reviewPermissionMode(harness); got != want {
 			t.Errorf("reviewPermissionMode(%s) = %q, want %q", harness, got, want)
@@ -1151,6 +1149,12 @@ func TestResolveReviewSpawnDefaultsAndInheritedEffort(t *testing.T) {
 	}
 	if got := reviewPermissionModeForMode(domain.HarnessAgy, domain.SessionModeChat); got != ports.PermissionModeDefault {
 		t.Errorf("reviewPermissionModeForMode(agy, chat) = %q, want default", got)
+	}
+	if got := reviewPermissionModeForMode(domain.HarnessOpenInterpreter, domain.SessionModeChat); got != ports.PermissionModeDefault {
+		t.Errorf("reviewPermissionModeForMode(open-interpreter, chat) = %q, want default", got)
+	}
+	if cleared := applySpawnAgentConfig(ports.AgentConfig{Model: "opus", Effort: "max", Mode: "ultra"}, ports.AgentConfig{DefaultModel: true}); cleared.Effort != "" || cleared.Model != "" || cleared.Mode != "" {
+		t.Errorf("applySpawnAgentConfig(DefaultModel) = %+v, want Model/Effort/Mode cleared", cleared)
 	}
 	if got := stricterReviewPermission(domain.HarnessKimi, ports.PermissionModeAuto, "", []ports.PermissionMode{ports.PermissionModeDefault}); got != ports.PermissionModeDefault {
 		t.Errorf("stricterReviewPermission(kimi chat) = %q, want default", got)

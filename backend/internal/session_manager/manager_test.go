@@ -2331,6 +2331,26 @@ func TestSpawn_ReviewPermissionPolicy(t *testing.T) {
 			harness:   domain.HarnessTau,
 			wantError: true,
 		},
+		{
+			name:      "freebuff harness cannot run reviews",
+			harness:   domain.HarnessFreebuff,
+			wantError: true,
+		},
+		{
+			name:      "perplexity harness cannot run reviews",
+			harness:   domain.HarnessPerplexity,
+			wantError: true,
+		},
+		{
+			name:      "opencode harness cannot run reviews",
+			harness:   domain.HarnessOpenCode,
+			wantError: true,
+		},
+		{
+			name:      "opencode-v2 harness cannot run reviews",
+			harness:   domain.HarnessOpenCodeV2,
+			wantError: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, rt, _ := newManager()
@@ -2351,8 +2371,12 @@ func TestSpawn_ReviewPermissionPolicy(t *testing.T) {
 				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
 			})
 			if tc.wantError {
-				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
-					t.Fatalf("spawn error = %v, want ErrSpawnPermissionExceedsPolicy", err)
+				wantErr := ErrReviewHarnessUnsupported
+				if tc.requested != "" {
+					wantErr = ErrSpawnPermissionExceedsPolicy
+				}
+				if !errors.Is(err, wantErr) {
+					t.Fatalf("spawn error = %v, want %v", err, wantErr)
 				}
 				if rt.created != 0 {
 					t.Fatal("runtime was created for rejected review spawn")
