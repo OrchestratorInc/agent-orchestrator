@@ -523,7 +523,22 @@ func encodeResult(result any) ([]byte, error) {
 
 func reviewTriggerBody(caller string, args map[string]any) map[string]any {
 	rerun, _ := args["rerun"].(bool)
-	return map[string]any{"requesterSessionId": caller, "source": "agent", "rejectReviewedHead": !rerun, "enableAutoInject": true}
+	body := map[string]any{"requesterSessionId": caller, "source": "agent", "rejectReviewedHead": !rerun, "enableAutoInject": true}
+	config := map[string]any{}
+	for _, key := range []string{"model", "effort"} {
+		if value, ok := args[key]; ok {
+			config[key] = value
+			delete(args, key)
+		}
+	}
+	if len(config) > 0 {
+		body["agentConfig"] = config
+	}
+	if agent, ok := args["agent"]; ok {
+		body["harness"] = agent
+		delete(args, "agent")
+	}
+	return body
 }
 
 var catalog = []catalogTool{
@@ -820,9 +835,13 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodDelete, path: "sessions/{sessionId}/pr/subscriptions/{subscriptionId}"})),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
 		map[string]any{
-			"sessionId": sessionProp,
-			"rerun":     map[string]any{"type": "boolean", "description": "Review the same commit again."},
-			"prUrl":     stringProp("URL of the pull request to review, when Orchestrator does not track it yet."),
+			"sessionId":    sessionProp,
+			"rerun":        map[string]any{"type": "boolean", "description": "Review the same commit again."},
+			"prUrl":        stringProp("URL of the one pull request to review. Without it, every open pull request of the session is reviewed."),
+			"agent":        stringProp("Reviewer agent for this review only, for example codex."),
+			"model":        stringProp("Model id from agent_models, for this review only. It is used exactly or the call fails."),
+			"effort":       stringProp("Reasoning effort for this review only."),
+			"instructions": stringProp("What this review should focus on. The reviewer answers each area with a conclusion or says it could not verify it."),
 		}, nil,
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reviews/trigger", body: reviewTriggerBody,
 			pick: func(m map[string]any) any { return keep(m, "created", "reviews", "runs") }}),

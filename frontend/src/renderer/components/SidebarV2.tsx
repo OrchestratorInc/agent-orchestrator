@@ -72,6 +72,9 @@ import {
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
+import { cardQuestions } from "./chat/BotQuestionCard";
+import { requestChatItemFocus } from "../lib/chat-item-focus";
+import { useBotOpenQuestion, type BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import {
 	DropdownMenu,
@@ -126,7 +129,7 @@ import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHa
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
-import { useUiStore } from "../stores/ui-store";
+import { useBotChatStyle, useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
@@ -151,6 +154,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
+import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
@@ -2527,6 +2531,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
+	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
+	const bubbleChat = useBotChatStyle(projectBotViewId(project)) === "bubbles";
+	const question = useMemo(() => (indicator === "input" && openQuestion ? questionPreview(openQuestion, bubbleChat) : undefined), [bubbleChat, indicator, openQuestion]);
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
@@ -2547,7 +2554,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				: t("activity.idle");
 	const detailText = busy || !orchestrator
 		? activity
-		: lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
+		: question?.prompt || lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
 			? t("chat.unsent.attachmentsOnly")
 			: indicator ? activity : t("shell.noMessagesYet"));
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -2643,6 +2650,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;
 									preview.hide();
+									if (orchestrator && question?.inTimeline) requestChatItemFocus(sessionUiKey(orchestrator.id, project.hostId), question.id);
 									openBotView();
 								}}
 								ref={reorder?.setActivatorNodeRef}
@@ -2746,7 +2754,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				{preview.open ? (
 					<HoverCardContent
 						align="start"
-						animation={preview.animation}
+						animation="none"
 						className="w-72 p-0"
 						collisionPadding={8}
 						side="right"
@@ -2759,6 +2767,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							hostLabel={hostLabel}
 							orchestrator={orchestrator}
 							project={project}
+							question={question}
 							working={faceWorking}
 						/>
 					</HoverCardContent>
@@ -2953,6 +2962,7 @@ function OrchestratorPreviewCard({
 	orchestrator,
 	activity,
 	hostLabel,
+	question,
 }: {
 	project: WorkspaceSummary;
 	bot: { name: string; color: string };
@@ -2961,6 +2971,8 @@ function OrchestratorPreviewCard({
 	activity: string;
 	/** The connected machine it runs on, when not this computer. */
 	hostLabel?: string;
+	/** The question its chat waits on, read before the card opens. */
+	question?: QuestionPreview;
 }) {
 	const { t } = useTranslation();
 	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
@@ -2973,7 +2985,7 @@ function OrchestratorPreviewCard({
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="truncate text-sm text-foreground" data-orchestrator-preview-name="">{bot.name}</span>
 					<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
-						<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
+						<span className="shrink-0" data-orchestrator-preview-activity="">{activity}</span>
 						<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
 							{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
 							{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
@@ -2987,6 +2999,7 @@ function OrchestratorPreviewCard({
 					</span>
 				</div>
 			</div>
+			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			<div className="flex min-w-0 flex-col">
 				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
 				{shown.length === 0 ? (
@@ -3009,6 +3022,32 @@ function OrchestratorPreviewCard({
 					<span className="pt-1 text-caption text-passive">{t("shell.orchestratorPreview.more", { count: workers.length - shown.length })}</span>
 				) : null}
 			</div>
+		</div>
+	);
+}
+
+type QuestionPreview = { id: string; prompt?: string; total: number; inTimeline: boolean };
+
+/** `inTimeline` follows ChatWorkspace's `questionInChat`: only a Bubbles chat draws a form question as a card; the rest go to the dock. */
+function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boolean): QuestionPreview {
+	const questions = cardQuestions(activity, harness, "show");
+	return {
+		id: activity.id,
+		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		total: questions?.length ?? 0,
+		inTimeline: bubbleChat && Boolean(cardQuestions(activity, harness)),
+	};
+}
+
+function OrchestratorPreviewQuestion({ question }: { question: QuestionPreview }) {
+	const { t } = useTranslation();
+	return (
+		<div className="flex min-w-0 flex-col" data-orchestrator-preview-question={question.id}>
+			<span className="flex items-center justify-between gap-3 pb-1 text-caption text-passive">
+				<span className="truncate">{t("inspector.workersReason.question")}</span>
+				{question.total > 1 ? <span className="shrink-0 tabular-nums">{t("bots.question.pager", { current: 1, total: question.total })}</span> : null}
+			</span>
+			{question.prompt ? <span className="line-clamp-3 break-words text-sm text-foreground" data-orchestrator-preview-question-prompt="">{question.prompt}</span> : null}
 		</div>
 	);
 }
@@ -3785,7 +3824,7 @@ const ACTIVITY_LABEL_KEYS = {
 
 // The words take their mark's colour, so a glance down the right edge sorts
 // the list: blue is working, pink is fixing CI, amber is a question, red is
-// something to fix, green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
+// something to fix, green is ready, purple is merged. A review is yours to do but nothing is wrong, so it stays quiet.
 const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
 	fixing_ci: "text-status-validating",
@@ -3793,7 +3832,7 @@ const ACTIVITY_LABEL_TONE = {
 	attention: "text-destructive",
 	ready: "text-status-ready",
 	review: "text-muted-foreground",
-	merged: "text-passive",
+	merged: "text-status-merged",
 } as const;
 
 function attentionLabelKey(displayStatus: string | undefined) {

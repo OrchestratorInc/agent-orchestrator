@@ -2345,11 +2345,13 @@ func TestTriggerConfigOverrideRestartsAliveReviewerPane(t *testing.T) {
 // reviewer config, with no trigger override) relaunches without resuming.
 func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		lastModel string
-		wantFresh bool
+		name       string
+		lastModel  string
+		lastEffort string
+		wantFresh  bool
 	}{
 		{name: "changed", lastModel: "model-a", wantFresh: true},
+		{name: "one-off effort", lastModel: "model-b", lastEffort: "high", wantFresh: true},
 		{name: "unchanged", lastModel: "model-b", wantFresh: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2357,7 +2359,7 @@ func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
 				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
 				runs: []domain.ReviewRun{{
 					ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
-					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel,
+					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel, ReviewerEffort: tc.lastEffort,
 					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
 				}},
 			}
@@ -2400,13 +2402,13 @@ func TestTriggerChangedReviewerModelKeepsRunningReviewer(t *testing.T) {
 		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
 		runs: []domain.ReviewRun{{
 			ID: "run-a", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha-a",
-			Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: "model-a",
+			Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: "model-a", ReviewerEffort: "low",
 			Status: domain.ReviewRunRunning,
 		}},
 	}
 	worker := liveWorker()
 	worker.ReviewerHarness = domain.ReviewerClaudeCode
-	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b", Effort: "high"}
 	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
 	prs := fakePRs{prs: []domain.PullRequest{
 		{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "sha1"},
@@ -2424,9 +2426,9 @@ func TestTriggerChangedReviewerModelKeepsRunningReviewer(t *testing.T) {
 		if run.ID == "run-a" && run.Status != domain.ReviewRunRunning {
 			t.Fatalf("running pass on PR 2 changed to %q", run.Status)
 		}
-		// The kept pane serves the new pass on its own model.
-		if run.ID != "run-a" && run.ReviewerModel != "model-a" {
-			t.Fatalf("queued pass recorded model %q, want the serving model-a", run.ReviewerModel)
+		// The kept pane serves the new pass on its own model and effort.
+		if run.ID != "run-a" && (run.ReviewerModel != "model-a" || run.ReviewerEffort != "low") {
+			t.Fatalf("queued pass recorded %q at %q, want the serving model-a at low", run.ReviewerModel, run.ReviewerEffort)
 		}
 	}
 
@@ -2555,8 +2557,8 @@ func TestTriggerConfigOverridePreflightFailurePreservesRunningReviewer(t *testin
 	if got := store.runs[0]; got.Status != domain.ReviewRunRunning {
 		t.Fatalf("running review should remain active, got %+v", got)
 	}
-	if len(store.runs) != 2 || store.runs[1].Status != domain.ReviewRunFailed {
-		t.Fatalf("runs = %+v, want old running run plus failed replacement run", store.runs)
+	if len(store.runs) != 1 {
+		t.Fatalf("runs = %+v, want no run for a named reviewer that cannot start", store.runs)
 	}
 }
 

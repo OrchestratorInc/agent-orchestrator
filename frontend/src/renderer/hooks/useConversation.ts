@@ -4254,6 +4254,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		capabilities: wire.capabilities?.length ? wire.capabilities : undefined,
 		activeBranchId: wire.activeBranchId || undefined,
 		branchedFromEarlierMessage: wire.branchedFromEarlierMessage ?? undefined,
+		openQuestions: wire.openQuestions?.length ? wire.openQuestions.map(toActivity) : undefined,
 		batchedDeliveries: wire.batchedDeliveries?.length
 			? wire.batchedDeliveries.map((delivery) => ({
 					turnId: delivery.turnId,
