@@ -1431,7 +1431,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(
@@ -1442,7 +1442,7 @@ export class CloudClient {
 
   putAgentProviderConnection(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     input: PutAgentProviderConnectionInput,
     options: RequestOptions = {},
   ): Promise<{ providerConnection: RedactedProviderConnection }> {
@@ -1461,7 +1461,7 @@ export class CloudClient {
 
   async deleteAgentProviderConnection(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     options: RequestOptions = {},
   ): Promise<void> {
     const response = await this.authorizedFetch(

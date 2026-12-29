@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { CloudCpError } from "../lib/cloud-cp";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
 import { keepTerminalDraft } from "../lib/kept-terminal-draft";
 import { settingsQueryKey } from "./useSettings";
@@ -25,7 +26,7 @@ vi.mock("../lib/host-clients", () => ({
 
 const cloud = vi.hoisted(() => ({
 	grants: [] as { githubRepositoryId: string; htmlUrl: string }[],
-	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn() },
+	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn(), listUserProviderConnections: vi.fn(), ensureChatOrchestrator: vi.fn() },
 }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud.client }) }));
 vi.mock("./useCloudGitHubAppRepositories", () => ({
@@ -222,6 +223,29 @@ describe("a terminal's unsent text", () => {
 		keepTerminalDraft(old, "ship it");
 		expect(box(old)).toBe("mine\n\nship it");
 	});
+});
+
+it("asks again what Cloud offers when that read fails, and starts nothing until it knows", async () => {
+	const providers = { providerConnections: [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }] };
+	cloud.client.listUserProviderConnections.mockReset().mockResolvedValueOnce(providers).mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(providers);
+	cloud.client.me.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ chatHarnesses: ["grok"] });
+	cloud.client.ensureChatOrchestrator.mockReset().mockResolvedValue({ state: "ready", session: { id: "s-1" } });
+	const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { cloudOrgId: "org-1" }), { wrapper });
+	for (const failures of [1, 2]) {
+		await waitFor(() => expect(result.current.failureCount).toBe(failures), { timeout: 5_000 });
+		expect(result.current.isError).toBe(false);
+		expect(cloud.client.ensureChatOrchestrator).not.toHaveBeenCalled();
+	}
+	await waitFor(() => expect(result.current.data?.state).toBe("ready"), { timeout: 5_000 });
+	expect(cloud.client.ensureChatOrchestrator).toHaveBeenCalledExactlyOnceWith("org-1", "nova", { harness: "grok" });
+}, 15_000);
+
+it("starts on the project's own agent when the control plane has no provider list", async () => {
+	cloud.client.listUserProviderConnections.mockReset().mockRejectedValue(new CloudCpError("Not Found", { status: 404 }));
+	cloud.client.ensureChatOrchestrator.mockReset().mockResolvedValue({ state: "ready", session: { id: "s-1" } });
+	const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { cloudOrgId: "org-1" }), { wrapper });
+	await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+	expect(cloud.client.ensureChatOrchestrator).toHaveBeenCalledExactlyOnceWith("org-1", "nova", {});
 });
 
 it("makes and fills a new orchestrator on the self-hosted machine given, never here", async () => {

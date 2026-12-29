@@ -11,7 +11,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useSettings } from "../hooks/useSettings";
 import { type SessionInterfaceContext, type SessionInterfaceTransition, type SessionInterfaceTransitionStatus, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
-import { isCloudAgent } from "../../../../packages/shared/cloud/agents";
+import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
 import { refreshAccountQueries } from "../lib/account-queries";
 import type { CloudCpInterfaceTransition } from "../lib/cloud-cp";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -297,7 +297,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const orgId = session.cloud?.orgId;
 	const creator = session.cloud?.createdByUserId;
 	const loginUserId = meUserId || liveUserId;
-	const privateAgent = Boolean(orgId && !session.cloud?.shared && isCloudAgent(session.provider));
+	const privateAgent = Boolean(orgId && !session.cloud?.shared && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider));
 	const ownerPending = privateAgent && !session.isTerminated && !meUserId && !offeringError;
 	const ownerLoading = ownerPending && ((cloudStarting && !startupFailed) || offeringLoading) && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const ownLogin = Boolean(privateAgent && loginUserId &&

@@ -1205,6 +1205,10 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
+	if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		c.serveInlineArtifactVersion(w, r, id, version)
+		return
+	}
 	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
