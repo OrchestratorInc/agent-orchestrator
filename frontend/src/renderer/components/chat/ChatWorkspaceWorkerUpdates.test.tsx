@@ -2343,7 +2343,13 @@ describe("Orchestrator V2 chat", () => {
 			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
 			cloud.unmount();
+			const own = show(running("t3", [human("t3", 3, "Check CI"), busy, typed("t3", "Reading the log."), ask], ["t4"]), { session: cloudSession });
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			own.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
