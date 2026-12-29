@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -1185,7 +1184,9 @@ func TestGHAuthTokenCleansUpHelperThatHoldsOutput(t *testing.T) {
 		}
 		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 		if err == nil && pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			if proc, findErr := os.FindProcess(pid); findErr == nil {
+				_ = proc.Kill()
+			}
 		}
 	}
 	t.Cleanup(stopHelper)
@@ -1217,6 +1218,9 @@ func TestGHAuthTokenCleansUpHelperThatHoldsOutput(t *testing.T) {
 	}
 	lookup()
 	waitHelperGone(t, pidFile)
+	if err := os.Remove(pidFile); err != nil {
+		t.Fatal(err)
+	}
 	lookup()
 	waitHelperGone(t, pidFile)
 	data, err := os.ReadFile(calls)
