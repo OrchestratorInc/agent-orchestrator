@@ -1597,6 +1597,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			existing = ConversationRows{}
 		} else {
 			controller.restoreAskQuestions(existing.Activities)
+			controller.restoreCutOffTurn(existing)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)

@@ -283,6 +283,8 @@ type Controller struct {
 	recheckAccount     func(domain.SessionID, domain.AgentHarness)
 	prChanged          func(domain.SessionID)
 	prCreated          func(domain.SessionID, []string)
+	// cutOffTurnID is a turn whose answers the agent may not have. Guarded by sendMu.
+	cutOffTurnID string
 	// turnsDispatched is Options.TurnsDispatched; set after construction.
 	turnsDispatched        func(domain.SessionID, []string)
 	telemetry              *chatTelemetry
@@ -2555,6 +2557,7 @@ func (c *Controller) dispatch(
 	msg.Settings = c.turnSettings()
 	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
+	msg.Text = c.withLostAnswers(ctx, msg.Text)
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
 		if len(followers) > 0 {
@@ -2674,6 +2677,7 @@ func (c *Controller) dispatch(
 		}, errors.Errorf("send turn: %w", err)
 	}
 
+	c.cutOffTurnID = ""
 	dispatchedModel, dispatchedEffort := c.resolveDispatchedSettings(ctx, msg.Settings)
 	if setter, ok := c.store.(turnDispatchedSettingsStore); ok && (dispatchedModel != "" || dispatchedEffort != "") {
 		if err := setter.SetTurnDispatchedSettings(context.WithoutCancel(ctx), c.conversation.ID, turnID, dispatchedModel, dispatchedEffort); err != nil {

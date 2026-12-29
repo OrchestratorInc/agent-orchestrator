@@ -8133,6 +8133,81 @@ func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
 	}
 }
 
+func TestAnAnswerTheStoppedAgentDidNotGetGoesWithTheNextMessage(t *testing.T) {
+	for name, got := range map[string]bool{"agent got the answer": true, "agent did not get it": false} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			ctx := context.Background()
+			var ids atomic.Int32
+			start := func(conv ports.ChatConversation, providerConversationID string) (*chatsvc.Service, *chatsvc.Controller) {
+				svc := chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st, Activity: &recordingActivity{}, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+					Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("lost-answer-%d", ids.Add(1)) },
+				})
+				t.Cleanup(func() { svc.StopAll(ctx) })
+				controller, err := svc.Start(ctx, chatsvc.StartConfig{
+					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
+					WorkspacePath: t.TempDir(), ProviderConversationID: providerConversationID,
+				})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				return svc, controller
+			}
+			provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+			first, controller := start(provider, "")
+			if _, err := first.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "go"}); err != nil {
+				t.Fatal(err)
+			}
+			call := ports.ChatEvent{
+				Kind: ports.ChatEventActivityStarted, ProviderTurnID: "provider-turn-1", ProviderItemID: "ask", ActivityKind: domain.ActivityKindMCPTool,
+				ActivityStatus: domain.ActivityStatusRunning, Detail: []byte(`{"input":{"questions":[{"question":"Which first?"},{"question":"Which next?"}]}}`),
+			}
+			provider.emit(call)
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+			go func() {
+				_, _ = controller.AskQuestions(ctx, []askuser.Question{{Question: "Which first?"}, {Question: "Which next?"}}, time.Minute)
+			}()
+			var requestID string
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+				if len(s.Activities) == 2 {
+					requestID = s.Activities[1].RequestID
+				}
+				return requestID != ""
+			})
+			if err := controller.ResolveInput(ctx, requestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Tests"}}); err != nil {
+				t.Fatal(err)
+			}
+			if got {
+				call.Kind, call.ActivityStatus = ports.ChatEventActivityCompleted, domain.ActivityStatusCompleted
+				provider.emit(call)
+				awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+					return s.Activities[0].Status == domain.ActivityStatusCompleted
+				})
+			}
+			if err := first.TerminateAll(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			restarted := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
+			restarted.turnSeq = 1
+			second, _ := start(restarted, provider.ProviderConversationID())
+			if _, err := second.Send(ctx, testSession, ports.ChatUserMessage{Text: "go on", ClientMessageID: "go-on"}); err != nil {
+				t.Fatal(err)
+			}
+			restarted.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+			if _, err := second.Send(ctx, testSession, ports.ChatUserMessage{Text: "and then", ClientMessageID: "and-then"}); err != nil {
+				t.Fatal(err)
+			}
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(store.ConversationSnapshot) bool { return len(restarted.sentTexts()) == 2 })
+			sent := restarted.sentTexts()
+			if told := strings.Contains(sent[0], "- Which first? Tests\n- Which next? (no answer)"); !strings.HasPrefix(sent[0], "go on") || told == got || sent[1] != "and then" {
+				t.Fatalf("the agent was sent %q, want the answers once and only if it did not get them", sent)
+			}
+		})
+	}
+}
+
 func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
