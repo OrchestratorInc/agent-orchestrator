@@ -623,9 +623,12 @@ var claudeModelProbeTimeout = agentcreds.DefaultTimeout
 func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, env map[string]string) string {
 	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
 	reported := ""
-	// The CLI is not asked about an expired login, so its report must not tell two states of one login apart.
-	if resolved.cliOK && !resolved.providerOK {
+	if resolved.cliOK {
 		reported = strings.TrimSpace(resolved.report.APIProvider)
+	}
+	// The CLI is not asked about an expired login, so fill in what it reports for the same login while valid.
+	if reported == "" && resolved.providerOK && resolved.provider == agentcreds.ProviderFirstParty {
+		reported = string(agentcreds.ProviderFirstParty)
 	}
 	credential := ""
 	if resolved.found {

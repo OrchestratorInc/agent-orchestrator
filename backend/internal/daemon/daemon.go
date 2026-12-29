@@ -951,6 +951,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if agentSvc != nil {
 		agentSvc.SetSavedDefaultSignIn(agentAccountSvc.DefaultSignIn)
 		agentSvc.SetSavedDefaultLaunchEnv(agentAccountSvc.DefaultLaunchEnv)
+		agentSvc.SetSavedDefaultUnusable(agentAccountSvc.DefaultKnownUnusable)
 		agentAccountSvc.SetDefaultChanged(func(p domain.AgentAccountProvider) {
 			if harness, ok := domain.AgentHarnessFor(p); ok {
 				agentSvc.InvalidateAgentAuthentication(string(harness))

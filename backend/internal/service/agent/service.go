@@ -129,6 +129,7 @@ type Service struct {
 	observedClaudeLogin string
 
 	savedDefaultLaunchEnv func(ctx context.Context, harness domain.AgentHarness) (map[string]string, error)
+	savedDefaultUnusable  func(ctx context.Context, harness domain.AgentHarness) bool
 
 	// inputChecks tracks background credential-input checks for cached
 	// catalogs, so a cache read never waits on them.
@@ -386,6 +387,10 @@ func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
 		CurrentClaudeLogin(context.Context, ports.AgentModelDiscoveryRequest) string
 	})
 	if !ok {
+		return
+	}
+	// Choosing another account could run the CLI on a login about to expire.
+	if s.savedDefaultUnusable != nil && s.savedDefaultUnusable(ctx, domain.HarnessClaudeCode) {
 		return
 	}
 	agentID := string(domain.HarnessClaudeCode)

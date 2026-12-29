@@ -345,6 +345,44 @@ func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
 	}
 }
 
+// Choosing an account while the default is signed out can run the Claude CLI on
+// a login about to expire, so the periodic look must stop before it.
+func TestRenewedLoginCheckSkipsASignedOutDefault(t *testing.T) {
+	looks := 0
+	discoverer := modelcatalog.Discoverer{
+		ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+			return []ports.AgentModelInfo{{ID: "model", Label: "model"}}, nil
+		},
+		ClaudeCurrentLogin: func(context.Context, ports.AgentModelDiscoveryRequest) string {
+			looks++
+			return ""
+		},
+	}
+	binary := filepath.Join(t.TempDir(), "claude")
+	writeExecutable(t, binary, "#!/bin/sh\n")
+	svc := newService([]agentregistry.HarnessAgent{{
+		Harness:  domain.HarnessClaudeCode,
+		Manifest: adapters.Manifest{ID: "claude-code", Name: "Claude Code"},
+		Agent:    executableAgent{path: binary},
+	}}, &fakeModelCache{}, discoverer)
+	if fresh, err := svc.Models(context.Background(), "claude-code", "", true); err != nil || len(fresh.Models) != 1 {
+		t.Fatalf("initial discovery = %#v, %v", fresh, err)
+	}
+	for _, signedOut := range []bool{false, true} {
+		choices := 0
+		looks = 0
+		svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) {
+			choices++
+			return nil, nil
+		})
+		svc.SetSavedDefaultUnusable(func(context.Context, domain.AgentHarness) bool { return signedOut })
+		svc.listModelsForRenewedClaudeLogin(context.Background())
+		if ran := choices != 0 || looks != 0; ran == signedOut {
+			t.Fatalf("default signed out = %v: account choices = %d, login reads = %d", signedOut, choices, looks)
+		}
+	}
+}
+
 type testAuthError struct {
 	kind    error
 	message string

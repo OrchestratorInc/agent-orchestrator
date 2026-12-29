@@ -259,6 +259,10 @@ func TestProviderCatalogFingerprintFollowsTheStoredToken(t *testing.T) {
 				return ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir})
 			}
 			base := fingerprint(accountA, "token-a", current)
+			// Lists saved before expiry was handled must stay usable after an update.
+			if !strings.HasPrefix(base, "firstParty\x00firstParty\x00") {
+				t.Fatalf("fingerprint of a valid login = %q, want the encoding saved lists already carry", base)
+			}
 			got := fingerprint(tc.config, tc.token, tc.expiresAt)
 			if (got == base) != tc.same {
 				t.Fatalf("fingerprint %q -> %q, want same = %v", base, got, tc.same)
