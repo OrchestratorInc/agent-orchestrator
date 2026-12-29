@@ -224,6 +224,11 @@ describe("over a request card", () => {
 		expect(retry).toHaveLength(1);
 		await act(async () => { retry[0].props.onPress(); });
 		expect(onRetryMachine).toHaveBeenCalledOnce();
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={down} onRetryMachine={onRetryMachine} retryingMachine />); });
+		const checking = roundButton("Checking connection");
+		expect(checking).toHaveLength(1);
+		expect(checking[0].props.accessibilityState).toEqual({ disabled: true, busy: true });
+		expect(roundButton("Retry connection")).toHaveLength(0);
 	});
 
 	it("has nothing to retry while reconnecting, and nothing to say when live", async () => {

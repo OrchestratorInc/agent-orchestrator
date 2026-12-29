@@ -1,7 +1,8 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Image as ExpoImage } from "expo-image";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { artifactFormatLabel, artifactLanguage, artifactViewKind, shownText } from "../../lib/artifacts";
@@ -17,11 +18,12 @@ import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { sourceKey, useVerifiedFor } from "../../lib/heldBackend";
+import { Spinner } from "../../lib/Spinner";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
-import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
+import { useThemedStyles } from "../../lib/ThemeProvider";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
-import { space, type } from "../../lib/tokens";
+import { font, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { ARTIFACT_MEDIA_PLAYBACK } from "../../lib/artifactMediaPlayback";
 import { ArtifactMedia } from "../../lib/ArtifactMedia";
@@ -63,7 +65,6 @@ function ArtifactVersionContent() {
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// The version on screen: the one opened, or the published one or the current file flipped to.
 	const [shown, setShown] = useState(version);
@@ -150,11 +151,11 @@ function ArtifactVersionContent() {
 	// A media version is read from the list, which may no longer keep it.
 	const failure = loadError ?? (mediaKind && history && !summary ? "This version is no longer kept on this machine." : undefined);
 	if (!summary && failure) {
-		const failed = <EmptyState icon="alert-triangle" title="Couldn't load this version" message={failure} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
+		const failed = <EmptyState icon="history" title="Couldn't load this version" message={failure} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setHistory(undefined); setLoadError(undefined); setAttempt((n) => n + 1); }} />} />;
 		// The switcher stays, so another version is one tap away.
 		return compare ? <View style={[styles.screen, { paddingTop: glassInset }]}>{compare}<View style={styles.center}>{failed}</View></View> : <View style={styles.center}>{failed}</View>;
 	}
-	if (!summary || !backend) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!summary || !backend) return <View style={styles.center}><LoadingState label="Loading version" /></View>;
 
 	const banner = summary.version === current ? `Viewing the current file, saved ${formatVersionTime(summary.createdAt, now)}` : `Viewing the version from ${formatVersionTime(summary.createdAt, now) || `version ${summary.version}`}`;
 	const text = mediaKind ? undefined : loaded;
@@ -203,16 +204,21 @@ function ArtifactVersionContent() {
  * waits for the machine to answer as itself before it loads (see heldBackend).
  */
 function VersionMedia({ backend, sessionId, path, version, kind, label }: { backend: ArtifactsBackend; sessionId: string; path: string; version: ArtifactVersionSummary; kind: "video" | "audio" | "image"; label: string }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [failed, setFailed] = useState(false);
+	const [retrying, setRetrying] = useState(false);
 	const [attempt, setAttempt] = useState(0);
 	const source = backend.savedVersionSource?.(sessionId, path, version.version);
 	const ready = useVerifiedFor(backend, sourceKey(source));
 	if (!source) return <View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Its path isn't one the phone can request." /></View>;
-	if (!ready) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
-	if (failed) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load this version" message="The picture didn't load." action={<Button title="Try again" icon="refresh-cw" onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />} /></View>;
-	if (kind === "image") return <ExpoImage key={attempt} source={source} contentFit="contain" style={styles.screen} accessibilityLabel={label} onError={() => setFailed(true)} />;
+	if (!ready) return <View style={styles.center}><LoadingState label="Loading version" /></View>;
+	if (failed) return <View style={styles.center}><EmptyState icon="history" title="Couldn't load this version" action={<Button title="Try again" icon="refresh-cw" onPress={() => { setFailed(false); setRetrying(true); setAttempt((n) => n + 1); }} />} /></View>;
+	if (kind === "image") return (
+		<View style={styles.screen}>
+			<ExpoImage key={attempt} source={source} contentFit="contain" style={styles.screen} accessibilityLabel={label} onLoad={() => setRetrying(false)} onError={() => setFailed(true)} />
+			{retrying ? <Spinner style={StyleSheet.absoluteFill} accessibilityLabel="Loading image" /> : null}
+		</View>
+	);
 	return <ArtifactMedia source={source} kind={kind} active name={path.split("/").pop() || path} label={artifactFormatLabel({ path, size: version.size })} renew={backend.renew} />;
 }
 
@@ -225,7 +231,6 @@ const noVersion = () => undefined;
  * files, not the version's). If that fails, the page shows without them.
  */
 function VersionPage({ backend, sessionId, path, version }: { backend: ArtifactsBackend; sessionId: string; path: string; version: ArtifactVersion }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const theme = useRenderTheme();
 	const themed = useMemo(() => versionPageHtml(version.content, theme), [theme, version.content]);
@@ -250,7 +255,7 @@ function VersionPage({ backend, sessionId, path, version }: { backend: Artifacts
 	}, [backend, path, sessionId, themed]);
 	// Held while shown: the live viewer behind this screen may build the same page again.
 	useShownPage(built?.page);
-	if (built?.from !== themed) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (built?.from !== themed) return <View style={styles.center}><LoadingState label="Loading version" /></View>;
 	const folder = built.file ? built.folder : undefined;
 	return (
 		<WebView
@@ -275,9 +280,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xxxl, backgroundColor: t.bgBase },
 	compare: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.bgSurface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.borderSubtle },
 	banner: { paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.borderSubtle, backgroundColor: t.bgSurface },
-	bannerText: { fontFamily: "Geist_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	bannerText: { fontFamily: font.medium, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	truncated: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.tintAmber },
-	truncatedText: { fontFamily: "Geist_400Regular", color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	truncatedText: { fontFamily: font.regular, color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	web: { flex: 1, backgroundColor: t.bgBase },
 	document: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	code: { padding: space.lg, paddingBottom: space.xxxl },
@@ -285,7 +290,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	bar: { gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle, backgroundColor: t.bgSurface },
 	actions: { flexDirection: "row", gap: space.sm },
 	action: { flex: 1 },
-	error: { fontFamily: "Geist_400Regular", color: t.red, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	error: { fontFamily: font.regular, color: t.red, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 });
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";

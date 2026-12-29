@@ -242,12 +242,12 @@ export function useVerifiedOnMount(backend: Verifiable | null | undefined): bool
  * Runs `fn` (a reload, a retry) now with a verified connection, else once it is
  * verified again; cancelled with `signal`.
  */
-export function afterVerified(backend: Verifiable | null | undefined, fn: () => void, signal?: AbortSignal): void {
+export function afterVerified(backend: Verifiable | null | undefined, fn: () => void, signal?: AbortSignal): Promise<void> | undefined {
 	if (!backend?.whenVerified || (backend.verified?.() ?? true)) {
 		fn();
 		return;
 	}
-	backend.whenVerified(signal).then(() => { if (!signal?.aborted) fn(); }, () => {});
+	return backend.whenVerified(signal).then(() => { if (!signal?.aborted) fn(); }, () => {});
 }
 
 /**
@@ -257,7 +257,7 @@ export function afterVerified(backend: Verifiable | null | undefined, fn: () => 
  * another file drops a Retry still waiting, as unmounting does, and so does a
  * second press; one that wakes for an earlier target does nothing.
  */
-export function useRetryAfterVerified(backend: Verifiable | null | undefined, target: string): (fn: () => void) => void {
+export function useRetryAfterVerified(backend: Verifiable | null | undefined, target: string): (fn: () => void) => Promise<void> | undefined {
 	const pending = useRef<AbortController | null>(null);
 	const current = useRef({ backend, target });
 	current.current = { backend, target };
@@ -267,7 +267,7 @@ export function useRetryAfterVerified(backend: Verifiable | null | undefined, ta
 		const controller = new AbortController();
 		pending.current = controller;
 		const pressedFor = current.current;
-		afterVerified(pressedFor.backend, () => {
+		return afterVerified(pressedFor.backend, () => {
 			if (current.current.backend !== pressedFor.backend || current.current.target !== pressedFor.target) return;
 			fn();
 		}, controller.signal);
