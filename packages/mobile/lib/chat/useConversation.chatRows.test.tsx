@@ -179,3 +179,34 @@ it("reads the chat when a pushed frame finds nothing loaded after the first read
 	expect(reads()).toBe(2);
 	expect(text("r1")).toBe("Hel");
 });
+
+it("applies a frame pushed just after a read hands over the frames it held", async () => {
+	let stuck = 0;
+	for (let delay = 1; delay <= 12; delay++) {
+		if (renderer) await act(async () => renderer!.unmount());
+		renderer = undefined;
+		sessionId = `gap${delay}-${++opened}`;
+		fixture.request.mockReset().mockImplementation(async () => ({ json: async () => page }));
+		await act(async () => { renderer = create(<Harness />); });
+		await settle();
+		fixture.pushed = true;
+		await push(sync, undefined);
+		let release!: () => void;
+		fixture.request.mockImplementation(async () => {
+			await new Promise<void>((resolve) => { release = resolve; });
+			return { json: async () => page };
+		});
+		await push({ v: 1, sessionId: "s1", mode: "rows", from: 0, rowsDigest: "9-0000000000000000" }, sync.set);
+		await act(async () => { vi.advanceTimersByTime(1_000); });
+		await settle();
+		await act(async () => {
+			release();
+			let chain = Promise.resolve();
+			for (let i = 0; i < delay; i++) chain = chain.then(() => undefined);
+			await chain.then(() => fixture.onRows?.({ v: 1, sessionId: "s1", mode: "rows", from: 0, messages: [message("r1", 2, "Hello there", 5)] as never }, sync.set));
+			for (let i = 0; i < 20; i++) await Promise.resolve();
+		});
+		if (text("r1") !== "Hello there") stuck++;
+	}
+	expect(stuck).toBe(0);
+});

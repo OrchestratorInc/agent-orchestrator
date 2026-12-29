@@ -430,6 +430,7 @@ export function useMobileConversation(
 	// Pushed rows (see chatRows.ts) that arrived while a read ran, applied once it
 	// lands: the read may have started before them and would put older rows back.
 	const heldRows = useRef<Array<{ frame: ConversationRowsFrame; prior: ConversationRowsEnvelope | undefined }>>([]);
+	const holdingRows = useRef(false);
 	const applyRows = useRef<ConversationRowsListener>(() => {});
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
@@ -508,6 +509,7 @@ export function useMobileConversation(
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
 		const answered = await refreshQueue.run(async (isCurrent) => {
+			holdingRows.current = true;
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
 				const live = options?.reviewId
@@ -570,7 +572,8 @@ export function useMobileConversation(
 			} finally {
 				if (mounted.current && isCurrent()) {
 					setLoading(false);
-					// Pushed rows that arrived while this read ran go on top of it.
+					// Pushed rows that arrived while this read ran go on top of it; later ones apply at once.
+					holdingRows.current = false;
 					for (const { frame, prior } of heldRows.current.splice(0)) applyRows.current(frame, prior);
 				}
 			}
@@ -798,7 +801,7 @@ export function useMobileConversation(
 			setError(undefined);
 		}
 		// With no read in flight and nothing to build on (a first read that failed), a read loads the chat.
-		if (applied.reread || (old.length === 0 && !savedShownNow.current)) scheduleRefresh();
+		if (applied.reread || old.length === 0 || savedShownNow.current) scheduleRefresh();
 	};
 
 	useEffect(() => {
@@ -808,7 +811,7 @@ export function useMobileConversation(
 		const onRows: ConversationRowsListener | undefined = options?.reviewId
 			? undefined
 			: (frame, prior) => {
-				if (refreshQueue.busy()) heldRows.current.push({ frame, prior });
+				if (holdingRows.current) heldRows.current.push({ frame, prior });
 				else applyRows.current(frame, prior);
 			};
 		const unsubscribe = subscribeConversationEvents(cfg, eventSessionId, (event) => {
@@ -837,6 +840,7 @@ export function useMobileConversation(
 		return () => {
 			unsubscribe();
 			heldRows.current = [];
+			holdingRows.current = false;
 		};
 	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, refreshQueue, unavailable]);
 
