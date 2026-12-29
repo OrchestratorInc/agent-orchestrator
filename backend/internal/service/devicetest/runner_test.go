@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1183,13 +1184,13 @@ func TestCancelDuringDownloadBeforeInstall(t *testing.T) {
 	go func() {
 		defer close(done)
 		startStatus, startErr = runner.StartTest(context.Background(), StartRequest{
-			RequestID:   reqID,
-			Platform:    "android",
-			DeviceID:    "serial-X",
-			BuildRef:    "download-build",
-			BuildURL:    srv.URL + "/builds/download.apk",
-			TestPlan:    "com.test/runner",
-			ExpiresAt:   time.Now().Add(5 * time.Second),
+			RequestID: reqID,
+			Platform:  "android",
+			DeviceID:  "serial-X",
+			BuildRef:  "download-build",
+			BuildURL:  srv.URL + "/builds/download.apk",
+			TestPlan:  "com.test/runner",
+			ExpiresAt: time.Now().Add(5 * time.Second),
 		})
 	}()
 
@@ -1336,23 +1337,41 @@ func TestCancelDuringDownloadDuplicateStartStaysCancelled(t *testing.T) {
 	defer srv.Close()
 
 	buildDir := t.TempDir()
-	fp := &AndroidPlatform{BuildDir: buildDir}
+	adbDir := t.TempDir()
+	adbScript := filepath.Join(adbDir, "adb")
+	os.WriteFile(adbScript, []byte("#!/bin/sh\necho 'Android Debug Bridge version 1.0.41'\n"), 0o755)
+	fp := &AndroidPlatform{BuildDir: buildDir, ADBPath: adbScript}
 	runner := tlsRunner(srv, fp, nil)
 
 	reqID := "00000000-0000-0000-0000-000000000065"
-	done := make(chan struct{})
+	type startResult struct {
+		status Status
+		err    error
+	}
+	done := make(chan startResult, 1)
 	go func() {
-		defer close(done)
-		runner.StartTest(context.Background(), StartRequest{
+		s, err := runner.StartTest(context.Background(), StartRequest{
 			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
 			BuildRef: "build-1", BuildURL: srv.URL + "/builds/app.apk",
 			TestPlan: "com.test/runner", ExpiresAt: time.Now().Add(5 * time.Second),
 		})
+		done <- startResult{s, err}
 	}()
 
-	<-downloadStarted
+	select {
+	case <-downloadStarted:
+	case res := <-done:
+		t.Fatalf("StartTest returned before download started: status=%+v err=%v", res.status, res.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for download to start")
+	}
+
 	runner.CancelTest(reqID)
-	<-done
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for StartTest to return after cancel")
+	}
 
 	status, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID: reqID, Platform: "android", DeviceID: "serial-X",
@@ -1363,5 +1382,48 @@ func TestCancelDuringDownloadDuplicateStartStaysCancelled(t *testing.T) {
 	}
 	if !status.Cancelled {
 		t.Fatal("duplicate START after cancel-during-download must stay cancelled")
+	}
+}
+
+func TestSweepPreservesUnexpiredAtCapacity(t *testing.T) {
+	runner := NewRunner(nil, nil)
+
+	expiry := time.Now().Add(time.Hour)
+	for i := 0; i < 1500; i++ {
+		id := fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+		runner.CancelTestWithExpiry(id, expiry)
+	}
+
+	probeID := "00000000-0000-0000-0000-000000000042"
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: probeID, Platform: "android",
+	})
+	if err == nil && !status.Cancelled {
+		t.Fatal("unexpired pre-cancel must still reject at capacity")
+	}
+
+	newID := "00000000-0000-0000-1111-000000000000"
+	runner.CancelTestWithExpiry(newID, expiry)
+	status, err = runner.StartTest(context.Background(), StartRequest{
+		RequestID: newID, Platform: "android",
+	})
+	if err == nil && !status.Cancelled {
+		t.Fatal("new cancel at capacity must still take effect")
+	}
+}
+
+func TestSweepRemovesExpiredEntries(t *testing.T) {
+	runner := NewRunner(nil, nil)
+
+	expiredID := "00000000-0000-0000-0000-000000000099"
+	runner.CancelTestWithExpiry(expiredID, time.Now().Add(-time.Second))
+
+	runner.CancelTestWithExpiry("00000000-0000-0000-0000-000000000100", time.Now().Add(time.Hour))
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: expiredID, Platform: "android",
+	})
+	if err == nil && status.Cancelled {
+		t.Fatal("expired pre-cancel should not reject")
 	}
 }

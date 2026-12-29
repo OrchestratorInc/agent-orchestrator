@@ -29,10 +29,48 @@ type Platform interface {
 }
 
 type Result struct {
-	Passed  bool              `json:"passed"`
-	Summary string            `json:"summary"`
-	Logs    string            `json:"logs,omitempty"`
-	Metrics map[string]string `json:"metrics,omitempty"`
+	Passed    bool              `json:"passed"`
+	Summary   string            `json:"summary"`
+	Logs      string            `json:"logs,omitempty"`
+	Artifacts []string          `json:"artifacts,omitempty"`
+	Metrics   map[string]string `json:"metrics,omitempty"`
+}
+
+var allowedCaptures = map[string]bool{
+	"summary": true, "logs": true, "screenshots": true, "metrics": true,
+}
+
+const maxLogsBytes = 256 * 1024
+
+func parseCapture(raw string) map[string]bool {
+	m := map[string]bool{"summary": true}
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if allowedCaptures[part] {
+			m[part] = true
+		}
+	}
+	return m
+}
+
+func filterResult(r *Result, capture map[string]bool) *Result {
+	if r == nil {
+		return nil
+	}
+	out := &Result{Passed: r.Passed, Summary: r.Summary}
+	if capture["logs"] {
+		out.Logs = r.Logs
+		if len(out.Logs) > maxLogsBytes {
+			out.Logs = out.Logs[:maxLogsBytes] + "\n... truncated at 256 KiB"
+		}
+	}
+	if capture["screenshots"] {
+		out.Artifacts = r.Artifacts
+	}
+	if capture["metrics"] {
+		out.Metrics = r.Metrics
+	}
+	return out
 }
 
 type Status struct {
@@ -74,8 +112,6 @@ type run struct {
 	result *Result
 	err    error
 }
-
-const maxPrecancelled = 1000
 
 func NewRunner(android, ios Platform) *Runner {
 	return &Runner{
@@ -227,24 +263,13 @@ func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 }
 
 // sweepExpiredPrecancelled removes expired entries. Caller must hold r.mu.
+// Active (unexpired) revocations are never evicted — the capacity bound is
+// soft so that fail-closed semantics are preserved at saturation.
 func (r *Runner) sweepExpiredPrecancelled() {
 	now := time.Now()
 	for id, exp := range r.precancelled {
 		if !exp.IsZero() && now.After(exp) {
 			delete(r.precancelled, id)
-		}
-	}
-	if len(r.precancelled) > maxPrecancelled {
-		var oldest string
-		var oldestExp time.Time
-		for id, exp := range r.precancelled {
-			if oldest == "" || exp.Before(oldestExp) {
-				oldest = id
-				oldestExp = exp
-			}
-		}
-		if oldest != "" {
-			delete(r.precancelled, oldest)
 		}
 	}
 }
@@ -435,7 +460,14 @@ func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	if u.Host != trustedHost {
 		return "", fmt.Errorf("build URL host %q is not the trusted artifact origin %q", u.Host, trustedHost)
 	}
-	return "https://" + trustedHost + u.RequestURI(), nil
+	safe := &url.URL{
+		Scheme:   "https",
+		Host:     trustedHost,
+		RawPath:  u.RawPath,
+		Path:     u.Path,
+		RawQuery: u.RawQuery,
+	}
+	return safe.String(), nil
 }
 
 func redactURL(u string) string {
