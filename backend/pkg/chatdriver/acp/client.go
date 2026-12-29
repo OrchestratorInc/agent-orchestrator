@@ -75,9 +75,17 @@ func (c *conversation) RequestPermission(
 		return c.cancelPermission(ctx, "unavailable", nil)
 	}
 	c.mu.Lock()
+	stopping := c.stopping
 	policy, mode, noFileEdits, writableDir, workDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir, c.workDir
 	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
 	c.mu.Unlock()
+	if stopping {
+		// Before any automatic allow: the turn's subagents may still be asking.
+		if requestID := stableACPRequestID(params.Meta); requestID != "" {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+		}
+		return c.cancelPermission(ctx, "decision", nil)
+	}
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}

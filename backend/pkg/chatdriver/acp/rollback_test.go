@@ -370,7 +370,7 @@ func startStoppableTurn(t *testing.T, agent *fakeAgent, terminate ...func() erro
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		ReopenOnStop: true, SuppressSessionModes: true,
+		ReopenOnStop: true, SuppressSessionModes: true, PermissionPolicy: StandardPermissionPolicy(),
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(func(launch Launch, dir string) (*process, error) {
 		proc, err := fakeSpawn(agent)(launch, dir)
@@ -379,7 +379,9 @@ func startStoppableTurn(t *testing.T, agent *fakeAgent, terminate ...func() erro
 		}
 		return proc, err
 	})
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAcceptEdits,
+	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -518,6 +520,22 @@ func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
 		}()
 		return answered
 	}
+	edit := func() bool {
+		t.Helper()
+		kind := acpsdk.ToolKindEdit
+		answer, err := agent.conn.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+			SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+			ToolCall:  acpsdk.ToolCallUpdate{ToolCallId: "edit", Kind: &kind},
+			Options:   []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
+		})
+		if err != nil {
+			t.Fatalf("edit permission: %v", err)
+		}
+		return answer.Outcome.Selected != nil
+	}
+	if !edit() {
+		t.Fatal("Accept Edits refused an edit before Stop")
+	}
 	ask("before-stop")
 	requested := collectUntil(t, conv.Events(), func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventApprovalRequested })
 	approval := requested[len(requested)-1].RequestID
@@ -527,6 +545,9 @@ func TestStopHoldsTheTurnUntilTheProviderShutdownIsKnown(t *testing.T) {
 	<-stopping
 	if err := <-ask("while-stopping"); err != nil {
 		t.Fatalf("approval asked while stopping: %v", err)
+	}
+	if edit() {
+		t.Fatal("a late edit was allowed after Stop")
 	}
 	if _, err := conv.SetConfigOption(context.Background(), "model", ports.ChatConfigOptionValue{Select: "later"}); !errors.Is(err, errProviderEnded) {
 		t.Fatalf("option change while the provider was being replaced = %v, want it refused", err)
