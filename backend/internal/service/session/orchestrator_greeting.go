@@ -173,6 +173,14 @@ func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.P
 		// Its history is still coming over; the open page greets it once that is done.
 		return
 	}
+	if asksFirstFocus(project) {
+		if s.finishesMovedWork(ctx, project.ID, home) {
+			return
+		}
+		if _, moved := s.movedWork.LoadAndDelete(project.ID); moved {
+			s.greetedInV2.Delete(project.ID)
+		}
+	}
 	conversation, err := marker.ConversationForSession(ctx, home.ID)
 	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
 		return
@@ -339,6 +347,43 @@ func (s *Service) reopenLostFirstFocus(ctx context.Context, projectID domain.Pro
 			s.logger.Warn("session: look for a lost first question", "projectID", projectID, "sessionID", session, "error", err)
 		}
 	}()
+}
+
+// finishesMovedWork reports whether an orchestrator still has to finish the task, or get the answer, that its terminal
+// closed on. Today's focus follows on the first open after that.
+func (s *Service) finishesMovedWork(ctx context.Context, projectID string, sess domain.Session) bool {
+	tracker, ok := s.store.(firstFocusTracker)
+	if !ok {
+		return false
+	}
+	held, moved := s.movedWork.Load(projectID)
+	var moves []string
+	if move, _ := held.(string); move != "" {
+		moves = append(moves, move)
+	}
+	if status, err := s.InterfaceTransitionStatus(ctx, sess.ID); err == nil && status.Transition != nil && status.Transition.TargetMode == domain.SessionModeChat {
+		moves = append(moves, status.Transition.ID)
+	}
+	if len(moves) == 0 {
+		return false
+	}
+	conversation, err := tracker.ConversationForSession(ctx, sess.ID)
+	if err != nil {
+		return moved
+	}
+	working := sess.Activity.State == domain.ActivityActive || sess.Activity.State.NeedsInput()
+	for _, move := range moves {
+		for _, kind := range []domain.OrchestratorMoveNoteKind{domain.OrchestratorMoveContinues, domain.OrchestratorMoveAsksAgain} {
+			note, err := tracker.OpeningQuestion(ctx, conversation.ID, domain.OrchestratorMoveNoteMessageID(kind, move))
+			if err != nil || note.Running || working && (note.Sent || note.Lost) {
+				return true
+			}
+			if note.Sent || note.Lost {
+				moved = false
+			}
+		}
+	}
+	return moved
 }
 
 // asksFirstFocus reports whether the orchestrator came from a project on the

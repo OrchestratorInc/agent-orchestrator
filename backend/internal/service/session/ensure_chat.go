@@ -201,6 +201,11 @@ func (s *Service) OrchestratorMovedToChat(ctx context.Context, id domain.Session
 	}
 	if carriesWork {
 		s.greetedInV2.Store(string(sess.ProjectID), true)
+		move := ""
+		if status, err := s.InterfaceTransitionStatus(ctx, id); err == nil && status.Transition != nil {
+			move = status.Transition.ID
+		}
+		s.movedWork.Store(string(sess.ProjectID), move)
 	}
 	s.markOrchestratorV2(ctx, sess.ProjectID, sess)
 }
@@ -299,6 +304,7 @@ type orchestratorV1Marker interface {
 // orchestrator cannot be read is left as it is.
 func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
 	s.greetedInV2.Clear()
+	s.movedWork.Clear()
 	marker, ok := s.store.(orchestratorV1Marker)
 	if !ok {
 		return
@@ -651,6 +657,7 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 	}
 	if request := unfinishedRequest(old, work); request != "" && domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat {
 		s.greetedInV2.Store(project.ID, true)
+		s.movedWork.Store(project.ID, string(old.ID))
 		s.sendOrchestratorNote(ctx, project.ID, sess.ID, orchestratorv2.ContinueRequest(request),
 			domain.OrchestratorMoveNoteMessageID(domain.OrchestratorMoveContinues, string(old.ID)))
 	}

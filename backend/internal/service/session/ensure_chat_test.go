@@ -3,6 +3,7 @@ package session
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1005,5 +1006,76 @@ func TestFirstFocusQuestionWaitsForTheTerminalsHistory(t *testing.T) {
 	case note := <-c.notes:
 		t.Fatalf("asked twice: %v", note)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// movedWorkStore also tells where the note for the work a terminal left stands.
+type movedWorkStore struct {
+	*firstFocusStore
+	noteID string
+	note   domain.OpeningQuestion
+}
+
+func (s *movedWorkStore) OpeningQuestion(_ context.Context, _, clientMessageID string) (domain.OpeningQuestion, error) {
+	if clientMessageID == s.noteID {
+		return s.note, nil
+	}
+	return domain.OpeningQuestion{MessageID: clientMessageID}, nil
+}
+
+func (s *movedWorkStore) AskFirstFocusAgain(context.Context, string) error { return nil }
+
+// Work or a question the move to Chat stopped comes before today's focus, which follows once that is settled, also after a restart.
+func TestTodaysFocusFollowsTheWorkATerminalLeft(t *testing.T) {
+	for _, kind := range []domain.OrchestratorMoveNoteKind{domain.OrchestratorMoveContinues, domain.OrchestratorMoveAsksAgain} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s restart=%v", kind, restart), func(t *testing.T) {
+				st := newFakeStore()
+				st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{
+					Name: "Ops", SetUp: true, V2Marked: true, FirstFocus: domain.FirstFocusAsk}}}
+				sess := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+				st.sessions["mer-1"] = sess
+				store := &movedWorkStore{noteID: domain.OrchestratorMoveNoteMessageID(kind, "move-1"), firstFocusStore: &firstFocusStore{
+					&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 4)}}
+				c := &notingCommander{&ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{
+					Transition: &domain.SessionInterfaceTransition{ID: "move-1", SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+						Phase: domain.SessionInterfaceTransitionActivating}}}, make(chan string, 4)}
+				start := func() *Service {
+					svc := &Service{manager: c, store: store}
+					svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+					return svc
+				}
+				svc := start()
+				svc.OrchestratorMovedToChat(t.Context(), "mer-1", true)
+				c.status.Transition.Phase = domain.SessionInterfaceTransitionCompleted
+				open := func(when string, state domain.ActivityState, note domain.OpeningQuestion, asks bool) {
+					t.Helper()
+					sess.Activity.State, store.note = state, note
+					st.sessions["mer-1"] = sess
+					if _, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil {
+						t.Fatal(err)
+					}
+					select {
+					case text := <-c.notes:
+						if !asks || !strings.Contains(text, "What would you like me to focus on today?") {
+							t.Fatalf("%s: note = %q", when, text)
+						}
+					case <-time.After(100 * time.Millisecond):
+						if asks {
+							t.Fatalf("%s: today's focus was not asked", when)
+						}
+					}
+				}
+				open("the note is on its way", domain.ActivityIdle, domain.OpeningQuestion{}, false)
+				open("before the agent took it", domain.ActivityIdle, domain.OpeningQuestion{Sent: true, Running: true}, false)
+				if restart {
+					svc = start()
+				}
+				open("question open", domain.ActivityWaitingInput, domain.OpeningQuestion{Sent: true}, false)
+				open("still working on it", domain.ActivityActive, domain.OpeningQuestion{Sent: true}, false)
+				open("settled", domain.ActivityIdle, domain.OpeningQuestion{Sent: true}, true)
+				open("opened again", domain.ActivityIdle, domain.OpeningQuestion{Sent: true}, false)
+			})
+		}
 	}
 }
