@@ -5925,7 +5925,7 @@ export function Timeline({
 			.filter(stillDraws);
 		const every = drawn;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
-		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
+		const queuedPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
 			(group.turnId?.startsWith("local:") || snapshot.turns.some((turn) => turn.id === group.turnId && turn.state === "queued"))) : undefined;
 		const retried = new Map(snapshot.turns.map((turn) => [turn.id, turn.retryOfTurnId]));
 		// Work sent again after a stop carries on what its first turn was for.
@@ -5936,8 +5936,10 @@ export function Timeline({
 			const since = given.filter((item) => item.turnId === group.turnId && item.sequence >= group.anchor && !answers.has(item.id));
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
+		// A waiting message takes the working row only when the user awaits no running turn.
+		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && userAwaits(...awaitedWork(group))) ? undefined : queuedPrompt;
 		const facts = { ...turnFacts(snapshot.turns), open: running };
-		const everyShown = daemonTurns
+		const shown = daemonTurns
 			? drawn.flatMap((group) => {
 				const ruled = shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId), facts);
 				const items = ruled.some((item) => answers.has(item.id)) ? ruled.filter((item) => !answers.has(item.id)) : ruled;
@@ -5949,10 +5951,6 @@ export function Timeline({
 				return items.length > 0 || awaited ? [{ ...turn, awaited, items: [...items] }] : [];
 			})
 			: drawn;
-		// A waiting message takes the working row only when the running turn draws none.
-		const shown = queuedWaits && nextPrompt && everyShown.some((group) => group.live && group.turnId !== nextPrompt.turnId)
-			? everyShown.map((group) => group.turnId === nextPrompt.turnId ? { ...group, live: false, liveStartedAt: undefined, awaited: false } : group)
-			: everyShown;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
 		// so the daemon's records of it would only repeat them: its termination while the row

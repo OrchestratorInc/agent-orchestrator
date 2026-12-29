@@ -2350,6 +2350,9 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText("after this turn")).toBeInTheDocument();
 			expect(workingRows()).toHaveLength(1);
 			own.unmount();
+			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			quiet.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
