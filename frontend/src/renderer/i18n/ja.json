@@ -6403,6 +6403,7 @@
 	"bots.name": "名前",
 	"bots.color": "色",
 	"bots.color.lime": "ライム",
+	"bots.color.twoTone": "{{body}}と{{accent}}",
 	"bots.saveFailed": "保存できませんでした。もう一度お試しください。",
 	"bots.setup.ready": "始めましょう。何に取り組みますか？",
 	"bots.repos.title": "リポジトリ",

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import {
 	aimSprings,
 	createSprings,
@@ -17,7 +17,7 @@ import {
 	type Springs,
 	stepSprings,
 } from "../../lib/bot-figure";
-import { type BotCharacter, botColorVar, parseBotLook } from "../../lib/bot-palette";
+import { type BotCharacter, botAccentVar, botColorVar, parseBotLook } from "../../lib/bot-palette";
 import { type MascotAnimation, useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
@@ -292,11 +292,17 @@ export function BotMascot({
 	const who = character ?? look.character;
 	const figure = baton ? FIGURES[who] : PLAIN_FIGURE;
 	const base = botColorVar(color);
+	const accent = botAccentVar(color);
+	// A two-tone look's hands and feet take both colours, so they belong to the blended body.
+	const limb = accent === base ? base : `color-mix(in oklch, ${base}, ${accent})`;
 	const fills = useMemo<Record<Paint, string>>(
-		() => ({ ...FIGURE_PAINTS, C: `color-mix(in oklch, ${base} 78%, black)`, D: `color-mix(in oklch, ${base} 62%, black)` }),
-		[base],
+		() => ({ ...FIGURE_PAINTS, C: `color-mix(in oklch, ${limb} 78%, black)`, D: `color-mix(in oklch, ${limb} 62%, black)` }),
+		[limb],
 	);
 	const top = `color-mix(in oklch, ${base} 84%, white)`;
+	const side = `color-mix(in oklch, ${accent} 78%, black)`;
+	const blendId = `bot-blend-${useId().replace(/:/g, "")}`;
+	const cap = accent === base ? base : `url(#${blendId})`;
 	const { ref, pose: own } = useMascotPose(sidebar, !held && size !== "xs" && size !== "sm", working, animation);
 	const pose = held ?? own;
 	const motion = useRef<Motion | null>(null);
@@ -338,6 +344,16 @@ export function BotMascot({
 			data-bot-character={who}
 			focusable="false"
 		>
+			{accent === base ? null : (
+				<defs>
+					<radialGradient id={blendId} cx="0.28" cy="0.2" r="1">
+						<stop offset="0" stopColor={top} />
+						<stop offset="0.3" stopColor={base} />
+						<stop offset="0.72" stopColor={accent} />
+						<stop offset="1" stopColor={side} />
+					</radialGradient>
+				</defs>
+			)}
 			<g data-figure="float" transform={first.float}>
 				<g>
 					{first.feet.map((foot, i) => (
@@ -350,9 +366,9 @@ export function BotMascot({
 							<PartView figure={figure} index={i} fills={fills} hold={first.pieces[i].hold} />
 						</g>
 					))}
-					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" fill={fills.C} stroke={fills.C} />
+					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" fill={side} stroke={side} />
 					<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" fill={top} stroke={top} />
-					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" fill={base} stroke={base} />
+					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" fill={cap} stroke={cap} />
 					{first.eyes.map((eye, i) => (
 						<g key={i}>
 							<rect

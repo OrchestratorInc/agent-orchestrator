@@ -5423,6 +5423,17 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	text-wrap: balance;
 }
 
+/* A two-tone look's swatch blends its two colours as its body does: the one gradient DESIGN.md allows in the working UI. */
+[data-bot-swatch-two-tone] {
+	background-image: radial-gradient(
+		circle at 28% 20%,
+		color-mix(in oklch, var(--bot-swatch) 84%, white),
+		var(--bot-swatch) 30%,
+		var(--bot-swatch-accent) 72%,
+		color-mix(in oklch, var(--bot-swatch-accent) 78%, black)
+	);
+}
+
 /* In a bot's chat the person's own bubble takes the bot's colour, with white
    text. The palette caps each colour's lightness, so the same 18% darkening
    keeps every one of them at 4.5:1 or more against white. A queued message

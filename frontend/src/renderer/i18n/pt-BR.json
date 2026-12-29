@@ -6616,6 +6616,7 @@
 	"bots.name": "Nome",
 	"bots.color": "Cor",
 	"bots.color.lime": "Lima",
+	"bots.color.twoTone": "{{body}} e {{accent}}",
 	"bots.saveFailed": "Não foi possível salvar. Tente novamente.",
 	"bots.setup.ready": "Vamos começar. No que devo trabalhar?",
 	"bots.repos.title": "Repositórios",
