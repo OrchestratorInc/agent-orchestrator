@@ -216,6 +216,7 @@ describe("SessionSignIns", () => {
 		expect(await screen.findByTestId("sign-in-screen")).toBeVisible();
 		expect(dialog).toHaveTextContent("it can read what you type into it");
 		expect(dialog).not.toHaveTextContent("Private.");
+		expect(within(dialog).queryByRole("checkbox")).toBeNull();
 	});
 
 	it("says at once that a sign-in can't be saved", async () => {

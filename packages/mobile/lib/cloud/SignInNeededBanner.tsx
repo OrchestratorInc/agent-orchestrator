@@ -73,7 +73,8 @@ export function SignInNeededBanner({ client, inBrowser, orgId, sessionId, versio
 			title={title}
 			body={latest?.failure
 				?? (latest?.state === "opened" ? "Go on in your browser. The agent continues once you are signed in."
-					: problem ?? `You sign in yourself, in your browser. After that, the agent can use ${name} as you.`)}
+					: started ? "The sign-in window is open. Authorize to go on with it here."
+						: problem ?? `You sign in yourself, in your browser. After that, the agent can use ${name} as you.`)}
 			action={`Authorize ${name}`}
 			actionLabel={`Authorize ${name}, opens your browser`}
 			onPress={latest?.state === "busy" ? undefined : authorize}

@@ -7,6 +7,7 @@ import { signInLinkOf, signInShortName as shortName } from "../../../../packages
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudSessionLive } from "../hooks/useCloudSessionLive";
 import { aoBridge } from "../lib/bridge";
+import { CloudCpError } from "../lib/cloud-cp";
 import type { CloudCpSessionSignIn, CloudCpSessionSignInList, CloudCpSignInStep } from "../lib/cloud-cp/types";
 import { describeCloudError } from "../lib/cloud-error-copy";
 import { cn } from "../lib/utils";
@@ -147,7 +148,7 @@ function AccountSignIns({ userId, orgId, sessionId, version, inBrowser = false }
 	const replaced = Boolean(shown?.windowId && open?.windowId && shown.windowId !== open.windowId);
 	const starting = step.isPending && step.variables.step.action === "open";
 	const failure = step.error ? describeCloudError(step.error, t, t("signIns.failed")).summary : undefined;
-	const linkFailure = authorize.error ? describeCloudError(authorize.error, t, t("signIns.failed")).summary : undefined;
+	const linkFailure = authorize.error instanceof CloudCpError ? describeCloudError(authorize.error, t, t("signIns.failed")).summary : authorize.error ? t("signIns.failed") : undefined;
 	const neverOpened = Boolean(failure) && step.variables?.step.action === "open";
 	const view: View = !open ? "closed" : late ? "late" : starting ? "waiting" : replaced ? "closed" : neverOpened ? "problem" : viewOf(open);
 	useEffect(() => {
@@ -239,7 +240,7 @@ function SignInCard({ signIn, busy, failure, openedInBrowser, onAuthorize, onCon
 	return (
 		<section
 			aria-labelledby={titleId}
-			data-composer-notice
+			data-composer-notice="request"
 			data-testid="sign-in-card"
 			className="flex min-w-0 flex-wrap items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-2.5 text-xs"
 		>
@@ -358,13 +359,15 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onGiveUp, 
 				) : null}
 				{view === "window" && !held ? (
 					<div className={cn(settingsDialogBodyClass, "shrink-0 gap-2 border-t border-border text-xs text-muted-foreground")}>
-						<div className="flex items-start gap-2">
-							<Checkbox id={saveId} checked={save} onCheckedChange={(checked) => setSave(checked === true)} />
-							<div className="flex min-w-0 flex-col gap-0.5">
-								<Label htmlFor={saveId}>{t("signIns.window.save")}</Label>
-								<p>{t("signIns.window.saveHint")}</p>
+						{untrusted ? null : (
+							<div className="flex items-start gap-2">
+								<Checkbox id={saveId} checked={save} onCheckedChange={(checked) => setSave(checked === true)} />
+								<div className="flex min-w-0 flex-col gap-0.5">
+									<Label htmlFor={saveId}>{t("signIns.window.save")}</Label>
+									<p>{t("signIns.window.saveHint")}</p>
+								</div>
 							</div>
-						</div>
+						)}
 						<p>{t("signIns.window.actsAsYou", { name })} {t("signIns.window.passwordHint")}</p>
 						{signIn.kind === "website" ? <p>{t("signIns.window.passkeys")}</p> : null}
 						<SignInWarnings warnings={signIn.warnings.filter((warning) => warning !== "untrusted_program")} />
@@ -380,7 +383,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onGiveUp, 
 				<div ref={footerRef} className={settingsDialogFooterClass}>
 					{view === "waiting" ? button(t(handedOver ? "common.close" : "confirm.cancel"), "secondary", giveUp) : null}
 					{held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.card.continue"), "accent", () => setAccepted(true))}</> : null}
-					{view === "window" && !held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save }))}</> : null}
+					{view === "window" && !held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save: save && !untrusted }))}</> : null}
 					{view === "check" && !held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }), shown)}</> : null}
 					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow", windowId }))}</> : null}
 					{view === "late" ? button(t("common.close"), "accent", onHide) : null}

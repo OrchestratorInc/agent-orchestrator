@@ -40,6 +40,11 @@ describe("SignInNeededBanner", () => {
 		expect(banner().body).toContain("Go on in your browser");
 	});
 
+	it("says that a window is open when the app comes back from the browser", async () => {
+		await show({ state: "open" }, "");
+		expect(banner().body).toContain("The sign-in window is open");
+	});
+
 	it("opens no link of another address", async () => {
 		await show({}, "https://cloud.test.evil.example/sign-in/link-1");
 		await act(async () => banner().onPress?.());
