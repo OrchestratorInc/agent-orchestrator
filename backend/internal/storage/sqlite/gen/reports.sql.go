@@ -1216,7 +1216,7 @@ SELECT r.session_id, r.state, r.note, r.created_at, r.audience, r.audience_sessi
         SELECT 1
         FROM reports newer
         WHERE newer.session_id = r.session_id
-          AND newer.state NOT IN ('', 'silent')
+          AND newer.state NOT IN ('', 'silent') AND newer.id NOT LIKE 'question:%'
           AND (newer.created_at > r.created_at
                OR (newer.created_at = r.created_at AND newer.id > r.id))
     ) AS INTEGER) AS is_latest,
@@ -1243,13 +1243,13 @@ SELECT r.session_id, r.state, r.note, r.created_at, r.audience, r.audience_sessi
     ), '') > r.created_at ELSE 0 END AS INTEGER) AS answered
 FROM reports r
 JOIN wanted_session ON wanted_session.session_id = r.session_id
-WHERE r.state NOT IN ('', 'silent')
+WHERE r.state NOT IN ('', 'silent') AND r.id NOT LIKE 'question:%'
   AND (
       NOT EXISTS (
           SELECT 1
           FROM reports newer
           WHERE newer.session_id = r.session_id
-            AND newer.state NOT IN ('', 'silent')
+            AND newer.state NOT IN ('', 'silent') AND newer.id NOT LIKE 'question:%'
             AND (newer.created_at > r.created_at
                  OR (newer.created_at = r.created_at AND newer.id > r.id))
       )
@@ -1259,7 +1259,7 @@ WHERE r.state NOT IN ('', 'silent')
               SELECT 1
               FROM reports newer
               WHERE newer.session_id = r.session_id
-                AND newer.state IN ('needs_input', 'stuck', 'blocked')
+                AND newer.state IN ('needs_input', 'stuck', 'blocked') AND newer.id NOT LIKE 'question:%'
                 AND (newer.created_at > r.created_at
                      OR (newer.created_at = r.created_at AND newer.id > r.id))
           )
@@ -1283,7 +1283,8 @@ type ListReportClaimsBySessionsRow struct {
 // stuck, blocked, a checkpoint), marked is_latest, and its newest question,
 // stuck or blocked report, which a later checkpoint may only restate; one row when they are the
 // same report. A message-only report makes no claim, nor does a silent one,
-// which Orchestrator files when a worker stopped without reporting. A question,
+// which Orchestrator files when a worker stopped without reporting, nor a
+// 'question:' one, which it files for a question the worker shows in its chat. A question,
 // stuck or blocked report is marked answered once a person or another session has messaged the
 // session since; AO's own nudges and follow-ups (automation with no sender
 // session) do not answer it. A message counts from when it reached the

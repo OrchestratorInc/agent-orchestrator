@@ -2297,6 +2297,8 @@ func TestDeriveKanbanPresentationAQuestionForTheOrchestratorWaitsOnIt(t *testing
 		}
 	}
 	failing := []contract.KanbanPRFacts{{URL: "pr/11901", CI: contract.CIFailing, Mergeability: contract.MergeMergeable}}
+	askedInChat := ask(4*time.Minute, func(q *contract.KanbanReport) { q.State = contract.ReportBlocked })
+	askedInChat.Activity = contract.ActivityWaitingInput
 	for _, tc := range []struct {
 		name     string
 		session  contract.KanbanSessionFacts
@@ -2315,6 +2317,8 @@ func TestDeriveKanbanPresentationAQuestionForTheOrchestratorWaitsOnIt(t *testing
 			contract.KanbanNeedsAttention, contract.DisplayNeedsInput, "Asked 2 minutes ago: Should #11901 wait for master's fix?"},
 		{"one for the user is the user's at once", ask(time.Minute, func(q *contract.KanbanReport) { q.Audience, q.AskedSession = contract.ReportForUser, "" }), nil,
 			contract.KanbanNeedsAttention, contract.DisplayNeedsInput, "Asked 1 minute ago: Should #11901 wait for master's fix?"},
+		{"left by the orchestrator and asked in the worker's chat it is the user's", askedInChat, nil,
+			contract.KanbanNeedsAttention, contract.DisplayBlocked, "Blocked, reported 4 minutes ago: Should #11901 wait for master's fix?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

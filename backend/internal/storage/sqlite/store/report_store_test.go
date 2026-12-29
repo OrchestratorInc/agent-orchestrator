@@ -522,8 +522,12 @@ func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
 		// Orchestrator files a silent report for a worker that stopped without
 		// one: it says nothing for the worker, so it is no claim either.
 		{State: domain.ReportSilent, Note: "Stopped mid-task without reporting", CreatedAt: now.Add(-30 * time.Minute)},
+		// Nor is the report it files for a question the worker asked in its chat.
+		{ID: "question:act_1", State: domain.ReportNeedsInput, Note: "It asks in its own chat: C or D?", CreatedAt: now.Add(-20 * time.Minute)},
 	} {
-		rec.ID = fmt.Sprintf("rpt_claim_%d", i)
+		if rec.ID == "" {
+			rec.ID = fmt.Sprintf("rpt_claim_%d", i)
+		}
 		rec.SessionID, rec.ProjectID = sess.ID, sess.ProjectID
 		rec.DeliveryState, rec.AvailableAt, rec.RepeatCount = domain.ReportPending, now, 1
 		if _, err := s.CreateReport(ctx, rec); err != nil {

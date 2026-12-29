@@ -646,7 +646,7 @@ func DeriveKanbanPresentation(
 	// An agent waiting on a person's answer leaves its live PR work to that
 	// person, whatever the PR says: AO sends it no follow-ups meanwhile.
 	if hold, held := heldForPerson(session); held && !chosen.Merged && !chosen.Closed {
-		return holdPresentation(hold, now)
+		return holdPresentation(session, hold, now)
 	}
 	presentation := KanbanPresentation{
 		Column:        column,
@@ -949,9 +949,10 @@ func holdStatus(hold KanbanReport) DisplayStatus {
 
 // holdPresentation places a held agent. A question its orchestrator has not
 // answered or handed on yet, for up to OrchestratorAnswerWindow, waits quietly
-// in Validating; any other is the user's, in Needs attention.
-func holdPresentation(hold KanbanReport, now time.Time) KanbanPresentation {
-	if hold.Audience == ReportForOrchestrator && hold.EscalatedAt.IsZero() && now.Sub(hold.At) < OrchestratorAnswerWindow {
+// in Validating; any other, or one the agent now asks on screen, is the
+// user's, in Needs attention.
+func holdPresentation(session KanbanSessionFacts, hold KanbanReport, now time.Time) KanbanPresentation {
+	if hold.Audience == ReportForOrchestrator && hold.EscalatedAt.IsZero() && now.Sub(hold.At) < OrchestratorAnswerWindow && !askingPerson(session) {
 		return KanbanPresentation{
 			Column:        KanbanValidating,
 			DisplayStatus: DisplayWaitingOnOrchestrator,
@@ -1001,7 +1002,7 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 		status = artifactDisplayStatus(session, now, noSignalGrace)
 	}
 	if hold, held := heldForPerson(session); held {
-		return holdPresentation(hold, now)
+		return holdPresentation(session, hold, now)
 	}
 	claim, superseded := currentClaim(session)
 	if claim.State == ReportDone && !askingPerson(session) {
