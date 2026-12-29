@@ -59,6 +59,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -795,6 +796,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ClaudeFingerprint: func(fingerprintCtx context.Context, request ports.AgentModelDiscoveryRequest) string {
 			return claudecodeagent.ProviderCatalogFingerprint(fingerprintCtx, request.Binary, request.WorkingDir, request.Env)
 		},
+		ClaudeCurrentLogin: func(loginCtx context.Context, request ports.AgentModelDiscoveryRequest) (string, bool) {
+			return claudecodeagent.CurrentStoredLogin(loginCtx, request.WorkingDir, request.Env)
+		},
 	}
 	// Build the multi-tracker dispatching to both GitHub and GitLab once,
 	// shared between the session service and the intake observer below.
@@ -964,6 +968,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if agentSvc != nil {
 		agentSvc.SetSavedDefaultSignIn(agentAccountSvc.DefaultSignIn)
 		agentSvc.SetSavedDefaultLaunchEnv(agentAccountSvc.DefaultLaunchEnv)
+		agentSvc.SetSavedDefaultUnusable(agentAccountSvc.DefaultKnownUnusable)
 		agentAccountSvc.SetDefaultChanged(func(p domain.AgentAccountProvider) {
 			if harness, ok := domain.AgentHarnessFor(p); ok {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
@@ -1123,7 +1128,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessionSvc.SetStandaloneDefaultAgent(func(ctx context.Context) domain.AgentHarness {
 		return settingsSvc.StandaloneDefault(ctx).Agent
 	})
-	go projectSvc.WarmCanonicalRepos(ctx)
+	backgroundForgeCtx := forgecli.NewLookupCache(time.Now).WithContext(ctx)
+	go projectSvc.WarmCanonicalRepos(backgroundForgeCtx)
 	projectSvc.RemoveAbandonedClones(ctx)
 	sessionSvc.SetProjectIntake(projectSvc)
 	sessionSvc.SetMoveCloner(projectSvc)
@@ -1209,7 +1215,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		<-botMentionsDone
 		<-healthDone
 	}()
-	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
+	lcStack.trackerDone = startTrackerIntake(backgroundForgeCtx, cfg, store, sessionSvc, tracker, log)
 
 	hostCommands := systemexec.New(cfg.DataDir)
 	systemChecks := systemcheck.NewWithCommandRunner(agentSvc, hostCommands, hostCommands)
@@ -1264,6 +1270,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Cua Driver installs to ~/.local/bin or %LOCALAPPDATA%, which a
 	// desktop-launched daemon's PATH rarely includes.
 	cuaDriver := cuadriver.New()
+	systemInstall.SetSystemTargetResolver(systeminstall.TargetGH, hostCommands.GitHubCLI)
 	systemInstall.SetSystemTargetResolver(systeminstall.TargetCuaDriver, cuaDriver.Locate)
 	dictationService := dictation.New(cfg.DataDir)
 	defer dictationService.Close()
@@ -1522,7 +1529,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			wired.SetUsageFlusher(usagePipeline)
 		}
 	}
-	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, prWatchWiring{
+	lcStack.scmDone = startSCMObserver(backgroundForgeCtx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, prWatchWiring{
 		allowed: cfg.PRWatch,
 		enabled: func(ctx context.Context) bool {
 			return settingsSvc.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
@@ -2403,7 +2410,7 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 			return delivered, nil
 		}
 	}
-	if errors.Is(err, sessionmanager.ErrComposerBusy) {
+	if errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {

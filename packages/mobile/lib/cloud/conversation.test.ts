@@ -482,6 +482,37 @@ describe("a Cloud V2 orchestrator's chat", () => {
 		expect(shown.map((item) => orchestratorMessageOf(item)?.text ?? (item.kind === "message" ? item.text : item.summary))).toEqual(["Hi, I'm QA.", "The run passed.", "Two PRs wait on you."]);
 	});
 
+	it("shows a message relayed from another chat, as nobody's own, and the reply to it", () => {
+		const relayed = (clientMessageId: string) => cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t", origin: "automation", clientMessageId, senderLabel: "Another chat", displayText: "@QA is it ready?", text: "[Passed on by Orchestrator] @QA is it ready?" }),
+			event("chat.assistant_delta", { turnId: "t", itemId: "a", text: "It is." }),
+			event("chat.turn_completed", { turnId: "t" }),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const { items, turns } = relayed("orchestrator-mention:1");
+		expect(orchestratorV2Items(items, turns).map((item) => item.kind === "message" ? [item.text, item.origin, item.senderLabel] : item.summary)).toEqual([["@QA is it ready?", "automation", "Another chat"], ["It is.", "provider", undefined]]);
+		const wake = relayed("wake:1");
+		expect(orchestratorV2Items(wake.items, wake.turns)).toEqual([]);
+	});
+
+	it("shows what a mentioned orchestrator answered, and nothing it can't read", () => {
+		const reply = (id: string, botReply: unknown) => event("chat.activity", { activity: { id, kind: "system", summary: "", detail: { event: "bot_reply", botReply } } });
+		const base = { name: "Nova", projectId: "p2", sessionId: "s2", mention: "m1" };
+		const snapshot = cloudConversationSnapshot(session(), [
+			reply("1", { ...base, status: "needs_input", text: "Nova is waiting." }),
+			reply("2", { ...base, status: "answered", text: "It is ready." }),
+			reply("3", { ...base, mention: "m2", status: "answered", text: "", private: true }),
+			reply("4", { ...base, mention: "m3", sessionId: "", status: "failed", text: "", reason: "not_delivered" }),
+			reply("5", { ...base, mention: "m4", status: "surprise", text: "?" }),
+			reply("6", { ...base, name: "", mention: "m5", status: "answered", text: "?" }),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const shown = readableConversationItems(snapshot, undefined, true).map((item) => item.kind === "activity" ? item.detail?.botReply : undefined);
+		expect(shown).toEqual([
+			{ ...base, status: "answered", text: "It is ready." },
+			{ ...base, mention: "m2", status: "answered", text: "", private: true },
+			{ ...base, mention: "m3", sessionId: "", status: "failed", text: "", reason: "not_delivered" },
+		]);
+	});
+
 	it("shows the reply to an earlier question's answer that joined a wake", () => {
 		const snapshot = cloudConversationSnapshot(session(), [
 			event("chat.user_message", { turnId: "ask", origin: "human", text: "Pick a database" }),
