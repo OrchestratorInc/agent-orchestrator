@@ -105,6 +105,7 @@ export function SideComposer({
 	onCompact,
 	focusKey,
 	questionDock,
+	questionHadFocus,
 	hasPendingFiles,
 	queuedDock,
 	onNavigate,
@@ -138,6 +139,7 @@ export function SideComposer({
 	onCompact?: () => void;
 	focusKey: number;
 	questionDock?: RefObject<HTMLElement | null>;
+	questionHadFocus?: RefObject<boolean>;
 	hasPendingFiles?: () => boolean;
 	queuedDock?: ReactNode;
 	onNavigate?: (annotation: ChatAnnotationSummaryItem) => void;
@@ -230,6 +232,11 @@ export function SideComposer({
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
+	useEffect(() => {
+		if (!questionHadFocus?.current) return;
+		questionHadFocus.current = false;
+		if (document.activeElement === document.body) editor.current?.focus();
+	});
 	const canSend =
 		ready &&
 		!sending &&
@@ -2080,11 +2087,12 @@ export function useIndependentSideChats(
 	// Like the main chat, the transcript shows answered requests and the pending
 	// ones wait beside the composer, where the reader acts on them.
 	const questionDock = useRef<HTMLDivElement>(null);
+	const questionHadFocus = useRef(false);
 	const attachQuestions = useCallback((dock: HTMLDivElement) => {
 		questionDock.current = dock;
 		return () => {
 			questionDock.current = null;
-			if (dock.contains(document.activeElement)) setFocusKey((key) => key + 1);
+			questionHadFocus.current = dock.contains(document.activeElement);
 		};
 	}, []);
 	const pendingInteractions = (snapshot?.side.id === activeId ? snapshot?.activities ?? [] : []).filter(
@@ -2591,6 +2599,7 @@ export function useIndependentSideChats(
 							skills={skills}
 							focusKey={focusKey}
 							questionDock={questionDock}
+							questionHadFocus={questionHadFocus}
 							hasPendingFiles={() => stagingFiles.current.has(activeId)}
 							onFocusSide={canCreate ? () => void create(undefined, true).catch(() => undefined) : undefined}
 							onRemoveReference={(id) =>
