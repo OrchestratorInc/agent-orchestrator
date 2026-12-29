@@ -2353,6 +2353,9 @@ describe("Orchestrator V2 chat", () => {
 			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), { session: cloudSession });
 			expect(workingRows()).toHaveLength(1);
 			quiet.unmount();
+			const joined = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }, later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			joined.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",

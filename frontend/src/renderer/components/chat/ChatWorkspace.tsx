@@ -5936,8 +5936,9 @@ export function Timeline({
 			const since = given.filter((item) => item.turnId === group.turnId && item.sequence >= group.anchor && !answers.has(item.id));
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
-		// A waiting message takes the working row only when the user awaits no running turn.
-		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && userAwaits(...awaitedWork(group))) ? undefined : queuedPrompt;
+		const typesReply = (group: TimelineGroup) => { const tail = group.items.at(-1); return tail?.kind === "message" && tail.role === "assistant" && tail.streaming && tail.text.trim() !== ""; };
+		// A waiting message takes the working row only when no running turn draws its own.
+		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && (typesReply(group) || userAwaits(...awaitedWork(group)))) ? undefined : queuedPrompt;
 		const facts = { ...turnFacts(snapshot.turns), open: running };
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
