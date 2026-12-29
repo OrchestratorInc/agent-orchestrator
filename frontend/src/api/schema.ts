@@ -3251,6 +3251,23 @@ export interface paths {
         patch: operations["updateProjectRepo"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Review every pull request of the project with one reviewer, or turn the question about them on or off */
+        patch: operations["setProjectReviews"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/routines": {
         parameters: {
             query?: never;
@@ -12949,6 +12966,7 @@ export interface components {
             postCreate?: string[];
             preRemove?: string[];
             retention?: components["schemas"]["DomainRetentionConfig"];
+            reviewQuestionOff?: boolean;
             reviewerRules?: string;
             reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
@@ -14452,6 +14470,10 @@ export interface components {
             /** @enum {string} */
             permissions: "default" | "accept-edits" | "auto" | "bypass-permissions";
             sourceHarness?: string;
+        };
+        SetProjectReviewsInput: {
+            ask: boolean;
+            reviewer?: components["schemas"]["DomainReviewerConfig"];
         };
         SetReviewActivityRequest: {
             /** @description Native reviewer session identifier used to resume its transcript. */
@@ -27736,6 +27758,60 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateProjectRepoInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectReviewsInput"];
             };
         };
         responses: {

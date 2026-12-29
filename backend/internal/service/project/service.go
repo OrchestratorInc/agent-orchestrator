@@ -58,6 +58,7 @@ type Manager interface {
 	// and per-project config, returning the updated read-model.
 	UpdateSettings(ctx context.Context, id domain.ProjectID, in UpdateSettingsInput) (Project, error)
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
+	SetReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) (Project, error)
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
 	// SetInstructions atomically updates standing worker and/or orchestrator
@@ -1544,6 +1545,27 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+	}
+	if !ok {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	m.refreshProjectFiles(ctx, row)
+	return m.projectFromRow(ctx, row), nil
+}
+
+// SetReviews has one reviewer review all of the project's pull requests, or turns the question about them on or off.
+func (m *Service) SetReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) (Project, error) {
+	if err := validateProjectID(id); err != nil {
+		return Project{}, err
+	}
+	if in.Reviewer != nil {
+		if err := (domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{*in.Reviewer}}).Validate(); err != nil {
+			return Project{}, apierr.Invalid("INVALID_REVIEWER", err.Error(), nil)
+		}
+	}
+	row, ok, err := m.store.SetProjectReviews(ctx, string(id), in.Reviewer, in.Ask || in.Reviewer != nil, m.clock())
+	if err != nil {
+		return Project{}, configWriteError(err, "PROJECT_REVIEWS_UPDATE_FAILED", "Failed to update project reviews")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")

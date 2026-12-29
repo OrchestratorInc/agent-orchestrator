@@ -7,7 +7,7 @@ import { OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
@@ -32,6 +32,8 @@ export type ProjectSettingsDraft = {
 	reviewerPermissions: string;
 	autoReview: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
+	/** Orchestrator V2: ask in the chat whether to review a ready PR. */
+	reviewQuestion?: boolean;
 	workersRequestReview?: boolean;
 	/** Local-only: sessions open their desktop browser in a temporary profile. */
 	browserTemporary?: boolean;
@@ -275,6 +277,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const pullRequests = <>
 		<ProjectSettingsSection title={t("settings.project.pullRequests")} titleHidden={section === "pullRequests"} grouped>
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
+			{capabilities.orchestrator && draft.reviewQuestion !== undefined && settingRow("reviewQuestion", ["reviewQuestion"], <ProjectReviewQuestionToggle checked={draft.reviewQuestion} onCheckedChange={(reviewQuestion) => patch({ reviewQuestion })} />)}
 			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
 			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
 		</ProjectSettingsSection>

@@ -2,10 +2,12 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
@@ -25,22 +27,29 @@ type ReviewUse interface {
 	GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error)
 	ListReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 	CountRecentPRReviewUse(ctx context.Context, since time.Time, except string) (prs, reviewed int, err error)
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
+	LastReviewAnswer(ctx context.Context, id domain.ProjectID) (reviewer domain.ReviewerConfig, answered bool, err error)
 }
 
-// reviewOffer tells the question card which pull request to review and what to show of it, in which worker's session, and
-// that session's own reviewer, which the card starts from.
+// reviewOffer tells the question card which pull requests to review and the reviewer it starts from. Remember makes it
+// the question whether to do so for every pull request.
 type reviewOffer struct {
-	SessionID       domain.SessionID       `json:"sessionId"`
 	ProjectID       domain.ProjectID       `json:"projectId"`
-	PRURL           string                 `json:"prUrl"`
-	PRNumber        int                    `json:"prNumber"`
-	PRTitle         string                 `json:"prTitle"`
-	PRDraft         bool                   `json:"prDraft"`
-	Additions       int                    `json:"additions"`
-	Deletions       int                    `json:"deletions"`
+	Remember        bool                   `json:"remember"`
 	Harness         domain.AgentHarness    `json:"harness"`
 	ReviewerHarness domain.ReviewerHarness `json:"reviewerHarness,omitempty"`
 	ReviewerConfig  domain.AgentConfig     `json:"reviewerConfig"`
+	PRs             []offeredPR            `json:"prs"`
+}
+
+type offeredPR struct {
+	SessionID domain.SessionID `json:"sessionId"`
+	URL       string           `json:"url"`
+	Number    int              `json:"number"`
+	Title     string           `json:"title"`
+	Draft     bool             `json:"draft"`
+	Additions int              `json:"additions"`
+	Deletions int              `json:"deletions"`
 }
 
 // offerReview decides whether caller may ask the user about a review. Nil means not to ask.
@@ -65,8 +74,16 @@ func (s *Service) offerReview(ctx context.Context, caller domain.SessionRecord, 
 	if pr.Merged || pr.Closed {
 		return nil, nil
 	}
+	reviewer, answered, err := s.reviews.LastReviewAnswer(ctx, owner.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	if !question.ReviewAsked {
-		if owner.AutoReviewEnabled {
+		project, found, err := s.reviews.GetProject(ctx, string(owner.ProjectID))
+		if err != nil {
+			return nil, err
+		}
+		if !found || project.Config.ReviewQuestionOff || project.Config.AutoReview || owner.AutoReviewEnabled {
 			return nil, nil
 		}
 		runs, err := s.reviews.ListReviewRunsBySession(ctx, owner.ID)
@@ -86,8 +103,59 @@ func (s *Service) offerReview(ctx context.Context, caller domain.SessionRecord, 
 			return nil, nil
 		}
 	}
+	if reviewer.Harness == "" {
+		reviewer = domain.ReviewerConfig{Harness: owner.ReviewerHarness, AgentConfig: owner.ReviewerConfig}
+	}
 	return &reviewOffer{
-		SessionID: owner.ID, ProjectID: owner.ProjectID, PRURL: pr.URL, PRNumber: pr.Number, PRTitle: pr.Title, PRDraft: pr.Draft, Additions: pr.Additions, Deletions: pr.Deletions,
-		Harness: owner.Harness, ReviewerHarness: owner.ReviewerHarness, ReviewerConfig: owner.ReviewerConfig,
+		ProjectID: owner.ProjectID, Remember: answered && !question.ReviewAsked,
+		Harness: owner.Harness, ReviewerHarness: reviewer.Harness, ReviewerConfig: reviewer.AgentConfig,
+		PRs: []offeredPR{{SessionID: owner.ID, URL: pr.URL, Number: pr.Number, Title: pr.Title, Draft: pr.Draft, Additions: pr.Additions, Deletions: pr.Deletions}},
 	}, nil
+}
+
+// joinReviewQuestion adds offer to the chat's open review question, so pull requests that are ready together share one
+// card. It reports that question's request ID, or "" when there is none to join.
+func (c *Controller) joinReviewQuestion(ctx context.Context, asked askuser.Question, offer *reviewOffer) (string, error) {
+	c.mu.Lock()
+	var requestID string
+	var open *askQuestion
+	for id, question := range c.askQuestions {
+		if question.review != nil && question.review.ProjectID == offer.ProjectID && len(question.questions) == 1 {
+			requestID, open = id, question
+		}
+	}
+	if open == nil {
+		c.mu.Unlock()
+		return "", nil
+	}
+	merged, joined := open.questions[0], *open.review
+	c.mu.Unlock()
+
+	if slices.ContainsFunc(joined.PRs, func(pr offeredPR) bool { return pr.URL == offer.PRs[0].URL }) {
+		return requestID, nil
+	}
+	merged.Question += "\n" + asked.Question
+	merged.Options = asked.Options
+	joined.PRs = append(slices.Clone(joined.PRs), offer.PRs...)
+	joined.Remember = joined.Remember && offer.Remember
+	input := reviewInput([]askuser.Question{merged}, &joined)
+	updated, err := c.store.UpdatePendingInput(ctx, c.conversation.ID, requestID, input.Message, string(inputDetail(input)), c.now())
+	if err != nil {
+		return "", errors.Errorf("add to review question: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !updated || c.askQuestions[requestID] != open {
+		return "", nil
+	}
+	open.questions, open.review = []askuser.Question{merged}, &joined
+	return requestID, nil
+}
+
+func reviewInput(questions []askuser.Question, offer *reviewOffer) *ports.ChatInputRequest {
+	message, schema := askuser.Form(questions)
+	if offer != nil {
+		schema["_meta"] = map[string]any{reviewOfferMetaKey: offer}
+	}
+	return &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema}
 }

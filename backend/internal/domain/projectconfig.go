@@ -91,6 +91,9 @@ type ProjectConfig struct {
 	// after spawn.
 	AutoReview bool `json:"autoReview,omitempty"`
 
+	// ReviewQuestionOff stops Orchestrator asking whether to review a ready pull request.
+	ReviewQuestionOff bool `json:"reviewQuestionOff,omitempty"`
+
 	// TerminateOnPRMerge controls whether new worker sessions spawned for this project
 	// have PR-merge auto-termination enabled by default. Nil falls back to the
 	// user/global default. Users can still override the per-session toggle after spawn.

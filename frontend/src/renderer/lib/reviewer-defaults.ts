@@ -50,7 +50,7 @@ export function resolveDefaultReviewerHarness(config: ProjectConfig | undefined,
 	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
 }
 
-function projectConfig(project: components["schemas"]["ProjectOrDegraded"] | undefined): ProjectConfig | undefined {
+export function projectConfig(project: components["schemas"]["ProjectOrDegraded"] | undefined): ProjectConfig | undefined {
 	if (!project || !("config" in project)) return undefined;
 	return project.config;
 }

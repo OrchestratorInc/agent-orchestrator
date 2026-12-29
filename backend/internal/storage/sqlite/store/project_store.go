@@ -549,6 +549,48 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 	return row, updated, err
 }
 
+// SetProjectReviews turns the project's review question on or off, or has reviewer review every pull request of its
+// current and future workers.
+func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *domain.ReviewerConfig, ask bool, now time.Time) (domain.ProjectRecord, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var row domain.ProjectRecord
+	var updated bool
+	err := s.inTx(ctx, "set project reviews", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row = projectRowFromGen(stored)
+		if !row.ArchivedAt.IsZero() {
+			return nil
+		}
+		row.Config.ReviewQuestionOff = !ask
+		if reviewer != nil {
+			next := *reviewer
+			if len(row.Config.Reviewers) > 0 && row.Config.Reviewers[0].Harness == next.Harness && next.AgentConfig.Permissions == "" {
+				next.AgentConfig.Permissions = row.Config.Reviewers[0].AgentConfig.Permissions
+			}
+			row.Config.Reviewers = []domain.ReviewerConfig{next}
+			row.Config.AutoReview = true
+			if err := q.EnableProjectAutoReview(ctx, gen.EnableProjectAutoReviewParams{UpdatedAt: now, ProjectID: optionalProjectID(domain.ProjectID(id))}); err != nil {
+				return err
+			}
+		}
+		config, err := encodeConfigOver(stored.Config, row.Config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
+		updated = rows > 0
+		return err
+	})
+	return row, updated, err
+}
+
 // SetProjectInstructions serializes a focused read-modify-write of worker
 // and/or orchestrator instructions so concurrent config updates are preserved.
 func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error) {

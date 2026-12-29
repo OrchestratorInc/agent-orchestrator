@@ -1,22 +1,28 @@
 import type { ConversationActivity } from "../types/conversation";
 import type { ReviewerModelConfig } from "./reviewer-defaults";
 
-export type ReviewOffer = {
+export type OfferedPR = {
 	sessionId: string;
-	projectId: string;
-	prUrl: string;
-	prNumber: number;
-	prTitle: string;
-	prDraft: boolean;
+	url: string;
+	number: number;
+	title: string;
+	draft: boolean;
 	additions: number;
 	deletions: number;
+};
+
+export type ReviewOffer = {
+	projectId: string;
+	/** Asks whether to review every pull request, not only these. */
+	remember: boolean;
 	harness: string;
 	reviewerHarness?: string;
 	reviewerConfig?: ReviewerModelConfig;
+	prs: OfferedPR[];
 };
 
 /** The review a question offers. Only a daemon on a computer of the user's sends one. */
 export function reviewOffer(activity: ConversationActivity): ReviewOffer | undefined {
 	const offer = activity.detail?.schema?._meta?.["ao/review"] as ReviewOffer | undefined;
-	return offer?.sessionId && offer.projectId && offer.prUrl ? offer : undefined;
+	return offer?.projectId && offer.prs?.length ? offer : undefined;
 }

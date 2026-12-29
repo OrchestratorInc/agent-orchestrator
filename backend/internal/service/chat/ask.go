@@ -17,6 +17,7 @@ const askRequestPrefix = "ao-ask-"
 
 type askQuestion struct {
 	questions []askuser.Question
+	review    *reviewOffer
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
@@ -58,37 +59,13 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	requestID := askRequestPrefix + c.newID()
-	message, schema := askuser.Form(questions)
-	if review != nil {
-		schema["_meta"] = map[string]any{reviewOfferMetaKey: review}
+	requestID, question, err := c.showQuestion(ctx, questions, review)
+	if err != nil {
+		return askuser.Response{}, err
 	}
-	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
-	c.mu.Lock()
-	if c.state == ports.ChatControllerStopped {
-		c.mu.Unlock()
-		return askuser.Response{}, errors.New("the chat is not running")
+	if question == nil {
+		return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 	}
-	if c.askQuestions == nil {
-		c.askQuestions = map[string]*askQuestion{}
-	}
-	c.askQuestions[requestID] = question
-	providerTurnID := c.pendingTurnID
-	c.mu.Unlock()
-
-	event := ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
-		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
-	}
-	projected, _, err := c.projectEvent(ctx, event)
-	if err != nil || !projected {
-		c.mu.Lock()
-		delete(c.askQuestions, requestID)
-		c.mu.Unlock()
-		return askuser.Response{}, errors.Errorf("show question: %w", cmp.Or(err, errors.New("the chat did not take it")))
-	}
-	c.afterProject(ctx, event, false)
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -109,6 +86,50 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 }
 
+// showQuestion draws the questions in the chat. A review offer joins the review question already open there, and then
+// no question of its own is returned to wait on.
+func (c *Controller) showQuestion(ctx context.Context, questions []askuser.Question, review *reviewOffer) (string, *askQuestion, error) {
+	if review != nil {
+		c.reviewAskMu.Lock()
+		defer c.reviewAskMu.Unlock()
+		open, err := c.joinReviewQuestion(ctx, questions[0], review)
+		if err != nil {
+			return "", nil, err
+		}
+		if open != "" {
+			return open, nil, nil
+		}
+	}
+	requestID := askRequestPrefix + c.newID()
+	question := &askQuestion{questions: questions, review: review, answered: make(chan askuser.Response, 1), waiting: true}
+	c.mu.Lock()
+	if c.state == ports.ChatControllerStopped {
+		c.mu.Unlock()
+		return "", nil, errors.New("the chat is not running")
+	}
+	if c.askQuestions == nil {
+		c.askQuestions = map[string]*askQuestion{}
+	}
+	c.askQuestions[requestID] = question
+	providerTurnID := c.pendingTurnID
+	c.mu.Unlock()
+
+	event := ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
+		Input: reviewInput(questions, review),
+	}
+	projected, _, err := c.projectEvent(ctx, event)
+	if err != nil || !projected {
+		c.mu.Lock()
+		delete(c.askQuestions, requestID)
+		c.mu.Unlock()
+		return "", nil, errors.Errorf("show question: %w", cmp.Or(err, errors.New("the chat did not take it")))
+	}
+	c.afterProject(ctx, event, false)
+	return requestID, question, nil
+}
+
 // restoreAskQuestions takes over the ask_user questions left open by an earlier
 // daemon. The calls that asked them are gone, so an answer goes out as the
 // user's next message.
@@ -126,7 +147,14 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 		if c.askQuestions == nil {
 			c.askQuestions = map[string]*askQuestion{}
 		}
-		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema)}
+		var schema struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		}
+		var review *reviewOffer
+		if json.Unmarshal(detail.Schema, &schema) == nil && schema.Meta[reviewOfferMetaKey] != nil {
+			_ = json.Unmarshal(schema.Meta[reviewOfferMetaKey], &review)
+		}
+		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema), review: review}
 	}
 }
 

@@ -192,6 +192,23 @@ func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBin
 	return items, nil
 }
 
+const enableProjectAutoReview = `-- name: EnableProjectAutoReview :exec
+UPDATE sessions SET auto_review_enabled = 1, updated_at = ?1
+WHERE project_id = ?2 AND kind = 'worker' AND is_terminated = 0
+  AND auto_review_enabled = 0 AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+`
+
+type EnableProjectAutoReviewParams struct {
+	UpdatedAt time.Time
+	ProjectID *domain.ProjectID
+}
+
+// Workers whose CI and review fixing are both off review someone else's PR, which Orchestrator never reviews itself.
+func (q *Queries) EnableProjectAutoReview(ctx context.Context, arg EnableProjectAutoReviewParams) error {
+	_, err := q.db.ExecContext(ctx, enableProjectAutoReview, arg.UpdatedAt, arg.ProjectID)
+	return err
+}
+
 const endSessionMoveStarted = `-- name: EndSessionMoveStarted :execrows
 UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to = ''
 `

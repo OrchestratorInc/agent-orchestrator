@@ -19,8 +19,6 @@ type Resolve = (requestId: string, action: InputAction, content?: Record<string,
 export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
-	/** The computer the chat runs on, where a review the question offers starts too. */
-	hostId?: string;
 	onResolve?: Resolve;
 	/** A message was sent after the question: it can no longer be answered from the card. */
 	superseded?: boolean;

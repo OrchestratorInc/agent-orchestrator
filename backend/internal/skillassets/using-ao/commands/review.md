@@ -30,9 +30,11 @@ To ask the user about a review in a chat, call the `ask_user` tool with
 `reviewPr` set to the PR's URL. The card lets them pick the agent and model and
 starts that review as their own. It is shown only when the user reviewed more
 than half of the PRs their workers opened on this computer in the last 14 days,
-by hand or with Auto review; reviews an agent started don't count. Otherwise the
-tool says the user was not asked. Add `reviewAsked` when they already asked for
-the review but not by which agent.
+by hand or with Auto review; reviews an agent started don't count. It isn't shown
+once they turned the question off or have every PR reviewed. When it isn't
+shown, the tool says the user was not asked. PRs you ask about while the card is
+open join it, so ask about each one as it is ready. Add `reviewAsked` when they
+already asked for the review but not by which agent.
 
 Orchestrator's review is internal. An Orchestrator approval is not a GitHub approval: it does not
 satisfy required or independent-account reviews or branch protection, and it

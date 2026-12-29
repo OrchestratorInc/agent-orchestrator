@@ -1752,6 +1752,27 @@ func (q *Queries) InterruptStoppedControllerTurns(ctx context.Context, arg Inter
 	return err
 }
 
+const lastReviewAnswer = `-- name: LastReviewAnswer :one
+SELECT CAST(COALESCE(json_extract(activity.detail_json, '$.content.reviewer'), '') AS TEXT) AS reviewer
+FROM conversation_activities AS activity
+JOIN conversations ON conversations.id = activity.conversation_id
+WHERE conversations.project_id = ?1
+  AND activity.kind = 'user_input'
+  AND activity.status = 'resolved'
+  AND json_valid(activity.detail_json)
+  AND json_extract(activity.detail_json, '$.action') = 'accept'
+  AND json_type(activity.detail_json, '$.schema._meta."ao/review"') = 'object'
+ORDER BY activity.updated_at DESC
+LIMIT 1
+`
+
+func (q *Queries) LastReviewAnswer(ctx context.Context, projectID *domain.ProjectID) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastReviewAnswer, projectID)
+	var reviewer string
+	err := row.Scan(&reviewer)
+	return reviewer, err
+}
+
 const latestVisibleUserTurnSettled = `-- name: LatestVisibleUserTurnSettled :one
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -7596,6 +7617,41 @@ func (q *Queries) UpdateConversationUsage(ctx context.Context, arg UpdateConvers
 		arg.ID,
 	)
 	return err
+}
+
+const updatePendingConversationInput = `-- name: UpdatePendingConversationInput :execrows
+UPDATE conversation_activities
+SET summary = ?1,
+    detail_json = ?2,
+    revision = revision + 1,
+    updated_at = ?3
+WHERE conversation_id = ?4
+  AND request_id = ?5
+  AND request_id <> ''
+  AND kind = 'user_input'
+  AND status = 'pending'
+`
+
+type UpdatePendingConversationInputParams struct {
+	Summary        string
+	DetailJson     string
+	UpdatedAt      time.Time
+	ConversationID string
+	RequestID      string
+}
+
+func (q *Queries) UpdatePendingConversationInput(ctx context.Context, arg UpdatePendingConversationInputParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updatePendingConversationInput,
+		arg.Summary,
+		arg.DetailJson,
+		arg.UpdatedAt,
+		arg.ConversationID,
+		arg.RequestID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateQueuedConversationMessageText = `-- name: UpdateQueuedConversationMessageText :execrows

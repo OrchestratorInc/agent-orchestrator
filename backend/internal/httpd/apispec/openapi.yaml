@@ -9142,6 +9142,52 @@ paths:
       summary: Replace one repo's own setup
       tags:
       - projects
+  /api/v1/projects/{id}/reviews:
+    patch:
+      operationId: setProjectReviews
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectReviewsInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Review every pull request of the project with one reviewer, or turn
+        the question about them on or off
+      tags:
+      - projects
   /api/v1/projects/{id}/routines:
     get:
       operationId: listProjectRoutines
@@ -37284,6 +37330,8 @@ components:
           type: array
         retention:
           $ref: '#/components/schemas/DomainRetentionConfig'
+        reviewQuestionOff:
+          type: boolean
         reviewerRules:
           type: string
         reviewerRulesFile:
@@ -41106,6 +41154,15 @@ components:
           type: string
       required:
       - permissions
+      type: object
+    SetProjectReviewsInput:
+      properties:
+        ask:
+          type: boolean
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
+      required:
+      - ask
       type: object
     SetReviewActivityRequest:
       properties:

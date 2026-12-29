@@ -308,7 +308,7 @@ func ResultText(response Response) (string, error) {
 		return "The user has not answered yet. The question stays open in their chat, and their answer will arrive as their next message. " +
 			"End your turn now without repeating the question.", nil
 	case StatusNotAsked:
-		return "The user was not asked, and nothing was started: this pull request is already reviewed or will be by itself, or the user rarely reviews theirs. " +
+		return "The user was not asked, and nothing was started: this pull request is already reviewed or will be by itself, or the user rarely reviews theirs or turned this question off. " +
 			"Go on without a review and don't ask in another way.", nil
 	default:
 		return "", errors.New("the question could not be shown")

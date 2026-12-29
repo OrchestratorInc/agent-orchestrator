@@ -119,7 +119,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
 
 	const offer = reviewOffer(activity);
-	if (offer) return <AnsweredReview activity={activity} offer={offer} answer={content?.question_0} ending={outcome} />;
+	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles && cardQuestions(activity, harness, "show")) {
