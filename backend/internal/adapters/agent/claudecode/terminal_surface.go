@@ -30,7 +30,7 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 	switch {
 	case claudeActiveFrameVisible(recent):
 		observation.Work = ports.TerminalSurfaceWorkActive
-	case claudeConfirmationFrameVisible(recent):
+	case claudeConfirmationFrameVisible(output):
 		observation.Work = ports.TerminalSurfaceWorkBlocked
 		observation.Composer = ports.TerminalComposerUnknown
 	case observation.Composer != ports.TerminalComposerUnknown:
@@ -182,6 +182,7 @@ func claudeConfirmationFrameVisible(output string) bool {
 		return false
 	}
 
+	indent, _, _ := strings.Cut(lines[selection], "❯")
 	hasHeader := false
 	optionCount := 1
 	for i := selection - 1; i >= 0; i-- {
@@ -194,9 +195,11 @@ func claudeConfirmationFrameVisible(output string) bool {
 			continue
 		}
 		hasHeader = true
-		break
+		if !strings.HasPrefix(lines[i], indent+"   ") {
+			break
+		}
 	}
-	if !hasHeader {
+	if !hasHeader && !strings.Contains(strings.Join(lines[selection+1:], "\n"), "↑/↓ to navigate") {
 		return false
 	}
 

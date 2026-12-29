@@ -62,8 +62,8 @@ func serveUsageLimitProvider(harness string) error {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
-				Prompt []struct{ Text string } `json:"prompt"`
-				Input  []struct{ Text string } `json:"input"`
+				Prompt []struct{ Text string }            `json:"prompt"`
+				Input  []struct{ Text, Type, URL string } `json:"input"`
 			} `json:"params"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
@@ -107,6 +107,11 @@ func serveUsageLimitProvider(harness string) error {
 				text += content.Text
 			}
 			for _, content := range request.Params.Input {
+				if path := os.Getenv("AO_E2E_IMAGE_INPUT"); path != "" && content.Type == "image" {
+					if err := os.WriteFile(path, []byte(content.URL), 0600); err != nil {
+						return err
+					}
+				}
 				text += content.Text
 			}
 			triggered := strings.Contains(text, usageLimitTrigger)

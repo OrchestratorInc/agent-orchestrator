@@ -898,20 +898,50 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 
 	// The screen stays mounted when it moves to another chat: a read of the
 	// chat Retry was tapped in would land in the next one.
-	it("does not read the previous chat when the screen moved on during Retry's machine check", async () => {
+	it.each([
+		["offline", "resolve"], ["offline", "reject"],
+		["composer", "resolve"], ["composer", "reject"],
+	] as const)("isolates %s retries when switching chats before the first check can %s", async (surface, outcome) => {
 		unanswered();
-		let hostChecked!: () => void;
-		fixtures.refreshHost.mockImplementation(() => new Promise<void>((resolve) => { hostChecked = resolve; }));
+		fixtures.link = { unreachable: true, health: "unreachable" };
+		const first = Promise.withResolvers<void>();
+		const second = Promise.withResolvers<void>();
+		fixtures.refreshHost.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const offlineRetry = () => (find("EmptyState")[0].props.action as { props: { onPress(): void; loading: boolean } }).props;
 		await mount();
 		const previous = fixtures.conversation.refresh;
 		previous.mockClear();
-		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
-		let retried!: Promise<void>;
-		await act(async () => { retried = retry.props.onPress(); });
+		await act(async () => { offlineRetry().onPress(); });
+		expect(offlineRetry().loading).toBe(true);
+
 		fixtures.conversation = fixtures.freshConversation();
-		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
-		await act(async () => { hostChecked(); await retried; });
-		expect(previous).not.toHaveBeenCalled();
+		if (surface === "offline") unanswered();
+		machineState.current = { kind: "unreachable", text: "Can't reach machine-1" };
+		try {
+			await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+			const current = fixtures.conversation.refresh;
+			current.mockClear();
+			const busy = () => surface === "offline" ? offlineRetry().loading : composer().props.retryingMachine;
+			expect(busy()).toBe(false);
+			await act(async () => {
+				if (surface === "offline") offlineRetry().onPress();
+				else composer().props.onRetryMachine();
+			});
+			expect(fixtures.refreshHost).toHaveBeenCalledTimes(2);
+			expect(busy()).toBe(true);
+			await act(async () => {
+				if (outcome === "reject") first.reject(new Error("Disconnected"));
+				else first.resolve();
+			});
+			expect(previous).not.toHaveBeenCalled();
+			expect(current).not.toHaveBeenCalled();
+			expect(busy()).toBe(true);
+			await act(async () => { second.resolve(); });
+			expect(current).toHaveBeenCalledTimes(1);
+			expect(busy()).toBe(false);
+		} finally {
+			machineState.current = null;
+		}
 	});
 
 	// A slow first page or a stalled body times out while the board still

@@ -11,7 +11,7 @@ import (
 
 const (
 	beforeJCodeVersion = 20261224060000000
-	jcodeVersion       = 20261226131229003
+	jcodeVersion       = 20261229141139903
 )
 
 // TestMigrationAllowJCodeHarnessAllowsJCodeAndReverses mirrors the Hermes

@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -161,6 +162,9 @@ type Plan struct {
 	loginCommand       []string
 	loginCommandMethod string
 	loginCommandDone   string
+	// nativeShowsApproval marks a native command that prints its sign-in link
+	// and matching code, then exits once the browser approves them.
+	nativeShowsApproval bool
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own
@@ -219,6 +223,11 @@ type Service struct {
 	keysMu         sync.Mutex
 	operations     map[string]*loginOperation
 	terminalStarts map[string]bool
+	// unclosedConnects holds, per harness, the hidden connect terminal that
+	// could not be closed, so the next login, logout or connect retries it.
+	unclosedConnects map[string]string
+	// loginAttempts holds the latest login of each harness that needs connecting.
+	loginAttempts  map[string]*loginAttempt
 	closed         bool
 	commandContext func(context.Context, string, ...string) *exec.Cmd
 	loginTimeout   time.Duration
@@ -263,7 +272,7 @@ func NewWithAgentResolver(executables ExecutableFinder, agents AgentBinaryResolv
 		// never delays daemon startup. A value the user set there since is
 		// left in place.
 	}
-	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), commandContext: process.CommandContext, loginTimeout: loginLifetime}
+	s := &Service{executables: executables, agents: agents, terminals: terminals, dataDir: dataDir, selfExecutable: os.Executable, operations: make(map[string]*loginOperation), terminalStarts: make(map[string]bool), unclosedConnects: make(map[string]string), loginAttempts: make(map[string]*loginAttempt), commandContext: process.CommandContext, loginTimeout: loginLifetime}
 	if len(republish) > 0 {
 		go s.republishProviderKeys(republish)
 	}
@@ -348,9 +357,17 @@ func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, err
 	if plan.ConnectCommand == "" {
 		return StartResult{}, apierr.Invalid("AGENT_CONNECT_UNSUPPORTED", "This harness does not have a supported connect command.", nil)
 	}
+	plan, err := connectPlan(plan)
+	if err != nil {
+		return StartResult{}, err
+	}
+	return s.start(ctx, plan)
+}
+
+func connectPlan(plan Plan) (Plan, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return StartResult{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
+		return Plan{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
 	}
 	// The connection outlives this terminal and keeps its folder as the default
 	// for web sessions, so it must not be the throwaway auth workspace.
@@ -358,7 +375,182 @@ func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, err
 	plan.Action = ActionConnect
 	plan.title = plan.ConnectCommand
 	plan.Guidance = ""
-	return s.start(ctx, plan)
+	return plan, nil
+}
+
+var (
+	deviceConnectTimeout = 45 * time.Second
+	deviceConnectPoll    = 500 * time.Millisecond
+)
+
+const (
+	deviceConnectChecks   = 4
+	signedOutCheckTimeout = 5 * time.Second
+	terminalLoginChecks   = 4
+	terminalLoginWait     = 10 * time.Second
+)
+
+// loginAttempt is what one login proves about its own approval. A login can end
+// without approval while a sign-in made earlier or elsewhere passes a check.
+type loginAttempt struct {
+	signedOutBefore bool
+	// ended is closed once signedInAtEnd is known; only a visible login has it.
+	ended         chan struct{}
+	signedInAtEnd bool
+	stop          context.CancelFunc
+}
+
+// takeLoginAttempt removes the latest attempt and stops its check.
+func (s *Service) takeLoginAttempt(agentID string) *loginAttempt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	attempt := s.loginAttempts[agentID]
+	delete(s.loginAttempts, agentID)
+	if attempt != nil && attempt.stop != nil {
+		attempt.stop()
+	}
+	return attempt
+}
+
+func (s *Service) currentLoginAttempt(agentID string) *loginAttempt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loginAttempts[agentID]
+}
+
+// newLoginAttempt checks the account before the login opens, so it cannot see the new sign-in.
+func (s *Service) newLoginAttempt(ctx context.Context, agentID string) *loginAttempt {
+	probeCtx, cancel := context.WithTimeout(ctx, signedOutCheckTimeout)
+	defer cancel()
+	auth, ok := s.settledSignInObservation(probeCtx, agentID)
+	return &loginAttempt{signedOutBefore: ok && auth.State == domain.AgentAuthenticationUnauthorized}
+}
+
+// watchTerminalLogin checks the sign-in as the visible login ends, so one made elsewhere later does not count.
+func (s *Service) watchTerminalLogin(ctx context.Context, attempt *loginAttempt, agentID, handleID string) {
+	watchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.loginTimeout+time.Minute)
+	attempt.ended, attempt.stop = make(chan struct{}), cancel
+	// #nosec G118 -- The bounded login continues after its HTTP request returns.
+	go func() {
+		defer cancel()
+		defer close(attempt.ended)
+		for unclear := false; ; {
+			if !sleepCtx(watchCtx, deviceConnectPoll) {
+				return
+			}
+			alive, err := s.terminals.IsShellTerminalChildAlive(watchCtx, handleID)
+			if err == nil && !alive {
+				if unclear {
+					return // It may have ended earlier, before a sign-in made elsewhere.
+				}
+				break
+			}
+			unclear = err != nil
+		}
+		for range terminalLoginChecks {
+			if auth, ok := s.nativeSignInObservation(watchCtx, agentID); ok {
+				attempt.signedInAtEnd = auth.State == domain.AgentAuthenticationAuthorized
+				return
+			}
+			if !sleepCtx(watchCtx, deviceConnectPoll) {
+				return
+			}
+		}
+	}()
+}
+
+// approvedTerminalLogin returns the latest visible login if it ended signed in.
+func (s *Service) approvedTerminalLogin(ctx context.Context, agentID string) *loginAttempt {
+	attempt := s.currentLoginAttempt(agentID)
+	if attempt == nil || attempt.ended == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, terminalLoginWait)
+	defer cancel()
+	select {
+	case <-attempt.ended:
+		if attempt.signedInAtEnd {
+			return attempt
+		}
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+// connectAfterSignIn connects this computer in the background when the login
+// just signed the user in and a fresh check says it is offline. Otherwise, and
+// after a failure, the sign-in stays in place and Settings offers Connect. The
+// caller holds the harness's login exclusion.
+func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starting func()) {
+	plan := planByAgentID[agentID]
+	terminal, ok := s.terminals.(guidedAuthTerminal)
+	if plan.ConnectCommand == "" || !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceConnectTimeout)
+	defer cancel()
+	attempt := s.takeLoginAttempt(agentID)
+	if attempt == nil || !attempt.signedOutBefore || !s.deviceOffline(ctx, agentID) || ctx.Err() != nil {
+		return
+	}
+	plan, err := connectPlan(plan)
+	if err != nil {
+		return
+	}
+	plan.hiddenTerminal = true
+	starting()
+	result, err := s.startReserved(ctx, plan)
+	if err != nil {
+		return
+	}
+	defer s.closeConnectTerminal(context.WithoutCancel(ctx), terminal, agentID, result.Terminal.HandleID)
+	ticker := time.NewTicker(deviceConnectPoll)
+	defer ticker.Stop()
+	for checks := 0; checks < deviceConnectChecks; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if alive, err := terminal.IsShellTerminalChildAlive(ctx, result.Terminal.HandleID); err != nil || alive {
+			continue
+		}
+		if !s.deviceOffline(ctx, agentID) {
+			return
+		}
+		checks++
+	}
+}
+
+func (s *Service) closeConnectTerminal(ctx context.Context, terminal guidedAuthTerminal, agentID, handleID string) bool {
+	closed := closeLoginTerminal(ctx, terminal, handleID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if closed {
+		delete(s.unclosedConnects, agentID)
+	} else {
+		s.unclosedConnects[agentID] = handleID
+	}
+	return closed
+}
+
+// settledSignInObservation checks once more after an inconclusive answer: a
+// recheck requested meanwhile marks the first one stale.
+func (s *Service) settledSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
+	if !ok && ctx.Err() == nil {
+		return s.nativeSignInObservation(ctx, agentID)
+	}
+	return auth, ok
+}
+
+// deviceOffline is false when the check fails, which proves neither state.
+func (s *Service) deviceOffline(ctx context.Context, agentID string) bool {
+	auth, ok := s.settledSignInObservation(ctx, agentID)
+	return ok && auth.State == domain.AgentAuthenticationAuthorized &&
+		slices.ContainsFunc(auth.Diagnostics, func(step domain.AgentAuthDiagnostic) bool {
+			return step.Code == "perplexity_not_connected"
+		})
 }
 
 // reserveLogin excludes both startup and live terminal commands. Runtime probes
@@ -377,9 +569,20 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 		if op.snapshot.AgentID != agentID {
 			continue
 		}
+		if op.cleanupFailed && op.abandonedStart {
+			s.retryCleanupLocked(ctx, op)
+			if s.closed {
+				s.mu.Unlock()
+				return nil, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Authentication service is stopping.")
+			}
+		}
 		if op.cleanupFailed {
+			var details map[string]any
+			if !op.account {
+				details = map[string]any{"operationId": op.snapshot.ID}
+			}
 			s.mu.Unlock()
-			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Restart AO before retrying.", nil)
+			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Retry cancellation before starting another login.", details)
 		}
 		select {
 		case <-op.done:
@@ -396,6 +599,7 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 	// Reserve this harness's startup, but never hold the output/polling lock
 	// across binary resolution, workspace preparation, or terminal startup I/O.
 	s.terminalStarts[agentID] = true
+	unclosedConnect := s.unclosedConnects[agentID]
 	s.mu.Unlock()
 	release := func() {
 		s.mu.Lock()
@@ -404,6 +608,10 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 	}
 	if s.terminals == nil {
 		return release, nil
+	}
+	if terminal, ok := s.terminals.(guidedAuthTerminal); ok && unclosedConnect != "" && !s.closeConnectTerminal(ctx, terminal, agentID, unclosedConnect) {
+		release()
+		return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous connect command could not be stopped. Try again in a moment.", nil)
 	}
 	// Shellterm persists command ownership across same-app daemon restarts.
 	// Reconcile every retained handle, not just commands started by this service.
@@ -433,6 +641,15 @@ func (s *Service) start(ctx context.Context, plan Plan) (StartResult, error) {
 	}
 	defer release()
 	return s.startReserved(ctx, plan)
+}
+
+func loginEnvironment(agentID string) map[string]string {
+	env := providerkeys.WithheldForSignIn(agentID)
+	if agentID == "cursor" {
+		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
+		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
+	}
+	return env
 }
 
 // startReserved launches only after reserveLogin excludes other login flows.
@@ -474,7 +691,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	// The terminal starts from the daemon's environment, which holds every
 	// AO-saved provider key. A key that would override this harness's own
 	// sign-in is held back, so the CLI never asks about it mid-login.
-	env := providerkeys.WithheldForSignIn(plan.AgentID)
+	env := loginEnvironment(plan.AgentID)
 	if plan.AgentID == "claude-code" && s.dataDir != "" {
 		// The launcher runs in a private auth workspace. Preserve the daemon's
 		// resolved data root instead of re-resolving a relative inherited value.
@@ -501,10 +718,6 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		// Sign in to the profile sessions run with, not ~/.prime/agent.
 		primeagent.New().AugmentRuntimeEnv(env, s.dataDir)
 	}
-	if plan.AgentID == "cursor" {
-		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
-		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
-	}
 	if plan.AgentID == "omp" {
 		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in
 		// must not write the user's own agy login in the keychain.
@@ -524,9 +737,24 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		}
 		input.WorkingDir = workingDir
 	}
+	var attempt *loginAttempt
+	if plan.ConnectCommand != "" {
+		s.takeLoginAttempt(plan.AgentID)
+		if plan.Action == ActionLogin {
+			attempt = s.newLoginAttempt(ctx, plan.AgentID)
+		}
+	}
 	terminal, err := s.terminals.OpenCommandTerminal(ctx, input)
 	if err != nil {
 		return StartResult{}, err
+	}
+	if attempt != nil {
+		if !plan.hiddenTerminal {
+			s.watchTerminalLogin(ctx, attempt, plan.AgentID, terminal.HandleID)
+		}
+		s.mu.Lock()
+		s.loginAttempts[plan.AgentID] = attempt
+		s.mu.Unlock()
 	}
 	return StartResult{
 		AgentID:       plan.AgentID,

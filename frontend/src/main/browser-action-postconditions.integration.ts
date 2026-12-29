@@ -142,6 +142,29 @@ async function testCancelledTrustedClick(): Promise<void> {
 	}
 }
 
+async function testVisibilityCheckInSkippedContainer(): Promise<void> {
+	const window = new BrowserWindow({ show: false });
+	try {
+		await window.loadURL(`data:text/html,${encodeURIComponent(`<!doctype html>
+			<style>.container{container-type:inline-size;display:inline-block;content-visibility:auto}</style>
+			<body><script>
+			const children = [0, 1, 2].map(() => {
+				const container = document.createElement("span");
+				container.className = "container";
+				document.body.append(container);
+				return container.appendChild(document.createElement("span"));
+			});
+			children.forEach(child => child.checkVisibility());
+			document.body.style.fontSize = "14px";
+			window.visibility = children.map(child => child.checkVisibility());
+		</script>`)}`);
+		assert.deepEqual(await window.webContents.executeJavaScript("window.visibility"), [true, true, true]);
+		process.stdout.write("visibility checks inside skipped size containers keep the page alive\n");
+	} finally {
+		window.destroy();
+	}
+}
+
 async function run(): Promise<void> {
 	await app.whenReady();
 	const fixture = await readFile(fixturePath, "utf8");
@@ -232,6 +255,7 @@ async function run(): Promise<void> {
 
 	const window = new BrowserWindow({ show: true, width: 800, height: 600 });
 	await testCancelledTrustedClick();
+	await testVisibilityCheckInSkippedContainer();
 	// Initialize the owning window before attaching a WebContentsView. On
 	// Windows and Xvfb, a never-navigated BrowserWindow can leave the child
 	// renderer unscheduled even though the native view is marked visible.
