@@ -345,6 +345,29 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(cloud.updateAgentAccount).toHaveBeenLastCalledWith("a-3", { name: "Key" });
 	});
 
+	it("closes an open login when Cloud withdraws the agent and keeps saved accounts removable", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = (withdrawn: boolean) => (
+			<QueryClientProvider client={client}>
+				<TooltipProvider><CloudAgentAccountsPanel agent="codex" addFirst withdrawn={withdrawn} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(panel(false));
+		await screen.findByText("work@example.com");
+		expect(screen.getByRole("button", { name: "Add account" })).toBeEnabled();
+		await user.click(within(row("a-1")).getByRole("button", { name: "Sign in again" }));
+		expect(screen.getByTestId("cloud-harness-login")).toBeVisible();
+
+		rerender(panel(true));
+		expect(screen.getByText(/no longer offers Codex/)).toBeVisible();
+		expect(screen.queryByTestId("cloud-harness-login")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
+		expect(screen.queryAllByRole("button", { name: "Sign in again" })).toHaveLength(0);
+		expect(within(row("a-1")).getByRole("button", { name: "Remove account" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+	});
+
 	it("opens on adding an account while the agent has none", async () => {
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [] });
 		renderPanel(true);
