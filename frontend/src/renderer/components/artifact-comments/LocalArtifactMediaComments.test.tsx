@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, useState, type ReactElement, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
+import { useArtifactCommentQueue, type ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { forgetMediaPlayback } from "../../lib/media-playback";
 import { imageCommentAnchor, videoCommentAnchor } from "../../../shared/artifact-comments";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
@@ -168,6 +168,59 @@ describe("LocalArtifactMediaComments", () => {
 		expect(marker).toHaveTextContent("1+");
 		await userEvent.click(marker);
 		expect(within(await screen.findByTestId("local-thread-card")).getByText("Later moment")).toBeInTheDocument();
+	});
+
+	it("indexes the full mixed queue and rebuilds the shared marker after resolving or removing notes", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
+		vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(20);
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+		vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+		const key = artifactCommentsKey("sess-1", "clip.mp4");
+		const owner = { sessionId: "sess-1", path: "clip.mp4", name: "clip.mp4" };
+		const anchor = videoCommentAnchor(9);
+		const fileId = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "file" }, body: "File note" })!;
+		const firstId = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor }, body: "First" })!;
+		const otherId = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "file" }, body: "Another file note" })!;
+		const secondId = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor }, body: "Second" })!;
+		render(<TooltipProvider><VideoView /></TooltipProvider>);
+		act(() => { document.querySelector("video")!.dispatchEvent(new Event("loadedmetadata")); });
+
+		const marker = await screen.findByRole("button", { name: "Annotation 2+" });
+		await userEvent.click(marker);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("First")).toBeInTheDocument();
+		await userEvent.click(marker);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Second")).toBeInTheDocument();
+		await userEvent.click(marker);
+		await waitFor(() => expect(screen.queryByTestId("local-thread-card")).not.toBeInTheDocument());
+
+		act(() => useArtifactCommentsStore.getState().setThreadResolved(key, firstId, true));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Annotation 3" })).toHaveTextContent("3"));
+		let addedId = "";
+		act(() => { addedId = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor }, body: "Third" })!; });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Annotation 3+" })).toHaveTextContent("3+"));
+		act(() => useArtifactCommentsStore.getState().deleteThread(key, secondId));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Annotation 3" })).toHaveTextContent("3"));
+		act(() => useArtifactCommentsStore.getState().deleteThread(key, addedId));
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Annotation 3" })).not.toBeInTheDocument());
+		expect(useArtifactCommentsStore.getState().pending[key]?.threads?.some((thread) => thread.id === fileId || thread.id === otherId)).toBe(true);
+	});
+
+	it("numbers a shared anchor across the published-then-local queue without counting file notes as anchors", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
+		vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(20);
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+		vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+		const anchor = videoCommentAnchor(9);
+		const comments: ArtifactCommentQueue["comments"] = [
+			{ id: "published-file", place: { kind: "file" }, feedback: "Published file note", createdAt: "2026-01-01T00:00:00.000Z" },
+			{ id: "published-media", place: { kind: "media", anchor }, feedback: "Published marker", createdAt: "2026-01-02T00:00:00.000Z" },
+			{ id: "local-file", place: { kind: "file" }, feedback: "Local file note", createdAt: "2026-01-03T00:00:00.000Z" },
+			{ id: "local-media", place: { kind: "media", anchor }, feedback: "Local marker", createdAt: "2026-01-04T00:00:00.000Z" },
+		];
+		const queue = { key: artifactCommentsKey("sess-1", "clip.mp4"), canSend: true, comments, addAt: vi.fn(), noFeedback: false } as ArtifactCommentQueue;
+		render(<TooltipProvider><LocalArtifactMediaComments kind="video" queue={queue} src="https://files.test/clip.mp4" title="clip.mp4" /></TooltipProvider>);
+		act(() => { document.querySelector("video")!.dispatchEvent(new Event("loadedmetadata")); });
+		expect(await screen.findByRole("button", { name: "Annotation 2+" })).toHaveTextContent("2+");
 	});
 });
 

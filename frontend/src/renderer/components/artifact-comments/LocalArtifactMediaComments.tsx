@@ -71,6 +71,17 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 		return () => setDrawn?.(false);
 	}, [setDrawn]);
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
+	const noteIndexByAnchor = useMemo(() => {
+		const index = new Map<string, { firstIndex: number; count: number }>();
+		comments.forEach((comment, firstIndex) => {
+			if (comment.place.kind !== "media") return;
+			const anchorKey = artifactCommentAnchorKey(comment.place.anchor);
+			const entry = index.get(anchorKey);
+			if (entry) entry.count += 1;
+			else index.set(anchorKey, { firstIndex, count: 1 });
+		});
+		return index;
+	}, [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
 	// A box left open on a file that no longer takes new comments closes.
 	if (picked && noFeedback) setPicked(null);
@@ -209,8 +220,8 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 				src={src}
 				pinText={(anchorKey) => {
 					// The thread's number among the open threads, as the file's thread list shows it, with a + when more share the point.
-					const here = atAnchors([anchorKey]);
-					return here.length > 0 ? `${comments.indexOf(here[0]!) + 1}${here.length > 1 ? "+" : ""}` : undefined;
+					const note = noteIndexByAnchor.get(anchorKey);
+					return note ? `${note.firstIndex + 1}${note.count > 1 ? "+" : ""}` : undefined;
 				}}
 				threads={threads}
 				title={title}
