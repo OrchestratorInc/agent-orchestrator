@@ -1,21 +1,28 @@
 import { useEffect, useState } from "react";
 import { AccessibilityInfo, Platform } from "react-native";
+import { loadAccount } from "./account";
 import { ApiError, pingServer } from "./api";
 import { DEFAULT_CONFIG, saveConfig, type ServerConfig } from "./config";
 import { configForEndpoint } from "./connect";
 import { manualAddressError, resolveManualAddress } from "./connectionFields";
 import { classifyConnectionFailure, describeConnectionFailure, isLocalNetworkHost } from "./connectionError";
 import { probeEndpoint, probeIdentity } from "./connectRuntime";
+import { MACHINE_CHANGED, MachineSaveError } from "./environmentEditor";
 import { haptics } from "./haptics";
-import { renameHost, saveHost, setActiveHost, type Host } from "./hosts";
+import { renameHeldHost, saveHeldHost, saveHost, setActiveHost, type Host } from "./hosts";
 import { isPairingSecret } from "./deviceToken";
 import { pairThisDevice } from "./deviceTokenRuntime";
 import { setLocalNetworkConfirmed } from "./localNetworkStore";
 import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
+import { isTimeoutError } from "./request";
 
 export type ManualConnectProps = {
-	onConnected: () => void;
+	/**
+	 * A new pairing passes the connection it made (with the machine's id when
+	 * it said one), for whatever follows a pairing; an edit passes nothing.
+	 */
+	onConnected: (connection?: ServerConfig) => void;
 	/** Told when a connect or save starts and ends, so the route can hold its sheet. */
 	onBusyChange?: (busy: boolean) => void;
 	editingHost?: Host;
@@ -64,12 +71,14 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 		setFailure(null);
 		const target = { ...cfg, host: address.host, httpPort: address.port, secure: address.secure };
 		try {
+			const accountId = (await loadAccount().catch(() => null))?.id;
 			if (editingHost) {
+				const written = (id: string | null) => { if (id === null) throw new MachineSaveError(MACHINE_CHANGED, "host"); };
 				await persistManualHostEdit(editingHost, cfg, machineName, editingEndpointIndex, {
 					probe: (endpoint) => probeEndpoint(endpoint, new AbortController().signal),
 					ping: pingServer,
-					saveHost,
-					renameHost,
+					saveHost: async (edited) => written(await saveHeldHost(editingHost, edited, accountId)),
+					renameHost: async (_id, name) => written(await renameHeldHost(editingHost, name, accountId)),
 					pair: (config) => pairThisDevice(config, { fresh: true }),
 				});
 				if (isLocalNetworkHost(target.host)) void setLocalNetworkConfirmed();
@@ -80,7 +89,15 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 			// Identity is public; reject unsupported hosts before presenting a password.
 			let hostId = "";
 			try { hostId = await probeIdentity(target); }
-			catch (error) { if (error instanceof IncompatibleHostVersionError) throw error; }
+			catch (error) {
+				if (error instanceof IncompatibleHostVersionError) throw error;
+				// Nothing answered at that address within the slow-link bound. The
+				// pairing and password checks below go to the same address and would
+				// each wait as long again, about half a minute in all, to end in the
+				// same "reached nothing". An address that answered with an error (an
+				// older daemon without /identity) still goes on to them.
+				if (isTimeoutError(error)) throw error;
+			}
 			// Verify BEFORE persisting. pingServer takes the config it is handed, so
 			// nothing needs to be saved to test it — and saving first would leave
 			// known-bad credentials on disk. The background poller retries every 8s,
@@ -108,9 +125,9 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 				identity: async () => hostId,
 				saveHost,
 				setActiveHost,
-			}, machineName, fallbackToken);
+			}, machineName, fallbackToken, accountId);
 			haptics.success();
-			onConnected();
+			onConnected(hostId ? { ...connection, hostId } : connection);
 		} catch (e) {
 			haptics.warning();
 			const failed = connectFailure(e, target, Boolean(editingHost));
@@ -148,7 +165,7 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 
 /** Why a connect or save failed, in words, against the field it is about. */
 function connectFailure(error: unknown, target: ServerConfig, editing: boolean): ManualConnectFailure {
-	if (error instanceof DifferentMachineError || error instanceof AccountManagedHostError) {
+	if (error instanceof DifferentMachineError || error instanceof AccountManagedHostError || error instanceof MachineSaveError) {
 		return { message: error.message, field: "host", showLocalNetworkHint: false };
 	}
 	const status = error instanceof IncompatibleHostVersionError ? 426 : error instanceof ApiError ? error.status : undefined;
@@ -159,8 +176,14 @@ function connectFailure(error: unknown, target: ServerConfig, editing: boolean):
 		platform: Platform.OS,
 		secure: target.secure,
 	});
+	// The shared rejection copy is about a pairing the machine dropped ("It was
+	// removed from that machine…"). Typed into a new pairing, the likelier cause
+	// is a mistyped code, which is fixed by checking it, not by a new scan.
+	const rejected = editing
+		? "That code or password was rejected. Get a new code and try again."
+		: "That code or password didn't match. Check it under Settings → Connect Mobile on your computer.";
 	return {
-		message: editing && kind === "auth" ? "That code or password was rejected. Get a new code and try again." : copy.message,
+		message: kind === "auth" ? rejected : copy.message,
 		field: kind === "auth" ? "password" : "host",
 		showLocalNetworkHint: copy.showLocalNetworkHint,
 	};

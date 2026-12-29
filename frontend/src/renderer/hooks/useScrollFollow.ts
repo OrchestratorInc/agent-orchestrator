@@ -25,13 +25,13 @@ const FLIGHT_MAX_MS = 1500;
  */
 const cannotAnimate = () => import.meta.env.MODE === "test";
 
-/** `deliberate`: the reader asked for it (glideToEnd: a send, Jump to latest), not automatic follow. */
+/** `deliberate`: the reader asked for it (Jump to latest), not automatic follow. */
 type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean };
 
 /**
  * Moves a scroll viewport toward its end without snapping and without stutter.
  *
- * Large moves (a send, Jump to latest, a big append) use the browser's native
+ * Large moves (Jump to latest, a big append) use the browser's native
  * smooth scroll, which Chromium animates on the compositor, so it keeps moving
  * while the main thread is busy committing. Small streamed growth is followed with
  * instant writes. No glide covers more than a screen: an automatic follow that far
@@ -42,7 +42,14 @@ type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean }
  * would sit still and only play once the reader is back, gliding them down
  * through content that arrived while they were away.
  */
-export function useScrollFollow(getNode: () => HTMLElement | null) {
+export function useScrollFollow(
+	getNode: () => HTMLElement | null,
+	/**
+	 * Every move is an instant write, a send and Jump to latest included. A chat of
+	 * bubbles has no motion: each message lands in place and the view stays on it.
+	 */
+	instantGrowth = false,
+) {
 	const reducedMotion = useReducedMotion();
 	const snap = useRef(false);
 	snap.current = cannotAnimate() || Boolean(reducedMotion);
@@ -63,11 +70,11 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 		node.scrollTop = top;
 		lastWritten.current = node.scrollTop;
 	};
-	// Re-aiming keeps the flight's origin; only glideToEnd starts a deliberate one.
+	// Re-aiming keeps the flight's origin; only scrollToEnd starts a deliberate one.
 	const smoothTo = (node: HTMLElement, top: number, deliberate = flight.current?.deliberate ?? false) => {
 		// No long rides. Content that moved the end more than a screen away lands at
 		// once: the reader following it is kept at the end, not animated through it.
-		// A reader who asked to go there (a send from far up, Jump to latest) cuts to
+		// A reader who asked to go there (Jump to latest) cuts to
 		// a screen short of it and glides the rest, one short move down to it.
 		const longest = Math.max(node.clientHeight, FOLLOW_INSTANT_PX);
 		const distance = top - node.scrollTop;
@@ -123,7 +130,7 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 	/** True while a smooth scroll we started is still in flight. */
 	const isFlying = useCallback(() => flying(), []);
 
-	/** True while a glide the reader asked for (send, Jump to latest) is in flight. */
+	/** True while a glide the reader asked for (Jump to latest) is in flight. */
 	const isGliding = useCallback(() => flying() && flight.current!.deliberate, []);
 
 	/** True when a scroll event at `top` was caused by one of our writes or animations. */
@@ -160,30 +167,30 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 		}
 		const gap = end - node.scrollTop;
 		if (gap <= SETTLE_PX) return;
-		if (gap <= FOLLOW_INSTANT_PX) write(node, end);
+		if (gap <= FOLLOW_INSTANT_PX || instantGrowth) write(node, end);
 		else smoothTo(node, end);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 	const followEndRef = useRef(followEnd);
 	followEndRef.current = followEnd;
 
-	const glideToEnd = useCallback(() => {
+	const scrollToEnd = useCallback((behavior: "instant" | "smooth") => {
 		const node = getNode();
 		if (!node) return;
 		// A deliberate jump (send, Jump to latest) overrides any pending wheel hold.
 		holdUntil.current = 0;
-		if (instant()) {
+		if (behavior === "instant" || instant() || instantGrowth) {
 			flight.current = null;
 			write(node, node.scrollHeight);
 			return;
 		}
 		smoothTo(node, endOf(node), true);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 
 	/**
 	 * Re-issue the smooth scroll in flight at the current end. Call after an instant
 	 * write elsewhere would have cancelled it (the browser aborts a smooth scroll on
 	 * any instant programmatic scroll). Small moves of the end are left to the
-	 * landing: restarting replays the ease-in, so a send laying out its new turn
+	 * landing: restarting replays the ease-in, so a turn growing as it streams
 	 * would crawl instead of gliding.
 	 */
 	const reaim = useCallback(() => {
@@ -242,5 +249,5 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 		flight.current = null;
 	}, []);
 
-	return { glideToEnd, followEnd, cancel, hold, markWritten, isOwnScroll, isFlying, isGliding, reaim, shift, endFlight };
+	return { scrollToEnd, followEnd, cancel, hold, markWritten, isOwnScroll, isFlying, isGliding, reaim, shift, endFlight };
 }

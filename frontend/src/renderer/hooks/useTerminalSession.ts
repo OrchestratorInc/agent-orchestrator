@@ -19,6 +19,7 @@ import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
 import { createTerminalMux, muxUrlFromApiBase, type TerminalMux, type TerminalOpenedInfo } from "../lib/terminal-mux";
+import { STALL_REBUILD_COOLDOWN_MS, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "./useShellTerminals";
@@ -108,6 +109,8 @@ export type UseTerminalSessionOptions = {
 	 * source and the session-specific side effects differ.
 	 */
 	shellTerminalHandleId?: string;
+	/** A shell tab whose handle is still being created: queue input, do not connect. */
+	awaitingHandle?: boolean;
 };
 
 const RETRY_BASE_MS = 500;
@@ -169,12 +172,21 @@ const REPLAY_TAIL_CAP_MS = 750;
 // parser task. Real replays are far below this; only a pathological stream trips
 // it, and tripping it ends only the coalesced phase: later bytes still render
 // behind the cover until the tail settles.
-const REPLAY_MAX_BYTES = 1024 * 1024;
+export const REPLAY_MAX_BYTES = 1024 * 1024;
 // A replay below the byte ceiling can still be large enough to monopolize the
 // renderer in one xterm parser task. Feed it in bounded writes behind the same
 // cover and yield between them; the user still sees one final reveal while
 // fullscreen/window input remains responsive.
-const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
+export const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
+// Deadline on outstanding write accounting. Every decrement of
+// pendingReplayWrites lives inside a write callback, so a callback that never
+// arrives — a renderer addon that swallows it, a throw on the way in — leaves
+// the counter positive forever. That is not a cosmetic stall: while it is
+// positive every later PTY frame queues instead of reaching xterm and the
+// cover never lifts, so a healthy session shows a dead pane. Recover silently
+// rather than surfacing an error; the cost of a false trip is one imperfect
+// redraw, and the cost of no deadline is the black pane.
+export const REPLAY_WRITE_DEADLINE_MS = 2_000;
 // Cover-only grace on the first replay byte. A pane that has produced NOTHING
 // has no walk to hide, so holding the cover to the cap just shows a blank
 // overlay — and past the pane's label delay (REPLAY_COVER_LABEL_MS in
@@ -189,6 +201,10 @@ const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
 // copyOut, so the first byte is imminent but not instant, and a value near
 // QUIET_MS would uncover panes that were about to draw.
 const REPLAY_FIRST_BYTE_MS = 250;
+// Type-ahead held until the PTY accepts writes; sent as one frame so the daemon admits one write.
+export const EARLY_INPUT_MAX_BYTES = 16 * 1024;
+const EARLY_INPUT_SOURCES: ReadonlySet<TerminalUserInputSource> = new Set(["keyboard", "paste", "composition", "shortcut"]);
+const inputEncoder = new TextEncoder();
 
 function defaultCreateMux(): TerminalMux {
 	// Resolved per connect, not per hook: a daemon restart can change the port.
@@ -258,6 +274,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		replayTailCapTimer: null as ReturnType<typeof setTimeout> | null,
 		replayTailPending: false,
 		queuedProtocolInputs: [] as string[],
+		earlyInput: "",
+		earlyInputBytes: 0,
+		acceptsEarlyInput: false,
+		deliverInput: null as ((data: string, source: TerminalUserInputSource) => boolean) | null,
+		inputSubscription: null as { terminal: AttachableTerminal; dispose: () => void } | null,
 		// The current attachment's flush, published so teardown can land buffered
 		// bytes instead of discarding them (the closure lives inside connect).
 		flushReplay: null as ((preserveBeforeTeardown?: boolean) => void) | null,
@@ -282,6 +303,35 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		}
 		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sessionRef.current?.hostId) });
 	}, [queryClient]);
+
+	const clearEarlyInput = useCallback(() => {
+		const r = runtime.current;
+		r.earlyInput = "";
+		r.earlyInputBytes = 0;
+	}, []);
+
+	const stopEarlyInput = useCallback(() => {
+		runtime.current.acceptsEarlyInput = false;
+		clearEarlyInput();
+	}, [clearEarlyInput]);
+
+	const routeUserInput = useCallback((data: string, source: TerminalUserInputSource) => {
+		const r = runtime.current;
+		if (r.inputReady && r.deliverInput) return r.deliverInput(data, source);
+		if (source === "protocol") {
+			if (!r.mux) return false;
+			r.queuedProtocolInputs.push(data);
+			return true;
+		}
+		if (optionsRef.current.inputDisabled || optionsRef.current.isVisible === false) return false;
+		if (!EARLY_INPUT_SOURCES.has(source)) return false;
+		if (!r.acceptsEarlyInput) return false;
+		const bytes = inputEncoder.encode(data).length;
+		if (r.earlyInputBytes + bytes > EARLY_INPUT_MAX_BYTES) return false;
+		r.earlyInput += data;
+		r.earlyInputBytes += bytes;
+		return true;
+	}, []);
 
 	const clearReplayTimers = useCallback(() => {
 		const r = runtime.current;
@@ -337,6 +387,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.openTimer = null;
 		}
 		r.inputReady = false;
+		r.deliverInput = null;
 		if (r.mux && r.handle) {
 			r.mux.close(r.handle);
 		}
@@ -390,6 +441,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 					"Terminal ticket issued but the WebSocket cannot connect. " +
 						"Check proxy, firewall, or CSP settings.",
 				);
+				stopEarlyInput();
 				transition("error");
 				return;
 			}
@@ -408,7 +460,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.retryTimer = null;
 			connectRef.current();
 		}, delay);
-	}, [transition]);
+	}, [stopEarlyInput, transition]);
 
 	const connect = useCallback(() => {
 		const r = runtime.current;
@@ -422,6 +474,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const generation = r.generation + 1;
 		r.generation = generation;
 		r.inputReady = false;
+		r.acceptsEarlyInput = true;
 		teardownMux();
 
 		const baseMux = (optionsRef.current.createMux ?? defaultCreateMux)();
@@ -456,6 +509,36 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		let liveChunks: Uint8Array[] = [];
 		let liveBytes = 0;
 		let liveWriteInFlight = false;
+		// One no-progress bound owns pane recovery: when the deadline fires, the
+		// write queue is wedged (a synchronous parser throw in xterm's WriteBuffer
+		// stops the rescheduling loop) or the callback is lost — in-place recovery
+		// cannot draw into either, so the pane is rebuilt on a fresh xterm, which
+		// re-replays history. Keyed by the handle this attachment writes to (a
+		// shell carries no session; only the terminal that stalled is replaced).
+		// A rebuild refused by the store's cooldown is retried after the cooldown:
+		// no deadline re-arms while the write it bounded is still in flight, so
+		// without the retry a refused rebuild would cancel recovery instead of
+		// delaying it. The retry is one cooldown after the refusal, which always
+		// lands outside the window (it is measured from the last rebuild). Cleared
+		// on teardown, success and supersession.
+		let stallRetryTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearStallRetryTimer = () => {
+			if (stallRetryTimer === null) return;
+			clearTimeout(stallRetryTimer);
+			stallRetryTimer = null;
+		};
+		const rebuildStalledPane = (what: string) => {
+			clearStallRetryTimer();
+			if (useTerminalResetStore.getState().rebuildForWriteStall(handle)) {
+				console.warn(`[terminal] write made no progress (${what}); rebuilding the terminal pane`);
+				return;
+			}
+			stallRetryTimer = setTimeout(() => {
+				stallRetryTimer = null;
+				if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+				rebuildStalledPane(what);
+			}, STALL_REBUILD_COOLDOWN_MS);
+		};
 		const takeLiveBatch = (): Uint8Array | null => {
 			if (liveChunks.length === 0) return null;
 			let batch = liveChunks[0]!;
@@ -471,12 +554,41 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			liveBytes = 0;
 			return batch;
 		};
+		// The live writer holds one write in flight, flag cleared only in the
+		// callback. A callback that never arrives would strand the flag and freeze
+		// the pane, so the same no-progress deadline bounds it: tripping means the
+		// pane is rebuilt, and this attachment never writes again.
+		let liveWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearLiveWriteDeadline = () => {
+			if (liveWriteDeadlineTimer === null) return;
+			clearTimeout(liveWriteDeadlineTimer);
+			liveWriteDeadlineTimer = null;
+		};
+		const tripLiveWriteDeadline = () => {
+			liveWriteDeadlineTimer = null;
+			if (!isCurrentAttachment(generation, handle, mux)) return;
+			// A hidden window throttles xterm's timer-driven parse chunks, so a
+			// large burst can exceed the bound without being stuck: re-arm and let
+			// progress (or a repeat trip once visible) decide.
+			if (document.hidden) {
+				armLiveWriteDeadline();
+				return;
+			}
+			console.warn("[terminal] live write made no progress; rebuilding the terminal pane");
+			rebuildStalledPane("live");
+		};
+		const armLiveWriteDeadline = () => {
+			clearLiveWriteDeadline();
+			liveWriteDeadlineTimer = setTimeout(tripLiveWriteDeadline, REPLAY_WRITE_DEADLINE_MS);
+		};
 		const writeLiveBatch = () => {
 			const batch = takeLiveBatch();
 			if (!batch) return;
 			liveWriteInFlight = true;
-			terminal.write(batch, () => {
+			armLiveWriteDeadline();
+			writeToTerminal(batch, () => {
 				liveWriteInFlight = false;
+				clearLiveWriteDeadline();
 				if (isCurrentAttachment(generation, handle, mux)) writeLiveBatch();
 			});
 		};
@@ -489,7 +601,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// write that must follow it.
 		const drainLiveOutput = () => {
 			const batch = takeLiveBatch();
-			if (batch) terminal.write(batch);
+			if (batch) writeToTerminal(batch);
 		};
 
 		let pendingReplayWrites = 0;
@@ -502,6 +614,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		let replayBatchTimer: ReturnType<typeof setTimeout> | null = null;
 		let replayBatchDone: (() => void) | null = null;
 		let replayWritesPreserved = false;
+		let replayWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 		// Only a newly created handle can have live initial output. Component
 		// mounts, including the first mount after app startup, can replay history.
 		const initialWriteSource: TerminalWriteSource = consumeFreshTerminalHandle(handle) ? "live" : "replay";
@@ -509,6 +622,59 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const boundarySubscribed = typeof mux.onReplayEnd === "function";
 		let replayBoundaryPending = false;
 		let replayRevealedAtBoundary = false;
+
+		// Every decrement of pendingReplayWrites sits inside a write callback, and
+		// each of those callbacks returns early when the attachment has been
+		// superseded. Route the counter through these two helpers so no site can
+		// raise it without arming the deadline that bounds it.
+		// The terminal handle is supplied by the owner, so this hook cannot assume
+		// its write is guarded. Absorb a synchronous throw so it cannot unwind
+		// through the replay, but leave the callback unspent: a rejected chunk is
+		// no progress, and the write's own deadline counts it as a stall exactly
+		// like a callback that never arrives.
+		const writeToTerminal = (bytes: Uint8Array, done?: () => void, source?: TerminalWriteSource) => {
+			try {
+				terminal.write(bytes, done, source);
+			} catch (error) {
+				// The chunk is already lost; the warn is the only trace of what threw.
+				console.warn("[terminal] write threw before xterm accepted the chunk", error);
+			}
+		};
+		const clearReplayWriteDeadline = () => {
+			if (replayWriteDeadlineTimer === null) return;
+			clearTimeout(replayWriteDeadlineTimer);
+			replayWriteDeadlineTimer = null;
+		};
+		// Clear and re-arm the stall bound. It measures time since the last write
+		// made progress, not the replay's total age: a healthy 1 MiB scrollback
+		// on a cold machine takes longer than the bound end to end, and a rebuild
+		// would cut it short for no reason.
+		const tripReplayWriteDeadline = () => {
+			replayWriteDeadlineTimer = null;
+			// Detaching (a session switch) supersedes the attachment; the deadline
+			// must not rebuild a pane this attachment no longer owns.
+			if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+			// A hidden window throttles xterm's timer-driven parse chunks, so a
+			// large burst can exceed the bound without being stuck: re-arm and let
+			// progress (or a repeat trip once visible) decide.
+			if (document.hidden) {
+				armReplayWriteDeadline();
+				return;
+			}
+			rebuildStalledPane("replay");
+		};
+		const armReplayWriteDeadline = () => {
+			clearReplayWriteDeadline();
+			replayWriteDeadlineTimer = setTimeout(tripReplayWriteDeadline, REPLAY_WRITE_DEADLINE_MS);
+		};
+		const beginReplayWrite = () => {
+			pendingReplayWrites += 1;
+			if (replayWriteDeadlineTimer === null) armReplayWriteDeadline();
+		};
+		const endReplayWrite = () => {
+			pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+			if (pendingReplayWrites === 0) clearReplayWriteDeadline();
+		};
 
 		// Reveal only after xterm has parsed the coalesced replay and any late tail
 		// frames have gone quiet. The tail itself streams straight into xterm behind
@@ -565,9 +731,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				const end = Math.min(current.length, replayBatchOffset + REPLAY_WRITE_BATCH_BYTES);
 				const batch = current.subarray(replayBatchOffset, end);
 				replayBatchOffset = end;
-				terminal.write(batch, () => {
+				writeToTerminal(batch, () => {
 					if (replayWritesPreserved) return;
 					if (!isCurrentAttachment(generation, handle, mux)) return;
+					// A parsed batch is progress: the deadline restarts from here, so
+					// it only fires when parsing is genuinely stalled.
+					armReplayWriteDeadline();
 					if (replayBatchOffset >= current.length) {
 						const finished = replayBatchDone;
 						replayBatchBytes = null;
@@ -581,6 +750,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			};
 			writeNext();
 		};
+
 		const preservePendingReplayWrites = () => {
 			if (replayWritesPreserved) return;
 			replayWritesPreserved = true;
@@ -591,13 +761,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			if (replayBatchBytes && replayBatchOffset < replayBatchBytes.length) {
 				// The current batch is already in xterm's queue. Queue the remainder in
 				// one call before dispose so it cannot be overtaken or discarded.
-				terminal.write(replayBatchBytes.subarray(replayBatchOffset), undefined, initialWriteSource);
+				writeToTerminal(replayBatchBytes.subarray(replayBatchOffset), undefined, initialWriteSource);
 			}
 			replayBatchBytes = null;
 			replayBatchOffset = 0;
 			replayBatchDone = null;
 			for (const queued of postReplayWriteQueue) {
-				if (queued !== "reveal") terminal.write(queued.bytes, undefined, initialWriteSource);
+				// Teardown keeps the wire order and the history classification;
+				// a boundary reveal is moot once the pane is going away.
+				if (queued !== "reveal") writeToTerminal(queued.bytes, undefined, initialWriteSource);
 			}
 			postReplayWriteQueue.length = 0;
 			postReplayWriteActive = false;
@@ -653,12 +825,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				return;
 			}
 			postReplayWriteActive = true;
-			pendingReplayWrites += 1;
-			terminal.write(next.bytes, () => {
+			beginReplayWrite();
+			writeToTerminal(next.bytes, () => {
 				if (replayWritesPreserved) return;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				postReplayWriteActive = false;
-				pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+				endReplayWrite();
 				drainPostReplayWrites();
 			}, next.source);
 		};
@@ -723,14 +895,14 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				offset += chunk.length;
 			}
 			if (preserveBeforeTeardown) {
-				terminal.write(replay, undefined, initialWriteSource);
+				writeToTerminal(replay, undefined, initialWriteSource);
 				preservePendingReplayWrites();
 				return;
 			}
-			pendingReplayWrites += 1;
+			beginReplayWrite();
 			writeReplayBatches(replay, () => {
 				if (!isCurrentAttachment(generation, handle, mux)) return;
-				pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+				endReplayWrite();
 				drainPostReplayWrites();
 			});
 		};
@@ -774,6 +946,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				writeLiveOutput(bytes);
 			}),
 			drainLiveOutput,
+			// Teardown clears the write deadlines and the stall-retry too: after
+			// detach every later callback returns early, so nothing else would
+			// clear them, and firing would rebuild a pane this attachment no
+			// longer owns.
+			clearReplayWriteDeadline,
+			clearLiveWriteDeadline,
+			clearStallRetryTimer,
 			mux.onOpened(handle, (info?: TerminalOpenedInfo) => {
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);
@@ -786,7 +965,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				setHasAttached(true);
 				transition("attached");
 				terminal.notifyCursorColorScheme();
-				flushQueuedProtocolInputs();
+				flushQueuedInput();
 				// Bound the gate from here: the daemon fires onOpen from setPTY and
 				// starts copyOut immediately after, so the replay is imminent and
 				// the cap now measures the burst rather than the connect handshake.
@@ -813,6 +992,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);
 				r.inputReady = false;
+				stopEarlyInput();
 				// Land whatever was buffered before the notice, and lift the cover:
 				// a pane that exits mid-replay must never be left behind it.
 				flushReplay(false, true);
@@ -827,6 +1007,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);
 				r.inputReady = false;
+				stopEarlyInput();
 				flushReplay(false, true);
 				terminal.writeln(`\r\n\x1b[2m[terminal error] ${message}\x1b[0m`);
 				setError(message);
@@ -860,28 +1041,26 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			}),
 		);
 		if (mux.onReplayEnd) r.disposers.push(mux.onReplayEnd(handle, onReplayBoundary));
-		const flushQueuedProtocolInputs = () => {
+		// Keeps the replay gate: the PTY echoes type-ahead after the replay, which reveals it.
+		const flushQueuedInput = () => {
 			if (!isCurrentAttachment(generation, handle, mux) || !r.inputReady) return;
-			for (const queued of r.queuedProtocolInputs) {
-				mux.sendInput(handle, queued);
-			}
+			const typed = optionsRef.current.inputDisabled || optionsRef.current.isVisible === false ? "" : r.earlyInput;
+			const queued = r.queuedProtocolInputs.join("") + typed;
 			r.queuedProtocolInputs = [];
+			clearEarlyInput();
+			if (!queued) return;
+			const current = sessionRef.current;
+			if (typed && current) recordDirectWorkerInteraction(current.id, "terminal", current.kind, current.hostId);
+			mux.sendInput(handle, queued);
 		};
-		const input = terminal.onUserInput((data, source) => {
+		r.deliverInput = (data, source) => {
 			if (!isCurrentAttachment(generation, handle, mux)) {
 				return false;
 			}
 			// Protocol replies must bypass visibility and ownership gates so hidden panes stay connected.
 			if (source === "protocol") {
-				if (!r.inputReady) {
-					r.queuedProtocolInputs.push(data);
-					return true;
-				}
 				mux.sendInput(handle, data);
 				return true;
-			}
-			if (!r.inputReady) {
-				return false;
 			}
 			// Agent color-scheme bytes are not human input — forwarding them must not
 			// flush the replay gate or reveal the tail (that was the theme-toggle jank).
@@ -906,7 +1085,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			if (session) recordDirectWorkerInteraction(session.id, "terminal", session.kind, session.hostId);
 			mux.sendInput(handle, data);
 			return true;
-		});
+		};
 		// xterm only fires onResize when the grid actually changed. Publish that
 		// grid immediately so a separator drag resizes the program while the
 		// handle is still moving. The last published grid is checked because a
@@ -919,10 +1098,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			mux.resize(handle, cols, rows);
 			r.lastPublishedGrid = { cols, rows };
 		});
-		r.disposers.push(
-			() => input.dispose(),
-			() => resize.dispose(),
-		);
+		r.disposers.push(() => resize.dispose());
 
 		// Open the replay gate before the pane can produce any output. It cannot
 		// wait for `opened`: the daemon fires onOpen from setPTY and only then
@@ -988,11 +1164,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			}, OPEN_TIMEOUT_MS);
 		}
 	}, [
+		clearEarlyInput,
 		clearOpenTimer,
 		clearReplayTimers,
 		invalidateWorkspaces,
 		isCurrentAttachment,
 		scheduleReattach,
+		stopEarlyInput,
 		teardownMux,
 		transition,
 	]);
@@ -1002,10 +1180,28 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 	 * Bind a terminal to the current session's PTY. Call once the terminal is
 	 * opened (and fitted); returns the detach function for effect cleanup.
 	 */
+	/** Queue the terminal's input from mount, while activation is still settling its fit. */
+	const captureInput = useCallback(
+		(terminal: AttachableTerminal) => {
+			const r = runtime.current;
+			if (r.inputSubscription?.terminal !== terminal) {
+				r.inputSubscription?.dispose();
+				clearEarlyInput();
+				const subscription = terminal.onUserInput(routeUserInput);
+				r.inputSubscription = { terminal, dispose: () => subscription.dispose() };
+			}
+			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
+			r.acceptsEarlyInput = Boolean(handle) || optionsRef.current.awaitingHandle === true;
+			if (!r.acceptsEarlyInput) clearEarlyInput();
+		},
+		[clearEarlyInput, routeUserInput],
+	);
+
 	const attach = useCallback(
 		(terminal: AttachableTerminal) => {
 			const r = runtime.current;
 			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
+			captureInput(terminal);
 			r.terminal = terminal;
 			r.handle = handle;
 			r.detached = false;
@@ -1046,7 +1242,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				transition("idle");
 			};
 		},
-		[connect, teardownMux, transition],
+		[captureInput, connect, teardownMux, transition],
 	);
 
 	// Publish the retained terminal's positive grid only after activation has
@@ -1107,8 +1303,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 
 	const isVisible = options.isVisible !== false;
 	useLayoutEffect(() => {
-		if (!isVisible) parkOffScreen();
-	}, [isVisible, parkOffScreen]);
+		if (isVisible) return;
+		clearEarlyInput();
+		parkOffScreen();
+	}, [clearEarlyInput, isVisible, parkOffScreen]);
+
+	const inputDisabled = options.inputDisabled === true;
+	useLayoutEffect(() => {
+		if (inputDisabled) clearEarlyInput();
+	}, [clearEarlyInput, inputDisabled]);
 
 	// A hidden or minimised window takes its active pane off screen as well.
 	useEffect(() => {
@@ -1162,6 +1365,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.detached = true;
 			r.inputReady = false;
 			teardownMux();
+			r.inputSubscription?.dispose();
+			r.inputSubscription = null;
 		},
 		[teardownMux],
 	);
@@ -1171,5 +1376,5 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		runtime.current.terminal?.notifyCursorColorScheme();
 	}, [replaySettled]);
 
-	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize };
+	return { attach, captureInput, state, error, replaySettled, hasAttached, syncVisibleSize };
 }

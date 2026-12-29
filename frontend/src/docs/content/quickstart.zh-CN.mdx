@@ -33,7 +33,9 @@ translatedFrom: 3c3d3a6282e6
 <span id="add-the-repository" />
 ### 添加仓库
 
-打开 Orchestrator，选择 **Add project**，然后选择本地仓库。桌面应用会登记该仓库，并保持原来的检出目录不变。
+打开 Orchestrator，选择 **New project**，再选择 **Open a local folder**，然后选择本地仓库。要从远程仓库开始，请选择 **Import a repo**，Orchestrator 会先克隆它。桌面应用会注册项目，并保留原来的检出目录不变。
+
+<Annotated src="/docs/images/desktop/new-project.jpg" alt="New project 对话框：Import a repo、Open a local folder、Open a workspace 或 Start a standalone agent" width={1280} height={800} />
 
 </Step>
 <Step>
@@ -50,6 +52,8 @@ translatedFrom: 3c3d3a6282e6
 
 在启动所选的控制器之前，Orchestrator 会为该会话创建一个隔离的 git 工作树和分支。
 
+<Annotated src="/docs/images/desktop/new-task.jpg" alt="新任务：在输入框中输入提示词，并在下方选择项目" width={1900} height={600} />
+
 </Step>
 <Step>
 
@@ -60,6 +64,8 @@ translatedFrom: 3c3d3a6282e6
 
 Orchestrator 会把活跃、空闲、等待输入、受阻或已退出等活动状态，与拉取请求的信息结合起来，显示会话的状态。
 
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="已完成的 Chat 轮次：提示词、折叠的 Worked for 行和代理的回复" width={2160} height={1350} />
+
 </Step>
 <Step>
 
@@ -68,7 +74,7 @@ Orchestrator 会把活跃、空闲、等待输入、受阻或已退出等活动�
 
 使用 Chat 输入框或会话的消息控件发送后续指令。修改意见要具体：
 
-```text
+```text title="Prompt"
 Keep this change limited to the API route. Do not refactor the shared client.
 ```
 
@@ -84,6 +90,8 @@ Keep this change limited to the API route. Do not refactor the shared client.
 
 Orchestrator 绝不会强制删除有未提交更改的工作树。当无法安全移除会话工作区时，清理过程会保留用户的工作。
 
+<Annotated src="/docs/images/desktop/session-summary.jpg" alt="检查器的 Summary 标签页：检查通过、要求修改、暂不可合并的拉取请求" width={2160} height={1350} />
+
 </Step>
 </Steps>
 
@@ -97,6 +105,8 @@ ao preview http://127.0.0.1:5173
 ```
 
 如果仓库包含 `.ao/launch.json`，`ao preview start` 可以启动已配置的开发服务器。Browser 标签页随后会显示所选的目标。Orchestrator 不会仅仅因为存在 worker 就去猜测预览目标。
+
+<Annotated src="/docs/images/desktop/session-browser.jpg" alt="在终端旁显示 worker 本地应用的 Browser 标签页" width={2160} height={1350} />
 
 <span id="try-switching-interfaces" />
 ## 试用界面切换

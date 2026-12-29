@@ -77,6 +77,11 @@ func TestMediaFileServesWithSandboxAndRangeSupport(t *testing.T) {
 	if etag == "" {
 		t.Fatal("missing ETag")
 	}
+	// A media ID never names new bytes, so the player's range reads stay cached.
+	const immutable = "private, max-age=31536000, immutable"
+	if got := resp.Header.Get("Cache-Control"); got != immutable {
+		t.Errorf("Cache-Control = %q, want %q", got, immutable)
+	}
 
 	// Range GET (for video seeking).
 	rangeReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions/proj-1/media/m1.mp4", nil)
@@ -101,6 +106,9 @@ func TestMediaFileServesWithSandboxAndRangeSupport(t *testing.T) {
 	_ = condResp.Body.Close()
 	if condResp.StatusCode != http.StatusNotModified {
 		t.Fatalf("304 status = %d", condResp.StatusCode)
+	}
+	if got := condResp.Header.Get("Cache-Control"); got != immutable {
+		t.Errorf("304 Cache-Control = %q, want %q", got, immutable)
 	}
 
 	// Path traversal or unknown extension returns 404.

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -23,8 +24,46 @@ func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error
 		if err != nil {
 			return err
 		}
-		return upsertProject(ctx, q, r, config)
+		if err := upsertProject(ctx, q, r, config); err != nil {
+			return err
+		}
+		return saveDefaultColorsWith(ctx, q, r)
 	})
+}
+
+// SaveProjectDefaultColors saves a default color for every active project that has neither a chosen nor a saved one,
+// so projects from before default colors were saved keep the color they showed.
+func (s *Store) SaveProjectDefaultColors(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "save project default colors", func(q *gen.Queries) error { return saveDefaultColors(ctx, q) })
+}
+
+// saveDefaultColorsWith keeps the default color r brings, as an imported project does, then saves the missing ones.
+func saveDefaultColorsWith(ctx context.Context, q *gen.Queries, r domain.ProjectRecord) error {
+	if r.DefaultColor != "" {
+		if err := q.SetProjectDefaultColorIfUnset(ctx, gen.SetProjectDefaultColorIfUnsetParams{DefaultColor: r.DefaultColor, ID: domain.ProjectID(r.ID)}); err != nil {
+			return err
+		}
+	}
+	return saveDefaultColors(ctx, q)
+}
+
+func saveDefaultColors(ctx context.Context, q *gen.Queries) error {
+	rows, err := q.ListProjects(ctx)
+	if err != nil {
+		return err
+	}
+	projects := make([]domain.ProjectRecord, 0, len(rows))
+	for _, row := range rows {
+		projects = append(projects, projectRowFromGen(row))
+	}
+	for id, color := range domain.NewOrchestratorDefaultColors(projects) {
+		if err := q.SetProjectDefaultColorIfUnset(ctx, gen.SetProjectDefaultColorIfUnsetParams{DefaultColor: color, ID: domain.ProjectID(id)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // configForUpsert encodes r's config for its row: over the stored one when the
@@ -81,7 +120,10 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 				return err
 			}
 		}
-		return bumpIdentityRevisionIfReposChanged(ctx, q, id, before)
+		if err := bumpIdentityRevisionIfReposChanged(ctx, q, id, before); err != nil {
+			return err
+		}
+		return saveDefaultColorsWith(ctx, q, r)
 	})
 }
 
@@ -230,12 +272,28 @@ func (s *Store) FindProjectByPath(ctx context.Context, path string) (domain.Proj
 // ListProjects returns active projects ordered by id.
 func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
 	rows, err := s.qr.ListProjects(ctx)
+	if err != nil && strings.Contains(err.Error(), "no such column: default_color") {
+		rows, err = s.listProjectsBeforeDefaultColor(ctx)
+	}
 	if err != nil {
 		return nil, errors.Errorf("list projects: %w", err)
 	}
 	out := make([]domain.ProjectRecord, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, projectRowFromGen(p))
+	}
+	return out, nil
+}
+
+// listProjectsBeforeDefaultColor reads a source data dir an older AO migrated, as a developer import does.
+func (s *Store) listProjectsBeforeDefaultColor(ctx context.Context) ([]gen.Project, error) {
+	rows, err := s.qr.ListProjectsBeforeDefaultColor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gen.Project, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gen.Project(row))
 	}
 	return out, nil
 }
@@ -278,6 +336,9 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
 		config.Identity = storedConfig.Identity
+		// The objective's routines follow the stored identity: a save prepared before an objective change must not bring back the old ones.
+		config.Routines = append(slices.DeleteFunc(slices.Clone(config.Routines), func(r domain.OrchestratorRoutine) bool { return r.ObjectiveManaged }),
+			slices.DeleteFunc(slices.Clone(storedConfig.Routines), func(r domain.OrchestratorRoutine) bool { return !r.ObjectiveManaged })...)
 		encodedConfig, err := encodeConfigOver(stored.Config, config)
 		if err != nil {
 			return err
@@ -340,17 +401,24 @@ func (s *Store) CountProjectsIncludingArchived(ctx context.Context) (int, error)
 }
 
 // ArchiveProject soft-deletes a project and reports whether a row was affected.
+// Its open PR watches end with it, so they never hold PR watch slots.
 func (s *Store) ArchiveProject(ctx context.Context, id string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.ArchiveProject(ctx, gen.ArchiveProjectParams{
-		ArchivedAt: nullTime(at),
-		ID:         domain.ProjectID(id),
+	var archived bool
+	err := s.inTx(ctx, "archive project", func(q *gen.Queries) error {
+		n, err := q.ArchiveProject(ctx, gen.ArchiveProjectParams{
+			ArchivedAt: nullTime(at),
+			ID:         domain.ProjectID(id),
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		archived = true
+		_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(at.UTC()), ProjectID: id})
+		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	return archived, err
 }
 
 func projectRowFromGen(p gen.Project) domain.ProjectRecord {
@@ -364,6 +432,7 @@ func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 		RootManaged:      p.RootManaged != 0,
 		OrchestratorID:   p.OrchestratorID,
 		IdentityRevision: p.IdentityRevision,
+		DefaultColor:     p.DefaultColor,
 		Config:           unmarshalProjectConfig(p.Config),
 		ConfigRevision:   projectConfigRevision(p.Config),
 	}

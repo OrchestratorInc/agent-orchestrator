@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -24,17 +25,26 @@ const (
 	NotificationReviewChangesRequested NotificationType = "review_changes_requested"
 	// NotificationOrchestratorMessage is a V2 orchestrator's message to the user: a tell or a digest.
 	NotificationOrchestratorMessage NotificationType = "orchestrator_message"
+	// NotificationTurnFinished means a session finished answering a message the
+	// user sent it. Turns started by AO (PR or review feedback), by another
+	// session, or by an automation do not raise it.
+	NotificationTurnFinished NotificationType = "turn_finished"
 )
+
+// notificationTypes is every type the daemon stores and sends. A type added
+// here also needs a kind the apps agree on; the kind test checks each one.
+var notificationTypes = []NotificationType{
+	NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
+	NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage,
+	NotificationTurnFinished,
+}
+
+// NeedsInputBody is a needs_input notification's body when the question is not known.
+const NeedsInputBody = "Your agent is waiting on you to continue."
 
 // Valid reports whether t is one of the v1 notification kinds.
 func (t NotificationType) Valid() bool {
-	switch t {
-	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(notificationTypes, t)
 }
 
 // NeedsResolution reports whether t describes an issue that stays open until
@@ -47,7 +57,8 @@ func (t NotificationType) NeedsResolution() bool {
 
 // NotificationStatus is the seen state for a stored notification. The stored
 // values remain "unread"/"read" for wire and schema compatibility; "unread"
-// means the user has not opened the notification panel since it arrived.
+// means the user has not seen it yet. Opening the notification panel, viewing
+// the session it belongs to, or AO resolving it all read it.
 type NotificationStatus string
 
 const (

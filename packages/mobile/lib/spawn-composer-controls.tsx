@@ -87,7 +87,7 @@ export function SpawnComposerControls({
 				</InlineHost>
 			</View>
 			<InlineHost style={styles.spawnHost} colorScheme={scheme}>
-				<Button label={busy ? "Starting…" : "Start task"} variant="filled" onPress={onSpawn} disabled={disabled} style={styles.spawnButton} />
+				<Button label={busy ? "Starting…" : "Start task"} variant="filled" onPress={() => onSpawn(prompt)} disabled={disabled} style={styles.spawnButton} />
 			</InlineHost>
 		</View>
 	);

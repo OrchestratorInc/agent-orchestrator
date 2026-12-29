@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // HostMoveRequest starts a move to another computer that this daemon runs.
@@ -54,6 +57,8 @@ type hostMoveRun struct {
 	mu          sync.Mutex
 	status      HostMoveStatus
 	cancel      chan struct{}
+	stopTurn    chan struct{} // closed when a later request ends the turn instead of waiting for it
+	stopping    bool
 	pendingHost hostcall.Host
 }
 
@@ -89,7 +94,15 @@ func (s *Service) StartHostMove(ctx context.Context, id domain.SessionID, in Hos
 	if in.TransferID == "" {
 		in.TransferID = newTransferID()
 	}
-	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{
+	if moved, found, err := s.SessionMovedTo(ctx, id); err != nil {
+		return HostMoveStatus{}, err
+	} else if found && !moved.Pending() {
+		if moved.HostID == in.Destination.HostID && moved.ProjectID == in.ProjectID {
+			return s.finishedMove(id, moved), nil
+		}
+		return HostMoveStatus{}, movedElsewhere(moved)
+	}
+	run := &hostMoveRun{cancel: make(chan struct{}), stopTurn: make(chan struct{}), status: HostMoveStatus{
 		State:       "moving",
 		Step:        "prepare",
 		TransferID:  in.TransferID,
@@ -104,8 +117,8 @@ func (s *Service) StartHostMove(ctx context.Context, id domain.SessionID, in Hos
 			break
 		}
 		oldRun, _ := old.(*hostMoveRun)
-		if state := oldRun.get().State; state == "waiting" || state == "moving" {
-			return HostMoveStatus{}, apierr.Conflict("SESSION_MOVING", "This session is already moving.", nil)
+		if status, running, err := oldRun.join(in); running {
+			return status, err
 		}
 		if s.hostMoves.CompareAndSwap(id, old, run) {
 			break
@@ -113,6 +126,43 @@ func (s *Service) StartHostMove(ctx context.Context, id domain.SessionID, in Hos
 	}
 	go s.runHostMove(context.WithoutCancel(ctx), id, in, run)
 	return run.get(), nil
+}
+
+// join answers a request for a session that is already on its way: the same
+// computer shares the move, and may end the turn it waits for; another computer
+// is refused with where the session is going.
+func (r *hostMoveRun) join(in HostMoveRequest) (status HostMoveStatus, running bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	waiting := r.status.State == "waiting"
+	if !waiting && r.status.State != "moving" {
+		return HostMoveStatus{}, false, nil
+	}
+	if to := r.status.Destination; to.HostID != in.Destination.HostID || to.ProjectID != in.ProjectID {
+		message := fmt.Sprintf("This session is already moving to %s.", to.Label)
+		if waiting {
+			message = fmt.Sprintf("This session moves to %s when its turn ends. Cancel that move first to pick another computer.", to.Label)
+		}
+		return HostMoveStatus{}, true, apierr.Conflict("SESSION_MOVING", message, map[string]any{"move": r.status})
+	}
+	if waiting && in.StopTurn && r.stopTurn != nil && !r.stopping {
+		r.stopping = true
+		close(r.stopTurn)
+	}
+	return r.status, true, nil
+}
+
+func (s *Service) finishedMove(id domain.SessionID, moved domain.SessionMovedTo) HostMoveStatus {
+	if status, ok := s.HostMove(id); ok && status.State == "done" && status.TransferID == moved.TransferID {
+		return status
+	}
+	return HostMoveStatus{State: "done", TransferID: moved.TransferID, Destination: domain.SessionTransferDestination{
+		HostID: moved.HostID, Label: moved.Label, ProjectID: moved.ProjectID, SessionID: moved.SessionID,
+	}}
+}
+
+func movedElsewhere(moved domain.SessionMovedTo) error {
+	return apierr.Conflict("SESSION_MOVED", fmt.Sprintf("This session already moved to %s and continues there as %s.", moved.Label, moved.SessionID), nil)
 }
 
 // HostMove reports the last daemon-run move of a session.
@@ -126,14 +176,19 @@ func (s *Service) HostMove(id domain.SessionID) (HostMoveStatus, bool) {
 }
 
 // CancelHostMove stops a move still waiting for its turn, or forgets an
-// unfinished one and resumes the agent here.
-func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error {
+// unfinished one and resumes the agent here. A transferID limits it to that move.
+func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID, transferID string) error {
 	if value, ok := s.hostMoves.Load(id); ok {
 		run, _ := value.(*hostMoveRun)
 		run.mu.Lock()
+		if transferID != "" && transferID != run.status.TransferID {
+			run.mu.Unlock()
+			return apierr.NotFound("NO_MOVE", "That move already ended.")
+		}
 		waiting := run.status.State == "waiting"
 		if waiting {
 			run.status.State, run.status.Error, run.status.Code = "failed", "Cancelled.", "MOVE_CANCELLED"
+			run.status.SourceRunning = true
 			close(run.cancel)
 		}
 		moving := run.status.State == "moving"
@@ -173,7 +228,7 @@ func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error
 	run.mu.Lock()
 	run.pendingHost = hostcall.Host{}
 	run.mu.Unlock()
-	if _, err := s.ResumeAgent(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
+	if _, err := s.ResumeAgentQuietly(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
 		return err
 	}
 	return nil
@@ -197,14 +252,32 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 	}
 	for {
 		if in.AfterTurn {
-			if !m.waitForTurn(ctx) {
+			run.set(func(st *HostMoveStatus) {
+				if st.Code != "MOVE_CANCELLED" {
+					st.State, st.Step, st.SourceRunning = "waiting", "", false
+				}
+			})
+			ready, err := m.waitForTurn(ctx)
+			if err != nil {
+				run.set(func(st *HostMoveStatus) { st.SourceRunning = true })
+				fail(err)
 				return
 			}
-			run.set(func(st *HostMoveStatus) { st.State, st.Step = "moving", "prepare" })
+			if !ready {
+				return
+			}
+			run.mu.Lock()
+			if run.status.Code == "MOVE_CANCELLED" {
+				run.mu.Unlock()
+				return
+			}
+			run.status.State, run.status.Step = "moving", "prepare"
+			run.mu.Unlock()
 		}
 		err := m.move(ctx)
 		// The user started another turn while this one waited: wait for that too.
 		if in.AfterTurn && apiCode(err) == "TRANSFER_AGENT_BUSY" {
+			time.Sleep(turnPoll)
 			continue
 		}
 		if err != nil {
@@ -219,10 +292,11 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 // moveSource is the part of Service a move runs on; tests stand in for it.
 type moveSource interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
+	MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
-	ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
+	ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
 	CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error)
 }
 
@@ -239,15 +313,21 @@ func (m *hostMover) label() string { return m.in.Destination.Label }
 func (m *hostMover) step(step string) { m.run.set(func(st *HostMoveStatus) { st.Step = step }) }
 
 // waitForTurn returns false when the move was cancelled while it waited.
-func (m *hostMover) waitForTurn(ctx context.Context) bool {
+func (m *hostMover) waitForTurn(ctx context.Context) (bool, error) {
 	for {
-		sess, err := m.s.Get(ctx, m.id)
-		if err == nil && sess.Activity.State != domain.ActivityActive && sess.Activity.State != domain.ActivityBlocked {
-			return true
+		busy, err := m.s.MidTurnForMove(ctx, m.id)
+		if apiCode(err) == "SESSION_NOT_FOUND" {
+			return false, err
+		}
+		if err == nil && !busy {
+			return true, nil
 		}
 		select {
 		case <-m.run.cancel:
-			return false
+			return false, nil
+		case <-m.run.stopTurn:
+			m.in.StopTurn = true
+			return true, nil
 		case <-time.After(turnPoll):
 		}
 	}
@@ -275,6 +355,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	}
 	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
 	if err != nil {
+		if errors.Is(err, sessionmanager.ErrTransferDestinationConflict) {
+			return err
+		}
 		return m.cancelAndResume(ctx, m.in.TransferID, err)
 	}
 	// An unfinished earlier move to this computer comes back instead of a new one.
@@ -312,6 +395,12 @@ func (m *hostMover) move(ctx context.Context) error {
 	}
 	m.step("commit")
 	dest.SessionID, dest.Resumed = domain.SessionID(received.Session.ID), received.Resumed
+	if missed := len(t.QueuedMessages) - received.QueuedMessages; missed > 0 {
+		received.Warnings = append(received.Warnings, undeliveredMessages(m.label(), t.QueuedMessages))
+	}
+	for _, message := range t.OtherAgentMessages {
+		received.Warnings = append(received.Warnings, message.UnsentNote())
+	}
 	_, commitErr := m.s.CommitTransfer(ctx, m.id, t.TransferID, dest)
 	m.run.set(func(st *HostMoveStatus) {
 		st.Destination, st.Warnings = dest, received.Warnings
@@ -320,6 +409,15 @@ func (m *hostMover) move(ctx context.Context) error {
 		}
 	})
 	return nil
+}
+
+// undeliveredMessages names the messages an older destination ignored, so the user can send them again.
+func undeliveredMessages(host string, messages []domain.SessionTransferMessage) string {
+	texts := make([]string, 0, len(messages))
+	for _, message := range messages {
+		texts = append(texts, message.Text)
+	}
+	return host + " runs an older version that does not take queued messages. Send these again: " + strings.Join(texts, " | ")
 }
 
 // describe turns a refusal from the other computer into what the user reads.
@@ -352,7 +450,7 @@ func (m *hostMover) cancelAndResume(ctx context.Context, transferID string, caus
 	if err := m.s.CancelTransfer(ctx, m.id, transferID); err != nil {
 		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
 	}
-	_, err := m.s.ResumeAgent(ctx, m.id)
+	_, err := m.s.ResumeAgentQuietly(ctx, m.id)
 	running := err == nil || apiCode(err) == "AGENT_NOT_EXITED"
 	m.run.set(func(st *HostMoveStatus) { st.SourceRunning = running })
 	return cause
@@ -437,6 +535,8 @@ type receiveResult struct {
 	} `json:"session"`
 	Warnings []string `json:"warnings"`
 	Resumed  bool     `json:"resumed"`
+	// QueuedMessages is how many queued messages it took on; an older daemon takes none.
+	QueuedMessages int `json:"queuedMessages"`
 }
 
 // receive asks the other computer to start the session. Without an answer it

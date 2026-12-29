@@ -5,15 +5,21 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
+import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
-import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { TurnSettingsBar } from "./TurnSettingsBar";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: unavailableGet }) }));
-vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: readiness.agents } }) }));
+const ensureReadiness = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useAgentReadinessQuery", () => ({
+	useAgentReadinessQuery: () => ({ data: { agents: readiness.agents } }),
+	useEnsureAgentReadiness: (options: unknown) => { ensureReadiness(options); return true; },
+}));
 const hostSettings = vi.hoisted(() => ({ value: undefined as { chatHarnesses: string[] } | undefined }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: hostSettings.value }) }));
 const cloudModels = vi.hoisted(() => vi.fn());
@@ -21,10 +27,13 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, baseUrl: "https://cp.test", userId: "user-1", client: { listUserAgentModels: cloudModels } }),
 }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: [], isError: false }) }));
-vi.mock("../../hooks/useAgentModelsQuery", () => ({
+type CatalogFixture = Pick<AgentModelCatalog, "models" | "refreshState" | "warning">;
+const catalogOverrides = vi.hoisted(() => new Map<string, () => CatalogFixture | Promise<CatalogFixture>>());
+vi.mock("../../hooks/useAgentModelsQuery", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useAgentModelsQuery")>(),
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
-		queryFn: async () => agent === "droid" ? {
+		queryFn: async () => catalogOverrides.get(agent)?.() ?? (agent === "droid" ? {
 			models: [], refreshState: "error",
 			refreshError: "droid failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
 		} : ({
@@ -37,7 +46,7 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 							{ id: "gemini-3-pro-high", label: "gemini-3-pro-high" },
 							{ id: "gemini-3-pro-low", label: "gemini-3-pro-low", unavailableReason: "Needs a newer AGY" },
 						]
-					: agent === "opencode"
+					: agent === "opencode-v2"
 						? [
 							{ id: "fireworks/accounts/fireworks/models/kimi", label: "kimi" },
 							{ id: "fireworks/accounts/team/models/kimi", label: "team/kimi" },
@@ -45,12 +54,13 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 						: agent === "claude-code"
 						? [{ id: "opus", label: "Opus", isDefault: true, efforts: ["high", "xhigh", "max"], defaultEffort: "high" }]
 						: [],
-		}),
+		})),
 	}),
 }));
 
 function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-code", extra: Partial<PickerSource> = {}, loading = false, loadingModels = false, savedModel?: string, account?: AccountChoice) {
 	const onPendingChange = vi.fn();
+	const client = new QueryClient();
 	const current: PickerSource = {
 		models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }],
 		modelId: "opus",
@@ -62,7 +72,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 		...extra,
 	};
 	render(
-		<QueryClientProvider client={new QueryClient()}>
+		<QueryClientProvider client={client}>
 			<AgentModelPicker
 				currentHarness={harness}
 				current={current}
@@ -74,14 +84,16 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 			/>
 		</QueryClientProvider>,
 	);
-	return { current, onPendingChange };
+	return { current, onPendingChange, client };
 }
 
 describe("AgentModelPicker", () => {
 	beforeEach(() => {
 		useUiStore.setState({ developerMode: false });
 		unavailableGet.mockReset().mockResolvedValue({ data: { agents: [] }, error: undefined });
+		ensureReadiness.mockReset();
 		readiness.agents = [];
+		catalogOverrides.clear();
 		hostSettings.value = undefined;
 		window.localStorage.clear();
 		forgetLastModels();
@@ -193,6 +205,32 @@ describe("AgentModelPicker", () => {
 		await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
 	});
 
+	it.each(["local", "cloud"])("holds a deep %s terminal default in place when another row is picked", async (scope) => {
+		const user = userEvent.setup();
+		const models = Array.from({ length: 110 }, (_, i) => ({ id: `test-${i}`, label: `Model ${i}`, isDefault: i === 105 }));
+		catalogOverrides.set("codex", () => ({ models }));
+		cloudModels.mockResolvedValue({ source: "worker", models: models.map((m) => ({ id: m.id, displayName: m.label, default: m.isDefault })) });
+		function TerminalPicker() {
+			const [pending, onPendingChange] = useState<PendingAgentSwitch | undefined>({ harness: "codex" });
+			return <AgentModelPicker currentHarness="claude-code" terminal current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+				agentSwitch={{ projectId: "p", cloudOrgId: scope === "cloud" ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }], pending, onPendingChange }} />;
+		}
+		render(<QueryClientProvider client={new QueryClient()}><TerminalPicker /></QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		const first = await screen.findByRole("menuitemradio", { name: /^Model 105/ });
+		expect(first).toHaveAttribute("aria-checked", "true");
+		const early = screen.getByRole("menuitemradio", { name: /^Model 0/ });
+		await user.click(early);
+		expect(early).toHaveAttribute("aria-checked", "true");
+		expect(screen.getAllByRole("menuitemradio")[0]).toBe(first);
+		const search = screen.getByRole("searchbox");
+		await user.type(search, "test-109");
+		await user.click(screen.getByRole("menuitemradio", { name: /Model 109/ }));
+		await user.clear(search);
+		expect(screen.getAllByRole("menuitemradio")[0]).toHaveTextContent("Model 105");
+		expect(screen.getByRole("menuitemradio", { name: /^Model 109/ })).toHaveAttribute("aria-checked", "true");
+	});
+
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open({ harness: "codex" }, true);
@@ -243,6 +281,220 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("radio", { name: "1M" }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "claude-code", autoCompactWindow: "1m" }));
+	});
+
+	const empty: Partial<PickerSource> = { models: [], modelId: undefined, modelLabel: "Claude Code" };
+	const pickerTrigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+	const modelsLoading = () => screen.queryByRole("menuitem", { name: "Loading models…" });
+
+	function openPendingCatalog(cloud: boolean, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+		const onPendingChange = vi.fn();
+		const picker = (inCloud: boolean) => (
+			<QueryClientProvider client={client}>
+				<AgentModelPicker currentHarness="claude-code" current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: inCloud ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }],
+						pending: { harness: "codex" }, onPendingChange }} />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(picker(cloud));
+		fireEvent.keyDown(pickerTrigger(), { key: "Enter" });
+		return { onPendingChange, switchSource: () => rerender(picker(!cloud)) };
+	}
+
+	it.each(["local", "cloud"])("recovers a failed %s list without offering a false default during retry", async (scope) => {
+		const user = userEvent.setup();
+		const retry = Promise.withResolvers<unknown>();
+		const cloud = scope === "cloud";
+		const load = vi.fn().mockRejectedValueOnce(new Error("Transport failed")).mockReturnValue(retry.promise);
+		if (cloud) cloudModels.mockImplementation(load);
+		else catalogOverrides.set("codex", load);
+		const { onPendingChange } = openPendingCatalog(cloud);
+		expect(await screen.findByText("Could not load models.")).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("menuitem", { name: "Retry" }));
+		expect(modelsLoading()).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+		await user.click(pickerTrigger());
+		expect(pickerTrigger()).toHaveAttribute("aria-expanded", "false");
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(modelsLoading()).toBeInTheDocument());
+		expect(load).toHaveBeenCalledTimes(2);
+		await act(async () => retry.resolve(cloud
+			? { source: "worker", models: [{ id: "x", displayName: "Recovered", default: true }] }
+			: { models: [{ id: "x", label: "Recovered", isDefault: true }] }));
+		const row = await screen.findByRole("menuitemradio", { name: /Recovered/ });
+		expect(row).toHaveAttribute("aria-checked", "true");
+		expect(modelsLoading()).not.toBeInTheDocument();
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it.each(["local", "cloud"])("retries an empty failed %s catalog by keyboard, including during search", async (scope) => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const cloud = scope === "cloud";
+		const failed = { models: [], refreshError: "Discovery failed" };
+		const retry = Promise.withResolvers<unknown>();
+		const load = vi.fn().mockImplementationOnce(async () => {
+			if (cloud) throw new Error("Discovery failed");
+			return failed;
+		}).mockReturnValueOnce(retry.promise).mockResolvedValue(cloud
+			? { source: "worker", models: [{ id: "x", displayName: "Recovered" }] }
+			: { models: [{ id: "x", label: "Recovered" }] });
+		if (cloud) {
+			client.setQueryData(["cloud-agent-models", "https://cp.test", "user-1", "org", "codex", "", ""],
+				{ source: "worker", models: [] }, { updatedAt: 1 });
+			cloudModels.mockImplementation(load);
+		} else catalogOverrides.set("codex", load);
+		const { onPendingChange } = openPendingCatalog(cloud, client);
+		const button = () => screen.getByRole("menuitem", { name: "Retry" });
+		await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled", "true"));
+		expect(screen.queryByRole("menuitemradio")).toBeNull();
+		const input = screen.getByRole("searchbox");
+		await user.click(input);
+		await user.keyboard("{ArrowDown}{ArrowDown}");
+		expect(button()).toHaveFocus();
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(button()).toHaveAttribute("aria-disabled", "true"));
+		fireEvent.click(button());
+		expect(load).toHaveBeenCalledTimes(2);
+		await act(async () => retry.reject(new Error("Still unavailable")));
+		await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled", "true"));
+		await user.type(input, "recover");
+		expect(screen.queryByText("No matching models.")).toBeNull();
+		await user.keyboard("{ArrowDown}");
+		expect(button()).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByRole("menuitemradio", { name: /Recovered/ })).toBeVisible();
+		expect(screen.queryByText("Retry")).toBeNull();
+		expect(load).toHaveBeenCalledTimes(3);
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it.each(["local", "cloud"])("ignores a late %s retry after switching catalog sources", async (scope) => {
+		const user = userEvent.setup();
+		const cloud = scope === "cloud";
+		const old = Promise.withResolvers<unknown>();
+		const load = vi.fn().mockRejectedValueOnce(new Error("Unavailable")).mockReturnValue(old.promise);
+		if (cloud) cloudModels.mockImplementation(load);
+		else {
+			catalogOverrides.set("codex", load);
+			cloudModels.mockResolvedValue({ source: "worker", models: [{ id: "new", displayName: "Cloud model" }] });
+		}
+		const { switchSource, onPendingChange } = openPendingCatalog(cloud);
+		await user.click(await screen.findByRole("menuitem", { name: "Retry" }));
+		expect(load).toHaveBeenCalledTimes(2);
+		switchSource();
+		const current = await screen.findByRole("menuitemradio", { name: cloud ? /GPT X/ : /Cloud model/ });
+		await act(async () => old.resolve({ source: "worker", models: [{ id: "old", displayName: "Stale", label: "Stale" }] }));
+		expect(current).toBeVisible();
+		expect(screen.queryByText("Stale")).toBeNull();
+		expect(screen.queryByText("Retry")).toBeNull();
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it("drops the open search and retained restart rows when changing environments with the same model ID", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		const bar = (scope: string, loading = false) => (
+			<QueryClientProvider client={client}>
+				<TurnSettingsBar harness="codex" models={loading ? [] : [{ id: "shared", displayName: scope, default: true, efforts: [] }]}
+					settings={{ model: "shared" }} permissionsFixed modelsLoading={loading} onChange={vi.fn()}
+					agentSwitch={{ projectId: "", cloudOrgId: scope === "Cloud" ? "org" : undefined, agents: [], onPendingChange: vi.fn() }} />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(bar("Local"));
+		for (const [from, to] of [["Local", "Cloud"], ["Cloud", "Local"]]) {
+			await user.click(pickerTrigger());
+			await user.type(screen.getByRole("searchbox"), from);
+			rerender(bar(to, true));
+			expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+			expect(pickerTrigger()).not.toHaveTextContent(from);
+			rerender(bar(to));
+			expect(pickerTrigger()).toHaveTextContent(to);
+		}
+	});
+
+	it("shows a disabled model-loading row for an empty refreshing catalog", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
+		const user = userEvent.setup();
+		const { client } = open(undefined, false, "claude-code", empty);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("keeps a queued empty catalog loading until the pending agent's models arrive", async () => {
+		catalogOverrides.set("codex", () => ({ models: [], refreshState: "queued" }));
+		const user = userEvent.setup();
+		const { client } = open({ harness: "codex" });
+		const queryKey = ["agent-models", "codex"];
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("success"));
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+		catalogOverrides.set("codex", () => ({ models: [{ id: "gpt-x", label: "GPT X" }] }));
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(await screen.findByRole("menuitemradio", { name: /^GPT X/ })).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
+	it("shows loading for a pending catalog until it settles empty", async () => {
+		const { promise, resolve } = Promise.withResolvers<CatalogFixture>();
+		catalogOverrides.set("claude-code", () => promise);
+		const user = userEvent.setup();
+		open(undefined, false, "claude-code", empty);
+		await user.click(pickerTrigger());
+		expect(modelsLoading()).toBeInTheDocument();
+		await act(async () => { resolve({ models: [] }); });
+		await waitFor(() => expect(modelsLoading()).not.toBeInTheDocument());
+	});
+
+	it("shows loading while the running agent restarts even after its catalog settles empty", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [] }));
+		const user = userEvent.setup();
+		const { client } = open(undefined, false, "claude-code", empty, false, true);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(modelsLoading()).toBeInTheDocument();
+	});
+
+	it("does not show the running agent's restart on a pending agent with a settled empty catalog", async () => {
+		catalogOverrides.set("codex", () => ({ models: [] }));
+		const user = userEvent.setup();
+		const { client } = open({ harness: "codex" }, false, "claude-code", empty, false, true);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "codex"])?.status).toBe("success"));
+		await waitFor(() => expect(modelsLoading()).not.toBeInTheDocument());
+	});
+
+	it("shows only loading settings while both models and settings are loading", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
+		const user = userEvent.setup();
+		const { client } = open(undefined, false, "claude-code", { ...empty, efforts: [] }, true, true);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(screen.getByText("Loading settings")).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
+	it("shows a catalog warning instead of loading while the catalog is refreshing", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing", warning: "Not configured" }));
+		const user = userEvent.setup();
+		open(undefined, false, "claude-code", empty);
+		await user.click(pickerTrigger());
+		expect(await screen.findByText(/Couldn't load Claude Code's models: Not configured/)).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
+	it("keeps listed models visible without a loading row on background refresh", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
+		const user = userEvent.setup();
+		const { client } = open();
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(screen.getByRole("menuitemradio", { name: /^Opus/ })).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
 	});
 
 	it("names no model while the agent starts again", () => {
@@ -396,6 +648,48 @@ describe("AgentModelPicker", () => {
 			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && ["Alpha", "Beta"].includes(node.textContent ?? "")))
 			.map((node) => node.textContent?.trim().split(/\s/)[0]);
 		expect(order).toEqual(["Three", "Alpha", "One", "Two"]);
+	});
+
+	it.each([
+		{
+			name: "does not split the lead model's group in a multi-vendor list",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-carbon", label: "Gemini 4 Carbon" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5" }],
+				modelId: "gemini-4-neon", modelLabel: "Gemini 4 Neon", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google", "Anthropic"],
+			want: ["Gemini 4 Neon", "Gemini 4 Carbon", "Anthropic", "Claude Opus 5.5"],
+		},
+		{
+			name: "omits the heading for a single-maker list with no lead model",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }, { id: "gemini-helium", label: "Gemini Helium" }],
+				modelId: undefined, modelLabel: "AGY", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google"],
+			want: ["Gemini 4 Hydrogen", "Gemini Helium"],
+		},
+		{
+			name: "keeps the heading when grouped models follow ungrouped models",
+			harness: "kimi",
+			current: {
+				models: [{ id: "kimi-native", label: "Kimi Native" }, { id: "moonshot/k2", label: "K2", group: "Moonshot" }],
+				modelId: undefined, modelLabel: "Kimi",
+			},
+			headings: ["Moonshot"],
+			want: ["Kimi Native", "Moonshot", "K2"],
+		},
+	])("$name", async ({ harness, current, headings, want }) => {
+		const user = userEvent.setup();
+		open(undefined, false, harness, current);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		const order = [...menu.querySelectorAll("*")]
+			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && headings.includes(node.textContent ?? "")))
+			.map((node) => node.textContent?.trim());
+		expect(order).toEqual(want);
 	});
 
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
@@ -729,6 +1023,20 @@ describe("AgentModelPicker", () => {
 			.toEqual(["Claude Code", "Codex", "AGY", "Grok"]);
 	});
 
+	it("checks the agents it has not checked yet when the menu opens", async () => {
+		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "kimi"] };
+		readiness.agents = [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("codex", "Codex"),
+			agentReadiness("kimi", "Kimi", { authentication: "unknown" }),
+		] satisfies AgentReadinessSnapshot[];
+		const user = userEvent.setup();
+		open();
+		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: false }));
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: true }));
+	});
+
 	it("hides agents that are not installed or signed in", async () => {
 		readiness.agents = [
 			agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
@@ -784,6 +1092,79 @@ describe("AgentModelPicker", () => {
 		await user.type(screen.getByPlaceholderText("Search agents and models"), "gpt");
 		await user.click(await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
+	});
+
+	describe.each(["local", "cloud"])("%s exact model search", (scope) => {
+		const composed = "synthetic/caf\u00e9-pro";
+		const decomposed = "synthetic/cafe\u0301-pro";
+
+		async function search(ids: string[], query: string, disabled: string[] = []) {
+			const user = userEvent.setup();
+			const onPickModel = vi.fn();
+			const models = ids.map((id) => ({ id, label: "Twins", unavailableReason: disabled.includes(id) ? "Unavailable" : undefined }));
+			if (scope === "cloud") cloudModels.mockResolvedValue({ source: "worker", models: models.map(({ id, label }) => ({ id, displayName: label })) });
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker currentHarness="codex" terminal={false}
+						current={{ models, modelLabel: "Base", onPickModel, efforts: [] }}
+						agentSwitch={{ projectId: "", cloudOrgId: scope === "cloud" ? "org" : undefined, agents: [], onPendingChange: vi.fn() }} />
+				</QueryClientProvider>,
+			);
+			await user.click(pickerTrigger());
+			const input = screen.getByRole("searchbox");
+			await user.click(input);
+			await user.paste(query);
+			const rows = screen.getAllByRole("menuitemradio");
+			expect(rows).toHaveLength(ids.length);
+			rows.forEach((row, i) => expect(row).toHaveTextContent(ids[i]));
+			return { user, onPickModel, input, rows };
+		}
+
+		it("keeps every agent offering the same raw ID selectable as catalogs load", async () => {
+			const user = userEvent.setup();
+			const onPendingChange = vi.fn();
+			const onPickModel = vi.fn();
+			const models = [{ id: "gpt-x", label: "GPT X" }];
+			if (scope === "cloud") cloudModels.mockResolvedValue({ source: "worker", models: [{ id: "gpt-x", displayName: "GPT X" }] });
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker currentHarness="pi" terminal={false}
+						current={{ models, modelLabel: "GPT X", onPickModel, efforts: [] }}
+						agentSwitch={{ projectId: "p", cloudOrgId: scope === "cloud" ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }], onPendingChange }} />
+				</QueryClientProvider>,
+			);
+			await user.click(pickerTrigger());
+			await user.type(screen.getByRole("searchbox"), "gpt-x");
+			const codex = await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ });
+			expect(screen.getByRole("menuitemradio", { name: /GPT X.*Pi/ })).toBeVisible();
+			await user.click(codex);
+			expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
+			expect(onPickModel).not.toHaveBeenCalled();
+		});
+
+		it.each([[composed, decomposed], [decomposed, composed]])("prefers the exact ID over an equivalent first result %s", async (first, exact) => {
+			const { user, input, rows, onPickModel } = await search([first, exact], first);
+			expect(input).toHaveAttribute("aria-activedescendant", rows[0].id);
+			fireEvent.change(input, { target: { value: exact } });
+			expect(input).toHaveAttribute("aria-activedescendant", rows[1].id);
+			await user.keyboard("{Enter}");
+			expect(onPickModel).toHaveBeenCalledExactlyOnceWith(exact);
+		});
+
+		it("honors explicit navigation to the other equivalent result", async () => {
+			const { user, rows, onPickModel } = await search([composed, decomposed], decomposed);
+			await user.keyboard("{ArrowDown}");
+			expect(rows[0]).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(onPickModel).toHaveBeenCalledExactlyOnceWith(composed);
+		});
+
+		it("skips a disabled exact ID and keeps the available equivalent selectable", async () => {
+			const { user, input, rows, onPickModel } = await search([composed, decomposed], composed, [composed]);
+			expect(input).toHaveAttribute("aria-activedescendant", rows[1].id);
+			await user.keyboard("{Enter}");
+			expect(onPickModel).toHaveBeenCalledExactlyOnceWith(decomposed);
+		});
 	});
 
 	it("picks the running agent's searched model without a switch", async () => {
@@ -1128,18 +1509,27 @@ describe("AgentModelPicker", () => {
 		expect(autoCompactKind("agy")).toBeUndefined();
 	});
 
-	it("has no account switch with only one account", async () => {
+	it("names the only account in the bottom row, with a way to add another", async () => {
 		const user = userEvent.setup();
-		const one = { options: [{ id: "a", label: "me@work" }], value: "a", onPick: vi.fn() };
+		const one = { options: [{ id: "a", label: "me@work", name: "Work", color: "blue" as const }], value: "a", onPick: vi.fn(), disabled: true };
 		open(undefined, false, "claude-code", {}, false, false, undefined, one);
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		expect(screen.queryByRole("menuitem", { name: /^Account/ })).not.toBeInTheDocument();
-		expect(screen.queryByText("me@work")).not.toBeInTheDocument();
+		const chip = screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+		expect(within(chip).queryByRole("img", { name: "Work" })).not.toBeInTheDocument();
+		await user.click(chip);
+		await user.click(screen.getByRole("menuitem", { name: "Account: me@work" }));
+		expect(await screen.findByRole("menuitemradio", { name: /me@work/ })).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(screen.getByRole("menuitem", { name: "Add account" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", focusAgentId: "claude-code" }));
 	});
-	it("marks the chip with the account's badge only with two or more accounts", async () => {
-		const one = { options: [{ id: "a", label: "me@work", name: "Work", color: "blue" as const }], value: "a", onPick: vi.fn() };
-		open(undefined, false, "claude-code", {}, false, false, undefined, one);
-		expect(screen.queryByRole("img", { name: "Work" })).not.toBeInTheDocument();
+
+	it("keeps the account switch when the session's account is no longer listed", async () => {
+		const user = userEvent.setup();
+		const gone = { options: [{ id: "b", label: "me@home" }], value: "a", onPick: vi.fn(), disabled: false };
+		open(undefined, false, "claude-code", {}, false, false, undefined, gone);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: "Account: Account unavailable" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /me@home/ }));
+		expect(gone.onPick).toHaveBeenCalledWith("b");
 	});
 
 	it("marks the chip with the account's first letter and switches accounts from the bottom row", async () => {
@@ -1167,5 +1557,51 @@ describe("AgentModelPicker", () => {
 		expect(switcher).toHaveAttribute("title", "Work · me@work");
 		fireEvent.click(home);
 		expect(two.onPick).toHaveBeenCalledWith("b");
+	});
+
+	it("contrasts active running model and pending next model during active execution", async () => {
+		const user = userEvent.setup();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{
+						models: [
+							{ id: "sonnet", label: "Sonnet" },
+							{ id: "opus", label: "Opus" },
+						],
+						modelId: "opus",
+						modelLabel: "Opus",
+						onPickModel: vi.fn(),
+						efforts: [],
+						onPickEffort: vi.fn(),
+					}}
+					agentSwitch={{
+						projectId: "",
+						activeTurn: { harness: "claude-code", modelId: "sonnet", modelLabel: "Sonnet" },
+						onPendingChange: vi.fn(),
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: "Running on Sonnet · Next: Opus" });
+		expect(trigger).toHaveTextContent("Sonnet");
+		expect(trigger).toHaveTextContent("Opus");
+		expect(trigger).toHaveTextContent("Next");
+
+		await user.click(trigger);
+		const sonnetRow = await screen.findByRole("menuitemradio", { name: /Sonnet/ });
+		const opusRow = await screen.findByRole("menuitemradio", { name: /Opus/ });
+		expect(sonnetRow).toHaveTextContent("Running");
+		expect(opusRow).toHaveTextContent("Next");
+	});
+
+	it("detects effort changes from an unset active effort without confusing unknown with default", () => {
+		expect(hasPendingEffortDiff(undefined, "high")).toBe(false);
+		expect(hasPendingEffortDiff("", "default")).toBe(false);
+		expect(hasPendingEffortDiff("", undefined)).toBe(false);
+		expect(hasPendingEffortDiff("", "high")).toBe(true);
+		expect(hasPendingEffortDiff("high", "")).toBe(true);
+		expect(hasPendingEffortDiff("low", "high")).toBe(true);
 	});
 });

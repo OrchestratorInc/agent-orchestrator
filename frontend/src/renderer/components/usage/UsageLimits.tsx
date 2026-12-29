@@ -3,32 +3,36 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, usedPercent } from "../../lib/usage-limits";
+import { formatCountdown, groupAccounts, limitWindowPace, usedPercent, type LimitPace } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { AgentAvatar } from "../AgentAvatar";
+import { EmptyState } from "../EmptyState";
 import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
+import { LocalCursorLimits } from "./CursorLimits";
 
 export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount[]; now: Date }) {
+export function UsageLimits({ accounts, cursorSignedIn = false, now, illustration = true }: { accounts: readonly AgentAccount[]; cursorSignedIn?: boolean; now: Date; illustration?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 
-	if (providers.length === 0) {
+	if (providers.length === 0 && !cursorSignedIn) {
 		return (
-			<div className="flex flex-col items-center gap-2 py-16 text-center">
-				<p className="text-control font-medium text-foreground">{t("usage.limits.empty")}</p>
-				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p>
-				<Button variant="ghost" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>
-			</div>
+			<EmptyState
+				className="flex-1 justify-center pb-empty-offset-y"
+				scene={illustration ? "usage" : undefined}
+				title={t("usage.limits.empty")}
+				description={t("usage.limits.emptyBody")}
+				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>}
+			/>
 		);
 	}
 
@@ -53,6 +57,8 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 					</div>
 				</section>
 			))}
+			{cursorSignedIn ? <LocalCursorLimits /> : null}
+			{providers.length === 0 && accounts.length > 0 ? <p className="text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p> : null}
 		</div>
 	);
 }
@@ -93,6 +99,46 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 	);
 }
 
+export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+	label: string;
+	percent: string;
+	used: number;
+	usedAtReset: number | null;
+	harness: string;
+}) {
+	const { t } = useTranslation();
+	const tone = usedTone(used);
+	return (
+		<div
+			role="progressbar"
+			aria-label={t("usage.limits.barLabel", { window: label, value: percent })}
+			aria-valuemin={0}
+			aria-valuemax={100}
+			aria-valuenow={used}
+			className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
+		>
+			<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
+			{usedAtReset !== null && usedAtReset > used ? (
+				// Clamped by the marker's own width so a projection that hits 100% stays inside the clipped track.
+				<div aria-hidden="true" className="absolute inset-y-0 w-0.5 bg-foreground/70" style={{ insetInlineStart: `min(${usedAtReset}%, calc(100% - 0.125rem))` }} />
+			) : null}
+		</div>
+	);
+}
+
+export function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtReset: number | null; now: Date }) {
+	const { t, i18n } = useTranslation();
+	const runsOutIn = pace.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
+	return (
+		<p className={cn("col-span-2 col-start-3 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums", pace.runsOutAt ? "text-warning" : "text-muted-foreground")}>
+			{pace.runsOutAt ? <TriangleAlert aria-hidden="true" className="size-icon-sm" /> : null}
+			{pace.runsOutAt
+				? runsOutIn ? t("usage.limits.paceRunsOut", { value: runsOutIn }) : t("usage.limits.paceRanOut")
+				: t("usage.limits.paceUsed", { value: new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format((usedAtReset ?? 0) / 100) })}
+		</p>
+	);
+}
+
 export function quotaLabels(used: number, locale: string) {
 	const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 }).format;
 	return { percent: format(used / 100), remaining: format((100 - used) / 100) };
@@ -108,10 +154,10 @@ export function LimitWindowRow({ window, fetchedAt, harness, now }: { window: Ag
 		</>;
 	}
 	const used = usedPercent(window.usedPercent);
-	const tone = usedTone(used);
+
 	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
 	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
-	const runsOutIn = pace?.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
+
 	const { percent, remaining } = quotaLabels(["unreal-agent","muse","copilot","cursor","gemini"].includes(harness) ? Math.round(used) : used, i18n.language);
 	return (
 		<>
@@ -120,32 +166,12 @@ export function LimitWindowRow({ window, fetchedAt, harness, now }: { window: Ag
 				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
 			</span>
-			<div
-				role="progressbar"
-				aria-label={t("usage.limits.barLabel", { window: window.label, value: percent })}
-				aria-valuemin={0}
-				aria-valuemax={100}
-				aria-valuenow={used}
-				className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
-			>
-				<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
-				{usedAtReset !== null && usedAtReset > used ? (
-					// Clamped by the marker's own width so a projection that hits 100% stays inside the clipped track.
-					<div aria-hidden="true" className="absolute inset-y-0 w-0.5 bg-foreground/70" style={{ insetInlineStart: `min(${usedAtReset}%, calc(100% - 0.125rem))` }} />
-				) : null}
-			</div>
+			<LimitWindowBar label={window.label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
 			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground">
 				<span className="block">{t("usage.engines.remaining", { value: remaining })}</span>
 				{countdown ? <span>{t("usage.limits.resetsIn", { value: countdown })}</span> : null}
 			</span>
-			{pace ? (
-				<p className={cn("col-span-2 col-start-3 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums", pace.runsOutAt ? "text-warning" : "text-muted-foreground")}>
-					{pace.runsOutAt ? <TriangleAlert aria-hidden="true" className="size-icon-sm" /> : null}
-					{pace.runsOutAt
-						? runsOutIn ? t("usage.limits.paceRunsOut", { value: runsOutIn }) : t("usage.limits.paceRanOut")
-						: t("usage.limits.paceUsed", { value: new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format((usedAtReset ?? 0) / 100) })}
-				</p>
-			) : null}
+			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
 		</>
 	);
 }

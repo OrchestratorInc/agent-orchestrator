@@ -6,7 +6,6 @@ import {
 	CLOUD_CHAT_SEARCH_DEBOUNCE_MS,
 	COMMAND_PALETTE_FILE_SEARCH_LIMIT,
 	commandPaletteCloudChatSearchQueryOptions,
-	commandPaletteContentSearchQueryOptions,
 	commandPaletteFileSearchAvailable,
 	commandPaletteFileSearchQueryOptions,
 	markSearchMatches,
@@ -25,12 +24,11 @@ describe("command palette file search", () => {
 	it("uses the bounded local or connected-host workspace search", async () => {
 		localGet.mockResolvedValue({ data: { results: [{ path: "src/App.tsx", status: "modified", binary: false }], truncated: false } });
 		remoteGet.mockResolvedValue({ data: { results: [{ path: "README.md", status: "unmodified", binary: false }], truncated: false } });
-		const cloud = { client: {} as CloudCpClient, baseUrl: "", ready: false };
 		const local = commandPaletteFileSearchQueryOptions({
-			target: { projectId: "p", sessionId: "s" }, query: "App", errorMessage: "failed", cloud,
+			target: { projectId: "p", sessionId: "s" }, query: "App", errorMessage: "failed",
 		});
 		const remote = commandPaletteFileSearchQueryOptions({
-			target: { projectId: "p", sessionId: "s", hostId: "host-a" }, query: "read", errorMessage: "failed", cloud,
+			target: { projectId: "p", sessionId: "s", hostId: "host-a" }, query: "read", errorMessage: "failed",
 		});
 
 		expect(local.queryKey).toEqual(["session-workspace-search", "s", "App", COMMAND_PALETTE_FILE_SEARCH_LIMIT]);
@@ -42,32 +40,6 @@ describe("command palette file search", () => {
 			expect.objectContaining({ params: { path: { sessionId: "s" }, query: { query: "App", limit: 20 } } }),
 		);
 		expect(remoteGet).toHaveBeenCalledTimes(1);
-	});
-
-	it("uses the Cloud review search without falling back to the daemon", async () => {
-		const searchWorkspaceReview = vi.fn().mockResolvedValue({
-			results: [{ path: "cloud.ts", status: "added", size: 3, binary: false, fileFingerprint: "v1" }],
-			truncated: false,
-		});
-		const options = commandPaletteFileSearchQueryOptions({
-			target: { projectId: "p", sessionId: "s", cloudOrgId: "org-1" },
-			query: "cloud",
-			errorMessage: "failed",
-			cloud: {
-				client: { searchWorkspaceReview } as unknown as CloudCpClient,
-				baseUrl: "https://cloud.example",
-				ready: true,
-			},
-		});
-		const controller = new AbortController();
-		expect((await options.queryFn({ signal: controller.signal })).results[0]?.path).toBe("cloud.ts");
-		expect(searchWorkspaceReview).toHaveBeenCalledWith(
-			"org-1",
-			"s",
-			{ query: "cloud", limit: 20 },
-			{ signal: controller.signal },
-		);
-		expect(localGet).not.toHaveBeenCalled();
 	});
 
 	it("requires Cloud readiness only for Cloud targets", () => {
@@ -83,27 +55,10 @@ describe("command palette Cloud content and chat search", () => {
 		expect(markSearchMatches("nothing", "needle")).toBe("nothing");
 	});
 
-	it("searches a Cloud session's lines through its worker, one row per match", async () => {
-		const searchWorkspaceReview = vi.fn().mockResolvedValue({
-			query: "needle", truncated: false,
-			results: [
-				{ path: "src/app.ts", status: "modified", size: 1, binary: false, fileFingerprint: "f", matches: [{ line: 3, text: "a needle" }] },
-				{ path: "docs/needle.md", status: "unmodified", size: 1, binary: false, fileFingerprint: "g" },
-			],
-		});
-		const options = commandPaletteContentSearchQueryOptions(
-			{ projectId: "p", sessionId: "s", cloudOrgId: "org" }, "needle", "failed",
-			{ client: { searchWorkspaceReview } as unknown as CloudCpClient, baseUrl: "https://cp" },
-		);
-		expect(await options.queryFn()).toEqual({ results: [{ path: "src/app.ts", line: 3, text: "a \u0002needle\u0003" }] });
-		expect(searchWorkspaceReview).toHaveBeenCalledWith("org", "s", { query: "needle", limit: COMMAND_PALETTE_FILE_SEARCH_LIMIT, mode: "content" }, expect.anything());
-		expect(localGet).not.toHaveBeenCalled();
-	});
-
 	it("waits for typing to pause, and asks nothing for a query replaced while it waits", async () => {
 		vi.useFakeTimers();
 		const searchChats = vi.fn().mockResolvedValue({ results: [] });
-		const cloud = { client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp-debounce" };
+		const cloud = { client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp-debounce", userId: "user-1" };
 		const replaced = new AbortController();
 		const first = commandPaletteCloudChatSearchQueryOptions(cloud, ["org-a"], "lo").queryFn({ signal: replaced.signal });
 		const settled = first.catch((error: unknown) => error);
@@ -123,7 +78,7 @@ describe("command palette Cloud content and chat search", () => {
 			if (orgId === "org-a") throw new CloudCpError("Too many searches. Try again in a minute.", { status: 429, code: "rate_limited", retryAfterMs: 60_000 });
 			return { results: [{ sessionId: "s2", sessionTitle: "Other", projectId: "p2", sequence: 3, role: "assistant", snippet: "login fixed", createdAt: "2026-11-01T00:00:00Z" }] };
 		});
-		const cloud = { client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp-limited" };
+		const cloud = { client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp-limited", userId: "user-1" };
 		const search = async (query: string) => {
 			const pending = commandPaletteCloudChatSearchQueryOptions(cloud, ["org-a", "org-b"], query).queryFn({ signal: new AbortController().signal });
 			await vi.advanceTimersByTimeAsync(CLOUD_CHAT_SEARCH_DEBOUNCE_MS);
@@ -144,7 +99,7 @@ describe("command palette Cloud content and chat search", () => {
 	it("rests a minute after a 429 that names no wait", async () => {
 		vi.useFakeTimers();
 		const searchChats = vi.fn().mockRejectedValue(new CloudCpError("Too many searches.", { status: 429 }));
-		const cloud = { client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp-limited-default" };
+		const cloud = { client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp-limited-default", userId: "user-1" };
 		const search = async (query: string) => {
 			const pending = commandPaletteCloudChatSearchQueryOptions(cloud, ["org-a"], query).queryFn({ signal: new AbortController().signal });
 			await vi.advanceTimersByTimeAsync(CLOUD_CHAT_SEARCH_DEBOUNCE_MS);
@@ -163,8 +118,9 @@ describe("command palette Cloud content and chat search", () => {
 		const searchChats = vi.fn()
 			.mockResolvedValueOnce({ results: [{ sessionId: "s1", sessionTitle: "Fix login", projectId: "p1", sequence: 7, role: "user", snippet: "the login bug", createdAt: "2026-11-01T00:00:00Z" }] })
 			.mockRejectedValueOnce(new Error("offline"));
-		const options = commandPaletteCloudChatSearchQueryOptions({ client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp" }, ["org-a", "org-b"], "login");
+		const options = commandPaletteCloudChatSearchQueryOptions({ client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp", userId: "user-1" }, ["org-a", "org-b"], "login");
 		expect(await options.queryFn()).toEqual({
+			failed: true,
 			results: [{ messageId: "cloud-event-7", projectId: "p1", sessionId: "s1", text: "the \u0002login\u0003 bug", title: "Fix login" }],
 		});
 	});

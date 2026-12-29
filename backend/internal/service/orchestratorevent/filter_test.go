@@ -3,6 +3,8 @@ package orchestratorevent
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -21,9 +24,13 @@ type fakeDelivery struct {
 	sent     []submission
 	failNext error
 	err      error
+	during   func()
 }
 
 func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, key string) (string, error) {
+	if d.during != nil {
+		d.during()
+	}
 	if d.err != nil {
 		return "", d.err
 	}
@@ -36,18 +43,23 @@ func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, k
 func (d *fakeDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
 
 type flow struct {
-	t           *testing.T
-	ctx         context.Context
-	mode        domain.OrchestratorMode
-	now         time.Time
-	store       *sqlite.Store
-	delivery    *fakeDelivery
-	coordinator *reportsvc.Coordinator
-	reports     *reportsvc.Service
-	filter      *Filter
-	workers     []domain.SessionID
-	asked       []submission
-	tellErr     error
+	t    *testing.T
+	ctx  context.Context
+	mode domain.OrchestratorMode
+	// noOrchestrator makes the project look like it has no live orchestrator, for standalone workers.
+	noOrchestrator bool
+	now            time.Time
+	store          *sqlite.Store
+	delivery       *fakeDelivery
+	coordinator    *reportsvc.Coordinator
+	reports        *reportsvc.Service
+	// v2reports applies V2's report states (done, blocked, waiting); reports keeps V1's so older tests can send checkpoints.
+	v2reports *reportsvc.Service
+	filter    *Filter
+	workers   []domain.SessionID
+	asked     []submission
+	tellErr   error
+	artifacts string
 }
 
 func (f *flow) tellWorker(_ context.Context, id domain.SessionID, message string) error {
@@ -71,13 +83,17 @@ func newFlow(t *testing.T) *flow {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	f := &flow{t: t, ctx: ctx, mode: domain.OrchestratorModeV2, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}}
+	dataDir := t.TempDir()
+	f.artifacts = filepath.Join(dataDir, "artifacts")
 	clock := func() time.Time { return f.now }
 	mode := func(context.Context) domain.OrchestratorMode { return f.mode }
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: f.now}); err != nil {
 		t.Fatal(err)
 	}
 	f.session(domain.KindOrchestrator)
-	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock, Held: PausedCheck(store, mode)})
+	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock, Held: PausedCheck(store, mode), ArtifactDir: func(id domain.SessionID) string {
+		return filepath.Join(f.artifacts, string(id))
+	}})
 	f.filter = NewFilter(store, f.coordinator, clock)
 	f.coordinator.SetEventSource(f.filter)
 	router := New(Deps{
@@ -85,7 +101,10 @@ func newFlow(t *testing.T) *flow {
 		Sink:     f.filter.Handle,
 		V1Report: func(context.Context, domain.ReportRecord) { f.coordinator.Wake() },
 	})
-	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive})
+	sessions := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: store, DataDir: dataDir, Clock: clock})
+	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive, RoutineOutputs: sessions})
+	f.v2reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive, Mode: mode, RoutineOutputs: sessions,
+		Orchestrated: func(context.Context, domain.ProjectID) bool { return !f.noOrchestrator }})
 	return f
 }
 
@@ -227,30 +246,55 @@ func (f *flow) childWorker(parent domain.SessionID) domain.SessionID {
 	return rec.ID
 }
 
-func TestDefaultDecisionsKeepUrgentAndDoneWaits(t *testing.T) {
+func TestDefaultDecisionsWakeOnBlockedAndDoneAfterTheGatherWindow(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	needs := f.report(worker, domain.ReportNeedsInput, "pick one")
 	if needs.FilterDecision != domain.ReportFilterWake || !needs.AvailableAt.Equal(needs.CreatedAt.Add(domain.WakeGatherWindow)) {
 		t.Fatalf("needs_input = %s at %v", needs.FilterDecision, needs.AvailableAt)
 	}
+	blocked := f.v2report(reportsvc.CreateInput{SessionID: f.session(domain.KindWorker), State: domain.ReportBlocked, Note: "which region?"})
+	if blocked.FilterDecision != domain.ReportFilterWake || blocked.FilterReason != domain.ReportReasonGather || !blocked.AvailableAt.Equal(blocked.CreatedAt.Add(domain.WakeGatherWindow)) {
+		t.Fatalf("blocked = %s (%s) at %v, want a wake after the gather window", blocked.FilterDecision, blocked.FilterReason, blocked.AvailableAt)
+	}
 	done := f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
-	if done.FilterDecision != domain.ReportFilterRideAlong || !done.AvailableAt.After(done.CreatedAt.Add(RideAlongLimit)) {
-		t.Fatalf("done = %s at %v, want ride_along by default", done.FilterDecision, done.AvailableAt)
+	if done.FilterDecision != domain.ReportFilterWake || !done.AvailableAt.Equal(done.CreatedAt.Add(domain.WakeGatherWindow)) {
+		t.Fatalf("done = %s at %v, want a wake after the gather window by default", done.FilterDecision, done.AvailableAt)
+	}
+	waiting := f.report(f.session(domain.KindWorker), domain.ReportWaiting, "CI running")
+	if waiting.FilterDecision != domain.ReportFilterRideAlong {
+		t.Fatalf("waiting = %s, want ride_along: it never wakes", waiting.FilterDecision)
 	}
 }
 
-func TestDoneReportsWakeSettingKeepsTheSettleWindow(t *testing.T) {
+func TestBlockedAndDoneWakeTogetherAfterTwentySeconds(t *testing.T) {
 	f := newFlow(t)
-	f.setDoneReports(domain.DoneReportsWake)
+	f.report(f.session(domain.KindWorker), domain.ReportDone, "merged the docs PR")
+	f.now = f.now.Add(5 * time.Second)
+	f.v2report(reportsvc.CreateInput{SessionID: f.session(domain.KindWorker), State: domain.ReportBlocked, Note: "which region?"})
+	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke inside the gather window: %+v", f.delivery.sent)
+	}
+	f.now = f.now.Add(domain.WakeGatherWindow)
+	f.runDue()
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "merged the docs PR") || !strings.Contains(f.delivery.sent[0].message, "which region?") {
+		t.Fatalf("submissions = %+v, want one wake with both reports", f.delivery.sent)
+	}
+}
+
+func TestDoneReportsLogSettingWaitsForTheNextWake(t *testing.T) {
+	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsLog)
 	done := f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
-	if done.FilterDecision != domain.ReportFilterWake || !done.AvailableAt.Equal(done.CreatedAt.Add(domain.ReportSettlementWindow)) {
-		t.Fatalf("done = %s at %v, want the settle window", done.FilterDecision, done.AvailableAt)
+	if done.FilterDecision != domain.ReportFilterRideAlong || !done.AvailableAt.After(done.CreatedAt.Add(RideAlongLimit)) {
+		t.Fatalf("done = %s at %v, want ride_along with doneReports log", done.FilterDecision, done.AvailableAt)
 	}
 }
 
 func TestWaitingDoneDoesNotStartTheSettleFlushOrGetReplaced(t *testing.T) {
 	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsLog)
 	worker := f.session(domain.KindWorker)
 	done := f.report(worker, domain.ReportDone, "merged")
 	f.report(worker, domain.ReportCheckpoint, "cleaning up")
@@ -382,7 +426,7 @@ func TestFollowUpReportMustAnswerAnOpenWatchForThisWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "merge"})
+	_, err = svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "merge"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +437,6 @@ func TestFollowUpReportMustAnswerAnOpenWatchForThisWorker(t *testing.T) {
 	}{
 		"another worker": {other, watch.ID, "FOLLOW_UP_NOT_FOR_WORKER"},
 		"unknown id":     {worker, "fu_nope", "FOLLOW_UP_NOT_FOR_WORKER"},
-		"a done watch":   {worker, done.ID, "FOLLOW_UP_NOT_FOR_WORKER"},
 	} {
 		if _, err := f.confirm(tc.worker, tc.id, "x"); !hasCode(err, tc.code) {
 			t.Errorf("%s: err = %v, want %s", name, err, tc.code)
@@ -443,6 +486,110 @@ func TestEventsWakeWithRideAlongReports(t *testing.T) {
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("pending after the wake = %+v, %v", pending, err)
 	}
+}
+
+func TestFollowUpRemembersTheTurnsThatSetAndFiredIt(t *testing.T) {
+	f := newFlow(t)
+	orchestrator := f.orchestratorID()
+	if _, err := f.store.CreateConversation(f.ctx, "conv_o", domain.ConversationScopeProject, "proj", orchestrator, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AdoptProviderTurn(f.ctx, "conv_o", orchestrator, "gen", "turn-setup", "p1", f.now); err != nil {
+		t.Fatal(err)
+	}
+	svc := f.followUps()
+	timer, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, Delay: time.Minute, User: true, Instruction: "remind me about the release"})
+	if err != nil || timer.CreatedTurnID != "turn-setup" {
+		t.Fatalf("created = %+v, %v; want the running turn", timer, err)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	if err := f.filter.Handle(f.ctx, domain.FollowUpDueEvent(timer, f.now)); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.ListProject(f.ctx, "proj")
+	if err != nil || len(listed) != 1 || listed[0].Status != domain.FollowUpFired || listed[0].FiredTurnID != "turn-"+strconv.Itoa(len(f.delivery.sent)) {
+		t.Fatalf("listed = %+v, %v; want it fired into the delivered turn", listed, err)
+	}
+	worker := f.session(domain.KindWorker)
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, WorkerID: worker, State: "done", Timeout: time.Hour, Instruction: "review it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.report(worker, domain.ReportDone, "merged")
+	f.runDue()
+	turn := "turn-" + strconv.Itoa(len(f.delivery.sent))
+	if listed, err = svc.ListProject(f.ctx, "proj"); err != nil || len(listed) != 2 || listed[1].ID != watch.ID || listed[1].FiredTurnID != turn || turn == listed[0].FiredTurnID {
+		t.Fatalf("listed = %+v, %v; want the watch fired into its report's turn %s", listed, err, turn)
+	}
+	f.now = f.now.Add(FiredFollowUpShown + time.Hour)
+	if listed, err := svc.ListProject(f.ctx, "proj"); err != nil || len(listed) != 0 {
+		t.Fatalf("listed long after = %+v, %v", listed, err)
+	}
+}
+
+func TestTheUserSeesOnlyFollowUpsTheOrchestratorDidNotSetForItself(t *testing.T) {
+	f := newFlow(t)
+	orchestrator := f.orchestratorID()
+	if _, err := f.store.CreateConversation(f.ctx, "conv_o", domain.ConversationScopeProject, "proj", orchestrator, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AdoptProviderTurn(f.ctx, "conv_o", orchestrator, "gen", "turn-user", "p1", f.now); err != nil {
+		t.Fatal(err)
+	}
+	worker := f.session(domain.KindWorker)
+	svc := f.followUps()
+	set := func(by domain.FollowUpRequester, in CreateFollowUpInput) domain.OrchestratorFollowUp {
+		t.Helper()
+		in.SessionID, in.RequestedBy = orchestrator, by
+		fu, err := svc.Create(f.ctx, in)
+		if err != nil || fu.CreatedTurnID != "turn-user" || fu.RequestedBy != by {
+			t.Fatalf("created = %+v, %v; want %q in the user's turn", fu, err, by)
+		}
+		return fu
+	}
+	own := set(domain.FollowUpRequestedByOrchestrator, CreateFollowUpInput{Delay: 2 * time.Hour, WorkerID: worker, State: "done", Instruction: "check the claimed PRs"})
+	ownWatch := set(domain.FollowUpRequestedByOrchestrator, CreateFollowUpInput{WorkerID: worker, State: "blocked", Instruction: "unblock it"})
+	asked := set(domain.FollowUpRequestedByUser, CreateFollowUpInput{Delay: 2 * time.Hour, Instruction: "remind the user to debug this"})
+	dropped := set(domain.FollowUpRequestedByUser, CreateFollowUpInput{Delay: 3 * time.Hour, Instruction: "another reminder"})
+	unknown := set("", CreateFollowUpInput{Delay: 4 * time.Hour, Instruction: "from an older CLI"})
+	if _, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, Delay: time.Hour, Instruction: "x", RequestedBy: "worker"}); err == nil {
+		t.Fatal("an unknown requester was accepted")
+	}
+	shown := func(want ...string) {
+		t.Helper()
+		listed, err := svc.ListProject(f.ctx, "proj")
+		var got []string
+		for _, fu := range listed {
+			got = append(got, fu.ID)
+		}
+		if slices.Sort(got); err != nil || !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Fatalf("shown = %v, %v; want %v", got, err, want)
+		}
+	}
+	shown(asked.ID, dropped.ID, unknown.ID)
+	if all, err := svc.List(f.ctx, orchestrator, false); err != nil || len(all) != 5 {
+		t.Fatalf("the orchestrator lists %d, %v; want all 5", len(all), err)
+	}
+	if _, err := svc.CancelProject(f.ctx, "proj", dropped.ID); err != nil {
+		t.Fatal(err)
+	}
+	shown(asked.ID, unknown.ID)
+
+	f.now = f.now.Add(2*time.Hour + time.Minute)
+	if err := f.filter.Handle(f.ctx, domain.FollowUpDueEvent(own, f.now)); err != nil {
+		t.Fatal(err)
+	}
+	f.report(worker, domain.ReportStuck, "need a key")
+	f.runDue()
+	for _, fu := range []domain.OrchestratorFollowUp{own, asked, ownWatch} {
+		if got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, fu.ID); err != nil || got.Status != domain.FollowUpFired || got.FiredTurnID == "" {
+			t.Errorf("%q = %+v, %v; want it fired into a turn", fu.Instruction, got, err)
+		}
+		if !slices.ContainsFunc(f.delivery.sent, func(s submission) bool { return strings.Contains(s.message, fu.Instruction) }) {
+			t.Errorf("no wake carried %q", fu.Instruction)
+		}
+	}
+	shown(asked.ID, unknown.ID)
 }
 
 func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
@@ -679,6 +826,7 @@ func TestStuckAfterADisarmedHoldWakesOnceTheCooldownIsOver(t *testing.T) {
 
 func TestRepeatedReportStillFiresAWatchSetAfterTheFirst(t *testing.T) {
 	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsLog)
 	worker := f.session(domain.KindWorker)
 	f.session(domain.KindWorker)
 	first := f.report(worker, domain.ReportDone, "ready")

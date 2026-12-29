@@ -1,6 +1,8 @@
+import { usePreviewItems } from "../chat/usePreviewItems";
+import { Image } from "expo-image";
 import { isCloudHost } from "../cloud/mapping";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BackHandler, Image as RNImage, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -14,25 +16,29 @@ import { AppSymbol } from "../AppSymbol";
 import type { AppSymbolProps } from "../AppSymbol.types";
 import { getConversationPage } from "../chat/api";
 import { ChatMarkdown } from "../chat/ChatMarkdown";
+import { InlineBanner } from "../InlineBanner";
 import { ComposerAttachmentTray } from "../chat/ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "../chat/composer-glass";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS } from "../chat/composerStyles";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { hostedProjectKey, hostedSessionKey, sessionHostId, sessionMachineIdentity, type HostedProjectRow } from "../hostedRows";
-import type { IncomingShare } from "../incomingShare";
+import type { IncomingShare, SharePreview } from "../incomingShare";
 import type { MachineAppearance } from "../machineAppearance";
 import type { ServerConfig } from "../config";
 import { CupertinoChevron } from "../cupertinoChevron";
 import { BAR_SEAM, Frost, type FrostStop } from "../frost";
 import { HEADER_PILL_SIZE, HeaderPillButton } from "../headerPill";
 import { OrchestratorSquare, projectMonogram } from "../orchestrator-strip";
-import { MAX_SPAWN_ATTACHMENTS, photoPickerAttachment, type PickedSpawnAttachment } from "../spawn-attachments";
+import { useOrchestratorNames } from "../orchestrator/useOrchestratorPresentation";
+import { pickWithPreviews } from "../chat/pickedPhotos";
+import { usePendingFiles } from "../chat/usePendingFiles";
+import { trayFileKey, MAX_SPAWN_ATTACHMENTS, photoPickerAttachment, type PickedSpawnAttachment } from "../spawn-attachments";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import { statusVisual, type Theme } from "../theme";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { duration, fontScaleCap, gutter, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
+import { font, duration, fontScaleCap, gutter, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { useProjectAvatars } from "../useProjectAvatars";
 import { WorkerRowBody, workerRowLabel } from "../worker-list-row";
 import { filterWorkerSessions } from "../worker-search";
@@ -54,6 +60,7 @@ export function targetProjectId(target: ShareTarget): string {
 
 type Props = {
 	share: IncomingShare;
+	previews?: SharePreview[];
 	workers: readonly (DashboardSession & { hostId: string })[];
 	orchestrators: readonly HostedProjectRow[];
 	projectNameFor: (session: DashboardSession) => string;
@@ -67,6 +74,7 @@ type Props = {
 	onSent: (target: ShareTarget, seen: IncomingShare) => void;
 	/** `seen` is the share the sheet had taken in at the tap. */
 	onNewTask: (share: IncomingShare, seen: IncomingShare) => void;
+	onDismissStart?: () => void;
 	onClosed: () => void;
 };
 
@@ -91,8 +99,9 @@ const THUMB = 64;
  * the sheet into that chat's composer: the row rises into the header, the
  * shared files grow into the preview and the keyboard comes up.
  */
-export function ShareSheet({ share, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onSent, onNewTask, onClosed }: Props) {
+export function ShareSheet({ share, previews, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onSent, onNewTask, onDismissStart, onClosed }: Props) {
 	const t = useTheme();
+	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
 	const { height: screenH } = useWindowDimensions();
@@ -104,8 +113,20 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const drag = useSharedValue(0);
 	const morph = useSharedValue(0);
 	const fromY = useSharedValue(0);
+	const rise = useSharedValue(0);
 
 	const [query, setQuery] = useState("");
+	const [searching, setSearching] = useState(false);
+	const searchField = useRef<TextInputInstance>(null);
+	useEffect(() => {
+		rise.value = withSpring(searching ? 1 : 0, MORPH);
+	}, [rise, searching]);
+	const endSearch = useCallback(() => {
+		setSearching(false);
+		setQuery("");
+		searchField.current?.blur();
+		Keyboard.dismiss();
+	}, []);
 	const [picked, setPicked] = useState<ShareTarget | null>(null);
 	const [composing, setComposing] = useState(false);
 	const [opening] = useState(() => addToDraft({ text: "", files: [] }, share));
@@ -139,7 +160,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 
 	// New files shared while the sheet is open join the ones already here.
 	const seenShare = useRef(share);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const previous = seenShare.current;
 		if (previous === share) return;
 		seenShare.current = share;
@@ -163,11 +184,12 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		if (closing.current) return;
 		closing.current = true;
 		Keyboard.dismiss();
+		if (!then) onDismissStart?.();
 		const done = then ?? onClosed;
 		enter.value = withTiming(0, { duration: duration.base, easing: Easing.in(Easing.quad) }, (finished) => {
 			if (finished) scheduleOnRN(done);
 		});
-	}, [enter, onClosed]);
+	}, [enter, onClosed, onDismissStart]);
 
 	// ---- the list, its order held while the sheet is open ----
 	const heldWorkers = useRef<string[] | null>(null);
@@ -183,26 +205,30 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		if (!heldWorkers.current && workers.length) heldWorkers.current = list.flatMap((section) => section.data.map(hostedSessionKey));
 		return list.map((section) => ({ ...section, data: holdOrder(section.data, hostedSessionKey, heldWorkers.current ?? []) }));
 	}, [workers, query, projectNameFor, t]);
+	const nameOf = useOrchestratorNames();
 	const squares = useMemo(() => {
 		const needle = query.trim().toLocaleLowerCase();
-		return needle ? orchestrators.filter((row) => row.project.name.toLocaleLowerCase().includes(needle)) : orchestrators;
-	}, [orchestrators, query]);
+		return needle ? orchestrators.filter((row) => [row.project.name, nameOf(row.project)].some((name) => name.toLocaleLowerCase().includes(needle))) : orchestrators;
+	}, [nameOf, orchestrators, query]);
 	const pictures = useProjectAvatars(useMemo(() => squares.map((row) => row.project), [squares]), THUMB * 3);
 	const twinNames = useMemo(() => {
 		const counts = new Map<string, number>();
-		for (const row of orchestrators) counts.set(row.project.name, (counts.get(row.project.name) ?? 0) + 1);
+		for (const row of orchestrators) {
+			const name = nameOf(row.project);
+			counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-	}, [orchestrators]);
+	}, [nameOf, orchestrators]);
 
 	// ---- picking: the row's place on screen is where the header starts ----
-	const sheetTopAtPick = screenH - pickH;
 	const startCompose = useCallback((target: ShareTarget, key: string) => {
 		if (picked || closing.current) return;
 		haptics.select();
 		setPicked(target);
 		setError(null);
-		const begin = (rowY: number) => {
-			fromY.value = rowY - sheetTopAtPick - HEADER_TOP;
+		const begin = (rowY?: number) => {
+			const sheetTop = screenH - (pickH + (fullH - pickH) * Math.max(morph.value, rise.value));
+			fromY.value = rowY === undefined ? 0 : rowY - sheetTop - HEADER_TOP;
 			setComposing(true);
 			morph.value = withSpring(1, MORPH);
 			setTimeout(() => inputRef.current?.focus(), FOCUS_AFTER_MS);
@@ -211,7 +237,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		// The check shows on the row for a beat before it lifts away.
 		setTimeout(() => {
 			if (row) row.measureInWindow((_x, y) => begin(y));
-			else begin(sheetTopAtPick + HEADER_TOP);
+			else begin();
 		}, 110);
 		const contextKey = `${target.hostId}:${targetSessionId(target)}`;
 		const generation = ++pickGeneration.current;
@@ -220,7 +246,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 			(loaded) => { if (current()) setContext({ key: contextKey, ...loaded }); },
 			() => { if (current()) setContext({ key: contextKey, lastReply: "", takesImages: false }); },
 		);
-	}, [picked, fromY, morph, sheetTopAtPick, loadContext]);
+	}, [picked, fromY, morph, rise, screenH, pickH, fullH, loadContext]);
 
 	// Defined here, on the JS side: a worklet may only hand scheduleOnRN a
 	// function it was given, never one it builds itself.
@@ -253,14 +279,16 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	useEffect(() => {
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
 			if (composing) backToList();
+			else if (searching) endSearch();
 			else close();
 			return true;
 		});
 		return () => subscription.remove();
-	}, [composing, backToList, close]);
+	}, [composing, searching, backToList, endSearch, close]);
 
+	const { begin, active, loading, items: pendingFiles } = usePendingFiles();
 	const send = useCallback(async () => {
-		if (!picked || sending) return;
+		if (!picked || sending || active.current) return;
 		if (!text.trim() && files.length === 0) return;
 		setSending(true);
 		setError(null);
@@ -289,31 +317,34 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		setError(next.error ?? null);
 		setSending(false);
 		returnToList();
-	}, [picked, sending, text, files, context, onSend, onSent, releaseArrived, returnToList]);
+	}, [active, picked, sending, text, files, context, onSend, onSent, releaseArrived, returnToList]);
 
 	const addPhotos = useCallback(async () => {
 		const room = MAX_SPAWN_ATTACHMENTS - files.length;
-		if (room <= 0) return;
+		if (room <= 0 || active.current) return;
+		const batch = begin();
 		setError(null);
 		try {
 			// As New task picks them: iOS's compatible JPEG rather than HEIC, and
 			// the preview and the bytes sent both read the one file, so its type holds.
-			const result = await ImagePicker.launchImageLibraryAsync({
+			const { picked: result } = await pickWithPreviews({
 				mediaTypes: ["images"],
 				quality: 0.82,
 				allowsMultipleSelection: true,
 				selectionLimit: room,
 				preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-			});
-			if (result.canceled) return;
-			const photos = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, new File(asset.uri)));
-			const next = addToDraft({ text: "", files: filesNow.current }, { text: "", files: photos });
+			}, batch.preview);
+			if (result.canceled || !batch.current()) return;
+			const photos = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, asset.uri ? new File(asset.uri) : null));
+			const next = addToDraft({ text: "", files: filesNow.current }, { text: "", files: batch.files(photos) });
 			setFiles(next.files);
 			if (next.error) setError(next.error);
 		} catch (cause) {
-			setError(userFacingError(cause, "Couldn't open your photo library."));
+			if (batch.current()) setError(userFacingError(cause, "Couldn't open your photo library."));
+		} finally {
+			batch.end();
 		}
-	}, [files.length]);
+	}, [active, begin, files.length]);
 
 	// ---- dragging the sheet down from its top ----
 	const pan = Gesture.Pan()
@@ -329,10 +360,11 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	// ---- motion ----
 	const backdropStyle = useAnimatedStyle(() => ({ opacity: enter.value * interpolate(drag.value, [0, pickH], [1, 0.2], "clamp") }));
 	const sheetStyle = useAnimatedStyle(() => {
-		const height = interpolate(morph.value, [0, 1], [pickH, fullH]);
+		const height = interpolate(Math.max(morph.value, rise.value), [0, 1], [pickH, fullH]);
 		return { height, transform: [{ translateY: (1 - enter.value) * (height + insets.bottom) + drag.value }] };
 	});
 	const pickStyle = useAnimatedStyle(() => ({
+		paddingBottom: Math.max(-keyboard.height.value, 0),
 		opacity: interpolate(morph.value, [0, 0.45], [1, 0], "clamp"),
 		transform: [{ translateY: morph.value * 28 }, { scale: 1 - morph.value * 0.03 }],
 	}));
@@ -349,9 +381,9 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 
 	const contextKey = picked ? `${picked.hostId}:${targetSessionId(picked)}` : "";
 	const lastReply = context?.key === contextKey ? context.lastReply : "";
-	const canSend = Boolean(text.trim() || files.length) && !sending;
-	const canAdd = files.length < MAX_SPAWN_ATTACHMENTS && !sending;
-	const trayItems = useMemo(() => files.map((file, index) => ({ key: trayKey(file, index), name: file.name, previewUri: isImage(file) ? file.previewUri : undefined })), [files]);
+	const canSend = !loading && Boolean(text.trim() || files.length) && !sending;
+	const canAdd = !loading && files.length < MAX_SPAWN_ATTACHMENTS && !sending;
+	const trayItems = useMemo(() => [...files.map((file) => ({ key: trayFileKey(file), name: file.name, previewUri: isImage(file) ? file.previewUri : undefined })), ...pendingFiles], [files, pendingFiles]);
 	const rowKeyOf = (session: DashboardSession) => hostedSessionKey(session);
 
 	return (
@@ -359,7 +391,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 			<Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
 				<Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={() => (composing ? undefined : close())} />
 			</Animated.View>
-			<Animated.View style={[styles.sheet, sheetStyle]}>
+			<Animated.View style={[styles.sheet, sheetStyle]} pointerEvents={previews ? "none" : "auto"} accessibilityElementsHidden={!!previews} importantForAccessibility={previews ? "no-hide-descendants" : "auto"}>
 				{/* ---------- pick ---------- */}
 				<Animated.View style={[StyleSheet.absoluteFill, pickStyle]} pointerEvents={composing ? "none" : "auto"}>
 					<GestureDetector gesture={pan}>
@@ -373,21 +405,39 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 							</View>
 						</View>
 					</GestureDetector>
-					<SharedStrip share={{ text, files }} styles={styles} t={t} />
-					<View style={styles.search}>
-						<AppSymbol name="search" size={iconSize.sm} color={t.textFaint} />
-						<TextInput
-							value={query}
-							onChangeText={setQuery}
-							placeholder="Search"
-							placeholderTextColor={t.textFaint}
-							{...textSelectionColors(t)}
-							autoCorrect={false}
-							returnKeyType="search"
-							style={styles.searchInput}
-						/>
+					<SharedStrip previews={previews} share={{ text, files }} styles={styles} t={t} />
+					<View style={styles.searchBar}>
+						<View style={styles.search}>
+							<AppSymbol name="search" size={iconSize.sm} color={t.textFaint} />
+							<TextInput
+								ref={searchField}
+								value={query}
+								onChangeText={setQuery}
+								onFocus={() => setSearching(true)}
+								placeholder="Search"
+								placeholderTextColor={t.textFaint}
+								{...textSelectionColors(t)}
+								keyboardAppearance={scheme}
+								autoCapitalize="none"
+								autoCorrect={false}
+								spellCheck={false}
+								clearButtonMode="while-editing"
+								returnKeyType="search"
+								accessibilityLabel="Search"
+								style={styles.searchInput}
+							/>
+						</View>
+						{searching ? (
+							<Pressable onPress={endSearch} hitSlop={space.sm} accessibilityRole="button">
+								<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.cancel}>Cancel</Text>
+							</Pressable>
+						) : null}
 					</View>
-					<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + space.lg }}>
+					<ScrollView
+						keyboardShouldPersistTaps="handled"
+						keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+						contentContainerStyle={{ paddingBottom: insets.bottom + space.lg }}
+					>
 						<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sharedStrip} contentContainerStyle={styles.strip}>
 							<NewTaskSquare onPress={() => {
 								const draft = { text, files: [...files] };
@@ -398,7 +448,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 								const key = hostedProjectKey(row.project);
 								const sessionId = row.link?.id ?? "";
 								const selected = picked?.kind === "orchestrator" && picked.sessionId === sessionId && picked.hostId === row.project.hostId;
-								const machine = twinNames.has(row.project.name) ? row.project.hostName : undefined;
+								const machine = twinNames.has(nameOf(row.project)) ? row.project.hostName : undefined;
 								return (
 									<View key={key} ref={(view) => { if (view) rowRefs.current.set(`o:${key}`, view); else rowRefs.current.delete(`o:${key}`); }} collapsable={false}>
 										<OrchestratorSquare
@@ -496,13 +546,13 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 								>
 									{lastReply ? <ChatMarkdown text={lastReply} /> : null}
 								</ScrollView>
-								{error ? <Text style={styles.error}>{error}</Text> : null}
+								{error ? <InlineBanner tone="danger" icon="error" title={error} accessibilityRole="alert" /> : null}
 								{/* The chat's own composer: the rounded box, the field over a row
 								    with + at one corner and the round Send at the other. */}
 								<View style={styles.composer}>
 									<ComposerGlass radius={COMPOSER_RADIUS} />
 									{/* What goes with the message, inside the pill over the field, as in the chat. */}
-									<ComposerAttachmentTray items={trayItems} onRemove={(key) => setFiles((held) => held.filter((_, at) => trayKey(held[at], at) !== key))} />
+									<ComposerAttachmentTray items={trayItems} onRemove={(key) => { if (!active.current?.remove(key)) setFiles((held) => held.filter((file) => trayFileKey(file) !== key)); }} />
 									<TextInput
 										ref={inputRef}
 										value={text}
@@ -511,7 +561,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 										editable={!sending}
 										accessibilityLabel={picked.kind === "worker" ? "Message this worker" : "Message the orchestrator"}
 										placeholder={picked.kind === "worker" ? "Message this worker…" : "Message the orchestrator…"}
-										placeholderTextColor={t.textFaint}
+										placeholderTextColor={t.textTertiary}
 										maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 										{...textSelectionColors(t)}
 										style={styles.input}
@@ -601,22 +651,23 @@ function useImageRatio(uri: string | undefined, fallback: number): number {
 	useEffect(() => {
 		if (!uri) return;
 		let live = true;
-		Image.getSize(uri, (width, height) => { if (live && width > 0 && height > 0) setRatio(width / height); }, () => undefined);
+		RNImage.getSize(uri, (width, height) => { if (live && width > 0 && height > 0) setRatio(width / height); }, () => undefined);
 		return () => { live = false; };
 	}, [uri]);
 	return ratio;
 }
 
-const isImage = (file: PickedSpawnAttachment) => Boolean(file.previewUri && file.mimeType.startsWith("image/"));
-const trayKey = (file: PickedSpawnAttachment, index: number) => `${index}:${file.name}`;
+type ThumbSource = Pick<PickedSpawnAttachment, "mimeType" | "name" | "previewUri">;
+const isImage = (file: ThumbSource) => Boolean(file.previewUri && file.mimeType.startsWith("image/"));
 
 /** What is being shared, small, under the title: so the user sees what goes where. */
-function SharedStrip({ share, styles, t }: { share: { text: string; files: readonly PickedSpawnAttachment[] }; styles: Styles; t: Theme }) {
-	if (!share.files.length && !share.text) return null;
+function SharedStrip({ share, previews, styles, t }: { previews?: SharePreview[]; share: { text: string; files: readonly PickedSpawnAttachment[] }; styles: Styles; t: Theme }) {
+	const safe = usePreviewItems(previews ?? []);
+	if (!previews && !share.files.length && !share.text) return null;
 	return (
 		<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sharedStrip} contentContainerStyle={styles.shared}>
-			{share.files.map((file, index) => (
-				<FileThumb key={`${file.name}-${index}`} file={file} styles={styles} t={t} />
+			{(previews ? safe : share.files).map((file) => (
+				<FileThumb key={"key" in file ? file.key : trayFileKey(file)} file={file} styles={styles} t={t} />
 			))}
 			{share.text && !share.files.length ? (
 				<View style={styles.sharedText}>
@@ -628,12 +679,12 @@ function SharedStrip({ share, styles, t }: { share: { text: string; files: reado
 }
 
 /** A shared file at the strip's height and its own shape, so a screenshot shows whole. */
-function FileThumb({ file, styles, t }: { file: PickedSpawnAttachment; styles: Styles; t: Theme }) {
+function FileThumb({ file, styles, t }: { file: ThumbSource; styles: Styles; t: Theme }) {
 	const image = isImage(file);
 	const ratio = useImageRatio(image ? file.previewUri : undefined, 0.5);
 	if (image) {
 		const width = Math.round(Math.min(Math.max(THUMB * ratio, THUMB * 0.4), THUMB * 2));
-		return <Image source={{ uri: file.previewUri }} resizeMode="cover" style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
+		return <Image source={{ uri: file.previewUri }} contentFit="cover" cachePolicy="none" enforceEarlyResizing style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
 	}
 	return (
 		<View style={[styles.thumb, styles.fileThumb, { width: THUMB, height: THUMB }]} accessibilityLabel={file.name}>
@@ -671,8 +722,10 @@ const makeStyles = (t: Theme) =>
 		thumb: { borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgElevated },
 		fileThumb: { alignItems: "center", justifyContent: "center", gap: 2 },
 		fileExt: { ...type.caption2, color: t.textTertiary },
-		search: { flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: gutter, marginBottom: space.sm, paddingHorizontal: space.md, height: 38, borderRadius: radius.md, backgroundColor: t.bgElevated },
+		searchBar: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: gutter, marginBottom: space.sm },
+		search: { flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, height: 38, borderRadius: radius.md, backgroundColor: t.bgElevated },
 		searchInput: { flex: 1, ...type.body, color: t.textPrimary, paddingVertical: 0 },
+		cancel: { ...type.body, color: t.textPrimary },
 		strip: { paddingHorizontal: gutter - space.sm, paddingTop: space.sm, paddingBottom: space.md },
 		tile: { width: 76, paddingHorizontal: space.xxs, alignItems: "center", gap: space.xs },
 		newSquare: { width: 52, height: 52, borderRadius: radius.md, borderCurve: "continuous", borderWidth: 1.5, borderStyle: "dashed", borderColor: t.borderStrong, alignItems: "center", justifyContent: "center" },
@@ -692,14 +745,13 @@ const makeStyles = (t: Theme) =>
 		headerBody: { flex: 1, minWidth: 0 },
 		orchHeader: { flexDirection: "row", alignItems: "center", gap: space.md },
 		orchMark: { width: 36, height: 36, borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgElevated, alignItems: "center", justifyContent: "center" },
-		orchMonogram: { fontFamily: "Geist_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600", color: t.textPrimary },
+		orchMonogram: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, fontWeight: "600", color: t.textPrimary },
 		orchName: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		orchMeta: { ...type.subheadline, color: t.textTertiary },
 		writeBody: { flex: 1 },
 		replyScroll: { flex: 1 },
 		// A short reply sits right under the header; a long one opens at its end.
 		replyContent: { flexGrow: 1, paddingHorizontal: gutter, paddingBottom: space.md },
-		error: { ...type.footnote, color: t.red, marginHorizontal: gutter, marginBottom: space.sm },
 		// The chat composer's pill, opened: the field on top, its controls under it.
 		composer: { marginHorizontal: space.sm, padding: space.xs, borderRadius: COMPOSER_RADIUS, borderCurve: "continuous", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated },
 		input: { fontFamily: "DMSans_400Regular", minHeight: COMPOSER_FIELD_HEIGHT, maxHeight: 132, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: COMPOSER_LINE_HEIGHT, paddingTop: space.md, paddingBottom: space.xs, paddingHorizontal: space.md, textAlignVertical: "top" },

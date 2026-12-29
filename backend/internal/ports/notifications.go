@@ -29,11 +29,20 @@ type NotificationIntent struct {
 	Repo               string
 
 	// Title and Body are an orchestrator_message's text, written by Orchestrator from the orchestrator's message.
+	// Body is also the question a needs_input asks, when it is known.
 	Title string
 	Body  string
 
 	ChatRequestID string
 	BotOnly       bool
+}
+
+// OrchestratorQuestion is the notification that a V2 orchestrator, called name, needs the user.
+func OrchestratorQuestion(session domain.SessionID, project domain.ProjectID, name, said, sourceKey string) NotificationIntent {
+	return NotificationIntent{
+		Type: domain.NotificationOrchestratorMessage, SessionID: session, ProjectID: project, SourceKey: sourceKey,
+		Title: name + " needs your input", Body: domain.NotificationLine(said),
+	}
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for

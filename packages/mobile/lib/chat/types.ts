@@ -1,15 +1,18 @@
+import type { TurnState, ActivityStatus, PlanStep, DiffFile, TurnDiff, DeliveryState, MessageFile, InputResponse, ConversationUsage } from "../../../shared/cloud/conversation-types";
+import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
 
 export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
+export type SenderHost = { hostId: string; sessionId: string; projectId?: string };
 /**
  * `recovered` is a turn replayed from a provider's stored history whose outcome
  * the provider did not report; the daemon swaps it for the known result when it
  * has one.
  */
-export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
-export type ActivityStatus = "running" | "completed" | "failed" | "cancelled" | "pending" | "resolved";
+export type { TurnState } from "../../../shared/cloud/conversation-types";
+export type { ActivityStatus } from "../../../shared/cloud/conversation-types";
 export type ActivityKind =
 	| "command"
 	| "file_change"
@@ -40,7 +43,7 @@ export type TurnSettings = {
 	autoCompactWindow?: string;
 };
 
-export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
+export type { PlanStep } from "../../../shared/cloud/conversation-types";
 export type ConversationPlan = {
 	explanation?: string;
 	steps: PlanStep[];
@@ -49,14 +52,8 @@ export type ConversationPlan = {
 	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
 	superseded?: boolean;
 };
-export type DiffFile = {
-	path: string;
-	oldPath?: string;
-	status: "added" | "modified" | "deleted" | "renamed";
-	additions: number;
-	deletions: number;
-};
-export type TurnDiff = { files: DiffFile[]; truncated?: boolean };
+export type { DiffFile } from "../../../shared/cloud/conversation-types";
+export type { TurnDiff } from "../../../shared/cloud/conversation-types";
 
 export type ConversationTurn = {
 	id: string;
@@ -76,6 +73,8 @@ export type ConversationTurn = {
 	plan?: ConversationPlan;
 	/** Set when the provider refused the turn for a usage limit. */
 	usageLimit?: ConversationUsageLimit;
+	/** Why a failed turn failed, when the daemon names it (`auth_required`). */
+	failureCode?: string;
 	/** The failed turn this one sends again. */
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
@@ -104,11 +103,14 @@ export type ConversationUsageLimit = {
 	resumeError?: string;
 };
 
-export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
-export type ChatExcerpt = { conversationId: string; messageId: string; revision: number; text: string };
-export type ConversationContentSummary = { type: string; text?: string; sourceMessageId?: string; sourceRevision?: number };
+export type { DeliveryState } from "../../../shared/cloud/conversation-types";
+/** The quoted text as it was when quoted, and where in its message it sits. */
+export type ExcerptSnapshot = { version: 1; referenceFormat?: "numbered-v1"; captureMode: "exact" | "block" | "legacy"; rawText: string; sourceTurnId?: string; sourceRange?: { start: number; end: number; offsetUnit: "utf-16" } };
+/** `id` and `order` are set on a reaction or a reply (messageReactions.ts). */
+export type ChatExcerpt = { id?: string; order?: number; conversationId: string; messageId: string; revision: number; text: string; snapshot?: ExcerptSnapshot };
+export type ConversationContentSummary = { type: string; text?: string; name?: string; comment?: string; annotationId?: string; annotationOrder?: number; sourceConversationId?: string; sourceMessageId?: string; sourceRevision?: number; snapshot?: ExcerptSnapshot };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
-export type MessageFile = { id: string; name: string; mimeType: string; size: number };
+export type { MessageFile } from "../../../shared/cloud/conversation-types";
 export type ConversationMessage = {
 	kind: "message";
 	id: string;
@@ -130,12 +132,18 @@ export type ConversationMessage = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** A sender on another machine: that machine's host id, and its session and project there. */
+	senderHost?: SenderHost;
 	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
 	pullRequestEvent?: PullRequestAutomation;
 	/** The daemon can branch before this human prompt and resend it edited. */
 	editAvailable?: boolean;
 	/** The idempotency key the sender gave a human message. */
 	clientMessageId?: string;
+	/** The user's own words AO delivered as automation (a Browser-panel note, say): still the user's message. */
+	authoredByUser?: boolean;
+	/** The user's one-click "continue" after stopping a turn. */
+	continuation?: boolean;
 	createdAt: string;
 };
 
@@ -157,7 +165,11 @@ export type InputProperty = {
 	maximum?: number;
 	minLength?: number;
 	maxLength?: number;
+	_meta?: Record<string, unknown>;
 };
+
+/** How a request for input was answered. */
+export type { InputResponse } from "../../../shared/cloud/conversation-types";
 
 /**
  * Provider-neutral activity payload. Every field is optional because providers
@@ -183,6 +195,12 @@ export type ActivityDetail = {
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;
 	providerToolName?: string;
+	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
+	toolKind?: string;
+	/** ACP keeps a tool call's arguments here; Codex and Hermes send `arguments`. */
+	input?: unknown;
+	/** Codex records a web search as a command carrying only its query. */
+	query?: string;
 	providerTitle?: string;
 	subagentType?: string;
 	terminalId?: string;
@@ -209,6 +227,8 @@ export type ActivityDetail = {
 	userAuthorization?: string;
 	host?: string;
 	commandSource?: string;
+	/** bot_reply: how an orchestrator mentioned in this chat answered. */
+	botReply?: BotReply;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
 	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
 	category?: string;
@@ -223,14 +243,24 @@ export type ActivityDetail = {
 	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
 	permissionMode?: ApprovalMode;
 	chatPermissionMode?: ApprovalMode;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	senderHost?: SenderHost;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	providerInputSourceTurnIds?: string[];
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** compaction: an AO Cloud agent starts afresh from a summary. */
+	restartsFromSummary?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
@@ -244,6 +274,8 @@ export type ActivityDetail = {
 	tokensReclaimed?: number;
 	contextWindow?: number;
 	inputMode?: "form" | "url";
+	/** The question outlives the turn that asked it. */
+	inputAsync?: boolean;
 	message?: string;
 	schema?: {
 		title?: string;
@@ -273,20 +305,12 @@ export type ConversationActivity = {
 	requestId?: string;
 	providerItemId?: string;
 	decisions?: DecisionOption[];
+	inputResponse?: InputResponse;
 	createdAt: string;
 };
 
 export type ConversationItem = ConversationMessage | ConversationActivity;
-export type ConversationUsage = {
-	contextUsed: number;
-	contextWindow: number;
-	inputTokens: number;
-	outputTokens: number;
-	cachedTokens: number;
-	totalTokens: number;
-	cost?: number | null;
-	currency?: string;
-};
+export type { ConversationUsage } from "../../../shared/cloud/conversation-types";
 export type ConversationRateLimits = {
 	primaryUsedPercent: number;
 	secondaryUsedPercent: number;
@@ -308,6 +332,8 @@ export type ConversationThreadState = {
 };
 export type McpServer = { name: string; status: string; error?: string; failureReason?: string };
 
+export type BatchedDelivery = { turnId: string; deliveredWithTurnId: string; steerActivityId?: string };
+
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
@@ -321,6 +347,8 @@ export type ConversationSnapshot = {
 	hasMoreBefore: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
+	/** Absent on older hosts. */
+	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
 	title?: string;
 	usage?: ConversationUsage;
@@ -333,6 +361,8 @@ export type ConversationSnapshot = {
 	capabilities?: string[];
 	/** The branch these rows belong to; an edit or branch switch changes it. Absent on older hosts. */
 	activeBranchId?: string;
+	/** The stopped turn a continue would pick up; "" or absent when there is none. */
+	continueTurnId?: string;
 	/** Human prompts after this sequence can fork natively; 0 or absent means none. */
 	nativeForkAvailableAfterSequence?: number;
 };
@@ -426,12 +456,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 		(item): item is ConversationActivity =>
 			item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
 	);
-}
-
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
 }

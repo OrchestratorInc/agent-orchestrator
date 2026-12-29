@@ -1,8 +1,7 @@
 // Package piacp binds AO's Pi harness to a user-installed pi-acp adapter.
 //
 // AO does not package or download pi-acp. The adapter embeds Pi itself, while
-// the existing Pi plugin remains the canonical auth probe. Both processes read
-// the same PI_CODING_AGENT_DIR, provider credentials, and project resources.
+// the existing Pi plugin remains the canonical auth probe.
 package piacp
 
 import (
@@ -24,6 +23,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -45,7 +45,23 @@ type binaryResolver func(context.Context) (string, error)
 // AgentInterfaceHandoff: pi-acp's durable id is not yet proven identical to the
 // terminal adapter's continuation id across both implementations.
 func New(plugin piPlugin, log *slog.Logger) ports.ChatDriver {
-	return acpdriver.New(buildConfig(plugin, ResolveBinary, log), log)
+	newDriver := func() *acpdriver.Driver {
+		return acpdriver.New(buildConfig(plugin, ResolveBinary, log), log)
+	}
+	return &piDriver{Driver: newDriver(), newDriver: newDriver}
+}
+
+type piDriver struct {
+	*acpdriver.Driver
+	newDriver func() *acpdriver.Driver
+}
+
+func (d *piDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if cfg.Ephemeral {
+		// Keep transcript lookups and token totals alive only for this helper.
+		return d.newDriver().Start(ctx, cfg)
+	}
+	return d.Driver.Start(ctx, cfg)
 }
 
 func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpdriver.Config {
@@ -77,8 +93,14 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 			return nil
 		},
 		Probe: func(ctx context.Context) error {
-			if _, err := resolve(ctx); err != nil {
+			binary, err := resolve(ctx)
+			if err != nil {
 				return errors.Errorf("%w: pi-acp is not installed: %w", ports.ErrChatDriverUnavailable, err)
+			}
+			if installed, ok := installedPackageVersion(binary); ok {
+				if err := checkVersion(installed); err != nil {
+					return err
+				}
 			}
 			status, err := plugin.AuthStatus(ctx)
 			if err == nil && status == ports.AgentAuthStatusUnauthorized {
@@ -98,6 +120,12 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 				return acpdriver.Launch{}, errors.Errorf("pi-acp requires an absolute Orchestrator data directory, got %q", cfg.DataDir)
 			}
 			env := cloneEnv(cfg.Env)
+			if cfg.Ephemeral {
+				env["PI_CODING_AGENT_DIR"], err = nativeconfig.PiBackgroundDir(ctx, cfg.WorkspacePath, env)
+				if err != nil {
+					return acpdriver.Launch{}, err
+				}
+			}
 			agentDirs.add(env)
 			// pi-acp 0.17 uses a long-running daemon. A session-private socket
 			// prevents one project's first-start environment (notably
@@ -297,6 +325,9 @@ var modelsPreload []byte
 // session's prompts, which are removed when the session ends.
 func preloadCurrentModels(cfg acpdriver.LaunchConfig, binary string, env map[string]string) error {
 	dir := filepath.Join(cfg.DataDir, "prompts", string(cfg.SessionID), "pi-acp-models")
+	if cfg.Ephemeral {
+		dir = filepath.Join(env["PI_CODING_AGENT_DIR"], "pi-acp-models")
+	}
 	// Earlier builds left the merged list, keys and all, beside the socket.
 	_ = os.Remove(filepath.Join(cfg.DataDir, "pi-acp", string(cfg.SessionID), "models.json"))
 	script := filepath.Join(dir, "models-preload.mjs")
@@ -392,15 +423,59 @@ func validateInitialize(init acpsdk.InitializeResponse) error {
 		}
 		return errors.Errorf("unsupported Pi ACP distribution %q; install %s", got, distributionName)
 	}
-	installed, ok := parseVersion(init.AgentInfo.Version)
-	minimum, _ := parseVersion(minimumVersion)
-	if !ok {
+	if _, ok := parseVersion(init.AgentInfo.Version); !ok {
 		return errors.Errorf("unrecognized %s version %q", distributionName, init.AgentInfo.Version)
 	}
-	if installed.less(minimum) {
-		return errors.Errorf("%s %s is older than Orchestrator's tested minimum %s", distributionName, init.AgentInfo.Version, minimumVersion)
+	return checkVersion(init.AgentInfo.Version)
+}
+
+func checkVersion(installed string) error {
+	parsed, ok := parseVersion(installed)
+	minimum, _ := parseVersion(minimumVersion)
+	if ok && parsed.less(minimum) {
+		return errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessPi, Product: "pi-acp", Installed: installed, Minimum: minimumVersion,
+			UpdateCommand: "npm i -g " + distributionName + "@latest",
+		})
 	}
 	return nil
+}
+
+// installedPackageVersion reads the version of the npm package behind the
+// resolved pi-acp launcher, without starting it.
+func installedPackageVersion(binary string) (string, bool) {
+	dir, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return "", false
+	}
+	for range 4 {
+		dir = filepath.Dir(dir)
+		// A Windows npm shim sits beside node_modules rather than in the package.
+		for _, path := range []string{
+			filepath.Join(dir, "package.json"),
+			filepath.Join(dir, "node_modules", filepath.FromSlash(distributionName), "package.json"),
+		} {
+			if installed, ok := packageVersion(path); ok {
+				return installed, true
+			}
+		}
+	}
+	return "", false
+}
+
+func packageVersion(path string) (string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Name != distributionName {
+		return "", false
+	}
+	return manifest.Version, true
 }
 
 type version [3]int

@@ -58,13 +58,13 @@ function isDrawnSize(value: unknown): value is number {
 
 export const PHOTO_MAX_HEIGHT = 320;
 
-export function photoBox(media: Pick<MediaRef, "width" | "height">, rowWidth: number): { width: number; height: number } {
+export function photoBox(media: Pick<MediaRef, "width" | "height">, rowWidth: number, maxHeight = PHOTO_MAX_HEIGHT): { width: number; height: number } {
 	const { width, height } = media;
 	if (!width || !height) {
 		const boxWidth = Math.max(1, Math.floor(rowWidth));
-		return { width: boxWidth, height: Math.min(PHOTO_MAX_HEIGHT, Math.round(boxWidth * 0.75)) };
+		return { width: boxWidth, height: Math.min(maxHeight, Math.round(boxWidth * 0.75)) };
 	}
-	const scale = Math.min(1, rowWidth / width, PHOTO_MAX_HEIGHT / height);
+	const scale = Math.min(1, rowWidth / width, maxHeight / height);
 	// At least a point each way, so a very thin photo still has a box to tap.
 	return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }

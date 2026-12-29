@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("react-native", () => ({
+	Text: "Text",
 	ActivityIndicator: "ActivityIndicator",
 	StyleSheet: { create: (styles: unknown) => styles },
 	View: "View",

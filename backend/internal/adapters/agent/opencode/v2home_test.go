@@ -47,11 +47,11 @@ func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
 	t.Setenv("AUTH_TEST_CALLS", logPath)
 	binary := filepath.Join(t.TempDir(), "opencode")
 	script := `#!/bin/sh
-printf '%s|%s|%s|%s|%s\n' "$XDG_DATA_HOME" "$1" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
+printf '%s|%s|%s|%s|%s\n' "$OPENCODE_DB" "$1" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
 case "$2" in
 export)
-  if [ "$XDG_DATA_HOME" = "` + isolated + `" ]; then printf '%s' "${AUTH_TEST_DESTINATION_JSON:-[]}"; exit; fi
-  [ "$XDG_DATA_HOME" != "` + parent + `" ] || exit 91
+  if [ "$OPENCODE_DB" = "` + isolated + `/opencode/opencode.db" ]; then printf '%s' "${AUTH_TEST_DESTINATION_JSON:-[]}"; exit; fi
+  [ "$OPENCODE_DB" != "` + parent + `/opencode/opencode.db" ] || exit 91
   printf '%s' '[{"id":"old","integrationID":"openai","active":false,"value":"secret"},{"id":"current","integrationID":"openai","active":true,"value":"secret"},{"id":"other","integrationID":"anthropic","active":true,"value":"secret"}]'
   ;;
 import)
@@ -74,12 +74,13 @@ esac
 	if len(lines) != 7 || !strings.HasPrefix(lines[0], filepath.Join(isolated, ".auth-source-")) {
 		t.Fatalf("auth calls = %q, want export from a temporary source snapshot", calls)
 	}
-	want := isolated + "|auth|export|--standalone|\n" +
-		isolated + "|auth|import|--standalone|\n" +
-		isolated + "|auth|import|--standalone|\n" +
-		isolated + "|auth|switch|openai|current\n" +
-		isolated + "|auth|import|--standalone|\n" +
-		isolated + "|auth|switch|anthropic|other\n"
+	database := filepath.Join(isolated, "opencode", "opencode.db")
+	want := database + "|auth|export|--standalone|\n" +
+		database + "|auth|import|--standalone|\n" +
+		database + "|auth|import|--standalone|\n" +
+		database + "|auth|switch|openai|current\n" +
+		database + "|auth|import|--standalone|\n" +
+		database + "|auth|switch|anthropic|other\n"
 	if got := strings.Join(lines[1:], "\n") + "\n"; got != want {
 		t.Fatalf("auth calls after source export = %q, want %q", got, want)
 	}
@@ -172,13 +173,13 @@ func TestSyncV2CredentialsKeepsSourceAndIsolatedSelectionsSafe(t *testing.T) {
 			t.Setenv("AUTH_TEST_FAIL_IMPORT", fmt.Sprint(tc.failImport))
 			binary := filepath.Join(t.TempDir(), "opencode")
 			script := `#!/bin/sh
-printf '%s|%s|%s|%s\n' "$XDG_DATA_HOME" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
+printf '%s|%s|%s|%s\n' "$OPENCODE_DB" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
 case "$2" in
 export)
-  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+  if [ "$OPENCODE_DB" = "$AUTH_TEST_DESTINATION/opencode/opencode.db" ]; then
     printf '%s' "$AUTH_TEST_DESTINATION_JSON"
   else
-    [ -f "$XDG_DATA_HOME/opencode/opencode.db" ] || exit 92
+    [ -f "$OPENCODE_DB" ] && [ "$OPENCODE_DB" = "$XDG_DATA_HOME/opencode/opencode.db" ] || exit 92
     [ "$XDG_DATA_HOME" != "$AO_OPENCODE_V2_AUTH_SOURCE_HOME" ] || exit 93
     printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"%s"}}]' "$AUTH_TEST_SOURCE_VALUE"
   fi
@@ -352,7 +353,7 @@ func TestSyncV2CredentialsLegacyMigrationUsesStableID(t *testing.T) {
 	script := `#!/bin/sh
 case "$2" in
 export)
-  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+  if [ "$OPENCODE_DB" = "$AUTH_TEST_DESTINATION/opencode/opencode.db" ]; then
     if [ -f "$AUTH_TEST_CALLS.imported" ]; then cat "$AUTH_TEST_CALLS.imported"; else printf '[]'; fi
   else
     [ -f "$XDG_DATA_HOME/opencode/auth.json" ] || exit 91
@@ -438,7 +439,7 @@ func TestSyncV2CredentialsSelectsExistingReplacementAfterAccountChange(t *testin
 	script := `#!/bin/sh
 case "$2" in
 export)
-  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+  if [ "$OPENCODE_DB" = "$AUTH_TEST_DESTINATION/opencode/opencode.db" ]; then
     printf '[{"id":"source","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"old"}},{"id":"%s","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"new"}},{"id":"other","integrationID":"openai","label":"Personal","active":true,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_REPLACEMENT"
   else
     printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"%s"}},{"id":"other","integrationID":"openai","label":"Personal","active":false,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_SOURCE_VALUE"
@@ -537,7 +538,7 @@ func TestSyncV2CredentialsPreservesRefreshedReplacement(t *testing.T) {
 	script := `#!/bin/sh
 case "$2" in
 export)
-  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+  if [ "$OPENCODE_DB" = "$AUTH_TEST_DESTINATION/opencode/opencode.db" ]; then
     if [ "$AUTH_TEST_SELECTED" = replacement ]; then a=true; b=false; else a=false; b=true; fi
     printf '[{"id":"source","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"r0"}},{"id":"%s","integrationID":"openai","label":"Personal","active":%s,"value":{"type":"oauth","refresh":"r2"}},{"id":"other","integrationID":"openai","label":"Personal","active":%s,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_REPLACEMENT" "$a" "$b"
   else
@@ -613,7 +614,7 @@ func TestV2NativeAuthAndSync(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "opencode")
 	t.Setenv("AUTH_HOME", home)
 	script := `#!/bin/sh
-[ "$XDG_DATA_HOME" = "$AUTH_HOME" ] && [ "$OPENCODE_DB" = opencode.db ] || exit 91
+[ "$XDG_DATA_HOME" != "$AUTH_HOME" ] && [ "$OPENCODE_DB" = "$AUTH_HOME/opencode/opencode.db" ] || exit 91
 cd "$AUTH_HOME" || exit 92
 case "$2" in
 export) [ ! -f fail-export ] || exit 93; if [ -f local ]; then cat local; else printf '[]'; fi ;;

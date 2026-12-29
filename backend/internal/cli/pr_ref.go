@@ -6,15 +6,16 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 )
 
 // resolveSessionPRRef resolves a PR reference for a session's claim. A
-// session with no project, a bot's worker, has no project repo to resolve a
-// number against here: the daemon resolves it against the session's own repos.
+// session with no project, or one on another computer reached from Cloud, has
+// no project repo to resolve a number against here, so the number goes on as it is.
 func (c *commandContext) resolveSessionPRRef(ctx context.Context, ref, projectID string) (string, error) {
-	if strings.TrimSpace(projectID) == "" {
+	if strings.TrimSpace(projectID) == "" || c.host != "" && c.daemonHosted() {
 		if isNumericPRRef(strings.TrimSpace(ref)) {
 			return strings.TrimPrefix(strings.TrimSpace(ref), "#"), nil
 		}
@@ -36,6 +37,9 @@ func (c *commandContext) resolvePRRef(ctx context.Context, ref string, project p
 		repo := strings.TrimSpace(project.Repo)
 		if project.Config != nil && project.Config.CanonicalRepoURL != "" {
 			repo = project.Config.CanonicalRepoURL
+		}
+		if checkout := c.checkoutRepository(ctx); checkout != "" {
+			repo = checkout
 		}
 		if repo == "" && c.host != "" {
 			return "", usageError{errors.New("the project on that machine has no saved repository; pass the full PR URL")}
@@ -63,6 +67,27 @@ func (c *commandContext) resolvePRRef(ctx context.Context, ref string, project p
 		return "", usageError{errors.New("PR reference must be a PR/MR URL or a number")}
 	}
 	return cliPRURLFromParts(host, owner, name, n), nil
+}
+
+func (c *commandContext) checkoutRepository(ctx context.Context) string {
+	repositories := strings.TrimSpace(os.Getenv("AO_SESSION_REPOSITORIES"))
+	if repositories == "" || c.host != "" {
+		return ""
+	}
+	out, err := c.deps.CommandOutputInDir(ctx, "", "git", "config", "--get", "remote.origin.url")
+	if err != nil {
+		return ""
+	}
+	host, owner, name, err := cliRepoFromURL(string(out))
+	if err != nil || !isCLIGitHubHost(host) {
+		return ""
+	}
+	for _, repo := range strings.Split(repositories, ",") {
+		if strings.EqualFold(strings.TrimSpace(repo), owner+"/"+name) {
+			return "https://" + host + "/" + owner + "/" + name
+		}
+	}
+	return ""
 }
 
 func isNumericPRRef(ref string) bool {

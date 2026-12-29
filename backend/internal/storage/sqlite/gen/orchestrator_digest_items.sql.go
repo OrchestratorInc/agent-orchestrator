@@ -13,8 +13,8 @@ import (
 )
 
 const createOrchestratorDigestItem = `-- name: CreateOrchestratorDigestItem :execrows
-INSERT INTO orchestrator_digest_items (id, project_id, wake_key, report_id, follow_up_id, text, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO orchestrator_digest_items (id, project_id, wake_key, report_id, follow_up_id, text, detail, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT DO NOTHING
 `
 
@@ -25,6 +25,7 @@ type CreateOrchestratorDigestItemParams struct {
 	ReportID   string
 	FollowUpID string
 	Text       string
+	Detail     string
 	CreatedAt  time.Time
 }
 
@@ -36,6 +37,7 @@ func (q *Queries) CreateOrchestratorDigestItem(ctx context.Context, arg CreateOr
 		arg.ReportID,
 		arg.FollowUpID,
 		arg.Text,
+		arg.Detail,
 		arg.CreatedAt,
 	)
 	if err != nil {
@@ -69,7 +71,7 @@ func (q *Queries) DeleteDeliveredOrchestratorDigestItems(ctx context.Context, ar
 }
 
 const listPendingOrchestratorDigestItems = `-- name: ListPendingOrchestratorDigestItems :many
-SELECT id, project_id, wake_key, wake_id, report_id, follow_up_id, text, created_at, delivered_at, delivered_in FROM orchestrator_digest_items
+SELECT id, project_id, wake_key, wake_id, report_id, follow_up_id, text, created_at, delivered_at, delivered_in, detail FROM orchestrator_digest_items
 WHERE delivered_at IS NULL
 ORDER BY project_id, created_at, id
 `
@@ -94,6 +96,7 @@ func (q *Queries) ListPendingOrchestratorDigestItems(ctx context.Context) ([]Orc
 			&i.CreatedAt,
 			&i.DeliveredAt,
 			&i.DeliveredIn,
+			&i.Detail,
 		); err != nil {
 			return nil, err
 		}

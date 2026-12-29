@@ -27,6 +27,9 @@ const (
 	// browser tab (for example, an SVG photo).
 	mediaContentSecurityPolicy = "sandbox; default-src 'none'"
 
+	// Posted media is immutable under its ID; see mediaFile.
+	mediaCacheControl = "private, max-age=31536000, immutable"
+
 	mediaNeedsChatMessage = "ao media works only in chat sessions; in a terminal session, open the file with ao preview <file>"
 )
 
@@ -137,7 +140,9 @@ func (c *ConversationsController) mediaFile(w http.ResponseWriter, r *http.Reque
 	etag := "media-" + mediaID
 	// Only short-circuit If-None-Match when no Range is requested so partial
 	// video streaming stays standard.
-	if r.Header.Get("Range") == "" && notModified(w, r, mediaContentSecurityPolicy, etag) {
+	if r.Header.Get("Range") == "" && etagMatches(r.Header.Values("If-None-Match"), `"`+etag+`"`) {
+		setMediaHeaders(w.Header(), etag)
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	file, info, err := c.Renders.OpenMedia(r.Context(), sessionID(r), mediaID)
@@ -147,7 +152,16 @@ func (c *ConversationsController) mediaFile(w http.ResponseWriter, r *http.Reque
 	}
 	defer func() { _ = file.Close() }()
 
-	setSandboxHeaders(w.Header(), mediaContentSecurityPolicy, etag)
+	setMediaHeaders(w.Header(), etag)
 	w.Header().Set("Content-Type", format.MIMEType)
 	http.ServeContent(w, r, mediaID, info.ModTime(), file)
+}
+
+// setMediaHeaders is setSandboxHeaders with a long cache life. A media ID names
+// one posted file that is never rewritten, so a player's range requests are
+// answered from Chromium's cache instead of each waiting on the daemon, and a
+// 304 must not shorten the cached copy's life back to no-cache.
+func setMediaHeaders(h http.Header, etag string) {
+	setSandboxHeaders(h, mediaContentSecurityPolicy, etag)
+	h.Set("Cache-Control", mediaCacheControl)
 }

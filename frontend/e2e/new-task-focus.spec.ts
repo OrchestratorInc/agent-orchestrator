@@ -212,3 +212,15 @@ test("renderer: hovering a Chat session fetches its conversation once, and openi
 	await page.waitForTimeout(500);
 	expect(requests).toBe(1);
 });
+
+test("@P0 Settings takes focus to its heading and hands it back to the Settings button", async ({ page }) => {
+	await page.goto("/");
+	const settings = page.getByRole("button", { name: "Settings", exact: true });
+	await settings.focus();
+	await page.keyboard.press("Enter");
+	const heading = page.getByTestId("settings-page").getByRole("heading", { level: 1 });
+	await expect(heading).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(heading).toHaveCount(0);
+	await expect(settings).toBeFocused();
+});

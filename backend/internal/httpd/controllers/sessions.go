@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -47,6 +48,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 const (
@@ -62,7 +64,7 @@ const (
 	// (uploadAttachment) and named by its uploadId, which costs a few bytes here;
 	// clients inline only small files. The count cap stays: it bounds how many
 	// files one message names, not how big they are.
-	maxAttachments = 8
+	maxAttachments = messagefiles.MaxFiles
 	// maxInlineAttachmentsBytes is the decoded total one body may inline.
 	maxInlineAttachmentsBytes = 100 << 20
 	// maxSpawnBodyBytes bounds the raw request body before it is decoded, so an
@@ -78,6 +80,10 @@ const (
 	// it takes while bytes keep arriving.
 	uploadIdleTimeout = 2 * time.Minute
 )
+
+// MaxSpawnBodyBytes is the largest session-start body the controller accepts;
+// middleware that peeks at that body reads no less.
+const MaxSpawnBodyBytes = maxSpawnBodyBytes
 
 // blockedAttachmentMimes contains MIME types that are explicitly rejected for
 // security reasons. SVG is excluded because it is XML that can carry active
@@ -103,7 +109,7 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
-	DeleteArtifacts(ctx context.Context, id domain.SessionID) error
+	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error)
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
@@ -119,6 +125,7 @@ type SessionService interface {
 	DelegateTask(ctx context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error)
 	PrepareTask(ctx context.Context, projectID domain.ProjectID) (string, error)
 	CancelTaskPreparation(ctx context.Context, token string) error
+	SetTaskAgent(ctx context.Context, token string, in *sessionsvc.DelegateTaskInput)
 	ListPRListing(ctx context.Context, id domain.SessionID) (sessionsvc.PRListing, error)
 	ClaimPR(ctx context.Context, id domain.SessionID, ref string, opts sessionsvc.ClaimPROptions) (sessionsvc.ClaimPRResult, error)
 	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
@@ -159,6 +166,18 @@ type SessionService interface {
 
 type sessionMessageOptionsSender interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
+}
+
+// sessionMessageDeliveryStateSender also reports what the daemon knew about
+// the message's delivery when the send returned.
+type sessionMessageDeliveryStateSender interface {
+	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
+}
+
+type sessionPRSubscriptionService interface {
+	CreatePRSubscription(ctx context.Context, id domain.SessionID, in sessionsvc.CreatePRSubscriptionInput) (sessionsvc.CreatePRSubscriptionResult, error)
+	ListPRSubscriptions(ctx context.Context, id domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error)
+	CancelPRSubscription(ctx context.Context, id domain.SessionID, subscriptionID string) (domain.PRSubscription, error)
 }
 
 // ActivityRecorder applies an agent activity-state signal to a session. It is
@@ -209,6 +228,12 @@ type UsageHookRecorder interface {
 	RecordHook(ctx context.Context, id domain.SessionID, signal usagesvc.HookSignal) error
 }
 
+// SideArtifactOwner maps a side chat's own session ID to the session its artifacts belong to.
+type SideArtifactOwner interface {
+	SideArtifactSession(hostID domain.SessionID) (domain.SessionID, bool)
+	ClaimSideArtifacts(ctx context.Context, hostID domain.SessionID, paths []string)
+}
+
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
@@ -233,6 +258,8 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	// SideChats saves a side chat's artifacts to its parent session; nil leaves them unregistrable.
+	SideChats SideArtifactOwner
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
@@ -244,6 +271,20 @@ type SessionsController struct {
 	// LatestMessages fills each listed chat session's latestMessage; nil
 	// leaves chats with only what their metadata holds.
 	LatestMessages SessionLatestMessageReader
+	// ReadStates holds how far each session has been read; nil leaves sessions
+	// without read state and the read route unimplemented.
+	ReadStates SessionReadStateStore
+	// Notify tells the user a Cloud agent started a session here; nil sends nothing.
+	Notify func(context.Context, ports.NotificationIntent) error
+	// CloudAccess asks the owner before a Cloud session starts a session here.
+	CloudAccess CloudAccessStore
+}
+
+// SessionReadStateStore reads and moves sessions' read positions.
+type SessionReadStateStore interface {
+	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
+	MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error
+	MarkSessionUnread(ctx context.Context, id domain.SessionID) error
 }
 
 // SessionLatestMessageReader reads chat sessions' newest transcript text in
@@ -256,6 +297,7 @@ type SessionLatestMessageReader interface {
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Post("/sessions", c.spawn)
+	r.Post("/cloud-spawns", c.cloudSpawn)
 	r.Post("/sessions/cleanup", c.cleanup)
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/preview", c.preview)
@@ -312,6 +354,9 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/pr/subscriptions", c.listPRSubscriptions)
+	r.Post("/sessions/{sessionId}/pr/subscriptions", c.createPRSubscription)
+	r.Delete("/sessions/{sessionId}/pr/subscriptions/{subscriptionId}", c.cancelPRSubscription)
 	r.Get("/sessions/{sessionId}/transfer", c.transferState)
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
@@ -349,12 +394,15 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/activity/codewhale", c.codewhaleActivity)
 	r.Post("/sessions/{sessionId}/pin", c.pin)
 	r.Delete("/sessions/{sessionId}/pin", c.unpin)
+	r.Post("/sessions/{sessionId}/read", c.markRead)
 	r.Get("/orchestrators", c.listOrchestrators)
 	r.Post("/orchestrators", c.spawnOrchestrator)
 	r.Post("/projects/{id}/orchestrator/ensure-chat", c.ensureChatOrchestrator)
 	r.Post("/orchestrators/delegate", c.delegateTask)
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
+	r.Put("/task-preparations/{token}/agent", c.setTaskAgent)
+	r.Delete("/task-preparations/{token}/agent", c.stopTaskAgent)
 	r.Get("/orchestrators/{id}", c.getOrchestrator)
 }
 
@@ -382,9 +430,14 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	// Every client polls this list; one that has not changed costs a 304.
 	writeJSONWithETag(w, r, ListSessionsResponse{
-		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
+		Sessions:   views,
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -419,6 +472,35 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	c.startSession(w, r, in, nil)
+}
+
+func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-spawns")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
+	var in CloudSpawnRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.ProjectID == "" || in.Kind == domain.KindSubagent {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and can't start a subagent", nil)
+		return
+	}
+	origin, ok := cloudOrigin(w, r, in.Origin)
+	if !ok || in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin, in.Prompt) {
+		return
+	}
+	origin.Walled = in.Walled
+	c.startSession(w, r, SpawnSessionRequest{ProjectID: in.ProjectID, Kind: in.Kind, Harness: in.Harness, Prompt: in.Prompt, Mode: in.Mode,
+		DisplayName: in.DisplayName, DisplayNameExplicit: strings.TrimSpace(in.DisplayName) != "", Model: in.Model, Effort: in.Effort,
+		Branch: in.Branch, ClientRequestID: in.ClientRequestID}, &origin)
+}
+
+func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, origin *domain.CloudOrigin) {
 	if !validClientRequestID(in.ClientRequestID) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_CLIENT_REQUEST_ID", "clientRequestId must be 1-128 visible characters", nil)
 		return
@@ -434,7 +516,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.RequestedOutput.Valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\", \"onboarding\" or omitted", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\" or omitted", nil)
 		return
 	}
 	if len(in.Prompt) > maxPromptLen {
@@ -464,8 +546,8 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
 		return
 	}
-	if in.RequestedOutput == domain.RequestedOutputOnboarding && (in.ProjectID != "" || in.Kind != domain.KindWorker) {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
+	if in.BrowserTemporary && c.AgentBrowser != nil {
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "TEMPORARY_BROWSER_UNSUPPORTED", "This computer has one browser that all its sessions share, so a session cannot start in a temporary browser", nil)
 		return
 	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
@@ -473,19 +555,45 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
 		return
 	}
+	files, space, ok := receiveMessageFiles(w, r, c.Attachments, in.ClientRequestID, len(attachments) > 0 || in.Kind == domain.KindSubagent)
+	if !ok {
+		return
+	}
+	var retainSpace func() func()
+	if space != nil {
+		retainSpace = space.retain
+		defer space.done()
+		// Even an async spawn takes its canonical links before returning.
+		// A refused or replayed request has no use for its pending uploads.
+		defer func() {
+			for _, file := range files {
+				c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+			}
+		}()
+	}
+	attachments = append(attachments, files...)
 	requestHash := ""
 	if in.ClientRequestID != "" {
 		keyless := in
 		keyless.ClientRequestID = ""
 		keyless.Attachments = nil
-		requestHash = clientRequestFingerprint("session", keyless, attachments)
+		route := "session"
+		if origin != nil {
+			route = fmt.Sprintf("cloud-session:%t:%s", origin.Walled, origin.SessionID)
+		}
+		requestHash = clientRequestFingerprint(route, keyless, attachments)
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, RetainAttachmentSpace: retainSpace, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary, Folder: in.Folder})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if origin != nil && sess.CloudOrigin != nil && c.Notify != nil {
+		name := cmp.Or(sess.DisplayName, string(sess.ID))
+		_ = c.Notify(r.Context(), ports.NotificationIntent{Type: domain.NotificationOrchestratorMessage, SessionID: sess.ID, ProjectID: sess.ProjectID,
+			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("%s started %s from Cloud", origin.Name, name)})
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
 }
@@ -640,13 +748,22 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 // idleDeadlineReader pushes the connection's read deadline out before every
 // read, so an upload fails only when its client stops sending.
 type idleDeadlineReader struct {
-	rc   *http.ResponseController
-	body io.Reader
-	idle time.Duration
+	rc    *http.ResponseController
+	body  io.Reader
+	idle  time.Duration
+	until time.Time
 }
 
 func (r idleDeadlineReader) Read(p []byte) (int, error) {
-	_ = r.rc.SetReadDeadline(time.Now().Add(r.idle))
+	now := time.Now()
+	deadline := now.Add(r.idle)
+	if !r.until.IsZero() && r.until.Before(deadline) {
+		if !now.Before(r.until) {
+			return 0, context.DeadlineExceeded
+		}
+		deadline = r.until
+	}
+	_ = r.rc.SetReadDeadline(deadline)
 	return r.body.Read(p)
 }
 
@@ -672,7 +789,11 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	views := c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)})
+	views, err := c.withReadStates(r, c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)}))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
@@ -2310,6 +2431,104 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
 }
 
+func (c *SessionsController) listPRSubscriptions(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/sessions/{sessionId}/pr/subscriptions")
+		return
+	}
+	all := r.URL.Query().Get("all") == "true"
+	subs, err := svc.ListPRSubscriptions(r.Context(), sessionID(r), all)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := make([]PRSubscriptionDTO, len(subs))
+	for i, sub := range subs {
+		out[i] = prSubscriptionDTO(sub)
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListPRSubscriptionsResponse{Subscriptions: out})
+}
+
+func (c *SessionsController) createPRSubscription(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/pr/subscriptions")
+		return
+	}
+	var in CreatePRSubscriptionRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	events := make([]domain.PRSubscriptionEvent, len(in.Events))
+	for i, e := range in.Events {
+		events[i] = domain.PRSubscriptionEvent(e)
+	}
+	res, err := svc.CreatePRSubscription(r.Context(), sessionID(r), sessionsvc.CreatePRSubscriptionInput{
+		PR:      in.PR,
+		Events:  events,
+		Note:    in.Note,
+		HeadSHA: in.HeadSHA,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if refresh, ok := c.PRRefresh.(interface{ RequestReviewRefresh(string) }); ok {
+		refresh.RequestReviewRefresh(res.Subscription.PRURL)
+	}
+	envelope.WriteJSON(w, http.StatusCreated, CreatePRSubscriptionResponse{
+		Subscription: prSubscriptionDTO(res.Subscription),
+		CurrentState: PRSubscriptionCurrentState{
+			CI:           string(res.CurrentCI),
+			Review:       string(res.CurrentReview),
+			Mergeability: string(res.CurrentMergeability),
+			HeadSHA:      res.CurrentHeadSHA,
+		},
+		Next: "Subscription active. If you are waiting, report --waiting when required and end your turn. Orchestrator will wake you when the event occurs.",
+	})
+}
+
+func (c *SessionsController) cancelPRSubscription(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodDelete, "/api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}")
+		return
+	}
+	sub, err := svc.CancelPRSubscription(r.Context(), sessionID(r), chi.URLParam(r, "subscriptionId"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, CancelPRSubscriptionResponse{Subscription: prSubscriptionDTO(sub)})
+}
+
+func prSubscriptionDTO(sub domain.PRSubscription) PRSubscriptionDTO {
+	events := make([]string, len(sub.Events))
+	for i, e := range sub.Events {
+		events[i] = string(e)
+	}
+	out := PRSubscriptionDTO{
+		ID:           sub.ID,
+		SessionID:    sub.SessionID,
+		PRURL:        sub.PRURL,
+		PRNumber:     sub.PRNumber,
+		Events:       events,
+		Note:         sub.Note,
+		HeadSHA:      sub.HeadSHA,
+		Status:       string(sub.Status),
+		FiredEvent:   string(sub.FiredEvent),
+		FiredSummary: sub.FiredSummary,
+		CreatedAt:    sub.CreatedAt,
+	}
+	if !sub.ClosedAt.IsZero() {
+		closed := sub.ClosedAt
+		out.ClosedAt = &closed
+	}
+	return out
+}
+
 func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}")
@@ -2495,6 +2714,42 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
+func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil || c.ReadStates == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/read")
+		return
+	}
+	var in MarkSessionReadRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if !in.valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo or unread", nil)
+		return
+	}
+	sess, err := c.Svc.Get(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if in.Unread {
+		err = c.ReadStates.MarkSessionUnread(r.Context(), sess.ID)
+	} else {
+		err = c.ReadStates.MarkSessionRead(r.Context(), sess.ID, *in.UpTo)
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	views, err := c.withReadStates(r, []SessionView{sessionView(r, c.HostID, sess)})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
+}
+
 func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/pin")
@@ -2561,15 +2816,27 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
 	// response reports it instead and the files stay on disk.
+	ids := make(map[string]domain.CountedArtifact, len(in.DeleteArtifactFiles))
+	conflictingIDs := false
+	for _, file := range in.DeleteArtifactFiles {
+		ref := domain.CountedArtifact{ID: file.ID, DeleteToken: file.DeleteToken}
+		if id, seen := ids[file.Path]; seen && id != ref {
+			conflictingIDs = true
+		}
+		ids[file.Path] = ref
+	}
 	artifactsDeleted := false
-	if in.DeleteArtifacts {
-		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r)); err != nil {
+	var kept []string
+	if conflictingIDs {
+		slog.WarnContext(r.Context(), "skip deleting session artifacts after archive: a file has conflicting references", "session", sessionID(r))
+	} else if in.DeleteArtifacts || len(ids) > 0 {
+		if kept, err = c.Svc.DeleteArtifacts(r.Context(), sessionID(r), ids); err != nil {
 			slog.WarnContext(r.Context(), "delete session artifacts after archive", "session", sessionID(r), "err", err)
 		} else {
 			artifactsDeleted = true
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, KeptArtifactIDs: kept})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in
@@ -2680,20 +2947,33 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		}
 		attachment = &decoded
 	}
+	images, release, ok := c.stageMessageFiles(w, r, in.ClientMessageID, attachment != nil, &in.Message)
+	if !ok {
+		return
+	}
+	if release != nil {
+		defer release()
+	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
+	host := senderHost(r, in.SenderHost, in.SenderSessionID)
 	var err error
-	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		sender, ok := c.Svc.(sessionMessageOptionsSender)
-		if !ok {
+	var delivery ports.MessageDeliveryState
+	if in.ClientMessageID != "" || in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
+		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
+		switch sender := c.Svc.(type) {
+		case sessionMessageDeliveryStateSender:
+			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+		case sessionMessageOptionsSender:
+			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
+		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
-	if errors.Is(err, chatsvc.ErrControllerHandoff) {
+	if errors.Is(err, chatsvc.ErrControllerHandoff) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",
 			"the session is switching agents or interfaces; send again after the handoff completes", nil)
 		return
@@ -2705,6 +2985,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 			"CHAT_CONFIG_OPTION_INVALID", err.Error(), nil)
 		return
 	}
+	if errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		writeAttachmentWriteError(w, r, err)
 		return
@@ -2712,7 +2997,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: string(delivery)}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
@@ -2792,12 +3077,18 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		TaskPreparation:   domain.TaskPreparationToken(strings.TrimSpace(in.TaskPreparation)),
 		FastMode:          in.FastMode,
 		AutoCompactWindow: in.AutoCompactWindow,
+		Folder:            in.Folder,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID})
+	resp := DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID}
+	if out.Session != nil {
+		view := sessionView(r, c.HostID, *out.Session)
+		resp.Session = &view
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, resp)
 }
 
 func validClientRequestID(id string) bool {
@@ -2815,7 +3106,9 @@ func clientRequestFingerprint(route string, request any, attachments []ports.Spa
 		_, _ = h.Write(attachment.Data)
 		// An upload is named, not hashed: its id is unique to its bytes, and a
 		// retry of the same request names the same upload.
-		if attachment.Upload != "" {
+		if attachment.Fingerprint != "" {
+			_, _ = fmt.Fprintf(h, "file:%s:", attachment.Fingerprint)
+		} else if attachment.Upload != "" {
 			_, _ = fmt.Fprintf(h, "upload:%d:%s:", len(attachment.Upload), attachment.Upload)
 		}
 	}
@@ -2833,6 +3126,43 @@ func (c *SessionsController) prepareTask(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, PrepareTaskResponse{OK: true, TaskPreparation: token})
+}
+
+// setTaskAgent answers before the agent has started: the send does not depend on it.
+func (c *SessionsController) setTaskAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/task-preparations/{token}/agent")
+		return
+	}
+	var in SetTaskAgentRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if !in.ApprovalMode.Valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
+		return
+	}
+	c.Svc.SetTaskAgent(r.Context(), chi.URLParam(r, "token"), &sessionsvc.DelegateTaskInput{
+		RequestedAgent:    in.Agent,
+		Model:             domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
+		Effort:            sanitizedOptionalString(in.Effort),
+		ApprovalMode:      in.ApprovalMode,
+		RequestedMode:     in.Mode,
+		AccountID:         strings.TrimSpace(in.AccountID),
+		FastMode:          in.FastMode,
+		AutoCompactWindow: in.AutoCompactWindow,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *SessionsController) stopTaskAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "DELETE", "/api/v1/task-preparations/{token}/agent")
+		return
+	}
+	c.Svc.SetTaskAgent(r.Context(), chi.URLParam(r, "token"), nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *SessionsController) cancelTaskPreparation(w http.ResponseWriter, r *http.Request) {
@@ -3221,7 +3551,13 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, c.HostID, sessions)})
+	// The same latest line and read state as the sessions list: clients list orchestrators from here.
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: views})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -3251,9 +3587,13 @@ func orchestratorID(r *http.Request) domain.SessionID {
 
 func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	q := r.URL.Query()
+	// Bots are retired. Refuse their filter rather than ignore it, so an old
+	// client asking for one bot's sessions never gets every session.
+	if q.Has("botId") {
+		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: bots were retired; filter by project instead")
+	}
 	filter := sessionsvc.ListFilter{
 		ProjectID:       domain.ProjectID(q.Get("project")),
-		BotID:           domain.BotID(q.Get("botId")),
 		ParentSessionID: domain.SessionID(q.Get("parentSessionId")),
 	}
 	if raw := q.Get("active"); raw != "" {
@@ -3539,6 +3879,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 		URL:                sessionLinkURL(hostID, s.ProjectID, s.ID),
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
+		StartedByUser:      s.StartedByUser,
 		PreviewURL:         s.Metadata.PreviewURL,
 		PreviewRevision:    s.Metadata.PreviewRevision,
 		Model:              s.Metadata.Model,
@@ -3564,10 +3905,11 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage: metadataLatestMessage(s.Metadata),
-		LastEventAt:   s.LastEventAt(),
-		PRs:           sessionPRFacts(s.PRs),
-		ArtifactFiles: sessionArtifactFiles(r, s),
+		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LastEventAt:                   s.LastEventAt(),
+		PRs:                           sessionPRFacts(s.PRs),
+		ArtifactFiles:                 sessionArtifactFiles(r, s),
+		ArtifactDeleteKeepsOtherFiles: true,
 	}
 	return view
 }
@@ -3597,12 +3939,37 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" {
+			if line := latestMessageLine(text); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}
 	}
 	return views
+}
+
+// withReadStates fills each listed session's reply and read positions.
+func (c *SessionsController) withReadStates(r *http.Request, views []SessionView) ([]SessionView, error) {
+	if c.ReadStates == nil || len(views) == 0 {
+		return views, nil
+	}
+	ids := make([]domain.SessionID, len(views))
+	for i, v := range views {
+		ids[i] = v.ID
+	}
+	states, err := c.ReadStates.SessionReadStates(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range views {
+		state, ok := states[views[i].ID]
+		if !ok {
+			continue
+		}
+		views[i].ReplyAt = optionalTime(state.ReplyAt)
+		views[i].ReadAt = optionalTime(state.ReadAt)
+		views[i].Unread = state.Unread()
+	}
+	return views, nil
 }
 
 // metadataLatestMessage is a terminal session's newest turn text as its agent's
@@ -3650,6 +4017,7 @@ func sessionArtifactFiles(r *http.Request, s domain.Session) []SessionArtifactVi
 	for _, artifact := range s.ArtifactFiles {
 		view := SessionArtifactView{
 			ID:            artifact.ID,
+			DeleteToken:   artifact.DeleteToken,
 			Path:          artifact.Path,
 			Name:          artifact.Name,
 			Kind:          artifact.Kind,
@@ -3699,9 +4067,17 @@ func artifactRawURL(r *http.Request, id domain.SessionID, filePath string) (stri
 func sessionPRFacts(prs []domain.PRFacts) []SessionPRFacts {
 	out := make([]SessionPRFacts, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent})
+		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Checks: sessionPRCheckCounts(pr.Checks)})
 	}
 	return out
+}
+
+func sessionPRCheckCounts(counts domain.PRCheckCounts) *SessionPRCheckCounts {
+	if counts == (domain.PRCheckCounts{}) {
+		return nil
+	}
+	out := SessionPRCheckCounts(counts)
+	return &out
 }
 
 func sessionPRSummaries(prs []sessionsvc.PRSummary) []SessionPRSummary {

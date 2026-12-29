@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -39,7 +41,13 @@ type batchInputItem struct {
 	SenderDisplayName string               `json:"senderDisplayName,omitempty"`
 	ContentStart      int                  `json:"contentStart,omitempty"`
 	ContentCount      int                  `json:"contentCount,omitempty"`
+	clientID          string
+	userSent          bool
 }
+
+// Codex keeps every user input word for word through compaction, so all
+// Orchestrator text reaches it as a pointer of at most this many bytes.
+const codexPointerLimit = 1024
 
 // queuedBatchInput keeps message boundaries and source identity in the provider
 // input while the persisted transcript retains one message per sender. AO sets
@@ -51,9 +59,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		combined.ClientMessageID = batch[0].ClientMessageID
 		combined.Origin = batch[0].Origin
 	}
-	clientIDs := make([]string, 0, len(batch))
 	for _, queued := range batch {
-		clientIDs = append(clientIDs, queued.ClientMessageID)
 		msg := ports.ChatUserMessage{
 			Text: queued.Text, Origin: queued.Origin, ClientMessageID: queued.ClientMessageID,
 			SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
@@ -81,6 +87,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
 			}
 		}
+		msg = c.providerImages(msg)
 		authored := msg
 		authored.AuthoredByUser = queued.AuthoredByUser
 		msg.Text = c.withSharedSkillInstructions(ctx, authored).Text
@@ -90,15 +97,19 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			SenderSessionID: msg.SenderSessionID, SenderProjectID: msg.SenderProjectID,
 			SenderDisplayName: msg.SenderDisplayName,
 			ContentStart:      len(combined.Content), ContentCount: len(msg.Content),
+			clientID: queued.ClientMessageID,
+			userSent: domain.UserSentMessage(queued.Origin, queued.SenderSessionID, queued.AuthoredByUser),
 		})
 		combined.Content = append(combined.Content, msg.Content...)
 		if len(batch) == 1 && steer == nil {
+			items = c.fitAgentText(ctx, items)
+			msg.Text = items[0].Text
+			msg.Origin = items[0].Origin
 			return msg, nil
 		}
 	}
-	items = c.fitPRFeedback(ctx, items, clientIDs)
 	if steer != nil {
-		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer))
+		rendered := c.providerImages(excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer)))
 		combined.ClientMessageID = rendered.ClientMessageID
 		combined.Origin = rendered.Origin
 		combined.Settings = rendered.Settings
@@ -107,9 +118,12 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			SenderSessionID: rendered.SenderSessionID, SenderProjectID: rendered.SenderProjectID,
 			SenderDisplayName: rendered.SenderDisplayName,
 			ContentStart:      len(combined.Content), ContentCount: len(rendered.Content),
+			clientID: rendered.ClientMessageID,
+			userSent: domain.UserSentMessage(normalizeOrigin(rendered.Origin), rendered.SenderSessionID, rendered.AuthoredByUser),
 		})
 		combined.Content = append(combined.Content, rendered.Content...)
 	}
+	items = c.fitAgentText(ctx, items)
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return ports.ChatUserMessage{}, errors.Errorf("encode pending messages: %w", err)
@@ -141,38 +155,97 @@ func drainRun(queue []domain.QueuedTurn) int {
 	return n
 }
 
-// fitPRFeedback replaces the batch's PR feedback items with one pointer item
-// when their text together exceeds attachmentstore.AgentTextLimit, writing the
-// full text to a file in the session's attachments. A batch without a worktree
-// (a review) or a failed write keeps the items inline: nothing is lost.
-func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, clientIDs []string) []batchInputItem {
+func (c *Controller) overflowable(item batchInputItem) bool {
+	if item.ContentCount != 0 || item.userSent {
+		return false
+	}
+	if key, ok := domain.PRNudgeKeyFromClientID(item.clientID); ok && strings.HasPrefix(key, "merge-conflict:") {
+		return false
+	}
+	return domain.PRFeedbackClientID(item.clientID) || c.harness == domain.HarnessCodex
+}
+
+func (c *Controller) providerImages(msg ports.ChatUserMessage) ports.ChatUserMessage {
+	if len(msg.Content) > 0 {
+		msg.Content = providerContent(msg.Content, c.Capabilities())
+	}
+	return msg
+}
+
+func providerContent(content []ports.ChatContent, capabilities ports.ChatCapabilities) []ports.ChatContent {
+	if len(content) > 0 && !capabilities.Has(ports.ChatCapabilityImages) {
+		return slices.DeleteFunc(slices.Clone(content), func(item ports.ChatContent) bool { return item.Type == "image" && item.StagedImage })
+	}
+	return content
+}
+
+func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
+	msg = c.providerImages(msg)
+	items := c.fitAgentText(ctx, []batchInputItem{{
+		Text: msg.Text, ContentCount: len(msg.Content), clientID: msg.ClientMessageID,
+		SenderSessionID: msg.SenderSessionID, SenderDisplayName: msg.SenderDisplayName,
+		userSent: domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser),
+	}})
+	msg.Text = items[0].Text
+	return msg
+}
+
+func (c *Controller) restoreOverflow(ctx context.Context, text string) error {
+	if c.workspaceDir == "" || c.dataDir == "" {
+		return nil
+	}
+	if err := attachmentstore.New(c.dataDir).RestoreOverflow(ctx, c.sessionID, c.workspaceDir, text); err != nil {
+		return errors.Errorf("restore overflow file for retry: %w", err)
+	}
+	return nil
+}
+
+func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) []batchInputItem {
 	var texts []string
-	first := -1
+	first, steer := -1, false
 	for i, item := range items {
-		if i < len(clientIDs) && domain.PRFeedbackClientID(clientIDs[i]) && item.ContentCount == 0 {
-			if first < 0 {
-				first = i
-			}
-			texts = append(texts, item.Text)
+		if !c.overflowable(item) {
+			continue
 		}
+		if first < 0 {
+			first = i
+		}
+		text := item.Text
+		if item.SenderSessionID != "" && !strings.HasPrefix(text, "[from ") {
+			text = "[from " + cmp.Or(item.SenderDisplayName, item.SenderSessionID) + "] " + text
+		}
+		texts = append(texts, text)
+		steer = steer || item.Kind == "steer"
 	}
 	joined := strings.Join(texts, "\n\n---\n\n")
-	if len(texts) == 0 || len(joined) <= attachmentstore.AgentTextLimit || c.workspaceDir == "" || c.dataDir == "" {
+	codex := c.harness == domain.HarnessCodex
+	if len(texts) == 0 || (!codex && len(joined) <= attachmentstore.AgentTextLimit) || c.workspaceDir == "" || c.dataDir == "" {
 		return items
 	}
-	pointer, err := attachmentstore.New(c.dataDir).FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, attachmentstore.AgentTextLimit)
+	store := attachmentstore.New(c.dataDir)
+	var pointer string
+	var err error
+	if codex {
+		pointer, err = store.SpillAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, codexPointerLimit)
+	} else {
+		pointer, err = store.FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, attachmentstore.AgentTextLimit)
+	}
 	if err != nil {
-		c.log.Warn("chat: PR feedback stays inline; overflow file write failed", "session", c.sessionID, "err", err)
+		c.log.Warn("chat: Orchestrator text stays inline; overflow file write failed", "session", c.sessionID, "err", err)
 		return items
 	}
-	fitted := make([]batchInputItem, 0, len(items)-len(texts)+1)
+	// Replacing one or more items with a single pointer cannot grow the batch.
+	fitted := make([]batchInputItem, 0, len(items))
 	for i, item := range items {
-		isFeedback := i < len(clientIDs) && domain.PRFeedbackClientID(clientIDs[i]) && item.ContentCount == 0
 		switch {
 		case i == first:
 			item.Text, item.Origin = pointer, domain.MessageOriginDaemon
+			item.SenderSessionID, item.SenderProjectID, item.SenderDisplayName = "", "", ""
+			if steer {
+				item.Kind = "steer"
+			}
 			fitted = append(fitted, item)
-		case !isFeedback:
+		case !c.overflowable(item):
 			fitted = append(fitted, item)
 		}
 	}

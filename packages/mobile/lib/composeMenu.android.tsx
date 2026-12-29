@@ -110,9 +110,11 @@ export function useCloseMenuOnBack(open: boolean, close: () => void) {
  * One choice in a Compose dropdown, ticked when it is the current one. A menu
  * is as wide as its widest row, so a `width` on its rows sets the menu's.
  */
-export function MenuRow({ label, leading, trailing, selected = false, width, onClick, unavailableReason }: {
+export function MenuRow({ label, leading, trailing, selected = false, width, onClick, unavailableReason, detail }: {
 	label: string;
 	unavailableReason?: string;
+	/** A second line under the label, such as Cloud's "1 hour free". */
+	detail?: string;
 	leading?: ReactNode;
 	/** Drawn at the row's end in place of the tick, such as a submenu's chevron. */
 	trailing?: ReactNode;
@@ -124,7 +126,7 @@ export function MenuRow({ label, leading, trailing, selected = false, width, onC
 	return (
 		<DropdownMenuItem enabled={!unavailableReason} onClick={() => { if (!unavailableReason) onClick(); }} elementColors={{ textColor: unavailableReason ? t.textTertiary : t.textPrimary }} modifiers={width ? [widthModifier(width)] : undefined}>
 			<DropdownMenuItem.Text>
-				{unavailableReason ? <Column><Text maxLines={1} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text><Text maxLines={2} style={{ typography: "bodySmall", fontFamily: font.regular }}>{unavailableReason}</Text></Column> : <Text maxLines={2} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text>}
+				{unavailableReason || detail ? <Column><Text maxLines={1} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text><Text maxLines={2} style={{ typography: "bodySmall", fontFamily: font.regular }}>{unavailableReason ?? detail}</Text></Column> : <Text maxLines={2} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text>}
 			</DropdownMenuItem.Text>
 			{leading ? <DropdownMenuItem.LeadingIcon>{leading}</DropdownMenuItem.LeadingIcon> : null}
 			{trailing ? <DropdownMenuItem.TrailingIcon>{trailing}</DropdownMenuItem.TrailingIcon> : selected ? (

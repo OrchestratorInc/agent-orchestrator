@@ -23,6 +23,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...await importOriginal<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => vi.fn(),
 	useBlocker: () => undefined,
+	// No router here: the view reads as not routed, so it takes no session panes.
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: false, baseUrl: "", client: {} }) }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, ready: false }) }));
@@ -34,7 +36,7 @@ vi.mock("./TerminalPane", () => ({ TerminalPane: ({ session, terminalTarget, inp
 import { baseUrlForHost, connectHost, disconnectHost } from "../lib/host-clients";
 import { conversationConfigOptionsQueryKey, conversationQueryKey, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
-import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { remoteWorkspaceQueryKey, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { SessionView } from "./SessionView";
@@ -116,7 +118,7 @@ it("keeps equal local, Box A, and Box B session IDs isolated through chat sends"
 	])));
 });
 
-const HOST_AWAY = "Host is offline. You can send when it connects.";
+const HOST_AWAY = "Not connected to the host. Your message stays here; send it once the host reconnects.";
 
 it("keeps a remote chat readable and open for typing while its host is away, and sends only once it is back", async () => {
 	localGet.mockReset();
@@ -147,7 +149,7 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 	await typeInLexicalEditor(field, "typed while away");
 	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 	fireEvent.keyDown(field, { key: "Enter" });
-	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	expect(await screen.findByRole("alert")).toHaveTextContent(HOST_AWAY);
 	// The refused read of the outage must not take the chat away while the first read after it runs.
 	await act(async () => { await queryClient.refetchQueries({ queryKey: remoteWorkspaceQueryKey("box-a") }); });
 	expect(queryClient.getQueryState(remoteWorkspaceQueryKey("box-a"))?.status).toBe("error");
@@ -291,11 +293,20 @@ it("shows the host as offline above the chat while it is away, with Retry", asyn
 	expect(await screen.findByText("Saved answer")).toBeInTheDocument();
 	expect(screen.queryByTestId("host-offline")).not.toBeInTheDocument();
 	await act(async () => { await disconnectHost("box-a"); });
-	expect(await screen.findByTestId("host-offline")).toHaveTextContent("Offline");
+	expect(await screen.findByTestId("host-offline")).toHaveTextContent("Connecting to Box A…");
 	await userEvent.click(screen.getByRole("button", { name: "Retry Box A" }));
 	expect(retryRemoteHosts).toHaveBeenCalledOnce();
 	await act(async () => { await connectHost("http://box-a:3001"); });
 	await waitFor(() => expect(screen.queryByTestId("host-offline")).not.toBeInTheDocument());
+});
+
+it("says access was rejected and offers to pair again once a refusing host's sessions are forgotten", async () => {
+	const shell = { remoteHosts: [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "offline", failureReason: "unauthorized" }], retryRemoteHosts: vi.fn() } as unknown as ShellContextValue;
+	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<ShellProvider value={shell}><TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId="box-a" sessionId="session-1" /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider></ShellProvider>
+	</QueryClientProvider>);
+	expect(await screen.findByRole("status")).toHaveTextContent("Access rejected");
+	expect(screen.getByRole("button", { name: "Pair again" })).toBeInTheDocument();
 });
 
 it("resumes an exited remote agent on its own host when the chat opens, without the stopped banner", async () => {
@@ -687,7 +698,7 @@ it("locks the last saved chat when the upstream daemon fails but its proxy remai
 it.each([
 	[401, { error: "unauthorized", code: "BAD_PASSWORD" }, "The host rejected this device"],
 	[426, { error: "incompatible", code: "HOST_API_INCOMPATIBLE" }, "Orchestrator versions are incompatible"],
-	[502, { error: "unavailable", code: "HOST_IDENTITY_UNVERIFIED", message: "Host identity changed" }, "Host is offline"],
+	[502, { error: "unavailable", code: "HOST_IDENTITY_UNVERIFIED", message: "Host identity changed" }, "Can't reach this host"],
 ])("explains remote session HTTP %i failures while its proxy is still connected", async (status, body, message) => {
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -732,10 +743,10 @@ it("resolves an approval and interrupts Box B despite equal IDs on Box A and loc
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(conversationQueryKey("session-1"), "local-sentinel");
 	renderRemoteSession(queryClient, "box-b");
-	const approval = await screen.findByRole("group", { name: "Approval request acp:host:1" });
+	const approval = await screen.findByRole("group", { name: "Do you want to run this command?" });
 	await userEvent.click(within(approval).getByRole("button", { name: /Allow once/ }));
 	await waitFor(() => expect(posts.some((url) => url.endsWith("/conversation/approvals/acp%3Ahost%3A1/resolve"))).toBe(true));
-	await waitFor(() => expect(screen.queryByRole("group", { name: "Approval request acp:host:1" })).not.toBeInTheDocument());
+	await waitFor(() => expect(screen.queryByRole("group", { name: "Do you want to run this command?" })).not.toBeInTheDocument());
 	await userEvent.click(screen.getByRole("button", { name: "Stop turn" }));
 	await waitFor(() => expect(posts).toContain("http://127.0.0.1:4001/api/v1/sessions/session-1/conversation/interrupt"));
 	expect(posts.every((url) => url.startsWith("http://127.0.0.1:4001/"))).toBe(true);
@@ -772,6 +783,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	}));
 	await connectHost("http://box-a:3001");
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient.setQueryData(workspaceQueryKey, []);
 	renderRemoteSession(queryClient);
 	await userEvent.click(await screen.findByRole("button", { name: "Open inspector panel" }));
 	expect(await screen.findByRole("complementary", { name: "Session inspector" })).toBeInTheDocument();
@@ -784,10 +796,12 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	expect(inspector.style.getPropertyValue("--ao-inspector-w")).toBe(`${initialWidth + 100}px`);
 	await screen.findByRole("combobox", { name: "Message the agent" });
 	expect(screen.getByText("Box A")).toBeInTheDocument();
-	expect(screen.getByRole("link", { name: "Open PR #42" })).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
-	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
+	expect(screen.getByRole("button", { name: /^PR #42.*Fix login/ })).toBeInTheDocument();
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
 	expect(await screen.findByRole("region", { name: "Session files" })).toBeInTheDocument();
-	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
+	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toBeInTheDocument();
 	expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
@@ -942,7 +956,8 @@ it("automatically reveals a remote preview after session data finishes loading",
 		return { viewId, url, title: "Orchestrator preview", canGoBack: false, canGoForward: false, isLoading: false };
 	});
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-		const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+		const { pathname: path, searchParams } = new URL(input instanceof Request ? input.url : String(input));
+		if (searchParams.get("kind") === "subagent") return Response.json({ sessions: [] });
 		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
 		if (path.endsWith("/sessions")) {
 			sessionReads++;
@@ -964,11 +979,11 @@ it("automatically reveals a remote preview after session data finishes loading",
 	previewStarted = true;
 	await act(async () => { await queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey("box-a") }); });
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith({ viewId: "test:remote:box-a:session-1", url: "http://ao-preview.localhost/", preview: true }));
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]).toMatchObject({ view: "browser", isOpen: true, browserUnseen: false });
+	await waitFor(() => expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]).toMatchObject({ view: "browser:t1", isOpen: true, browserUnseen: false }));
 	expect(useUiStore.getState().inspectorSessions["session-1"]).toBeUndefined();
 	await waitFor(() => expect(resolvePreview).toHaveBeenCalledWith("box-a", "session-1", "http://127.0.0.1:4600/"));
 	await waitFor(() => expect(screen.getByRole("textbox", { name: "Browser URL" })).toHaveValue("ao-preview.localhost"));
-	await waitFor(() => expect(within(screen.getByRole("tablist", { name: "Browser tabs" })).getByRole("tab", { name: "QA preview" })).toBeVisible());
+	await waitFor(() => expect(screen.getByRole("tab", { name: "QA preview", selected: true })).toBeVisible());
 	await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 	expect(screen.getByTestId("browser-popout-topbar")).toBeInTheDocument();
 	await userEvent.click(within(document.querySelector(".browser-popout-overlay") as HTMLElement).getByRole("button", { name: "Return to panel" }));
@@ -1001,11 +1016,15 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 		return Response.json({});
 	}));
 	await connectHost("http://box-a:3001");
-	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient.setQueryData(workspaceQueryKey, []);
+	renderRemoteSession(queryClient);
 	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000");
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
-	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
-	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
+	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toHaveAttribute("aria-selected", "true");
 	expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("tab", { name: /Worker · Codex/ }));
@@ -1030,6 +1049,7 @@ it("loads older remote history once while refreshing only the latest page", asyn
 		const url = new URL(request.url);
 		let body: unknown;
 		if (url.pathname.endsWith("/projects")) body = { projects: [{ id: "project-1", name: "Remote", path: "/remote" }] };
+		else if (url.pathname.endsWith("/sessions") && url.searchParams.get("kind") === "subagent") body = { sessions: [] };
 		else if (url.pathname.endsWith("/sessions")) body = { sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [] }] };
 		else if (url.pathname.endsWith("/conversation")) {
 			conversationReads.push(url);
@@ -1197,14 +1217,14 @@ it("refreshes a remote approval after an already-answered 409", async () => {
 	await connectHost("http://box-a:3001");
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	renderRemoteSession(queryClient);
-	const approval = await screen.findByRole("group", { name: "Approval request acp:host:1" });
+	const approval = await screen.findByRole("group", { name: "Do you want to run this command?" });
 	expect(screen.queryByRole("combobox", { name: "Message the agent" })).not.toBeInTheDocument();
 	fireEvent.click(within(approval).getByRole("button", { name: /Allow once/ }));
 	await waitFor(() => expect(decisions).toEqual([{
 		url: "http://127.0.0.1:4000/api/v1/sessions/session-1/conversation/approvals/acp%3Ahost%3A1/resolve",
 		decisionId: "allow-once",
 	}]));
-	await waitFor(() => expect(screen.queryByRole("group", { name: "Approval request acp:host:1" })).not.toBeInTheDocument());
+	await waitFor(() => expect(screen.queryByRole("group", { name: "Do you want to run this command?" })).not.toBeInTheDocument());
 	expect(localPost).not.toHaveBeenCalled();
 	expect(localGet).not.toHaveBeenCalled();
 });
@@ -1328,7 +1348,8 @@ it("adds the remote reviewer Chat tab without switching to it when a review is t
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	renderRemoteSession(queryClient, "box-b");
 	await userEvent.click(await screen.findByRole("button", { name: "Open inspector panel" }));
-	await userEvent.click(await screen.findByRole("tab", { name: "Reviews" }));
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-reviews"));
 	await userEvent.click(await screen.findByRole("button", { name: "Review now" }));
 	const reviewerTab = await screen.findByRole("tab", { name: "Reviewer" });
 	expect(mutations).toEqual(["http://127.0.0.1:4001/api/v1/sessions/session-1/reviews/trigger"]);
@@ -1383,8 +1404,10 @@ it("opens a shell tab on Box B without attaching a local or Box A terminal", asy
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	queryClient.setQueryData(shellTerminalsQueryKey, "local-sentinel");
 	queryClient.setQueryData(shellTerminalsQueryKeyForHost("box-a"), "box-a-sentinel");
+	queryClient.setQueryData(workspaceQueryKey, []);
 	renderRemoteSession(queryClient, "box-b");
-	await userEvent.click(await screen.findByRole("button", { name: "New terminal" }));
+	await userEvent.click(await screen.findByRole("button", { name: "New tab" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "New terminal" }));
 	await waitFor(() => expect(shellPosts).toEqual(["http://127.0.0.1:4001/api/v1/shell-terminals"]));
 	const shellPane = await screen.findByTestId("chat-shell-terminal");
 	expect(within(shellPane).getByTestId("remote-terminal-base")).toHaveAttribute("data-host-id", "box-b");

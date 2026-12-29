@@ -1,5 +1,6 @@
+import type { ComposerBot } from "./botMentions";
+import type { SessionOpenOptions } from "../../lib/session-panel";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
@@ -15,6 +16,7 @@ import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
 import "./chat-find.css";
 import { ForkableTurnContext, ForkTextCopyNotice, LatestForkTurnContext } from "../SessionForkControls";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
+import { TurnEndAnnouncement } from "./TurnEndAnnouncement";
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
@@ -24,9 +26,9 @@ import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
-import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
+import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
-import { useSubagentSessions } from "../../hooks/useSubagentSessions";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
 import { useTabListTabStop } from "../../hooks/useTabListTabStop";
 /**
@@ -44,6 +46,7 @@ import { useTabListTabStop } from "../../hooks/useTabListTabStop";
  */
 
 import {
+	createContext,
 	Fragment,
 	memo,
 	useContext,
@@ -51,6 +54,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useReducer,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -64,9 +68,10 @@ import {
 	type Ref,
 	type WheelEvent as ReactWheelEvent,
 } from "react";
+import { registerChatSurface } from "../../lib/chat-context-bus";
 import { createPortal } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
-import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
@@ -98,10 +103,13 @@ import {
 	markChatInlineEditDeliveryAccepted,
 	prepareChatInlineEditDelivery,
 	activateChatDraftScope,
+	inspectChatDraftScope,
 	chatDraftScopeKey,
 	chatQueuedAttachmentScopeKey,
+	loadChatSessionDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
+	markChatComposerDeliveryAsSend,
 	subscribeChatDraftRuntime,
 	writeChatInlineEdit,
 	writeChatExcerptReferences,
@@ -117,11 +125,12 @@ import {
 } from "../../lib/chat-drafts";
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { reconcileIntroChatFollowUps, trackIntroChatFollowUp } from "../../lib/intro-chat";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { SEND_REJECTION_CODES } from "../../lib/composer-send-failure";
+import { artifactCommentsHost, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import type { components } from "../../../api/schema";
 import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
@@ -131,6 +140,7 @@ import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
+import { sessionHostId } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -146,7 +156,7 @@ import {
 	type SessionProvisionStep,
 } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
-import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot } from "../CenterPane";
+import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot, WorkspaceTabGroup } from "../CenterPane";
 import { useSplitCloseFocused, useSplitHiddenTabKeys } from "../split-pane-context";
 import { TabContextMenu, type TabMenuSpec } from "../TabContextMenu";
 import { Button } from "../ui/button";
@@ -154,15 +164,19 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { botEras } from "../../lib/bot-chat";
 import { SessionTopbarPortal } from "../SessionTopbarPortal";
 import { SessionTabsTopbar } from "../PageTopbar";
-import { BotSessionCrumb } from "../bots/BotSessionCrumb";
 import { ShellTerminalTab } from "../ShellTerminalTab";
 import { TerminalPane } from "../TerminalPane";
 import {
 	ActivityRow,
 	ApprovalCard,
+	approvalAnnouncement,
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
+	ReportChatSetUp,
+	HideLiveStartup,
+	QUIET_SETUP_MS,
+	STALLED_SETUP_MS,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
 	OrchestratorV2Marker,
@@ -170,9 +184,11 @@ import {
 	ContinuedMarker,
 	HumanMessage,
 	humanBubbleClass,
+	humanMessageClusterShape,
 	humanVisibleText,
 	OriginMessage,
 	SteerMessage,
+	steerActivityClusterShape,
 	TurnActions,
 	TurnResults,
 	TurnOutcome,
@@ -188,17 +204,23 @@ import {
 	stepInProgress,
 	type TurnOutcomeLogin,
 	type TurnOutcomeRetryControl,
-	BubbleLeadReply,
 	TurnCommandRuns,
 	BotEraLook,
+	ChatBotIdentity,
 	BubbleReplies,
+	HideTurnChanges,
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
-	UnstartedTurns,
+	useTimeStamps,
+	QueuedPromptActions,
+	type QueuedPromptAction,
 } from "./ChatTimelineItems";
+import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
+import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
-import { timeStampedMessageIds } from "./chatTimeStamps";
+import { drawnAsMessage, TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
+import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -225,6 +247,7 @@ import {
 	TaskNamedLine,
 	terminatedBy,
 	useEndedSpawns,
+	usePreloadSenderHosts,
 	useWorkerUpdateIndex,
 	waitingSpawns,
 	WorkerUpdateIndexContext,
@@ -236,15 +259,20 @@ import {
 	type WorkerUpdateIndex,
 	WorkerUpdateRows,
 	workerUpdatesOf,
+	isOpeningBrief,
+	OpeningBrief,
+	ChatProject,
+	OpeningBriefTitle,
+	openingBriefTitle,
 } from "./WorkerUpdates";
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
-import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
+import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, shownWakeItems, turnStanding, turnUpdates } from "./background-turns";
+import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
+import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
-import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
-import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
+import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
@@ -258,28 +286,52 @@ import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
+import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
-import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
+import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
+import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { UsageLimitNotice } from "./UsageLimitNotice";
 import { UsageLimitSwitchHint } from "./UsageLimitSwitchHint";
-import { ArtifactCommentsChip, releaseCarriedArtifactComments, remarkCarriedArtifactComments, settleCarriedArtifactComments, takeFocusedArtifactComments, useFocusedArtifactComments, type CarriedArtifactComments } from "./ArtifactCommentsChip";
+import {
+	ArtifactNotesCards,
+	openArtifactNote,
+	releaseCarriedArtifactComments,
+	remarkCarriedArtifactComments,
+	settleCarriedArtifactComments,
+	setCarriedByMessage,
+	type CarriedByMessage,
+	forgetCarriedByMessage,
+	readCarriedByMessage,
+	heldArtifactNoteIds,
+	artifactNoteSignatures,
+	unchangedArtifactNoteIds,
+	provideLiveArtifactMessages,
+	takeSessionArtifactComments,
+	useSessionArtifactNotes,
+	type CarriedArtifactComments,
+	type SessionArtifactNotes,
+} from "./ArtifactNotesCards";
+import { AgentSwitchCoachmark } from "./AgentSwitchCoachmark";
+import { markAgentSwitched } from "../../lib/agent-switch-coachmark";
+import { SessionOwnerCrumb } from "../SessionOwnerCrumb";
 import {
 	activeTurn,
 	activityPlan,
-	brokenMcpServers,
+	answeredQuestionRequestId,
 	can,
 	isCompaction,
 	orchestratorModeMarker,
@@ -303,6 +355,7 @@ import {
 	type ConversationActivity,
 	type ConversationBranchPoint,
 	latestPendingInteraction,
+	outlivesTurn,
 	providerLive,
 	type ConversationContentSummary,
 	type ConversationItem,
@@ -326,6 +379,9 @@ const CHAT_FONT_SIZE_DEFAULT = 14;
  */
 export const SENT_OUTSIDE_TRANSCRIPT = Symbol("chat.sentOutsideTranscript");
 
+/** Codes that refuse a send before the daemon accepted anything. */
+const SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
+
 export { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 
 /** The latest turn that still counts is one the user stopped. */
@@ -340,6 +396,8 @@ export interface ChatRetryControl {
 	 * to it and carries on there. Without it, Resume replays the prompt on the agent that hit the limit.
 	 */
 	resumeOnPick?: (turnId: string) => void | Promise<unknown>;
+	/** What Resume carries on with now, when the composer has another agent or model picked than the one at its limit. */
+	resumeOn?: string;
 	pending?: boolean;
 	error?: string;
 	turnId?: string;
@@ -430,7 +488,7 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 		const next = snapshot.turns.flatMap((queuedTurn) => {
 			if (queuedTurn.state !== "queued" || queuedTurn.id === excludeTurnId) return [];
 			const message = messagesByTurn.get(queuedTurn.id);
-			return message ? [{ turnId: queuedTurn.id, message, ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
+			return message ? [{ turnId: queuedTurn.id, message, ...(queuedTurn.id.startsWith(LOCAL_TURN_PREFIX) ? { pending: true } : {}), ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
 		});
 		const current = previous.current;
 		if (
@@ -486,6 +544,8 @@ export interface ChatWorkspaceProps {
 	sessionRole?: SessionKind;
 	/** The app is in Orchestrator V2, so an orchestrator chat shows only the user's own turns. */
 	orchestratorV2?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator whose agent can run bypassed): no permission control. */
+	permissionsFixed?: boolean;
 	/** The turns AO opened, read before a view dropped their opening messages; read from the snapshot when not given. */
 	wakeTurnIds?: ReadonlySet<string>;
 	/** Host-specific proxy origin for images and staged attachments. */
@@ -532,6 +592,7 @@ export interface ChatWorkspaceProps {
 	settingsReady?: boolean;
 	/** The agent's own settings have not arrived; the bar shows the saved ones, disabled. */
 	settingsLoading?: boolean;
+	allowDeviceCatalog?: boolean;
 	/** The model this chat's agent last reported running, named while its settings load. */
 	lastModel?: string;
 	/** Freeze agent-owned Chat controls while a durable session mutation owns input. */
@@ -584,6 +645,7 @@ export interface ChatWorkspaceProps {
 	composerMentions?: ComposerMentionSource;
 	/** Sessions, pull requests and changed files in the composer's @ menu (a local session). */
 	composerReferences?: ComposerReferenceSource;
+	composerBots?: readonly ComposerBot[];
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
 	/**
@@ -600,6 +662,8 @@ export interface ChatWorkspaceProps {
 		content?: Record<string, unknown>,
 	) => Promise<unknown> | void;
 	onInterrupt?: () => void;
+	/** Whether this person may stop the running turn at all: false hides Stop. */
+	canInterrupt?: boolean;
 	/** Stop was accepted for the running turn and the agent is still winding it down. */
 	stoppingTurn?: boolean;
 	/**
@@ -614,6 +678,7 @@ export interface ChatWorkspaceProps {
 	onResumeAgent?: () => void | Promise<unknown>;
 	connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 	connectorDock?: ReactNode;
+	goalDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
 	/** resumeError says another app still holds this chat. */
@@ -624,7 +689,7 @@ export interface ChatWorkspaceProps {
 	/** Open an HTTP(S) link in this session's AO Browser panel. */
 	onLinkOpen?: (url: string) => void;
 	hostLocalLinks?: boolean;
-	onSessionLinkOpen?: (url: string) => void;
+	onSessionLinkOpen?: (url: string, options?: SessionOpenOptions) => void;
 	/** Opens a PR link in the PR view of the session that owns it; false when none does. */
 	onPullRequestOpen?: (url: string) => boolean;
 	/** A send or decision is in flight. */
@@ -641,19 +706,35 @@ export interface ChatWorkspaceProps {
 	 * stay available.
 	 */
 	composerLockedPlaceholder?: string;
+	/** Someone else's draft shown in place of the chat box, which keeps its own text; its argument puts the caret back in the box. */
+	composerReader?: (focusComposer: () => void) => ReactNode;
+	/** Draws waiting messages in the chat, tagged "after this turn", instead of above the chat box. */
+	queuedInChat?: boolean;
+	/** Whether this person may steer a waiting message; every one by default. */
+	canSteerQueuedMessage?: (message: ConversationMessage) => boolean;
+	/** What a steered message then runs with, said on its Steer. */
+	steerHint?: string;
+	/** Whether this person may answer what a turn's agent asks for; everyone by default. */
+	canAnswerRequest?: (request: ConversationActivity) => boolean;
 	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
 	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
 	/** The snapshot is a saved copy, so its controller state says nothing about the agent now. */
 	savedCopy?: boolean;
+	/** The host missed its checks and this chat's last read failed: say it is reconnecting, not that the read broke. */
+	hostAway?: boolean;
 	importBlock?: AgentBlock;
 	/** Every edit of the chat box's draft text or move of its caret. */
 	onComposerInput?: (text: string, caret?: number) => void;
+	/** Text pasted into the chat box, told just before it lands in the draft. */
+	onComposerPaste?: (text: string) => void;
+	onComposerCleared?: () => void;
 	/**
 	 * Shows the turn settings (model, effort, mode) read-only, as for someone
 	 * in a shared session whose owner sets them.
 	 */
 	settingsLocked?: boolean;
+	settingsLockedReason?: string;
 	/** The AO session this surface renders for. Used to attach the reviewer pane. */
 	session?: WorkspaceSession;
 	/** Refresh the owning workspace cache after the shared primary tab is renamed. */
@@ -684,6 +765,10 @@ export interface ChatWorkspaceProps {
 	rememberPermissionsPending?: boolean;
 	rememberPermissionsError?: string;
 	rememberedPermissionMode?: ApprovalMode;
+	/** The mode every project starts in, for an agent that has one. */
+	appPermissionMode?: ApprovalMode;
+	/** Saves the mode every project starts in; `null` clears it. */
+	onRememberForAllProjects?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	/** Live provider-owned options, such as ACP model, effort, mode, and fast mode. */
 	configOptions?: ChatConfigOption[];
 	onChooseConfigOption?: (
@@ -718,7 +803,7 @@ export interface ChatWorkspaceProps {
 	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
 	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/**
 	 * Resolves sent file references where the daemon cannot (a Cloud session).
@@ -751,8 +836,14 @@ export interface ChatWorkspaceProps {
 	skillsLoading?: boolean;
 	/** The agent's skills could not be read and none are cached. */
 	skillsFailed?: boolean;
+	/** Why the skills could not be read. */
+	skillsError?: string;
+	/** Asks for the skills again after a failure. */
+	onRetrySkills?: () => void;
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
+	/** The workspace host compares paths without case (Windows), so chat links resolve a case-only match. */
+	filePathsCaseInsensitive?: boolean;
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
 	onFileQuery?: (query: string, folder?: string) => void;
 	/** Something the chat will run in is still starting (a Cloud sandbox started ahead of the brief): the composer shows it. */
@@ -793,8 +884,9 @@ export interface ChatWorkspaceProps {
 		recoverOnly?: boolean,
 		/** The people and teams the steer mentions. */
 		mentions?: ComposerMention[],
+		/** The chat excerpts the steer replies to. */
+		excerpts?: ChatDraftExcerptReference[],
 	) => Promise<ChatSteerOutcome | void>;
-	showSteerButton?: boolean;
 	sendPending?: boolean;
 	steerPending?: boolean;
 	/** Why the last steer was refused, from the daemon's typed answer. */
@@ -811,12 +903,16 @@ export interface ChatWorkspaceProps {
 	 */
 	queuedSteerErrors?: Readonly<Record<string, string>>;
 	/**
-	 * Queued messages the host's durable record shows being steered (a Cloud chat's events).
-	 * With it, a message being steered stays in the queue, in its place, marked steering and
-	 * still deletable, until the agent takes it; without it (a local chat) it leaves the queue
-	 * for the running turn at once.
+	 * Queued messages the host's record shows being steered (a Cloud chat's events). With it the
+	 * snapshot already holds a steer from the moment it is sent: a person's in the running turn,
+	 * any other in the queue, marked steering. Without it (a local chat) this chat draws both.
 	 */
 	steeringQueuedTurnIds?: ReadonlySet<string>;
+	steerOutcomes?: CloudSteerOutcomes;
+	steerHistoryRead?: boolean;
+	/** The ids this device sent messages and steers under, which the snapshot holds from the keypress. */
+	sentMessageIds?: ReadonlySet<string>;
+	onPrepareSend?: (clientMessageId: string, preview: PreparedSend) => (() => void) | undefined;
 	onEditQueuedTurn?: (turnId: string, text: string, options?: QueuedMessageEditOptions) => Promise<unknown>;
 	/** Which queued human messages onEditQueuedTurn can edit; every one when absent. */
 	canEditQueuedMessage?: (message: ConversationMessage) => boolean;
@@ -825,6 +921,8 @@ export interface ChatWorkspaceProps {
 	canCancelQueuedMessage?: (message: ConversationMessage) => boolean;
 	onReorderQueuedTurns?: (turnIds: string[]) => Promise<unknown>;
 	promoteQueuedTurnPendingTurnId?: string;
+	/** The agent refused a steer for good: queued messages can start a turn, not join one. */
+	steerUnsupported?: boolean;
 	cancelQueuedTurnPendingTurnId?: string;
 	editQueuedTurnPendingTurnId?: string;
 	/** Replaces the turn settings bar, for a chat whose session does not exist yet. */
@@ -865,13 +963,15 @@ export interface ChatWorkspaceProps {
 }
 
 type ChatWorkspaceActivation =
-	| { key: string; state: "active" }
-	| { key: string; state: "failed"; reason: "obsolete" | "storage" };
+	| { key: string; attempt: number; state: "active" }
+	| { key: string; attempt: number; state: "failed"; reason: "obsolete" | "storage" };
 
 function OfflineRemoteTerminal() {
 	const { t } = useTranslation();
 	return <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">{t("remote.hostOffline")}</div>;
 }
+
+const NO_ARTIFACT_NOTES: readonly SessionArtifactNotes[] = [];
 
 /**
  * Do not mount any renderer draft owner until the daemon incarnation has
@@ -882,39 +982,67 @@ function OfflineRemoteTerminal() {
  */
 export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const { snapshot, session, draftOwner, uiSessionId = draftOwner?.sessionId ?? snapshot.sessionId } = props;
+	const draftSessionId = draftOwner?.sessionId ?? uiSessionId;
+	const draftIncarnation = draftOwner?.incarnation ?? session?.createdAt ?? uiSessionId;
 	const draftScope = useMemo<ChatDraftScope>(
-		() => draftOwner ?? ({
-			sessionId: uiSessionId,
-			// Live surfaces carry the daemon-created session timestamp. Snapshot-only
-			// fixtures retain the legacy logical scope for deterministic previews.
-			incarnation: session?.createdAt ?? uiSessionId,
-		}),
-		[draftOwner, session?.createdAt, uiSessionId],
+		() => ({ sessionId: draftSessionId, incarnation: draftIncarnation }),
+		[draftIncarnation, draftSessionId],
 	);
 	const scopeKey = chatDraftScopeKey(draftScope);
-	const [activation, setActivation] = useState<ChatWorkspaceActivation>();
+	const arbitrate = Boolean(session?.createdAt || draftOwner);
 	const [activationAttempt, setActivationAttempt] = useState(0);
+	const [committedActivation, setCommittedActivation] = useState<ChatWorkspaceActivation>();
 	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
-	useLayoutEffect(() => {
-		// Snapshot-only previews have no daemon session incarnation to arbitrate.
-		// Their legacy logical scope remains isolated to fixture/demo surfaces.
-		if (!session?.createdAt && !draftOwner) {
-			setActivation({ key: scopeKey, state: "active" });
-			return;
+	const initialActivation = useMemo(() => {
+		void activationAttempt;
+		if (!arbitrate) return { state: "active" as const };
+		const inspection = inspectChatDraftScope(draftScope);
+		if (inspection.state === "needs-claim") {
+			const result = activateChatDraftScope(draftScope);
+			return result.ok
+				? { state: "active" as const }
+				: { state: "failed" as const, reason: result.reason };
 		}
+		return inspection;
+	}, [activationAttempt, arbitrate, draftScope]);
+
+	const matchedCommitted =
+		committedActivation?.key === scopeKey && committedActivation.attempt === activationAttempt
+			? committedActivation
+			: undefined;
+
+	useLayoutEffect(() => {
+		if (!arbitrate || matchedCommitted || initialActivation.state !== "needs-replacement") return;
 		const result = activateChatDraftScope(draftScope);
 		if (!result.ok) {
-			setActivation({ key: scopeKey, state: "failed", reason: result.reason });
+			setCommittedActivation({ key: scopeKey, attempt: activationAttempt, state: "failed", reason: result.reason });
 			return;
 		}
 		if (result.replaced) purgeFileAttachmentsForSession(draftScope.sessionId);
-		setActivation({ key: scopeKey, state: "active" });
-	}, [activationAttempt, draftOwner, draftScope, scopeKey, session?.createdAt]);
+		setCommittedActivation({ key: scopeKey, attempt: activationAttempt, state: "active" });
+	}, [activationAttempt, arbitrate, draftScope, initialActivation.state, matchedCommitted, scopeKey]);
 
-	const obsolete = activation?.key === scopeKey && activation.state === "failed" && activation.reason === "obsolete";
-	if (activation?.key !== scopeKey || obsolete) {
+	const activation = matchedCommitted
+		? matchedCommitted
+		: initialActivation.state === "needs-replacement"
+			? undefined
+			: initialActivation;
+
+	if (!activation) {
+		return (
+			<section
+				aria-label="Chat"
+				className="cursor-chat-surface flex h-full min-h-0 flex-col [font-size:var(--chat-font-size)]"
+				data-session-mode={snapshot.mode}
+				style={{ "--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px` } as CSSProperties}
+			/>
+		);
+	}
+
+	const obsolete = activation.state === "failed" && activation.reason === "obsolete";
+	if (obsolete) {
 		return (
 			<section
 				aria-label="Chat"
@@ -922,13 +1050,11 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 				data-session-mode={snapshot.mode}
 				style={{ "--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px` } as CSSProperties}
 			>
-				{obsolete ? (
-					<div className="max-w-lg rounded-lg border border-border bg-card p-4">
-						<p className="text-xs text-foreground" role="alert">
-							This Chat view belongs to an older session incarnation. Reopen the current session to continue.
-						</p>
-					</div>
-				) : null}
+				<div className="max-w-lg rounded-lg border border-border bg-card p-4">
+					<p className="text-xs text-foreground" role="alert">
+						This Chat view belongs to an older session incarnation. Reopen the current session to continue.
+					</p>
+				</div>
 			</section>
 		);
 	}
@@ -954,7 +1080,7 @@ function ChatWorkspaceContent({
 	onAnnotationNavigationHandled,
 	findRequest,
 	onFindRequestHandled,
-	snapshot,
+	snapshot: sourceSnapshot,
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
@@ -963,6 +1089,7 @@ function ChatWorkspaceContent({
 	sessionTitle,
 	sessionRole = "worker",
 	orchestratorV2 = false,
+	permissionsFixed = false,
 	wakeTurnIds,
 	assetBaseUrl,
 	assetSessionId,
@@ -986,6 +1113,7 @@ function ChatWorkspaceContent({
 	startingSteps,
 	settingsReady = true,
 	settingsLoading = false,
+	allowDeviceCatalog = false,
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
@@ -1022,6 +1150,7 @@ function ChatWorkspaceContent({
 	onDecide,
 	onResolveInput,
 	onInterrupt,
+	canInterrupt = true,
 	stoppingTurn,
 	onContinueTurn,
 	commandError,
@@ -1029,6 +1158,7 @@ function ChatWorkspaceContent({
 	onResumeAgent,
 	connectorsMenu,
 	connectorDock,
+	goalDock,
 	resumingAgent,
 	resumeError,
 	resumeOpenElsewhere,
@@ -1044,14 +1174,24 @@ function ChatWorkspaceContent({
 	agentSwitch,
 	composerNotice,
 	composerLockedPlaceholder,
+	composerReader,
+	queuedInChat = false,
+	canSteerQueuedMessage: maySteerQueuedMessage,
+	steerHint,
+	canAnswerRequest,
+	onComposerPaste,
+	onComposerCleared,
 	emptyComposerPlaceholder,
 	sendBlockedReason,
 	savedCopy = false,
+	hostAway = false,
 	importBlock,
 	settingsLocked = false,
+	settingsLockedReason,
 	onComposerInput,
 	composerMentions,
 	composerReferences,
+	composerBots,
 	sidePane,
 	focusMessage,
 	onFocusMessageDone,
@@ -1063,6 +1203,8 @@ function ChatWorkspaceContent({
 	rememberPermissionsPending,
 	rememberPermissionsError,
 	rememberedPermissionMode,
+	appPermissionMode,
+	onRememberForAllProjects,
 	configOptions,
 	onChooseConfigOption,
 	configOptionPending,
@@ -1093,31 +1235,38 @@ function ChatWorkspaceContent({
 	skills,
 	skillsLoading,
 	skillsFailed,
+	skillsError,
+	onRetrySkills,
 	filePaths,
 	filePathsTruncated,
 	filePathsLoading,
+	filePathsCaseInsensitive,
 	onFileQuery,
 	composerStarting = false,
-	localEchos,
+	localEchos: sourceEchos,
 	sendAwaitingTurn = false,
 	onStageAttachments,
 	onUpdateAttachmentLeases,
 	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	sendPending,
 	steerPending,
 	steerRefusal,
 	onPromoteQueuedTurn,
 	queuedSteerErrors,
 	steeringQueuedTurnIds,
+	steerOutcomes,
+	steerHistoryRead,
+	sentMessageIds,
+	onPrepareSend,
 	onEditQueuedTurn,
 	canEditQueuedMessage,
 	onCancelQueuedTurn,
 	canCancelQueuedMessage,
 	onReorderQueuedTurns,
 	promoteQueuedTurnPendingTurnId,
+	steerUnsupported,
 	cancelQueuedTurnPendingTurnId,
 	editQueuedTurnPendingTurnId,
 	draftSettings,
@@ -1145,8 +1294,22 @@ function ChatWorkspaceContent({
 	onRetryDraftPersistence?: () => void;
 	welcomeHeadingSeed: number;
 }) {
+	const bot = Boolean(useContext(ChatBotIdentity));
+	const { snapshot, localEchos, reactionEntries } = useMemo(() => {
+		if (!bot) return { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] };
+		let batched: BatchedReports | undefined;
+		return botTranscript(sourceSnapshot, sourceEchos, item => {
+			if (sessionRole !== "orchestrator") return false;
+			if (piggybackedUpdates(item).length) return true;
+			if (!sourceSnapshot.batchedDeliveries?.length) return false;
+			batched ??= placeBatchedReports(sourceSnapshot.batchedDeliveries, sourceSnapshot.items);
+			return batched.under.has(item.id);
+		});
+	}, [bot, sourceSnapshot, sourceEchos, sessionRole]);
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
+	// The session's own chat is here for as long as it is mounted, so its artifacts bring no chat box of their own.
+	useLayoutEffect(() => primarySessionSurface ? registerChatSurface(uiSessionId) : undefined, [primarySessionSurface, uiSessionId]);
 	const activeRemoteHostId = remoteHostId ?? session?.hostId;
  const fileNavigationGeneration=useRef(0);
  useEffect(()=>{fileNavigationGeneration.current++;return ()=>{fileNavigationGeneration.current++}},[snapshot.sessionId,activeRemoteHostId,workspaceActiveTabKey]);
@@ -1163,8 +1326,17 @@ function ChatWorkspaceContent({
 		!entry.rolledBack && entry.state !== "queued" && entry.state !== "cancelled",
 	);
 	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySourceTurnIds(snapshot)), [snapshot]);
-	// The open artifact's unsent comments, which go along with the next message.
-	const artifactComments = useFocusedArtifactComments(snapshot.sessionId);
+	// Only the session's own chat takes notes: a reviewer's chat shares its session id.
+	const notesHere = primarySessionSurface;
+	const sessionNotes = useSessionArtifactNotes(snapshot.sessionId, activeRemoteHostId);
+	const artifactNotes = notesHere ? sessionNotes : NO_ARTIFACT_NOTES;
+	const notesHostRef = useRef(activeRemoteHostId);
+	notesHostRef.current = activeRemoteHostId;
+	// A file renamed while no view of it is open: its notes take the name it has now.
+	const notedArtifacts = notesHere ? session?.artifactFiles : undefined;
+	useEffect(() => {
+		if (notedArtifacts) useArtifactCommentsStore.getState().follow(snapshot.sessionId, activeRemoteHostId, notedArtifacts);
+	}, [activeRemoteHostId, notedArtifacts, snapshot.sessionId]);
 	const chatLogin = useChatLogin({
 		snapshot,
 		retryable: retryableTurns,
@@ -1215,7 +1387,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !session?.cloud;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -1239,6 +1411,13 @@ function ChatWorkspaceContent({
 	const openingTurnId = hasStartup
 		? snapshot.turns[0]?.id
 		: undefined;
+	// A queued message with nothing running and the agent ready waits only because
+	// nothing started the queue, as when a failed turn holds it. It can be sent now,
+	// and Stop has no turn to stop.
+	const queueWaiting = turn?.state === "queued" && snapshot.controller.state === "ready" && !hasStartup && !accountMoveQueues;
+	// A turn that did not complete holds the queue until the next send. After one that
+	// did, or in Cloud, the queued message is about to start and a next one waits behind it.
+	const sendResumesQueue = queueWaiting && !session?.cloud && latestSettledTurn !== undefined && latestSettledTurn.state !== "completed";
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
@@ -1275,16 +1454,21 @@ function ChatWorkspaceContent({
 			startupState,
 		],
 	);
+	// Orchestrator V2 works out of sight, except while the user waits for an answer.
+	const quietWork = sessionRole === "orchestrator" && orchestratorV2;
 	const hasPendingInteraction = snapshot.items.some(
 		(item) =>
 			item.kind === "activity" &&
 			(item.activityKind === "approval" || item.activityKind === "user_input") &&
 			item.status === "pending" &&
-			(!item.turnId || item.turnId === turn?.id),
+			(!item.turnId || item.turnId === turn?.id || outlivesTurn(item)),
 	);
+	// A bot's chat has no Stop, so Escape does not stop its turn either.
+	const bubbleChat = useContext(BubbleReplies);
 	const handleChatKeyDown = useCallback(
 		(event: ReactKeyboardEvent<HTMLElement>) => {
 			if (
+				bubbleChat ||
 				newWorkDisabled ||
 				event.key !== "Escape" ||
 				// Portaled content (the Subagents panel in the inspector) still bubbles keys
@@ -1303,7 +1487,7 @@ function ChatWorkspaceContent({
 			event.preventDefault();
 			onInterrupt();
 		},
-		[hasPendingInteraction, newWorkDisabled, onInterrupt, turn],
+		[bubbleChat, hasPendingInteraction, newWorkDisabled, onInterrupt, turn],
 	);
 	const handleChatSurfaceClick = useCallback((event: ReactMouseEvent<HTMLElement>) => {
 		const target = event.target;
@@ -1423,14 +1607,17 @@ function ChatWorkspaceContent({
 		});
 	}, [auxiliaryTabOrder, availableTabKeys, onAuxiliaryTabOrderChange, uiSessionId]);
 	const queuedMessages = useQueuedMessages(snapshot, openingTurnId);
+	const queuedAnswers = useMemo(
+		() => new Set(queuedMessages.flatMap(({ message }) => answeredQuestionRequestId(message) ?? [])),
+		[queuedMessages],
+	);
 	const [steerStartedAt, setSteerStartedAt] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [steerErrors, setSteerErrors] = useState<Readonly<Record<string, string>>>({});
 	const [steerEchoes, setSteerEchoes] = useState<readonly SteerEcho[]>([]);
-	// Counts the reader's sends from this chat's composer that the main
-	// transcript took (a message, one that queues, a steer), so the transcript
-	// brings them to it wherever they had scrolled. A Cloud chat shows no local
-	// echo of a send to key that off. A send that was refused, or that went to a
-	// side chat (SENT_OUTSIDE_TRANSCRIPT), leaves the reader where they were.
+	// A steer refused because the turn had just ended goes out as a message instead
+	// (steer below), so its "send it as a message" notice no longer applies.
+	const [steerRefusalSent, setSteerRefusalSent] = useState(false);
+	// An acknowledgement must not pull the reader back after an echo already did.
 	const [composerSends, setComposerSends] = useState(0);
 	const backgroundWakeQueuedTurnIds = useMemo(
 		() => new Set(
@@ -1470,20 +1657,20 @@ function ChatWorkspaceContent({
 			})),
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
-	// A host that records steers keeps a message being steered in the queue (see steeringQueuedTurnIds).
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
+	// The daemon sends the user's message ahead of background work, so it waits in the chat, not the
+	// dock, unless a failed turn they started or joined holds the queue.
+	const queuedInline = quietWork && !session?.cloud && !(sendResumesQueue &&
+		(!(wakeTurnIds ?? daemonTurnIds(snapshot)).has(latestSettledTurn?.id ?? "") ||
+			snapshot.items.some((item) => item.turnId === latestSettledTurn?.id && isHumanSteer(item)))) || queuedInChat;
 	const visibleQueuedMessages = useMemo(
-		() => [
+		() => queuedInline ? [] : [
 			...queuedMessages.filter(
 				(message) => !backgroundWakeQueuedTurnIds.has(message.turnId) && (steerInQueue || !steerStartedAt.has(message.turnId)),
 			),
 			...pendingQueuedMessages,
 		],
-		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerInQueue, steerStartedAt],
-	);
-	const steeringTurnIds = useMemo(
-		() => (steerInQueue ? new Set([...steeringQueuedTurnIds, ...steerStartedAt.keys()]) : undefined),
-		[steerInQueue, steeringQueuedTurnIds, steerStartedAt],
+		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedInline, queuedMessages, steerInQueue, steerStartedAt],
 	);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
@@ -1501,6 +1688,7 @@ function ChatWorkspaceContent({
 			return next.length === current.length ? current : next;
 		});
 	}, [pendingSteerEchoes]);
+	const briefTitle = openingBriefTitle(session, sessionTitle || session?.title);
 	const timelineSnapshot = useMemo(() => {
 		const steering = steerInQueue ? [] : queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
 		if (turn?.state !== "running" || (steering.length === 0 && pendingSteerEchoes.length === 0)) return snapshot;
@@ -1517,7 +1705,7 @@ function ChatWorkspaceContent({
 				activityKind: "system",
 				status: "completed",
 				summary: echo.text,
-				detail: { event: "steer", text: echo.text, origin: "human", clientMessageId: echo.clientMessageId },
+				detail: { event: "steer", text: echo.text, origin: "human", clientMessageId: echo.clientMessageId, ...(echo.excerpts ? { content: echo.excerpts.map(steerEchoExcerpt) } : {}) },
 				createdAt: echo.createdAt,
 			});
 		});
@@ -1542,8 +1730,15 @@ function ChatWorkspaceContent({
 	}, [pendingSteerEchoes, queuedMessages, snapshot, steerInQueue, steerStartedAt, turn]);
 	// The dock omits queued turns that are not the user's own; the daemon needs
 	// the whole queue, with those turns left where they were.
+	const [pendingQueueReorders, setPendingQueueReorders] = useState(0);
 	const reorderQueuedTurns = useCallback(
-		(dockOrder: string[]) => onReorderQueuedTurns?.(fullQueuedTurnOrder(snapshot, dockOrder)) ?? Promise.resolve(),
+		(dockOrder: string[]) => {
+			if (!onReorderQueuedTurns) return Promise.resolve();
+			setPendingQueueReorders((count) => count + 1);
+			return onReorderQueuedTurns(fullQueuedTurnOrder(snapshot, dockOrder)).finally(() =>
+				setPendingQueueReorders((count) => count - 1),
+			);
+		},
 		[onReorderQueuedTurns, snapshot],
 	);
 	const stablePromoteQueuedTurn = useStableCallback(onPromoteQueuedTurn);
@@ -1559,6 +1754,7 @@ function ChatWorkspaceContent({
 		const result = writeChatQueuedEdit(draftScope, edit, expectedRevision, undefined,
 			previous?.expectedRevision === expectedRevision ? previous?.written : undefined);
 		setQueueDraftError(result.ok ? undefined : "chat.draft.queueSaveLocalFailed");
+		setChatDraftBoundary(draftScope.sessionId, "queued-edit", result.ok ? undefined : "persistence-failed");
 		if (result.ok) {
 			const retired = queueEditRef.current;
 			unprovenQueueWrite.current = undefined;
@@ -1620,31 +1816,127 @@ function ChatWorkspaceContent({
 	const tourAwaitedIds = useRef(new Set<string>());
 	// Keep the dispatch target with this composer instance while attachment staging
 	// awaits. A newer queue editor must not redirect an older ordinary send.
-	// The open artifact's comments each chat message carries, by its client message id. A retry
-	// or recovery under that id resolves the same comments with the same text, so none reaches
-	// the agent twice, and comments added in between wait for the next message.
-	const carriedByMessage = useRef(new Map<string, { carried: CarriedArtifactComments; typed: string }>());
+	// Messages the composer still keeps hold their notes; undefined when the saved draft cannot be read.
+	const liveMessageIds = useCallback((): Set<string> | undefined => {
+		if (!draftPersistenceAvailable) return new Set();
+		const read = loadChatSessionDraft(draftScope);
+		if (!read.ok) return undefined;
+		const kept = read.draft;
+		return new Set([kept.composer.delivery?.clientMessageId, kept.unsent?.clientMessageId, ...(kept.steering ?? []).map((steer) => steer.clientMessageId)].filter((id): id is string => Boolean(id)));
+	}, [draftPersistenceAvailable, draftScope]);
+	// The messages the chat shows arrived, as of this render: pruning settles their notes.
+	const arrivedMessageIdsRef = useRef<ReadonlySet<string>>(new Set());
+	const forgottenCarriedRef = useRef(forgottenCarried);
+	// Bumped when what holds notes changes in ways the notes do not show, so Send is worked out again.
+	const [heldNotesVersion, refreshHeldNotes] = useReducer((count: number) => count + 1, 0);
+	const pruneCarried = useCallback((sessionId: string) => {
+		// Without saved drafts the composer keeps no message to tell live: prune nothing.
+		if (!draftPersistenceAvailable) return;
+		const live = liveMessageIds();
+		if (!live) return;
+		const host = artifactCommentsHost(notesHostRef.current) ?? "";
+		const saved = readCarriedByMessage();
+		const gone = Object.entries(saved)
+			.filter(([id, entry]) => entry.sessionId === sessionId && (artifactCommentsHost(entry.hostId) ?? "") === host && !live.has(id))
+			.map(([id]) => id);
+		// A message let go because it arrived settles its notes, whether this or the arrival effect runs first.
+		for (const id of gone) {
+			if (arrivedMessageIdsRef.current.has(id)) settleCarriedArtifactComments(saved[id]!.carried, saved[id]!.sent);
+			// Kept for an undo of a discard, which brings the message back as it was.
+			else {
+				// One Undo brought back without its notes goes again: what it first carried is still what it holds.
+				const earlier = forgottenCarriedRef.current.get(id);
+				const entry = saved[id]!;
+				forgottenCarriedRef.current.set(id, earlier?.restored ? { entry: earlier.entry, notes: earlier.notes } : { entry, notes: entry.sent ? new Map(Object.entries(entry.sent)) : artifactNoteSignatures(entry.carried.ids) });
+			}
+		}
+		forgetCarriedByMessage(gone);
+		if (gone.length > 0) refreshHeldNotes();
+	}, [draftPersistenceAvailable, liveMessageIds]);
+	// Without saved drafts, no message can be told live: each saved one holds its notes.
+	const heldNoteIds = useCallback((sessionId: string) => heldArtifactNoteIds(sessionId, notesHostRef.current, draftPersistenceAvailable ? liveMessageIds() : undefined), [draftPersistenceAvailable, liveMessageIds]);
+	// A note changed elsewhere (its pin's box) asks the same of this chat.
+	useEffect(() => {
+		if (!notesHere || !draftPersistenceAvailable) return;
+		return provideLiveArtifactMessages(snapshot.sessionId, activeRemoteHostId, liveMessageIds);
+	}, [activeRemoteHostId, draftPersistenceAvailable, liveMessageIds, notesHere, snapshot.sessionId]);
+	// Frees what a discarded message held and works out again what Send can take.
+	const onUnsentChange = useCallback(() => {
+		if (notesHere && draftPersistenceAvailable) {
+			// Undo restores a message's notes only if each is still free and unchanged, or the agent could get it twice.
+			const live = liveMessageIds();
+			const saved = readCarriedByMessage();
+			const held = heldArtifactNoteIds(snapshot.sessionId, notesHostRef.current, live);
+			for (const [id, forgotten] of forgottenCarriedRef.current) {
+				const { entry, notes } = forgotten;
+				if (!live?.has(id) || forgotten.restored) continue;
+				forgottenCarriedRef.current.delete(id);
+				if (saved[id]) continue;
+				const free = new Set(unchangedArtifactNoteIds(notes));
+				const kept = entry.carried.ids.filter((noteId) => free.has(noteId) && !held.has(noteId));
+				const intact = kept.length === entry.carried.ids.length;
+				// Its retry may already have arrived, so it carries only notes still free and unchanged.
+				setCarriedByMessage(id, intact ? entry : { ...entry, carried: { ids: kept, text: entry.carried.text } });
+				// Without them it may still arrive as first sent: then the notes it carried are settled.
+				if (!intact) forgottenCarriedRef.current.set(id, { ...forgotten, restored: true });
+			}
+		}
+		if (!notesHere) return;
+		pruneCarried(snapshot.sessionId);
+		refreshHeldNotes();
+	}, [draftPersistenceAvailable, liveMessageIds, notesHere, pruneCarried, snapshot.sessionId]);
+	// Recomputed on notes or heldNotesVersion changes, not every render: it reads saved state.
+	const editingQueued = Boolean(queueEdit);
+	const sendableNotes = useMemo(() => {
+		if (editingQueued || artifactNotes.length === 0) return false;
+		const held = heldNoteIds(snapshot.sessionId);
+		return artifactNotes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- heldNotesVersion marks a change to what it reads.
+	}, [artifactNotes, editingQueued, heldNoteIds, heldNotesVersion, snapshot.sessionId]);
 	const carryComments = useCallback((sessionId: string | undefined, typed: string, messageId: string | undefined): CarriedArtifactComments | null => {
-		const earlier = messageId ? carriedByMessage.current.get(messageId) : undefined;
-		if (earlier && earlier.typed === typed) {
+		if (!notesHere) return null;
+		const earlier = messageId ? readCarriedByMessage()[messageId] : undefined;
+		// A retry carries only what its first attempt did: that attempt may have arrived.
+		if (earlier) {
+			// Sends the notes' text again even once settled: a changed message under its id would be refused.
+			if (earlier.typed !== typed || earlier.carried.text === typed) return null;
 			remarkCarriedArtifactComments(earlier.carried);
 			return earlier.carried;
 		}
 		if (!sessionId) return null;
-		const carried = takeFocusedArtifactComments(sessionId, typed);
-		if (carried && messageId) carriedByMessage.current.set(messageId, { carried, typed });
+		pruneCarried(sessionId);
+		// Notes a message still awaiting its outcome carried wait for that message's retry, not this one.
+		const carried = takeSessionArtifactComments(sessionId, notesHostRef.current, typed, undefined, heldNoteIds(sessionId));
+		// Saved even with no notes, so a retry under this id carries none.
+		const host = artifactCommentsHost(notesHostRef.current);
+		const sent = carried ? Object.fromEntries(artifactNoteSignatures(carried.ids)) : undefined;
+		if (messageId) setCarriedByMessage(messageId, { carried: carried ?? { ids: [], text: typed }, typed, sessionId, ...(host ? { hostId: host } : {}), ...(sent ? { sent } : {}) });
 		return carried;
-	}, []);
+	}, [heldNoteIds, notesHere, pruneCarried]);
 	/**
 	 * What became of the message carrying `carried`: accepted settles them; refused (never
 	 * delivered) puts them back for any message; unknown puts them back but keeps them tied to
 	 * the message, for its retry or recovery to resolve.
 	 */
 	const settleCarried = useCallback((messageId: string | undefined, carried: CarriedArtifactComments, outcome: "accepted" | "refused" | "unknown") => {
-		if (outcome === "accepted") settleCarriedArtifactComments(carried);
+		if (outcome === "accepted") settleCarriedArtifactComments(carried, messageId ? readCarriedByMessage()[messageId]?.sent : undefined);
 		else releaseCarriedArtifactComments(carried);
-		if (outcome !== "unknown" && messageId) carriedByMessage.current.delete(messageId);
-	}, []);
+		if (outcome === "unknown" || !messageId) return;
+		const saved = outcome === "accepted" && draftPersistenceAvailable ? readCarriedByMessage()[messageId] : undefined;
+		// The composer may still retry it: keep its text, without notes, until it lets go (pruneCarried).
+		if (saved) setCarriedByMessage(messageId, { ...saved, carried: { ids: [], text: saved.carried.text } });
+		else forgetCarriedByMessage([messageId]);
+	}, [draftPersistenceAvailable]);
+	// A message sent instead of an answer cancels the bot's open question (by request id) once accepted.
+	const openQuestionRequestId = useStableCallback(() => questionInChat?.requestId);
+	const cancelOpenQuestion = useStableCallback(async (requestId: string | undefined) => {
+		if (!requestId || !onResolveInput) return;
+		try {
+			await onResolveInput(requestId, "cancel");
+		} catch {
+			// The message still goes; a question that could not be cancelled stays as it was.
+		}
+	});
 	const sendWithRoute = useStableCallback(
 		async (
 			capturedQueueEdit: typeof queueEdit,
@@ -1657,6 +1949,7 @@ function ChatWorkspaceContent({
 			displayText?: string,
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
+			plain?: boolean,
 		) => {
 			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
@@ -1707,30 +2000,33 @@ function ChatWorkspaceContent({
 				}
 				return;
 			}
-			// Where the composer stands now is where the docking slide starts from.
-			if (wasConversationEmpty.current && composerBoxRef.current) {
-				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
-			}
-			if (clientMessageId) {
-				if (session?.requestedOutput === "onboarding") trackIntroChatFollowUp(session.id, clientMessageId);
-				else tourAwaitedIds.current.add(clientMessageId);
-			}
-			// The open artifact's unsent comments go in this message, ahead of the text, so the
-			// agent reads them, and what was typed about them, in one turn.
-			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
+			// Unsent comments go ahead of the text so the agent reads them and the typed text in one turn.
+			// A plain send is exactly what was typed (a steer's fallback): no comments added since.
+			const retry = Boolean(clientMessageId && readCarriedByMessage()[clientMessageId]);
+			const carried = onSend && !plain ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
+			// Sent for its notes alone, which have since gone or are held: there is nothing to send.
+			if (!carried && !text.trim() && !attachments?.length && !excerpts?.length && !fileReferences?.length && !mentions?.length) return SENT_OUTSIDE_TRANSCRIPT;
+			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
+			const openQuestion = openQuestionRequestId();
 			try {
 				// A refused send throws past the count.
 				sent = resetContext
 					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, true)
 					: await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
 			} catch (error) {
-				if (carried) settleCarried(clientMessageId, carried, "unknown");
+				// A first attempt the daemon refused was never delivered; any other failure may have been.
+				const refused = !retry && (SEND_REJECTION_CODES as readonly string[]).includes(apiErrorCode(error) ?? "");
+				if (carried) settleCarried(clientMessageId, carried, refused ? "refused" : "unknown");
 				throw error;
 			}
 			if (carried) settleCarried(clientMessageId, carried, "accepted");
-			if (sent !== SENT_OUTSIDE_TRANSCRIPT) setComposerSends((count) => count + 1);
+			// A /btw question goes to a side chat; the bot's question stays open for it.
+			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
+				if (!sentMessageIds && !sourceEchos) setComposerSends((count) => count + 1);
+				await cancelOpenQuestion(openQuestion);
+			}
 			return sent;
 		},
 	);
@@ -1753,6 +2049,8 @@ function ChatWorkspaceContent({
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
+	const onSteerRef = useRef(onSteer);
+	onSteerRef.current = onSteer;
 	const beginQueuedEdit = useCallback(
 		(turnId: string, text: string) => {
 			if (newWorkDisabled || queueEditRef.current?.clientMessageId) return;
@@ -1781,13 +2079,17 @@ function ChatWorkspaceContent({
 		const current = queueEditRef.current;
 		if (current && !current.clientMessageId) updateQueueDraft(undefined, current.revision);
 	}, [updateQueueDraft]);
+	const joinsRunningTurn = useStableCallback(() => turn?.state === "running");
 	const promoteQueuedTurn = useCallback(
 		async (turnId: string) => {
+			// A message that starts its own turn stays in the queue until it does: an agent
+			// switch can run first.
+			const steers = joinsRunningTurn();
 			setSteerErrors(({ [turnId]: _retried, ...rest }) => rest);
-			setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
+			if (steers) setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
 			try {
 				await stablePromoteQueuedTurn(turnId);
-				uiUsage.queuedMessageSteered();
+				if (steers) uiUsage.queuedMessageSteered();
 			} catch (error) {
 				setSteerStartedAt((current) => {
 					const next = new Map(current);
@@ -1800,13 +2102,12 @@ function ChatWorkspaceContent({
 				}));
 			}
 		},
-		[stablePromoteQueuedTurn],
+		[joinsRunningTurn, stablePromoteQueuedTurn],
 	);
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
-	const onboardingSession = session?.requestedOutput === "onboarding";
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1814,37 +2115,80 @@ function ChatWorkspaceContent({
 			clientMessageId?: string,
 			recoverOnly?: boolean,
 			mentions?: ComposerMention[],
+			excerpts?: ChatDraftExcerptReference[],
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
 			const sessionId = steerSessionId();
-			if (onboardingSession) {
-				if (!recoverOnly) trackIntroChatFollowUp(sessionId, id);
-			} else {
-				tourAwaitedIds.current.add(id);
-			}
+			setSteerRefusalSent(false);
+			tourAwaitedIds.current.add(id);
 			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
 			// recovery re-asks about the steer, and with it the comments it carried.
-			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(sessionId, text, id);
-			const steerText = carried && !recoverOnly ? carried.text : text;
-			const target = recoverOnly ? undefined : steerEchoTarget();
+			const carried = recoverOnly ? readCarriedByMessage()[id]?.carried ?? null : carryComments(sessionId, text, id);
+			// A recovery sends what its first attempt did: the daemon ignores it, and Cloud sends it again.
+			const steerText = carried ? carried.text : text;
+			const target = recoverOnly || steerInQueue ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
-					{ clientMessageId: id, text, createdAt: new Date().toISOString(), ...target },
+					{ clientMessageId: id, text: steerText, createdAt: new Date().toISOString(), ...(excerpts?.length ? { excerpts } : {}), ...target },
 				]);
 			}
-			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== id));
+			let steeredId = id;
+			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== steeredId));
+			// A steer that recovers an earlier one asks again; it does not cancel anything.
+			let openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
-				const outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
-				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
+				// No steer handler means no turn is running (a Retry after it ended): never read that as accepted.
+				const deliver = (steerId: string, recover?: boolean) => excerpts?.length
+					? stableSteer(steerText, attachments, steerId, recover, mentions, excerpts)
+					: stableSteer(steerText, attachments, steerId, recover, mentions);
+				let outcome: ChatSteerOutcome | void = onSteerRef.current
+					? await deliver(id, recoverOnly)
+					: { status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "CHAT_NO_ACTIVE_TURN" };
+				// An agent that takes a steer only between steps (Qwen) can't take one while it waits on a
+				// question: end the question, then steer once more, under a new id (the refusal is kept by id).
+				if (outcome?.status === "not-accepted" && outcome.code === "CHAT_TURN_NOT_STEERABLE" && openQuestion) {
+					await cancelOpenQuestion(openQuestion);
+					openQuestion = undefined;
+					const retryId = `${id}:after-question`;
+					setSteerEchoes((current) => current.map((echo) => (echo.clientMessageId === id ? { ...echo, clientMessageId: retryId } : echo)));
+					steeredId = retryId;
+					outcome = await deliver(retryId, false);
+				}
+				// One the host only recorded settles its notes with the agent's answer, below.
+				const pending = outcome?.status === "accepted" && outcome.pending;
+				if (carried && !pending) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
-				if (outcome?.status === "not-accepted") dropEcho();
-				else {
+				if (outcome?.status === "not-accepted") {
+					dropEcho();
+					// The turn ended between the composer choosing to steer and the steer landing
+					// (a quick reply does). The message was meant for the agent either way: send it
+					// as one, instead of leaving it in the composer with a note.
+					// A retry sends again with the same id, which the daemon takes once.
+					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried?.ids.length && !/^\/btw(?:\s|$)/i.test(text)) {
+						setSteerRefusalSent(true);
+						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
+						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
+						try {
+							await sendWithRoute(undefined, text, undefined, id, undefined, excerpts, undefined, undefined, mentions, undefined, true);
+						} catch (error) {
+							const code = apiErrorCode(error);
+							// A recovery's first attempt may have landed: keep its id until that is known.
+							if (recoverOnly || !code || !SEND_REJECTIONS.has(code)) throw error;
+							setSteerRefusalSent(false);
+							return { status: "not-accepted", reason: apiErrorMessage(error, outcome.reason), code } as const;
+						}
+						return { status: "accepted" } as const;
+					}
+				} else {
 					const acceptedAfterSequence = latestSequence() ?? 0;
 					setSteerEchoes((current) => current.map((echo) =>
-						echo.clientMessageId === id && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
+						echo.clientMessageId === steeredId && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
 					// The turn took the steer: bring the reader to it.
 					if (target) setComposerSends((count) => count + 1);
+					if (outcome?.status === "accepted" && outcome.queuedTurnId) void promoteQueuedTurn(outcome.queuedTurnId);
+					await cancelOpenQuestion(openQuestion);
 				}
 				return outcome;
 			} catch (error) {
@@ -1853,19 +2197,20 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerInQueue, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
 			new Set(
 				snapshot.items.flatMap((item) => {
-					// A sent message's own row proves it arrived, as a steer's activity does.
+					// A sent message's own row proves it arrived, as a steer's activity does; one still on its way proves nothing.
 					if (item.kind === "message") {
-						return item.role === "user" && item.origin === "human" && item.clientMessageId ? [item.clientMessageId] : [];
+						return !item.turnId?.startsWith(LOCAL_TURN_PREFIX) && item.role === "user" && item.origin === "human" && item.clientMessageId ? [item.clientMessageId] : [];
 					}
 					if (
 						item.kind !== "activity" ||
 						item.detail?.event !== "steer" ||
+						item.detail.pending ||
 						!item.detail.clientMessageId
 					) return [];
 					return [item.detail.clientMessageId];
@@ -1874,14 +2219,43 @@ function ChatWorkspaceContent({
 		[snapshot.items],
 	);
 	const acceptedClientMessageIds = useStableSet(acceptedClientMessageIdsNow);
+	arrivedMessageIdsRef.current = acceptedClientMessageIds;
+	useEffect(() => {
+		if (!notesHere || !steerOutcomes) return;
+		const saved = readCarriedByMessage();
+		for (const [id, entry] of Object.entries(saved)) {
+			if (steerOutcomes.get(id)?.state === "failed") settleCarried(id, entry.carried, "refused");
+		}
+	}, [notesHere, settleCarried, steerOutcomes]);
+	// A message the chat shows arrived, though its send had no answer: its notes are sent.
+	useEffect(() => {
+		if (!notesHere) return;
+		const saved = readCarriedByMessage();
+		const arrived = [...acceptedClientMessageIds].filter((id) => id in saved);
+		for (const id of arrived) settleCarriedArtifactComments(saved[id]!.carried, saved[id]!.sent);
+		// One the composer still holds may be recovered: keep its text, without notes (pruneCarried lets it go).
+		const live = liveMessageIds();
+		const kept = (id: string) => !live || live.has(id);
+		for (const id of arrived) {
+			if (kept(id)) setCarriedByMessage(id, { ...saved[id]!, carried: { ids: [], text: saved[id]!.carried.text } });
+		}
+		forgetCarriedByMessage(arrived.filter((id) => !kept(id)));
+		// One discarded before it showed arrived sent its notes too: those still as it carried them go.
+		for (const [id, { notes }] of forgottenCarriedRef.current) {
+			if (!acceptedClientMessageIds.has(id)) continue;
+			forgottenCarriedRef.current.delete(id);
+			// Settled even while another send carries one: that send's refusal must not bring it back.
+			settleCarriedArtifactComments({ ids: unchangedArtifactNoteIds(notes, true), text: "" });
+		}
+	}, [acceptedClientMessageIds, liveMessageIds, notesHere]);
+	// Frees notes of messages a closed chat left; runs after the arrival effect, which settles arrived ones.
+	useEffect(() => {
+		if (notesHere) pruneCarried(snapshot.sessionId);
+	}, [notesHere, pruneCarried, snapshot.sessionId]);
 	// Tell the tour once the chat holds something this composer sent, whether
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
 	useEffect(() => {
-		if (session?.requestedOutput === "onboarding") {
-			reconcileIntroChatFollowUps(session.id, acceptedClientMessageIds);
-			return;
-		}
 		const awaited = tourAwaitedIds.current;
 		let arrived = false;
 		for (const id of awaited) {
@@ -1937,6 +2311,8 @@ function ChatWorkspaceContent({
 	const navigateToAnnotation = useCallback((annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }) => {
 		annotationNavigationRef.current?.(annotation);
 	}, []);
+	const composerReserveRef = useRef<(() => void) | null>(null);
+	const followComposerReserve = useCallback(() => composerReserveRef.current?.(), []);
 	// This content remounts per session (it is keyed by the draft scope), so a
 	// request still held after it applied would apply again to the next chat.
 	useEffect(() => {
@@ -2101,17 +2477,39 @@ function ChatWorkspaceContent({
 			: undefined;
 	const discarded = snapshot.turns.filter((t) => t.rolledBack).length;
 
-	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
 	const live = providerLive(snapshot);
+	// Ranked only among what this person may answer: someone else's request never hides theirs.
+	const answerableItems = useMemo(
+		() => canAnswerRequest ? snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || canAnswerRequest(item)) : snapshot.items,
+		[canAnswerRequest, snapshot.items],
+	);
 	const pendingApproval = useMemo(
-		() => latestPendingInteraction(snapshot.items, "approval", turn, live),
-		[snapshot.items, turn, live],
+		() => latestPendingInteraction(answerableItems, "approval", turn, live),
+		[answerableItems, turn, live],
 	);
 	const pendingUserInput = useMemo(
-		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
-		[snapshot.items, turn, live],
+		() => latestPendingInteraction(answerableItems, "user_input", turn, live),
+		[answerableItems, turn, live],
 	);
+	const reportSetUp = useContext(ReportChatSetUp);
+	const chatAnswered = signInRequired || startupState === "failed" || hasPendingInteraction ||
+		snapshot.turns.some((entry) => entry.state !== "queued" && entry.state !== "running") ||
+		snapshot.items.some((item) => (item.kind === "message" && item.role === "assistant") || (item.kind === "activity" && item.activityKind === "error"));
+	// A chat that is up with nothing coming: waited out rather than covered for good.
+	const chatQuiet = snapshot.controller.state === "ready" && snapshot.turns.length === 0;
+	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) && (controllerStopped || chatQuiet);
+	// Whether it opened without a hello. A chat that stopped, failed or waits for a sign-in doesn't say, and Cloud knows by itself which of its chats greet.
+	const opening = snapshot.items.find((item) => item.kind === "message");
+	const personOpened = opening?.role === "user" && opening.origin === "human";
+	const helloSeen = !personOpened && snapshot.items.some((item) => item.kind === "message" && item.role === "assistant");
+	const noHello = session?.cloud ? undefined : helloSeen ? false : (chatAnswered ? personOpened : chatQuiet) || undefined;
+	const setUpWait = chatAnswered ? 0 : noHello ? QUIET_SETUP_MS : STALLED_SETUP_MS;
+	useEffect(() => {
+		if (!reportSetUp || (!chatAnswered && !chatStalled)) return;
+		const timer = window.setTimeout(() => reportSetUp(noHello), setUpWait);
+		return () => window.clearTimeout(timer);
+	}, [reportSetUp, chatAnswered, chatStalled, noHello, setUpWait]);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
 	const compactsAt = snapshot.harness === "claude-code" ? snapshot.settings?.autoCompactWindow : undefined;
@@ -2129,6 +2527,12 @@ function ChatWorkspaceContent({
 			: compactRefusal;
 	const stableUsage = useStableValue(snapshot.usage);
 	const { t } = useTranslation();
+	// Reads saved state: a new function on each heldNotesVersion change redraws the composer's strip.
+	const unsentContextLabel = useCallback((clientMessageId: string) => {
+		const count = readCarriedByMessage()[clientMessageId]?.carried.ids.length ?? 0;
+		return count > 0 ? t("browser.annotationCount", { count }) : undefined;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- heldNotesVersion marks a change to what it reads.
+	}, [t, heldNotesVersion]);
 	// A reroute describes the model it was recorded against; once the user picks a
 	// different model it no longer says anything about the next turn.
 	const currentModelReroute =
@@ -2141,7 +2545,20 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
+	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
+	// A message sent after the question is not an answer to it: the card stops taking answers.
+	const questionSuperseded = useMemo(() => {
+		if (!questionInChat) return false;
+		const at = snapshot.items.findIndex((item) => item.id === questionInChat.id);
+		return at >= 0 && snapshot.items.slice(at + 1).some((item) => (item.kind === "message" && item.role === "user" && item.origin === "human") || (item.kind === "activity" && isSteer(item) && (item.detail?.origin ?? "human") === "human" && !item.detail?.senderSessionId));
+	}, [questionInChat, snapshot.items]);
+	const botQuestion = useMemo(
+		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput, superseded: questionSuperseded } : undefined),
+		[questionInChat, snapshot.harness, onResolveInput, questionSuperseded],
+	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
+	const hasTurn = Boolean(turn);
 	const composerSettings = useMemo(
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
@@ -2149,7 +2566,7 @@ function ChatWorkspaceContent({
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
-					modelsLoading={settingsLoading}
+					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
 					models={models ?? []}
 					settings={stableSettings}
@@ -2157,16 +2574,20 @@ function ChatWorkspaceContent({
 					rememberPermissionsPending={rememberPermissionsPending}
 					rememberPermissionsError={rememberPermissionsError}
 					rememberedPermissionMode={rememberedPermissionMode}
+					appPermissionMode={appPermissionMode}
+					onRememberForAllProjects={onRememberForAllProjects}
 					harness={snapshot.harness}
 					showApprovalMode={showApprovalMode ?? !session?.cloud}
+					permissionsFixed={permissionsFixed}
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}
 					reroute={stableModelReroute}
-					onChange={newWorkDisabled || settingsLocked ? undefined : onChooseSettings}
+					onChange={newWorkDisabled ? undefined : onChooseSettings}
 					configOptions={configOptions ?? []}
-					onChangeConfigOption={newWorkDisabled || settingsLocked ? undefined : onChooseConfigOption}
+					onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
+					lockedReason={settingsLockedReason}
 					configPending={configOptionPending}
-					autoSelectEffortOnOpen={!hasVisibleItems && !turn}
+					autoSelectEffortOnOpen={!hasVisibleItems && !hasTurn}
 					error={configOptionError}
 					// Turn settings require a live controller even while messages can queue.
 				// A background resume keeps the controls visible with their last values.
@@ -2185,7 +2606,9 @@ function ChatWorkspaceContent({
 		[
 			settingsReady,
 			settingsLocked,
+			settingsLockedReason,
 			settingsLoading,
+			allowDeviceCatalog,
 			lastModel,
 			configOptionError,
 			configOptionPending,
@@ -2204,19 +2627,34 @@ function ChatWorkspaceContent({
 			rememberPermissionsPending,
 			rememberPermissionsError,
 			rememberedPermissionMode,
+			appPermissionMode,
+			onRememberForAllProjects,
 			showApprovalMode,
+			permissionsFixed,
 			approvalModes,
 			approvalModeLimits,
 			session?.cloud,
 			snapshot.controller.state,
 			hasVisibleItems,
-			turn,
+			hasTurn,
 			stableModelReroute,
 			stableSettings,
 			compactsAt,
 		],
 	);
 	const canPlanMode = can(snapshot, "plan_mode");
+	// A switch the chat's history shows (made here before, elsewhere, or by `ao session switch`) is this install's switch signal.
+	const historyShowsSwitch = snapshot.items.some((item) => item.kind === "activity" && item.detail?.event === "provider_switch" && !item.detail.switching);
+	useEffect(() => {
+		if (historyShowsSwitch) markAgentSwitched(snapshot.sessionId);
+	}, [historyShowsSwitch, snapshot.sessionId]);
+	// The one-time agent switch coachmark: only on a live chat's own composer, never mid-turn.
+	// Only where switching is possible now: not refused (a Cloud chat someone else started, read-only,
+	// or a switch in progress) and, where the chat names its agents, with another one to pick.
+	const switchPossible = Boolean(agentSwitch) && !agentSwitch?.disabled &&
+		(agentSwitch?.agents === undefined || agentSwitch.agents.filter((agent) => !agent.unavailable).length > 1);
+	const showSwitchCoachmark = switchPossible && !draftSettings && !terminated && !inspectorScoped;
+	const switchCoachmarkBusy = Boolean(turn) || snapshot.controller.state === "busy";
 	const composerSettingsSlot = useMemo(
 		() =>
 			draftSettings ?? (
@@ -2224,9 +2662,10 @@ function ChatWorkspaceContent({
 					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} />}
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
 					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
+					{showSwitchCoachmark ? <AgentSwitchCoachmark sessionId={snapshot.sessionId} busy={switchCoachmarkBusy} /> : null}
 				</>
 			),
-		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, terminated],
+		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, terminated, showSwitchCoachmark, snapshot.sessionId, switchCoachmarkBusy],
 	);
 	const composerAddMenuItems = useMemo(
 		() =>
@@ -2237,14 +2676,15 @@ function ChatWorkspaceContent({
 					nativePlan={canPlanMode}
 					onChange={newWorkDisabled ? undefined : onChooseSettings}
 					onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
-					disabled={configOptionPending || controllerTransitioning}
+					disabled={configOptionPending || controllerTransitioning || settingsLocked}
+					lockedReason={settingsLockedReason}
 				/>
 			) : undefined,
-		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
+		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning, settingsLocked, settingsLockedReason],
 	);
 	const composerContextChip = useMemo(
-		() => (artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined),
-		[artifactComments],
+		() => (artifactNotes.length > 0 ? <ArtifactNotesCards entries={artifactNotes} onOpen={openArtifactNote} /> : undefined),
+		[artifactNotes],
 	);
 	const composerApproval = useMemo(
 		() =>
@@ -2252,21 +2692,42 @@ function ChatWorkspaceContent({
 				<ApprovalCard
 					activity={stablePendingApproval}
 					onDecide={onDecide}
-					busy={busy}
+					busy={busy || !onDecide}
+					lockedReason={onDecide ? undefined : composerLockedPlaceholder}
 					embedded
 				/>
 			) : undefined,
-		[busy, onDecide, stablePendingApproval],
+		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
-			stablePendingUserInput ? (
+			stablePendingUserInput && !questionInChat ? (
 				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput],
+		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+	);
+	const workingPastQuestion =
+		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
+	const requestAnnouncement = useMemo(
+		() =>
+			stablePendingApproval
+				? approvalAnnouncement(stablePendingApproval)
+				: stablePendingUserInput && !workingPastQuestion
+					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
+					: undefined,
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
 	);
 	const canSteerQueuedMessage =
-		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
+		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
+	// Starting the queue sends its earliest turn, which may be one the dock does not
+	// show. Offer Send now only on that turn, and not while a promotion or reorder is on its way.
+	const queueHeadTurnId = fullQueuedTurnOrder(snapshot, [])[0];
+	const canSendQueuedMessageNow =
+		Boolean(onPromoteQueuedTurn) &&
+		queueWaiting &&
+		!promoteQueuedTurnPendingTurnId &&
+		pendingQueueReorders === 0 &&
+		visibleQueuedMessages.find((message) => !message.pending)?.turnId === queueHeadTurnId;
 	// A failure the host recorded shows until the person retries; one this view saw first
 	// (a refused request) shows over it.
 	const queuedSteerFailures = useMemo(
@@ -2283,6 +2744,24 @@ function ChatWorkspaceContent({
 		}),
 		[activeRemoteHostId, assetBaseUrl, queuedLocalBaseUrl, snapshot.sessionId],
 	);
+	const queuedPromptActions = useMemo(() => {
+		const waiting = queuedInChat ? [...queuedMessages, ...pendingQueuedMessages] : queuedMessages;
+		if (!queuedInline || (newWorkDisabled && !queuedInChat) || waiting.length === 0) return undefined;
+		return new Map(waiting.map(({ turnId, message }): [string, QueuedPromptAction] => [turnId, {
+			onEdit: !newWorkDisabled && !turnId.startsWith("local:") && draftPersistenceAvailable && onEditQueuedTurn && (canEditQueuedMessage?.(message) ?? true)
+				? () => beginQueuedEdit(turnId, message.text) : undefined,
+			onDelete: !newWorkDisabled && !turnId.startsWith("local:") && onCancelQueuedTurn && (canCancelQueuedMessage?.(message) ?? true)
+				? () => handleCancelQueuedTurn(turnId) : undefined,
+			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnId === turnId || promoteQueuedTurnPendingTurnId === turnId,
+			...(queuedInChat ? {
+				waits: true,
+				error: queuedSteerFailures[turnId],
+				...(canSteerQueuedMessage && !turnId.startsWith("local:") && !steeringQueuedTurnIds?.has(turnId) && (maySteerQueuedMessage?.(message) ?? true)
+					? { onSteer: () => void promoteQueuedTurn(turnId), steerHint } : {}),
+			} : {}),
+		}]));
+	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, queuedInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
+	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
@@ -2292,6 +2771,7 @@ function ChatWorkspaceContent({
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
+					canSendNow={canSendQueuedMessageNow}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
 						newWorkDisabled || !draftPersistenceAvailable || !onEditQueuedTurn ? undefined : beginQueuedEdit
@@ -2305,7 +2785,7 @@ function ChatWorkspaceContent({
 					promotePendingTurnId={promoteQueuedTurnPendingTurnId}
 					cancelPendingTurnId={cancelQueuedTurnPendingTurnId}
 					steerErrors={queuedSteerFailures}
-					steeringTurnIds={steeringTurnIds}
+					steeringTurnIds={steeringQueuedTurnIds}
 				/>
 			) : null,
 		[
@@ -2313,6 +2793,7 @@ function ChatWorkspaceContent({
 			canCancelQueuedMessage,
 			canEditQueuedMessage,
 			canSteerQueuedMessage,
+			canSendQueuedMessageNow,
 			cancelQueuedTurnPendingTurnId,
 			draftPersistenceAvailable,
 			handleCancelQueuedTurn,
@@ -2328,7 +2809,7 @@ function ChatWorkspaceContent({
 			queueEdit?.turnId,
 			queuedAttachmentSource,
 			queuedSteerFailures,
-			steeringTurnIds,
+			steeringQueuedTurnIds,
 			visibleQueuedMessages,
 		],
 	);
@@ -2385,20 +2866,11 @@ function ChatWorkspaceContent({
 	const arrivingWithHistory = arrivingInChat && (historyPending || Boolean(session?.lastUserMessageAt));
 	// A chat started from the new chat page holds the start-up shimmer from the
 	// send until the agent picks the brief up, on that page and on the session's.
-	// Arriving from the new chat page, whose header strip is empty, the session's
-	// header slides into that strip. Only on that arrival, not on a later visit.
-	const [headerSlideIn] = useState(() => {
-		const slideKey = uiSessionId ?? snapshot.sessionId;
-		if (!openingStartedAt || Date.now() - Date.parse(openingStartedAt) > 15_000 || headerSlidSessions.has(slideKey)) return false;
-		headerSlidSessions.add(slideKey);
-		// Past the arrival window the start time alone rules out a replay.
-		setTimeout(() => headerSlidSessions.delete(slideKey), 15_000);
-		return true;
-	});
 	const openingStarting = Boolean(openingStartedAt) && startupState !== "failed" && !openingTurnSettled(snapshot, controllerStopped) &&
 		!(turn?.state === "running" && snapshot.controller.state !== "connecting");
+	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
-		!terminated && !startupReconnecting && (!resumingAgent || session?.provisionState === "failed");
+		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
 	const composerDisabled = !queueEdit?.clientMessageId && (
 		orchestratorBlocksComposer ||
 		(openingStarting && !session && !followUpWhileOpening) ||
@@ -2420,7 +2892,7 @@ function ChatWorkspaceContent({
 	// Older history remains above whatever is loaded (a page of only PR updates,
 	// say): the chat is not new, so it stays docked with its earlier messages to load.
 	const openedDocked = settledDocked !== false || Boolean(hasOlder);
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && !limitedTurn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
@@ -2433,18 +2905,7 @@ function ChatWorkspaceContent({
 		: welcomeKind === "orchestrator" ? pickWelcomeHeading(ORCHESTRATOR_WELCOME_HEADINGS, welcomeHeadingSeed)
 		: pickWelcomeHeading(CHAT_WELCOME_HEADINGS, welcomeHeadingSeed),
 	);
-	const composerDockRef = useRef<HTMLDivElement>(null);
-	// The composer itself, not the dock: the dock also holds the welcome heading, which
-	// disappears on the first send, and sliding from the dock's top would make the
-	// composer jump up by the heading's height before it moved.
 	const composerBoxRef = useRef<HTMLDivElement>(null);
-	const wasConversationEmpty = useRef(conversationEmpty);
-	const [welcomeLeaving, setWelcomeLeaving] = useState(false);
-	// The open welcome stack's height, so wrapped sample prompts get their room too.
-	const [welcomeRoom, setWelcomeRoom] = useState(0);
-	const composerCenteredTopRef = useRef<number | null>(null);
-	const composerFlipDyRef = useRef<number | null>(null);
-	const composerSessionRef = useRef(uiSessionId);
 
 	// Mirror whether an in-flow notice sits above the composer stack onto the
 	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
@@ -2466,7 +2927,7 @@ function ChatWorkspaceContent({
 				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
 				if (stack) {
 					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
-						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+						if (!node.hasAttribute("data-chat-composer-stack")) {
 							inFlow = true;
 							break;
 						}
@@ -2486,78 +2947,10 @@ function ChatWorkspaceContent({
 		};
 	}, [conversationEmpty, uiSessionId]);
 
-	useLayoutEffect(() => {
-		const dock = composerDockRef.current;
-		if (!dock) return;
-
-		const sessionChanged = composerSessionRef.current !== uiSessionId;
-		if (sessionChanged) {
-			composerSessionRef.current = uiSessionId;
-			composerCenteredTopRef.current = null;
-			composerFlipDyRef.current = null;
-			dock.style.transition = "";
-			dock.style.transform = "";
-			dock.removeAttribute("data-composer-motion");
-		}
-
-		const composerTop = () => (composerBoxRef.current ?? dock).getBoundingClientRect().top;
-		if (conversationEmpty) {
-			composerCenteredTopRef.current ??= composerTop();
-			composerFlipDyRef.current = null;
-			return;
-		}
-
-		// Capture the centered→docked delta once. Keep it across Strict Mode's
-		// setup→cleanup→setup so the docking motion still plays.
-		if (composerFlipDyRef.current == null && composerCenteredTopRef.current != null) {
-			composerFlipDyRef.current = composerCenteredTopRef.current - composerTop();
-			composerCenteredTopRef.current = null;
-		}
-
-		const dy = composerFlipDyRef.current;
-		const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		if (dy == null || reduceMotion || Math.abs(dy) < 1) {
-			composerFlipDyRef.current = null;
-			return;
-		}
-
-		dock.dataset.composerMotion = "animating";
-		dock.style.transition = "none";
-		dock.style.transform = `translateY(${dy}px)`;
-		void dock.offsetHeight;
-		dock.style.transition = "transform var(--duration-slow) var(--ease-out)";
-		dock.style.transform = "translateY(0)";
-
-		const onEnd = (event: TransitionEvent) => {
-			if (event.target !== dock || event.propertyName !== "transform") return;
-			composerFlipDyRef.current = null;
-			dock.style.transition = "";
-			dock.style.transform = "";
-			dock.removeAttribute("data-composer-motion");
-		};
-		dock.addEventListener("transitionend", onEnd);
-		return () => {
-			dock.removeEventListener("transitionend", onEnd);
-		};
-	}, [conversationEmpty, uiSessionId]);
-
-	// The welcome heading fades out where it stood instead of vanishing, so the first
-	// send does not pop it off the screen.
-	useLayoutEffect(() => {
-		const leaving = wasConversationEmpty.current && !conversationEmpty;
-		wasConversationEmpty.current = conversationEmpty;
-		if (!leaving) {
-			if (conversationEmpty) setWelcomeLeaving(false);
-			return;
-		}
-		setWelcomeLeaving(true);
-		const timer = window.setTimeout(() => setWelcomeLeaving(false), WELCOME_FADE_MS);
-		return () => window.clearTimeout(timer);
-	}, [conversationEmpty]);
-
+	const filesHostId = sessionHostId(session, activeRemoteHostId);
 	const markdownFileSource = useMemo(
-		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
-		[snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId],
+		() => ({ sessionId: snapshot.sessionId, hostId: filesHostId }),
+		[snapshot.sessionId, filesHostId],
 	);
 	// What the chips in the composer and in sent messages show on hover.
 	const chipSessionSourceKind = sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined);
@@ -2619,8 +3012,98 @@ function ChatWorkspaceContent({
 		? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{composerTrayBand}</div>
 		: null;
 
+	const fileAnnotationContext = useMemo<FileAnnotationContextValue | undefined>(
+		() => fileReferenceDelivery === "text" && !fileAnnotationResolver
+			? undefined
+			: { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver },
+		[activeRemoteHostId, fileAnnotationResolver, fileReferenceDelivery, onOpenFileAnnotation, snapshot.sessionId],
+	);
+
+	const [botActionError, setBotActionError] = useState<string>();
+	const [pendingReaction, setPendingReaction] = useState<BotReaction & { key: string }>();
+	const removedReactionKey = "ao.chat.removedReactions." + draftScopeKey;
+	const [removedReactions, setRemovedReactions] = useState(() => bot ? readRemovedReactions(removedReactionKey) : new Set<string>());
+	const stableReactions = useStableList(reactionEntries, entry => entry[0], sameContent);
+	const visibleReactions = useMemo(() => {
+		if (!pendingReaction && !stableReactions.length) return undefined;
+		const entries = new Map(stableReactions);
+		if (pendingReaction) entries.set(pendingReaction.key, pendingReaction);
+		for (const [key, reaction] of entries) {
+			if (removedReactions.has(reaction.id)) entries.delete(key);
+		}
+		return {
+			entries,
+			remove(id: string) {
+				const next = new Set(removedReactions).add(id);
+				setRemovedReactions(next);
+				try {
+					localStorage.setItem(removedReactionKey, JSON.stringify([...next]));
+				} catch {
+					setBotActionError("chat.draft.saveFailed");
+				}
+			},
+		};
+	}, [pendingReaction, stableReactions, removedReactions, removedReactionKey]);
+	useEffect(() => { if (!sendBlockedReason) setBotActionError((error) => error === "remote.notConnected" ? undefined : error); }, [sendBlockedReason]);
+	const translateBotError = useChatDraftTranslation();
+	const v1BotEra = Boolean(useContext(BotEraLook));
+	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
+		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendBlockedReason || hostAway));
+	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
+		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;
+		const source = snapshot.items.find(item => item.id === message.id);
+		if (!source || source.revision !== message.revision || drawnText(source) !== drawnText(message)) return;
+		setBotActionError(undefined);
+		const excerpt: ChatDraftExcerptReference = {
+			id: (emoji ? REACTION_PREFIX : REPLY_PREFIX + message.role + ":") + crypto.randomUUID(),
+			order: Date.now(),
+			conversationId: snapshot.conversationId,
+			messageId: message.id,
+			revision: message.revision,
+			role: message.role,
+			text,
+			snapshot: {
+				version: 1,
+				referenceFormat: "numbered-v1",
+				captureMode: "exact",
+				rawText: text,
+				sourceTurnId: message.turnId,
+				...(start >= 0 ? { sourceRange: { start, end: start + text.length, offsetUnit: "utf-16" } } : {}),
+			},
+		};
+		const composer = readChatSessionDraft(draftScope).composer;
+		const excerpts = emoji ? [excerpt] : [
+			...(composer.excerpts ?? []).filter(ref => !ref.id.startsWith(REPLY_PREFIX) || ref.comment),
+			excerpt,
+		];
+		const sizeError = excerptSizeError(excerpts);
+		if (sizeError) return setBotActionError(sizeError);
+		if (emoji) {
+			if (sendBlockedReason) return setBotActionError("remote.notConnected");
+			const key = reactionKey(message.id, message.revision, start);
+			if (pendingReaction || message.role !== "assistant" || visibleReactions?.entries.get(key)?.emoji === emoji) return;
+			setPendingReaction({ key, emoji, id: excerpt.id });
+			try {
+				await onSend(emoji, undefined, crypto.randomUUID(), excerpts);
+			} catch {
+				setBotActionError(t("chat.login.sendFailed"));
+			} finally {
+				setPendingReaction(undefined);
+			}
+			return;
+		}
+		if (getChatComposerMutation(draftScope).pending || composer.delivery) {
+			return setBotActionError("chat.draft.excerptPendingDelivery");
+		}
+		const result = writeChatExcerptReferences(draftScope, excerpts);
+		if (!result.ok) return setBotActionError("chat.draft.excerptSaveFailed");
+		composerFocusRef.current?.focus();
+	});
+
 	return (
- <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
+ <BotReactions.Provider value={visibleReactions}>
+ <BotMessageAction.Provider value={botActionsEnabled ? actOnBotMessage : undefined}>
+ <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section
 			ref={surfaceRef}
 			data-chat-find-scope=""
@@ -2674,7 +3157,6 @@ function ChatWorkspaceContent({
 				orderedAuxiliaryTabs={orderedAuxiliaryTabs}
 				onReorderAuxiliaryTabs={reorderAuxiliaryTabs}
 				inline={isFullscreen || inlineHeader}
-				slideIn={headerSlideIn}
 				fullscreen={isFullscreen}
 			/>}
 			<div className="relative flex min-h-0 flex-1 flex-col">
@@ -2755,7 +3237,7 @@ function ChatWorkspaceContent({
 					{/* An archived chat reads as an ordinary one: sending to it restores it, and the
 					    composer, not a banner, says so until the agent is back. */}
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
-					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
+					{(savedCopy || hostAway) && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{session && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
@@ -2776,6 +3258,7 @@ function ChatWorkspaceContent({
 							sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
 							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
+							filePathsCaseInsensitive={filePathsCaseInsensitive}
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
 							<ChatHostId.Provider value={activeRemoteHostId}>
@@ -2783,6 +3266,11 @@ function ChatWorkspaceContent({
 							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
+								<QueuedPromptActions.Provider value={queuedPromptActions}>
+								<BotQuestion.Provider value={botQuestion}>
+								<QueuedAnswers.Provider value={queuedAnswers}>
+								<ChatProject.Provider value={session?.workspaceId}>
+								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
@@ -2794,9 +3282,11 @@ function ChatWorkspaceContent({
 									findRequest={findRequest}
 									onFindRequestHandled={onFindRequestHandled}
 									workerUpdates={sessionRole === "orchestrator"}
-									hideWakeTurns={sessionRole === "orchestrator" && orchestratorV2}
+									hideWakeTurns={quietWork}
+									queuedInline={queuedInline}
 									wakeTurnIds={wakeTurnIds}
 									annotationNavigationRef={annotationNavigationRef}
+									composerReserveRef={composerReserveRef}
 									key={draftScopeKey}
 									snapshot={timelineSnapshot}
 									controllerStopped={controllerStopped}
@@ -2813,7 +3303,8 @@ function ChatWorkspaceContent({
 									focusMessage={focusMessage}
 									onFocusMessageDone={onFocusMessageDone}
 									historyPending={historyPending}
-									excerptsEnabled={excerptsEnabled}
+									// A bot's chat offers no Add comment on selected text.
+									excerptsEnabled={excerptsEnabled && !bubbleChat}
 									canAskAgent={canAskAgent}
 									onDecide={onDecide}
 									busy={busy}
@@ -2836,6 +3327,7 @@ function ChatWorkspaceContent({
 									rollbackDisabled={Boolean(durableTurn || rollbackPending || newWorkDisabled)}
 									localEchos={localEchos}
 									composerSends={composerSends}
+									sentMessageIds={sentMessageIds}
 									startup={
 										sessionRole === "orchestrator" || !startup
 											? undefined
@@ -2856,6 +3348,11 @@ function ChatWorkspaceContent({
 									pendingTurnLabel={session?.cloud ? t(session.runtimeConnected ? "chat.startup.settingUpProject" : "chat.startup.startingSession") : undefined}
 									arriving={arrivingInChat}
 								/>
+								</OpeningBriefTitle.Provider>
+								</ChatProject.Provider>
+								</QueuedAnswers.Provider>
+								</BotQuestion.Provider>
+								</QueuedPromptActions.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
 							</ChatHostId.Provider>
@@ -2867,16 +3364,16 @@ function ChatWorkspaceContent({
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
 						<div
-							ref={composerDockRef}
 							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
-							style={conversationEmpty ? { paddingTop: `max(6.5rem, ${welcomeRoom}px)` } : undefined}
+							style={conversationEmpty ? { paddingTop: "max(6.5rem, var(--welcome-room, 0px))" } : undefined}
 						>
 							<div
 								data-empty={conversationEmpty || undefined}
 								data-chat-column="composer"
-								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-slow ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
+								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
+								{botActionError ? <p role="alert" className="text-xs text-destructive">{botActionError === "remote.notConnected" ? t(botActionError) : translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice
@@ -2884,6 +3381,7 @@ function ChatWorkspaceContent({
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
 										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
+										resumeOn={retryControl.resumeOn}
 										onAutoResumeChange={retryControl.setAutoResume
 											? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 											: undefined}
@@ -2918,26 +3416,10 @@ function ChatWorkspaceContent({
 											kind={welcomeKind}
 											unavailable={newWorkDisabled || pendingInPlaceStart}
 											onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
-											onRoom={setWelcomeRoom}
 										/>
 									) : null}
-									{welcomeLeaving ? (
-										<h1
-											aria-hidden="true"
-											className="chat-welcome-leaving pointer-events-none absolute inset-x-0 bottom-full mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl"
-										>
-											{emptyChatHeading}
-										</h1>
-									) : null}
 									{connectorDock}
-									<McpServerBanner
-										key={draftScopeKey}
-										sessionId={uiSessionId}
-										incarnation={draftScope.incarnation}
-										servers={brokenServers}
-										placement={conversationEmpty ? "below" : "above"}
-										active={!workspaceActiveTabKey && !reviewerActive && !shellActive}
-									/>
+									{goalDock}
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
@@ -2950,16 +3432,23 @@ function ChatWorkspaceContent({
 										notice={composerNotice}
 										trayBand={composerTrayBand}
 										contextChip={composerContextChip}
+										contextSendable={sendableNotes}
+										unsentContextLabel={notesHere ? unsentContextLabel : undefined}
+										onUnsentChange={onUnsentChange}
 										onSelectAnnotation={navigateToAnnotation}
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}
 										queuedDock={composerQueuedDock}
+										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
 										elicitation={composerElicitation}
+										requestAnnouncement={requestAnnouncement}
+										requestAnnouncementId={(stablePendingApproval ?? stablePendingUserInput)?.id}
 										onSend={handleComposerSend}
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
 										references={composerReferences}
+										bots={composerBots}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}
 						messageByteLimit={messageByteLimit}
@@ -2981,11 +3470,17 @@ function ChatWorkspaceContent({
 										onQueuedDraftChange={queueEdit ? changeQueuedDraft : undefined}
 										onDraftEmptyChange={setComposerEmpty}
 										onDraftInput={onComposerInput}
+										onDraftPaste={onComposerPaste}
+										onDraftCleared={onComposerCleared}
+										reader={composerReader?.(focusComposer)}
 										queuedDraftScope={queueEdit ? draftScope : undefined}
 										onQueuedAttachmentsChange={changeQueuedStagedAttachments}
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
-										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
+										// A bot's chat has no Stop: a message sent while it works steers it instead.
+										// One that works out of sight keeps it, as the only way to stop that work.
+										onInterrupt={turn && canInterrupt && (!bubbleChat || quietWork) && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
+										quietWork={quietWork}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
 										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
@@ -2994,13 +3489,13 @@ function ChatWorkspaceContent({
 										artifactPicker
 										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}
-										willQueue={Boolean(turn) || sentTurnPending || startupQueues || accountMoveQueues}
+										willQueue={(Boolean(turn) && !sendResumesQueue) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
 											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: undefined
 										}
-										starting={orchestratorStarting || arrivingInChat || cloudStarting || composerStarting || restoring}
+										starting={(quietWork ? startupState === "provisioning" : orchestratorStarting) || arrivingInChat || cloudStarting || composerStarting || restoring}
 										restoring={restoring}
 										disabled={composerDisabled}
 										sendBlockedReason={sendBlockedReason}
@@ -3039,10 +3534,12 @@ function ChatWorkspaceContent({
 										}
 										// Artifact and orchestrator welcomes use role-specific prompts until the
 										// conversation starts; every other idle chat keeps the default shortcut hint.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
+										emptyPlaceholder={sendResumesQueue ? t("chat.queue.resumePlaceholder") : conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										skillsFailed={skillsFailed}
+										skillsError={skillsError}
+										onRetrySkills={onRetrySkills}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
@@ -3059,11 +3556,11 @@ function ChatWorkspaceContent({
 										// Steering is only meaningful into a turn that is running. A queued turn
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
-										showSteerButton={showSteerButton}
-										canSteer={Boolean(onSteer) && turn?.state === "running" && !stoppingTurn}
+										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
+										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
-										steerRefusal={steerRefusal}
+										steerRefusal={steerRefusalSent ? undefined : steerRefusal}
 										onCompact={newWorkDisabled || snapshot.controller.state === "hibernated" ? undefined : onCompact}
 										compacting={compacting}
 										compactUnavailable={compactRefusal}
@@ -3076,8 +3573,12 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
+										cloud={Boolean(session?.cloud)}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
+										steerOutcomes={steerOutcomes}
+										steerHistoryRead={steerHistoryRead}
+										onPrepareSend={newWorkDisabled ? undefined : onPrepareSend}
 									/>}
 								</div>
 								{conversationEmpty && composerTray ? <div className="chat-composer-tray flex items-center">{composerTray}</div> : null}
@@ -3120,6 +3621,8 @@ function ChatWorkspaceContent({
 			/>
 		</section>
  </FileAnnotationContext.Provider>
+ </BotMessageAction.Provider>
+ </BotReactions.Provider>
 	);
 }
 
@@ -3464,7 +3967,7 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  */
 function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	const plannedTurns = new Set(
-		snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id),
+		snapshot.turns.filter((turn) => turn.plan?.steps.length && !turn.plan.earlier).map((turn) => turn.id),
 	);
 	// A run's copy of a cross-turn list that a later turn superseded is still that
 	// run's work, and each turn shows its own part of the list (groupByTurn), so it
@@ -3486,9 +3989,17 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" && (item.turnId || live))
 			.map((item) => item.turnId || ""),
 	);
+	const replaced = replacedBotNotices(snapshot.items);
+	// A delivered answer reads under its question, once; one queued, failed, cancelled or edited in the queue keeps its own row.
+	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
+	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "queued" || turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
+	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
 	return snapshot.items.filter((item) => {
+		const answers = answeredQuestionRequestId(item);
+		if (answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
 		if (item.kind !== "activity") return true;
-		if (item.activityKind === "usage") return false;
+		if (replaced.has(item.id)) return false;
+		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
 		if (item.activityKind === "plan" && item.detail?.superseded && !(item.detail.spansTurns && !item.turnId && item.sequence < lastSpanningTurnSequence)) return false;
 		if (item.activityKind === "reasoning" && !isSubagentLaunch(item)) return false;
@@ -3544,7 +4055,6 @@ function ChatHeader({
 	orderedAuxiliaryTabs,
 	onReorderAuxiliaryTabs,
 	inline,
-	slideIn = false,
 	fullscreen,
 	session,
 	onSessionRenamed,
@@ -3575,7 +4085,6 @@ function ChatHeader({
 	onSessionRenamed?: () => void | Promise<void>;
 	/** Fullscreen content cannot see the normal topbar portal outside its subtree. */
 	inline?: boolean;
-	slideIn?: boolean;
 	fullscreen?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -3616,8 +4125,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
-			className={slideIn ? "chat-header-slide-in" : undefined}
+			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(
@@ -3662,14 +4170,7 @@ function ChatHeader({
 										/>
 									)}
 								</SessionTabSlot>
-								<Reorder.Group
-									as="div"
-									axis="x"
-									className="flex items-stretch self-stretch"
-									data-tab-dock-items=""
-									onReorder={onReorderAuxiliaryTabs}
-									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
-								>
+								<WorkspaceTabGroup onReorder={onReorderAuxiliaryTabs}>
 									{orderedAuxiliaryTabs.map((tab) => tab.kind === "shell" ? (
 										<ShellTerminalTabEntry
 											isActive={tab.terminal.handleId === shellActiveHandleId && !workspaceActiveTabKey}
@@ -3702,7 +4203,7 @@ function ChatHeader({
 											)}
 										</DraggableWorkspaceTab>
 									))}
-								</Reorder.Group>
+								</WorkspaceTabGroup>
 								{workspaceTabActions}
 								</div>
 							</motion.div>
@@ -3969,11 +4470,9 @@ function ControllerBand({ notice }: { notice: ControllerNotice }) {
  * the turn that changed. Older pages are prepended explicitly instead of keeping
  * an unbounded history in every snapshot response.
  */
-const CHAT_VIRTUALIZE_THRESHOLD = 20;
+const CHAT_VIRTUALIZE_THRESHOLD = 10;
 /** Resizes closer together than this are one run (a panel animating), sharing one anchor. */
 const RESIZE_RUN_MS = 250;
-/** How long the welcome heading takes to fade out on the first send. */
-const WELCOME_FADE_MS = 150;
 /** Opening a chat snaps to the end for this long while rows measure and history arrives. */
 const INITIAL_SNAP_MS = 1000;
 /** Where a reader left a chat they scrolled away from the end of, by session; absent while following the end. */
@@ -4011,6 +4510,13 @@ const FOCUS_OLDER_WAIT_MS = 1000;
 /** How far above the end still counts as a pause rather than reading back. */
 const relatchBand = (node: HTMLElement) => Math.min(320, Math.round(node.clientHeight * 0.4));
 const CHAT_ESTIMATED_TURN_HEIGHT = 600;
+/**
+ * A bot's turn is a few small bubbles, about a third of a session turn. Guessed at 600px,
+ * history that has not been measured mounts too few turns to fill the view, and each one
+ * measured on the way up shrinks the chat by hundreds of pixels under the reader.
+ */
+// Off the 1/64px layout grid, so no measured row equals it and goes uncached.
+const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200.3;
 const CHAT_TURN_GAP = 18;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
@@ -4031,14 +4537,12 @@ const MARKER_REAIM_MAX_FRAMES = 30;
  * Whether the minimap, in the timeline's gutter, would sit over the
  * centered text column: the chat is too narrow for both.
  */
-function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left" | "right"): boolean {
+function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
 	const trackRect = track.getBoundingClientRect();
 	const contentRect = content.getBoundingClientRect();
 	// Not laid out yet: nothing on screen to overlap.
 	if (!trackRect.width || !contentRect.width) return false;
-	return side === "left"
-		? contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX
-		: trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
+	return contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX;
 }
 
 /**
@@ -4058,6 +4562,7 @@ export function Timeline({
 	onAnnotationsChange,
 	onForeignAnnotation,
 	annotationNavigationRef,
+	composerReserveRef,
 	snapshot: sourceSnapshot,
 	assetBaseUrl,
 	remoteHost,
@@ -4094,10 +4599,12 @@ export function Timeline({
 	rollbackDisabled = false,
 	localEchos = [],
 	composerSends = 0,
+	sentMessageIds,
 	startup,
 	arriving = false,
 	workerUpdates = false,
 	hideWakeTurns = false,
+	queuedInline = false,
 	wakeTurnIds,
 	openingStartedAt,
 	openingStartupLabel,
@@ -4128,6 +4635,8 @@ export function Timeline({
 	/** Handles annotations whose source is another conversation. */
 	onForeignAnnotation?: (annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; conversationId?: string }) => void;
 	annotationNavigationRef: MutableRefObject<((annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }) => void) | null>;
+	/** Filled with what keeps the end in view when the boxes over the composer change height. */
+	composerReserveRef?: MutableRefObject<(() => void) | null>;
 	snapshot: ConversationSnapshot;
 	assetBaseUrl?: string;
 	remoteHost?: boolean;
@@ -4152,7 +4661,7 @@ export function Timeline({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	retryControl?: ChatRetryControl;
 	composerRecoveryTurnId?: string;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
@@ -4169,6 +4678,7 @@ export function Timeline({
 	localEchos?: ConversationLocalEcho[];
 	/** Goes up with each send from the chat's composer that the main transcript took; see ChatWorkspace's composerSends. */
 	composerSends?: number;
+	sentMessageIds?: ReadonlySet<string>;
 	/** A session that is starting, or failed to start, and its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { openingTurnId?: string; label?: string };
 	/** An interface switch is bringing this conversation in; only then does the transcript fade in. */
@@ -4177,6 +4687,8 @@ export function Timeline({
 	workerUpdates?: boolean;
 	/** Orchestrator V2: leave out turns AO opened (reports, wakes) and worker rows; the chat shows only the user's turns. */
 	hideWakeTurns?: boolean;
+	/** The user's waiting messages show here instead of in the queue dock. */
+	queuedInline?: boolean;
 	/** The turns AO opened; read from the snapshot when not given. */
 	wakeTurnIds?: ReadonlySet<string>;
 	/** When the brief that started this chat was sent; see ChatWorkspaceProps. */
@@ -4194,7 +4706,6 @@ export function Timeline({
 	onFindRequestHandled?: ChatWorkspaceProps["onFindRequestHandled"];
 }) {
 	useTelemetrySurface("chat");
-	const minimapSide = useModularSidebarEnabled() ? "left" : "right";
 	const findSurface = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const pauseFindFollow = useRef<() => void>(() => {});
@@ -4217,7 +4728,7 @@ export function Timeline({
 	const snapshot = find.snapshot;
 	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const arrivedEmpty = useRef(false);
-	if (arriving && !hasTranscript) arrivedEmpty.current = true;
+	if (!hasTranscript) arrivedEmpty.current = Boolean(arriving && !localEchos.length);
 	const revealTranscript = arrivedEmpty.current && hasTranscript;
 	// Rows above the newest sequence this chat opened with arrived while it was on
 	// screen; only they play an entrance (chat-entrance.ts). Taken from the first
@@ -4293,8 +4804,10 @@ export function Timeline({
 	const pinnedRef = useRef(!pendingReading.current);
 	const [pinned, setPinned] = useState(!pendingReading.current);
 	const getScroller = useCallback(() => scroller.current, []);
+	// A bubbles chat keeps its newest bubble still while a reply streams above it (useScrollFollow).
+	const followsBubbles = Boolean(useContext(BubbleReplies));
 	const {
-		glideToEnd,
+		scrollToEnd,
 		followEnd,
 		cancel: cancelScrollFollow,
 		hold: holdScrollFollow,
@@ -4305,10 +4818,8 @@ export function Timeline({
 		reaim,
 		shift: shiftScroll,
 		endFlight,
-	} = useScrollFollow(getScroller);
-	// Set when the reader sends or jumps to the latest: the next layout glides there
-	// instead of snapping. Opening a chat never animates, so the first layout snaps.
-	const glideRequested = useRef(false);
+	} = useScrollFollow(getScroller, followsBubbles);
+	const endRequest = useRef<"instant" | "smooth" | null>(null);
 	const initialLayoutDone = useRef(false);
 	// Set while the scroller is not rendered (Settings hides the page with display:
 	// none and leaves it mounted). Nothing is laid out or measured meanwhile; the
@@ -4331,6 +4842,7 @@ export function Timeline({
 	const spacerTakesResize = useRef(false);
 	// Set once syncStreamedGrowth exists, for the virtualizer's onChange to call.
 	const followVirtualHeight = useRef<() => void>(() => {});
+	const syncVirtualLayoutToDom = useRef<(instance: Virtualizer<HTMLDivElement, Element>) => void>(() => {});
 	const spacerTakes = useCallback((takes: boolean) => {
 		spacerTakesResize.current = takes && (promptSpacer.current?.offsetHeight ?? 0) > 0;
 		if (spacerTakesResize.current) queueMicrotask(() => { spacerTakesResize.current = false; });
@@ -4353,10 +4865,10 @@ export function Timeline({
 	};
 	const dropFindWindow = find.dropWindow;
 	const showFindWindowAt = find.showWindowAt;
-	const requestGlideToEnd = useCallback(() => {
+	const requestEnd = useCallback((behavior: "instant" | "smooth") => {
 		findPausedFollow.current = false;
 		dropFindWindow();
-		glideRequested.current = true;
+		endRequest.current = behavior;
 		setPinnedNow(true);
 	}, [setPinnedNow, dropFindWindow]);
 	// Find pauses following while it steers the view; closing hands it back and
@@ -4530,8 +5042,15 @@ export function Timeline({
 	const inlineEditSendBlocked =
 		inlineEditPending || (acceptedEditClearFailed && !durableInlineEditDelivery);
 
+	const snapshotRef = useRef(snapshot);
+	snapshotRef.current = snapshot;
+
 	const captureTranscriptSelection = useCallback((event?: Event) => {
 		if ((event?.target as Element | null)?.closest?.("[data-chat-selection-actions], [data-chat-annotation-marker]")) return;
+		// In a chat drawn as bubbles a right-click (or Control-click) opens the message's
+		// menu; the word macOS selects under it is not a quote to annotate. The release
+		// can land on the menu that just opened, so the selection says which chat it is.
+		if (event instanceof PointerEvent && (event.button !== 0 || event.ctrlKey) && window.getSelection()?.anchorNode?.parentElement?.closest("[data-bubble-turn]")) return;
 		if (event instanceof KeyboardEvent && !/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Shift)$/i.test(event.key) &&
 			!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) return;
 		const selection = window.getSelection();
@@ -4578,7 +5097,8 @@ export function Timeline({
 			return;
 		}
 		const selectedRange = selection.getRangeAt(0).cloneRange();
-		const message = snapshot.items.find(item => item.kind === "message" && item.id === messageId);
+		const currentSnapshot = snapshotRef.current;
+		const message = currentSnapshot.items.find(item => item.kind === "message" && item.id === messageId);
 		if (!message || message.kind !== "message") { drop(); return; }
 		let captured;
 		try { captured = captureExcerptSnapshot(annotationBody(source), selectedRange, message.text); }
@@ -4591,7 +5111,7 @@ export function Timeline({
 		const next = {
 			excerpt: {
 				id: crypto.randomUUID(),
-				conversationId: snapshot.conversationId,
+				conversationId: currentSnapshot.conversationId,
 				messageId,
 				revision,
 				text,
@@ -4605,7 +5125,7 @@ export function Timeline({
 		setSelectionAction((previous) => previous && previous.excerpt.messageId === messageId &&
 			previous.excerpt.revision === revision && previous.excerpt.text === text && selectionRangesEqual(previous.range, selectedRange)
 			? previous : next);
-	}, [excerptsEnabled, snapshot]);
+	}, [excerptsEnabled]);
 	const captureFrameSelection = useCallback((event: MessageEvent) => {
 		const posted = readRenderSelection(event.data);
 		const text = posted?.text;
@@ -4617,7 +5137,8 @@ export function Timeline({
 			return;
 		}
 		const activityId = frame.closest<HTMLElement>("[data-chat-activity-id]")?.dataset.chatActivityId;
-		const activity = snapshot.items.find((item) => item.kind === "activity" && item.id === activityId);
+		const currentSnapshot = snapshotRef.current;
+		const activity = currentSnapshot.items.find((item) => item.kind === "activity" && item.id === activityId);
 		if (!activity || document.activeElement !== frame) return;
 		const range = document.createRange();
 		range.selectNode(frame);
@@ -4625,7 +5146,7 @@ export function Timeline({
 		setSelectionAction((previous) => previous?.frame?.element === frame && previous.excerpt.text === text ? previous : {
 			excerpt: {
 				id: crypto.randomUUID(),
-				conversationId: snapshot.conversationId,
+				conversationId: currentSnapshot.conversationId,
 				messageId: activity.id,
 				revision: activity.revision,
 				text,
@@ -4635,11 +5156,12 @@ export function Timeline({
 			range,
 			frame: { element: frame, first: posted.first, extent: posted.extent },
 		});
-	}, [snapshot]);
+	}, []);
 	useEffect(() => {
 		if (!excerptsEnabled) return;
 		const capture = (event: Event) => captureTranscriptSelection(event);
 		const selectionChanged = () => {
+			if (!dismissedSelection.current) return;
 			const current = window.getSelection();
 			if (!current || current.isCollapsed || !current.rangeCount || !selectionRangesEqual(current.getRangeAt(0), dismissedSelection.current?.range)) dismissedSelection.current = null;
 		};
@@ -4770,6 +5292,7 @@ export function Timeline({
 	const turn = activeTurn(snapshot, { controllerStopped });
 	// The daemon refuses a retry while any turn is open, settled on screen or not.
 	const durableTurn = activeTurn(snapshot);
+	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
 		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
@@ -4921,7 +5444,7 @@ export function Timeline({
 		const crowdsText = () => {
 			const track = scrollTrack.current;
 			const content = scrollContent.current;
-			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content, minimapSide));
+			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
 		};
 		setCrowded(crowdsText());
 		const node = scroller.current;
@@ -4941,7 +5464,7 @@ export function Timeline({
 		return () => {
 			observer.disconnect();
 		};
-	}, [minimapEnabled, minimapSide]);
+	}, [minimapEnabled]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
 	const retryableTurns = useMemo(
@@ -5219,11 +5742,9 @@ export function Timeline({
 	const stableStartMessageEdit = useLatestCallback(startMessageEdit);
 	const stableSubmitMessageEdit = useLatestCallback(submitMessageEdit);
 
+	const replyStartFor = useMemo(() => indexSplitReplies(snapshot.items), [snapshot.items]);
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
-	const seenHumanMessageIds = useRef<Set<string> | undefined>(undefined);
-	const lastSeenLatestSequence = useRef<number | undefined>(undefined);
-	const [newHumanMessageIds, setNewHumanMessageIds] = useState<ReadonlySet<string>>(new Set());
 	const editedMessageVisible = Boolean(
 		messageEdit &&
 		items.some(
@@ -5242,14 +5763,8 @@ export function Timeline({
 			.filter(
 				(echo) =>
 					// A send made behind a running turn lives in the queue dock, not the chat.
-					!echo.queued &&
-					!items.some(
-						(item) =>
-							item.kind === "message" &&
-							item.role === "user" &&
-							item.origin === "human" &&
-							echoMatchesItem(echo, item, backgroundQueuedTurnIds),
-					),
+					(!echo.queued || queuedInline) &&
+					!items.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)),
 			)
 			.flatMap((echo, index) => withLocalSwitchMarker(echo, items, {
 				kind: "message",
@@ -5267,7 +5782,7 @@ export function Timeline({
 				delivery: echo.delivery ?? (echo.backgroundWake || echo.turnId ? "accepted" : "sending"),
 				createdAt: echo.createdAt,
 			}));
-	}, [items, localEchos, snapshot.latestSequence, snapshot.turns]);
+	}, [items, localEchos, queuedInline, snapshot.latestSequence, snapshot.turns]);
 	const backgroundQueuedTurnIds = useMemo(
 		() => new Set(
 			localEchos
@@ -5293,56 +5808,25 @@ export function Timeline({
 		itemKey,
 		sameContent,
 	);
-	// Keyed by identity, not row id: the local echo already played the entrance, so the
-	// durable row that replaces it must not announce itself a second time. A layout
-	// effect, so the flag lands before the bubble's first paint: set after it, the
-	// entrance would restart from opacity 0 and the bubble would blink.
-	useLayoutEffect(() => {
-		const humanMessages = timelineItems.filter(
-			(item): item is ConversationMessage =>
-				item.kind === "message" && item.role === "user" && item.origin === "human",
-		);
-		const humanMessageKeys = new Set(humanMessages.map(itemKey));
-		if (!seenHumanMessageIds.current) {
-			seenHumanMessageIds.current = humanMessageKeys;
-			lastSeenLatestSequence.current = snapshot.latestSequence;
-			return;
-		}
-		const openingTurnId = openingStartedAt ? snapshot.turns[0]?.id : undefined;
-		const added = new Set(
-			humanMessages
-				.filter(
-					(item) =>
-						!seenHumanMessageIds.current?.has(itemKey(item)) &&
-						item.sequence > (lastSeenLatestSequence.current ?? -Infinity) &&
-						// A prompt the reader did not watch arrive (sent from another device
-						// while they were away, or while the window was hidden) is history.
-						item.sequence > (entranceGate.floor ?? -Infinity) &&
-						// A local echo can appear while hidden with no new snapshot to raise
-						// the floor (a send that resolved after the reader left); it is seen
-						// here, so it never enters on their return.
-						!pageHidden() &&
-						// The brief that started the chat made its entrance on the new chat page.
-						!(openingTurnId && item.turnId === openingTurnId),
-				)
-				.map(itemKey),
-		);
-		seenHumanMessageIds.current = humanMessageKeys;
-		lastSeenLatestSequence.current = snapshot.latestSequence;
-		if (added.size > 0) setNewHumanMessageIds(added);
-	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
+	const previousSends = useRef({ sessionId: snapshot.sessionId, ids: sentMessageIds });
+	useLayoutEffect(() => {
+		const earlier = previousSends.current;
+		previousSends.current = { sessionId: snapshot.sessionId, ids: sentMessageIds };
+		if (earlier.sessionId !== snapshot.sessionId || !sentMessageIds) return;
+		if ([...sentMessageIds].some((id) => !earlier.ids?.has(id))) requestEnd("instant");
+	}, [requestEnd, sentMessageIds, snapshot.sessionId]);
 	useLayoutEffect(() => {
 		const ids = new Set(localEchos.map((echo) => echo.clientMessageId));
-		// A send shows as a new local echo or as a send the main transcript took; a Cloud chat's has no echo.
+		// A send shows as a new local echo or as a send the main transcript took.
 		const sent = [...ids].some((id) => !previousEchoIds.current.has(id)) || composerSends !== previousComposerSends.current;
 		previousEchoIds.current = ids;
 		previousComposerSends.current = composerSends;
 		if (!sent) return;
 		// The reader just sent: bring them to their prompt even if they had scrolled away.
-		requestGlideToEnd();
-	}, [composerSends, localEchos, requestGlideToEnd]);
+		requestEnd("instant");
+	}, [composerSends, localEchos, requestEnd]);
 	// The brief that started this chat reads as working from the moment it was
 	// sent, through the agent connecting, until its turn settles.
 	const openingPending = Boolean(openingStartedAt) && !openingTurnSettled(snapshot, controllerStopped);
@@ -5375,33 +5859,54 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(snapshot.items);
-	const [subagentSessions, setSubagentSessions] = useState(NO_SUBAGENT_SESSIONS);
+	usePreloadSenderHosts(snapshot.items);
+	const [readSubagentSessions, setSubagentSessions] = useState<ReadonlyMap<string, SubagentSession>>();
+	const subagentSessions = readSubagentSessions ?? NO_SUBAGENT_SESSIONS;
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
-	const developerMode = useUiStore((state) => state.developerMode);
 	const collapseEmptyTurns = useContext(BubbleReplies);
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
+		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued") hiddenTurns.delete(turn.id);
 		const firstTurn = snapshot.turns[0];
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
-		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
+		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot) : undefined;
+		// An answer drawn only under its question still opened its turn, or made a wake the user's: that one is kept until what the wake shows is decided.
+		const waiting = queuedTurnIds(snapshot);
+		const loaded = new Set(timelineItems.map((item) => item.id));
+		const given = hideWakeTurns ? snapshot.items.filter((item) => answeredQuestionRequestId(item) && !loaded.has(item.id) && !(item.turnId && waiting.has(item.turnId))) : [];
+		const running = new Set(controllerStopped ? [] : snapshot.turns.filter((turn) => turn.state === "running").map((turn) => turn.id));
+		const underQuestion = given.filter((item) => {
+			if (item.kind === "message") return true;
+			if (!item.turnId || !daemonTurns?.has(item.turnId)) return false;
+			const turnItems = snapshot.items.filter((other) => other.turnId === item.turnId);
+			return joiningAnswer(turnItems) === item && (running.has(item.turnId) || saidAfter(turnItems, item.sequence));
+		});
+		const answers = new Set(underQuestion.map((item) => item.id));
+		const known = underQuestion.length > 0 ? withAnswers(timelineItems, underQuestion) : timelineItems;
+		const unqueued = queuedInline ? known.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : known;
+		const kept = dropped.size > 0 ? unqueued.map((item) => outlivingAction(item, dropped)) : unqueued;
 		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
-			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
-		const groups = withTurnCompactions((developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
-			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
+		const groups = withTurnCompactions(mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot))
+			.map((group, index) => openingPending && !group.outcome && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
 				: group)
-			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
+			.map((group) => group.live && (!hideWakeTurns || group.items.some(isUserQueuePrompt)) && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
+				: group)
+			// A bot is working from the moment its message is sent, before the daemon has the turn or the agent is up.
+			.map((group) => collapseEmptyTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho)
+				? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt }
 				: group));
 		// A bubbles chat draws no card for a routine's hidden worker, so the record of its
 		// start would leave a turn with nothing in it. Dropped here, with any turn it empties.
@@ -5409,12 +5914,29 @@ export function Timeline({
 		const drawn = !collapseEmptyTurns || !groups.some((group) => group.items.some(startsRoutine)) ? groups : groups
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
 			.filter((group) => group.live || group.items.length > 0);
-		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot.items) : undefined;
+		const every = drawn;
+		// The user waits for their newest message, so a queued one says so rather than the turn before it.
+		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
+			(group.turnId?.startsWith("local:") || snapshot.turns.some((turn) => turn.id === group.turnId && turn.state === "queued"))) : undefined;
+		const retried = new Map(snapshot.turns.map((turn) => [turn.id, turn.retryOfTurnId]));
+		// Work sent again after a stop carries on what its first turn was for.
+		const awaitedWork = (group: TimelineGroup): [ConversationItem[], boolean] => {
+			const chain = new Set<string>();
+			let first = group.turnId;
+			for (let id = first; id && !chain.has(id); id = retried.get(id)) { chain.add(id); first = id; }
+			const since = given.filter((item) => item.turnId === group.turnId && item.sequence >= group.anchor && !answers.has(item.id));
+			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
+		};
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
-				const items = shownWakeItems(group.items, group.outcome, daemonTurns);
-				if (items === group.items) return [group];
-				return items.length > 0 ? [{ ...group, items: [...items] }] : [];
+				const ruled = shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId));
+				const items = ruled.some((item) => answers.has(item.id)) ? ruled.filter((item) => !answers.has(item.id)) : ruled;
+				const awaited = group === nextPrompt || (group.live && !nextPrompt && userAwaits(...awaitedWork(group)));
+				const answered = group.live && group.turnId !== undefined && daemonTurns.has(group.turnId) && group.items.length > 0 &&
+					given.some((item) => item.turnId === group.turnId && item.sequence > group.items.at(-1)!.sequence);
+				const turn = group === nextPrompt ? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt } : answered ? { ...group, answered } : group;
+				if (items === group.items) return [awaited ? { ...turn, awaited } : turn];
+				return items.length > 0 || awaited ? [{ ...turn, awaited, items: [...items] }] : [];
 			})
 			: drawn;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
@@ -5423,24 +5945,36 @@ export function Timeline({
 		// is still up, and its spawn once it has answered and the row is gone. Dropped here,
 		// before they can leave an empty group behind. One that ended without answering loses
 		// its row at the next turn, and both records then stand for it.
-		const spawned = new Set(snapshot.items.flatMap((item) => spawnedBy(item) ?? []));
-		const answered = (workerUpdateIndex ?? indexWorkerUpdates(snapshot.items)).latest;
-		const repeats = (item: ConversationItem) => {
+		const spawned = new Set<string>();
+		for (const item of snapshot.items) {
 			const started = spawnedBy(item);
-			// A bot's chat keeps a card for every worker it started.
-			if (started) return !collapseEmptyTurns && answered.has(started);
-			const ended = terminatedBy(item);
-			return ended !== undefined && spawned.has(ended) && !answered.has(ended) && !endedSpawns.has(ended);
-		};
-		const cleaned = spawned.size === 0 || !placed.some((group) => group.items.some(repeats)) ? placed : placed
-			.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
-			.filter((group) => group.live || group.items.length > 0);
-		if (!workerUpdates) return cleaned;
+			if (started) spawned.add(started);
+		}
+		let cleaned = placed;
+		if (spawned.size > 0) {
+			const answered = (workerUpdateIndex ?? indexWorkerUpdates(snapshot.items)).latest;
+			const repeats = (item: ConversationItem) => {
+				const started = spawnedBy(item);
+				if (started) return !collapseEmptyTurns && answered.has(started);
+				const ended = terminatedBy(item);
+				return ended !== undefined && spawned.has(ended) && !answered.has(ended) && !endedSpawns.has(ended);
+			};
+			if (placed.some((group) => group.items.some(repeats))) {
+				cleaned = placed
+					.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
+					.filter((group) => group.live || group.items.length > 0);
+			}
+		}
+		if (!workerUpdates) return { listed: cleaned, every };
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
-		return folded;
-	}, [batchedReports, collapseEmptyTurns, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
-	const groups = useStableList(grouped, groupKey, sameGroup);
+		return { listed: folded, every };
+	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	const { visibleGroups, tailBot } = useMemo(() => {
+		const collapsed = collapseEmptyModeSwitches(grouped.listed);
+		return { ...collapsed, visibleGroups: withLiveRowLast(collapsed.visibleGroups, hideWakeTurns) };
+	}, [grouped, hideWakeTurns]);
+	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
@@ -5448,13 +5982,28 @@ export function Timeline({
 		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, subagentSessions),
 		[snapshot.items, subagentSessions, workerUpdateIndex],
 	);
+	// Tabs also list what the chat leaves out: a subagent started in work Orchestrator opened by itself.
+	const subagentTabs = subagentPanel?.tabs;
+	const subagentsInTabs = subagentTabs !== undefined;
+	const subagentTurns = useMemo(() => (subagentsInTabs ? grouped.every : groups.flatMap(turnsIn)), [grouped, groups, subagentsInTabs]);
 	const subagents = useMemo(
-		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(groups.flatMap(turnsIn))] : NO_SUBAGENTS),
-		[groups, subagentPanelEnabled, unloaded],
+		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(subagentTurns)] : NO_SUBAGENTS),
+		[subagentPanelEnabled, subagentTurns, unloaded],
 	);
-	const [openSubagentId, setOpenSubagentId] = useState<string>();
+	const readsSubagentSessions = hasSubagentSpawns || (Boolean(hasOlder) && subagentPanelEnabled);
+	const entriesKnown = subagentsInTabs && (!readsSubagentSessions || readSubagentSessions !== undefined);
+	const entries = useStableValue(useMemo(() => entriesKnown ? subagentEntries(subagents, snapshot.harness) : undefined, [entriesKnown, snapshot.harness, subagents]));
+	const onSubagentEntries = subagentTabs?.onChange;
+	useEffect(() => {
+		onSubagentEntries?.(entries);
+	}, [entries, onSubagentEntries]);
+	useEffect(() => () => onSubagentEntries?.(undefined), [onSubagentEntries]);
+	const [listOpenSubagentId, setOpenSubagentId] = useState<string>();
+	const openSubagentId = subagentTabs
+		? subagents.find((ref) => subagentEntryId(ref.launch) === subagentTabs.openId)?.launch.id
+		: listOpenSubagentId;
 	const closeSubagent = useCallback(() => setOpenSubagentId(undefined), []);
-	const hasSubagents = subagents.length > 0;
+	const hasSubagents = !subagentTabs && subagents.length > 0;
 	const reportSubagents = subagentPanel?.onAvailableChange;
 	useEffect(() => {
 		if (!reportSubagents) return;
@@ -5462,14 +6011,21 @@ export function Timeline({
 		return () => reportSubagents(false);
 	}, [hasSubagents, reportSubagents]);
 	const revealSubagents = subagentPanel?.reveal;
+	const openSubagentTab = subagentTabs?.open;
+	const subagentLaunch = useLatestCallback((launchId: string) => subagents.find((ref) => ref.launch.id === launchId)?.launch);
 	const openSubagent = useMemo(
-		() => revealSubagents
+		() => openSubagentTab
+			? (launchId: string) => {
+				const launch = subagentLaunch(launchId);
+				if (launch) openSubagentTab(subagentEntryId(launch));
+			}
+			: revealSubagents
 			? (launchId: string) => {
 				setOpenSubagentId(launchId);
 				revealSubagents();
 			}
 			: undefined,
-		[revealSubagents],
+		[openSubagentTab, revealSubagents, subagentLaunch],
 	);
 	const openSubagentSession = useLatestCallback((sessionId: string) => {
 		const launch = subagents.find((ref) => launchedSession(ref.launch) === sessionId)?.launch;
@@ -5480,6 +6036,7 @@ export function Timeline({
 	// Whether the reader opened a step from the live row, kept for the step's own row
 	// (LiveStepChoices). Read once, when that row mounts, so nothing re-renders on it.
 	const [liveStepChoices] = useState(() => new Map<string, boolean>());
+	const [liveStepMemories] = useState(() => new Map<string, LiveStepMemory>());
 	// One slot carries the start-up row from the first frame: the opening turn's
 	// group, or before that turn exists, the brief's own live group. Drawing it
 	// anywhere else first would make it jump lines when the turn arrives.
@@ -5491,17 +6048,100 @@ export function Timeline({
 		: undefined;
 	const rowStartup = startup ?? openingSetup;
 	const startupGroupKey = rowStartup && (openingSetup || showStartup)
-		? groups.find((group) => (openingTurnId ? group.turnId === openingTurnId : group.live))?.key
+		? (openingTurnId ? groups.findLast((group) => group.turnId === openingTurnId) : groups.find((group) => group.live))?.key
 		: undefined;
 	// Read by syncScrollLayout (a stable callback) so the initial snap only latches
 	// once real conversation content exists (history can load after the chat opens).
+	const groupsRef = useRef(groups);
+	groupsRef.current = groups;
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
+	const layoutKey = useRef("");
+	layoutKey.current = `${snapshot.latestSequence}:${groups.length}`;
+	const laidOutKey = useRef("");
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
+	const queuedPromptActions = useContext(QueuedPromptActions);
+	// A message waiting in the chat leaves the running work where it is.
+	const waits = useCallback((group: TimelineGroup) => Boolean(group.turnId && queuedPromptActions?.get(group.turnId)?.waits), [queuedPromptActions]);
+	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex((group) => (groupHasHumanPrompt(group) && !waits(group)) || (hideWakeTurns && group.items.some(isHumanSteer))), [groups, hideWakeTurns, waits]);
+	const lastPromptIndexRef = useRef(lastHumanPromptIndex);
+	lastPromptIndexRef.current = lastHumanPromptIndex;
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
-	const virtualItemKey = useCallback((index: number) => groups[index]!.key, [groups]);
+	const findGapGroupKey = find.gapBeforeSequence === undefined ? undefined
+		: groups.find((group) => group.items.some((item) => item.sequence >= find.gapBeforeSequence!))?.key;
+	const botEraLook = useContext(BotEraLook);
+	const bubbleReplies = useContext(BubbleReplies);
+	const bubbleChatEnabled = Boolean(botEraLook ? botEraLook.bubbles : bubbleReplies);
+	const botEraGroups = useMemo(
+		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), tailBot ?? !botEraLook),
+		[groups, botEraLook, tailBot],
+	);
+	const plainJoinedAbove = useMemo(() => {
+		const isBubbleTurn = (index: number) => Boolean(bubbleChatEnabled && botEraGroups[index]);
+		const hasWaitingReports = (item: ConversationItem) => Boolean(
+			workerUpdates &&
+			(item.kind === "message" ? item.role === "user" : isSteer(item)) &&
+			[...piggybackedUpdates(item), ...(batchedReports.under.get(item.id) ?? [])].some((update) => needsYouNow(workerUpdateIndex, update)),
+		);
+		const canJoinItem = (group: TimelineGroup, item: ConversationItem, direction: "above" | "below"): boolean => {
+			if (workerUpdates && (workerUpdatesOf(item).length > 0 || Boolean(botReactionOf(item)))) return false;
+			if (direction === "below" && hasWaitingReports(item)) return false;
+			if (isClubbableHumanMessage(item, direction)) {
+				if (!queuedInline && group.turnId && queued.has(group.turnId)) return false;
+				if (item.turnId && queuedPromptActions?.get(item.turnId)?.waits) return false;
+				if (item.turnId && messageEdit?.turnId === item.turnId) return false;
+				if (direction === "below") {
+					const login = group.turnId && group.outcome?.state === "failed" && group.outcome.failureCode === "auth_required"
+						? loginLines?.get(group.turnId)
+						: undefined;
+					if (login?.align === "end") return false;
+					if (item.turnId && canActivateBranch && branchPoints.has(item.turnId)) return false;
+				}
+				return true;
+			}
+			return direction === "above" ? isClubbableHumanSteerAbove(item) : isClubbableHumanSteer(item);
+		};
+		const edges = groups.map((group, index) => {
+			if (isBubbleTurn(index) || group.folded || group.liveRowOf || group.items.length === 0) return undefined;
+			const flowItems = turnFlowItems(group).filter(
+				(item) => !isEmptyAssistantPlaceholder(item) && (endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)),
+			);
+			if (flowItems.length === 0) return undefined;
+			const first = flowItems[0]!;
+			const last = flowItems[flowItems.length - 1]!;
+			const leading = group.key !== findGapGroupKey && !group.responseSwitch && canJoinItem(group, first, "above") ? first : undefined;
+			const hasFooterBelow = Boolean(
+				group.outcome ||
+				(group.live && !group.liveRowBelow) ||
+				group.key === startupGroupKey ||
+				group.plan ||
+				group.switchPending ||
+				flowItems.some((item) => item.kind === "activity" && item.detail?.event === "bot_reply") ||
+				group.items.some((item) => spawnedWorker(item) !== undefined),
+			);
+			const trailing = !hasFooterBelow && canJoinItem(group, last, "below") ? last : undefined;
+			return leading || trailing ? { leading, trailing } : undefined;
+		});
+		return groups.map((_group, index) => {
+			if (index === 0) return false;
+			const above = edges[index - 1]?.trailing;
+			const current = edges[index]?.leading;
+			return Boolean(above && current && canClubUserPair(above, current));
+		});
+	}, [batchedReports, botEraGroups, branchPoints, bubbleChatEnabled, canActivateBranch, endedSpawns, findGapGroupKey, groups, loginLines, messageEdit, queued, queuedInline, queuedPromptActions, startupGroupKey, workerUpdateIndex, workerUpdates]);
+	const paddedRows = bubbleChatEnabled || plainJoinedAbove.some(Boolean);
+	const turnGap = paddedRows ? 0 : CHAT_TURN_GAP;
+	const groupKeysRef = useRef<string[]>([]);
+	const groupKeys = useMemo(() => {
+		const prev = groupKeysRef.current;
+		if (prev.length === groups.length && prev.every((key, index) => key === groups[index]!.key)) return prev;
+		const next = groups.map(groupKey);
+		groupKeysRef.current = next;
+		return next;
+	}, [groups]);
+	const virtualItemKey = useCallback((index: number) => groupKeys[index]!, [groupKeys]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
 		const node = instance.scrollElement;
 		// Hidden (Settings over the page) is not a resize: keep the size it left with.
@@ -5528,6 +6168,9 @@ export function Timeline({
 		}
 		viewportSize.current = next;
 	}, []);
+	const estimatedTurnHeight = collapseEmptyTurns ? CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT : CHAT_ESTIMATED_TURN_HEIGHT;
+	// A bot's open question holds the answers given so far in its card, so its turn stays mounted.
+	const openQuestionId = useContext(BotQuestion)?.id;
 	const virtualizer = useVirtualizer({
 		// Scroll anchoring may notify during a layout effect; defer the React
 		// update rather than attempting a synchronous flush inside that effect.
@@ -5538,21 +6181,24 @@ export function Timeline({
 		count: groups.length,
 		getScrollElement: () => scroller.current,
 		getItemKey: virtualItemKey,
-		estimateSize: () => CHAT_ESTIMATED_TURN_HEIGHT,
-		onChange: () => followVirtualHeight.current(),
-		gap: CHAT_TURN_GAP,
-		overscan: 2,
+		estimateSize: () => estimatedTurnHeight,
+		onChange: (instance) => {
+			followVirtualHeight.current();
+			syncVirtualLayoutToDom.current(instance);
+		},
+		gap: turnGap,
+		overscan: 4,
 		scrollMargin: virtualScrollMargin,
 		initialRect: { width: 768, height: CHAT_INITIAL_VIEWPORT_HEIGHT },
 		initialOffset: () => virtualized
-			? Math.max(0, groups.length * (CHAT_ESTIMATED_TURN_HEIGHT + CHAT_TURN_GAP) - CHAT_INITIAL_VIEWPORT_HEIGHT)
+			? Math.max(0, groups.length * (estimatedTurnHeight + turnGap) - CHAT_INITIAL_VIEWPORT_HEIGHT)
 			: 0,
 		anchorTo: virtualized ? "end" : "start",
 		// The virtualizer's distance-from-end excludes the trailing prompt spacer.
 		// Disable end anchoring while unpinned so streamed output cannot mistake the
 		// reader's position for the physical end of the scroll container.
 		scrollEndThreshold: pinned ? 1 : -1,
-		// Appends are followed by syncScrollLayout, which glides and accounts for the
+		// Appends are followed by syncScrollLayout, which accounts for the
 		// prompt spacer; the virtualizer's own follow would snap past both.
 		followOnAppend: false,
 		// Bootstrap unmeasurable panels until their real geometry is available.
@@ -5575,12 +6221,12 @@ export function Timeline({
 				pendingVirtualLayout.current = true;
 			}
 			// The resize this measure leads to is applied synchronously, right after it.
-			spacerTakes(pinnedRef.current && index >= groups.findLastIndex(groupHasHumanPrompt));
+			spacerTakes(pinnedRef.current && index >= lastHumanPromptIndex);
 			// A bubbles chat can have a turn with nothing to draw (a routine's wake that only
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
-			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height === 0;
-			const size = drawsNothing ? -CHAT_TURN_GAP : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height - (parseFloat(getComputedStyle(element).paddingTop) || 0) <= 0;
+			const size = drawsNothing ? -turnGap : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
 			// Rows re-measure at the new width a frame after the viewport's last
 			// resize, with no further resize to restore after them: one above the
 			// anchored row would push it a line. Fresh from a resize run, a row that
@@ -5612,6 +6258,12 @@ export function Timeline({
 			if (!instance.scrollElement) return;
 			// A resize restores its anchor after the new row positions reach the DOM.
 			if (viewportResize.current) return;
+			if (adjustments !== 0 && !spacerTakesResize.current && virtualized && virtualContent.current) {
+				const total = instance.getTotalSize();
+				if (total > renderedVirtualHeight.current) {
+					virtualContent.current.style.height = `${total}px`;
+				}
+			}
 			// While our smooth glide is in flight, writing the virtualizer's offset would
 			// abort it and land at a stale spot (its offset lags the animation). A plain
 			// write re-aims the glide at the new end instead. A size change above the view
@@ -5633,27 +6285,74 @@ export function Timeline({
 			// the view holds still instead of sliding the wrong way and snapping back.
 			// The next scroll event re-syncs the virtualizer's offset.
 			if (spacerTakesResize.current && adjustments !== 0) return;
-			instance.scrollElement.scrollTop = offset + adjustments;
+			const nextScrollTop = adjustments !== 0 && instance.scrollOffset !== null
+				? Math.max(0, instance.scrollElement.scrollTop + adjustments)
+				: offset + adjustments;
+			instance.scrollElement.scrollTop = nextScrollTop;
 			// Anchoring writes are ours; they must never read as the reader leaving the end.
 			markWritten(instance.scrollElement.scrollTop);
+			lastScrollTop.current = instance.scrollElement.scrollTop;
 		},
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
-			// Keep an in-progress inline edit mounted while its row leaves view.
-			const editing = groups.findIndex((group) => turnEditing(group, messageEdit));
-			if (editing >= 0 && !indexes.includes(editing)) indexes.push(editing);
-			if (pinned && !indexes.includes(groups.length - 1)) indexes.push(groups.length - 1);
-			// Keep the source of a quote toolbar holding an unsaved note mounted, so
-			// scrolling away cannot unmount the toolbar and lose the note (#10230).
-			// A source no longer in the list is gone, and its toolbar dismisses.
+			let added = false;
+			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group, messageEdit)) : -1;
+			if (editing >= 0 && !indexes.includes(editing)) {
+				indexes.push(editing);
+				added = true;
+			}
+			if (pinned && groups.length > 0 && !indexes.includes(groups.length - 1)) {
+				indexes.push(groups.length - 1);
+				added = true;
+			}
 			const held = heldSourceId ? groups.findIndex((group) => group.items.some((item) => item.id === heldSourceId)) : -1;
-			if (held >= 0 && !indexes.includes(held)) indexes.push(held);
-			return indexes.sort((a, b) => a - b);
+			if (held >= 0 && !indexes.includes(held)) {
+				indexes.push(held);
+				added = true;
+			}
+			const asking = openQuestionId ? groups.findIndex((group) => group.items.some((item) => item.id === openQuestionId)) : -1;
+			if (asking >= 0 && !indexes.includes(asking)) {
+				indexes.push(asking);
+				added = true;
+			}
+			return added ? indexes.sort((a, b) => a - b) : indexes;
 		},
 	});
-	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized ? undefined : () => false;
+	const migratingPadding = useRef(false);
+	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized
+		? (item, _delta, instance) => {
+			if (migratingPadding.current) return false;
+			const scrollOffset = instance.scrollElement
+				? instance.scrollElement.scrollTop
+				: (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
+			if (!instance.itemSizeCache.has(item.key)) return item.start < scrollOffset;
+			return item.end <= scrollOffset;
+		}
+		: () => false;
 	const virtualRows = virtualizer.getVirtualItems();
 	const virtualHeight = virtualizer.getTotalSize();
+	const prevPaddedRows = useRef(paddedRows);
+	useLayoutEffect(() => {
+		if (prevPaddedRows.current === paddedRows) return;
+		const delta = paddedRows ? CHAT_TURN_GAP : -CHAT_TURN_GAP;
+		prevPaddedRows.current = paddedRows;
+		migratingPadding.current = true;
+		try {
+			for (let index = 1; index < groupKeys.length; index += 1) {
+				const cached = virtualizer.itemSizeCache.get(groupKeys[index]!);
+				if (cached !== undefined) virtualizer.resizeItem(index, Math.max(0, cached + delta));
+			}
+		} finally {
+			migratingPadding.current = false;
+		}
+		if (virtualContent.current) {
+			for (const child of Array.from(virtualContent.current.children)) {
+				if (child instanceof HTMLElement && child.hasAttribute("data-index")) {
+					virtualizer.measureElement(child);
+				}
+			}
+		}
+	}, [groupKeys, paddedRows, virtualizer]);
 	useEffect(() => {
 		if (!findTarget) return;
 		if (!find.open || !find.engaged || !find.active || occurrenceKey(find.active) !== occurrenceKey(findTarget)) {
@@ -5671,14 +6370,9 @@ export function Timeline({
 		if (virtualized) virtualizer.scrollToIndex(index, { align: "center" });
 	}, [find.open, find.engaged, find.active, findTarget, groups, virtualRows, virtualized, virtualizer, activityDisclosureOverrides]);
 	renderedVirtualHeight.current = virtualHeight;
-	const findGapGroupKey = find.gapBeforeSequence === undefined ? undefined
-		: groups.find((group) => group.items.some((item) => item.sequence >= find.gapBeforeSequence!))?.key;
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
 	const latestForkTurnId = useMemo(() => groups.flatMap(turnsIn).findLast(forkableGroup)?.turnId, [groups]);
-	// A bot's chat draws bubbles only below the line where its orchestrator became a
-	// bot (Orchestrator V2): the turns above keep the look they had in V1.
-	const bubbleReplies = useContext(BubbleReplies);
 	const { markers: scrollMarkers, current: currentMarker } = scrollbar;
 	const markerTicks = useMemo(
 		() => (minimapEnabled
@@ -5714,14 +6408,27 @@ export function Timeline({
 		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
-	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
-	// What "Read" under a sent message waits on: its turn leaving this set.
-	const unstartedTurns = useMemo(() => new Set(snapshot.turns.filter((entry) => entry.state === "queued" || entry.agentPending).map((entry) => entry.id)), [snapshot.turns]);
-	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
-	const botEraLook = useContext(BotEraLook);
-	const botEraGroups = useMemo(
-		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), !botEraLook),
-		[groups, botEraLook],
+	const timelineStartTime = useContext(TimelineStartTime);
+	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
+	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
+	// Read from what the chat draws (a wake's prompt and reply are left out of its groups), and kept as one Set
+	// while its members hold, so the row gaps and the stamped messages update only when a stamp comes or goes.
+	const timeStamped = useStableSet(useMemo(() => (bubbleReplies ? timeStampedMessageIds(groups.flatMap((group) => group.items.filter(stampable)), stampedSince) : NO_TIME_STAMPS), [bubbleReplies, groups, stampedSince]));
+	const timeStamps = useTimeStamps(timeStamped);
+	const rowGapsAbove = useMemo(
+		() => (paddedRows
+			? groups.map((group, index): { gap: number; joined?: "user" | "bot" } => plainJoinedAbove[index]
+				? { gap: 4 }
+				: bubbleRowGapAbove(
+					groups[index - 1],
+					group,
+					Boolean(bubbleChatEnabled && botEraGroups[index - 1]),
+					Boolean(bubbleChatEnabled && botEraGroups[index]),
+					timeStamped,
+					firstNewMessageId,
+				))
+			: undefined),
+		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, firstNewMessageId],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -5951,7 +6658,7 @@ export function Timeline({
 		if (virtualized || !geometry || geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth) {
 			const tops: number[] = [];
 			if (virtualized) {
-				groups.forEach((group, index) => {
+				groupsRef.current.forEach((group, index) => {
 					const row = virtualizer.measurementsCache[index];
 					if (!groupHasHumanPrompt(group) || !row) return;
 					tops.push(row.start);
@@ -5983,6 +6690,7 @@ export function Timeline({
 			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
+		restingAtEnd.current = atEnd;
 		const next = {
 			percent: Math.round(fraction * 100),
 			atEnd,
@@ -6013,7 +6721,7 @@ export function Timeline({
 			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
 			return sameMarkers ? { ...next, markers: current.markers } : next;
 		});
-	}, [virtualized, virtualizer, groups]);
+	}, [virtualized, virtualizer]);
 
 	/**
 	 * Size the trailing spacer so scrolling to the bottom parks the latest human
@@ -6030,7 +6738,7 @@ export function Timeline({
 			"[data-chat-scroll-anchor]",
 		);
 		const anchor = anchors && anchors.length > 0 ? anchors[anchors.length - 1] : null;
-		const lastPromptIndex = groups.findLastIndex(groupHasHumanPrompt);
+		const lastPromptIndex = lastPromptIndexRef.current;
 		const virtualAnchor = virtualized && lastPromptIndex >= 0 ? virtualizer.measurementsCache[lastPromptIndex] : undefined;
 		// A just-appended turn is measured in steps: the virtualizer learns its real height
 		// before the DOM does, so for a moment the rendered content still carries the
@@ -6038,27 +6746,43 @@ export function Timeline({
 		// scrollTop to the shorter content, and the view jumps up and never comes back.
 		// Wait for the DOM to catch up; the resize that follows re-runs this.
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
-		const nextHeight = (virtualAnchor || anchor)
+		// A bubbles chat adds a message under the last one, as a messaging app does; only a V2
+		// orchestrator's lifts the newest prompt to the top of the view with room under it.
+		const padHeight = pad.offsetHeight;
+		const joinedId = hideWakeTurns ? groupsRef.current[lastPromptIndex]?.items.findLast(isHumanSteer)?.id : undefined;
+		const joined = joinedId ? scrollContent.current?.querySelector<HTMLElement>(`[data-chat-focus-id="${CSS.escape(joinedId)}"]`) : undefined;
+		const nextHeight = (!followsBubbles || hideWakeTurns) && (joined || virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
-					contentHeightWithoutSpacer: node.scrollHeight - pad.offsetHeight,
+					contentHeightWithoutSpacer: node.scrollHeight - padHeight,
 					anchorOffset:
-						virtualAnchor?.start ?? (anchor!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
+						(joined ? undefined : virtualAnchor?.start) ?? ((joined ?? anchor)!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
 					topInset: promptTopInset(node.clientHeight),
 				})
 			: 0;
-		if (Math.abs(pad.offsetHeight - nextHeight) > 0.5) {
-			pad.style.height = `${nextHeight}px`;
+		const nextStyle = `${nextHeight}px`;
+		if (Math.abs(padHeight - nextHeight) > 0.5 && pad.style.height !== nextStyle) {
+			pad.style.height = nextStyle;
 		}
-	}, [virtualized, virtualizer, groups]);
+	}, [virtualized, virtualizer, followsBubbles, hideWakeTurns]);
 
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep
 	// snapping briefly after the first real layout instead of animating across them.
-	const followOrSnapToEnd = useCallback((node: HTMLElement) => {
-		// Sending shrinks the composer, which resizes the viewport. That must not turn
-		// the send's glide into a jump: keep it on course to the new end.
-		if (viewportResize.current && (glideRequested.current || isFlying())) {
+	const followOrSnapToEnd = useCallback((node: HTMLElement, fromLayout = false) => {
+		// While reading back, even a fully measured window can still exclude the new row.
+		const instant = followsBubbles || endRequest.current === "instant";
+		if (instant && virtualized && (
+			virtualizer.getVirtualItems().at(-1)?.index !== groupCountRef.current - 1 ||
+			renderedVirtualHeight.current !== virtualizer.getTotalSize() ||
+			virtualizer.getVirtualItems().some((row) => !virtualizer.itemSizeCache.has(row.key))
+		)) return;
+		if (endRequest.current && (fromLayout || instant)) {
+			scrollToEnd(endRequest.current);
+			endRequest.current = null;
+			return;
+		}
+		if (viewportResize.current && (endRequest.current || isFlying())) {
 			reaim();
 			return;
 		}
@@ -6071,8 +6795,7 @@ export function Timeline({
 		const opening = !initialLayoutDone.current || now - initialLayoutAt.current < INITIAL_SNAP_MS;
 		if (viewportResize.current || opening || now - entranceGate.catchUpAt < INITIAL_SNAP_MS || hidden) {
 			if (!viewportResize.current && !opening && isFlying()) {
-				// The reader's own send or Jump to latest keeps on course to the new end;
-				// an automatic follow glide stops and lands. Hidden, neither could play.
+				// Only Jump to latest stays in flight when the window is visible.
 				if (!hidden && isGliding()) {
 					reaim();
 					return;
@@ -6085,7 +6808,7 @@ export function Timeline({
 			return;
 		}
 		followEnd();
-	}, [followEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim]);
+	}, [followEnd, scrollToEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim, followsBubbles, virtualized, virtualizer]);
 
 	const syncScrollLayout = useCallback(() => {
 		if (scroller.current && notRendered(scroller.current)) {
@@ -6093,6 +6816,7 @@ export function Timeline({
 			return;
 		}
 		anchorGeometry.current = null;
+		laidOutKey.current = layoutKey.current;
 		syncPromptSpacer();
 		const node = scroller.current;
 		const relatched = skipRelatchFollow.current;
@@ -6111,20 +6835,15 @@ export function Timeline({
 				setPinnedNow(true);
 			}
 		}
-		if (node && pinnedRef.current && !(relatched && !glideRequested.current)) {
-			if (glideRequested.current) {
-				glideRequested.current = false;
-				glideToEnd();
-			} else {
-				followOrSnapToEnd(node);
-			}
+		if (node && pinnedRef.current && !(relatched && !endRequest.current)) {
+			followOrSnapToEnd(node, true);
 		}
 		if (groupCountRef.current > 0 && !initialLayoutDone.current) {
 			initialLayoutDone.current = true;
 			initialLayoutAt.current = performance.now();
 		}
 		updateScrollbar();
-	}, [syncPromptSpacer, updateScrollbar, glideToEnd, followOrSnapToEnd, virtualizer, markWritten, setPinnedNow]);
+	}, [syncPromptSpacer, updateScrollbar, followOrSnapToEnd, virtualizer, markWritten, setPinnedNow]);
 
 	const restoreViewportResize = useCallback(() => {
 		const resize = viewportResize.current;
@@ -6142,6 +6861,27 @@ export function Timeline({
 		viewportResize.current = undefined;
 		updateScrollbar();
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
+
+	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
+	// So does one at the end without the follow (a fold there released it), or the boxes grow over the last rows.
+	useLayoutEffect(() => {
+		if (!composerReserveRef) return;
+		composerReserveRef.current = () => {
+			const node = scroller.current;
+			if (!node || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!pinnedRef.current) {
+				if (!restingAtEnd.current) return;
+				node.scrollTop = node.scrollHeight;
+				markWritten(node.scrollTop);
+				lastScrollTop.current = node.scrollTop;
+				updateScrollbar();
+				return;
+			}
+			viewportResize.current = {};
+			restoreViewportResize();
+		};
+		return () => { composerReserveRef.current = null; };
+	}, [composerReserveRef, restoreViewportResize, markWritten, updateScrollbar]);
 
 	// Streamed text grows the content without a new sequence. While following, let
 	// the reply fill the prompt spacer first (the view holds still), then follow the
@@ -6186,13 +6926,29 @@ export function Timeline({
 		content.style.height = `${total}px`;
 		renderedVirtualHeight.current = total;
 		if (following) {
-			syncStreamedGrowth();
+			// A new turn measures before its send layout effect can snap to it.
+			if (laidOutKey.current === layoutKey.current) syncStreamedGrowth();
 			return;
 		}
 		syncPromptSpacer();
 		node.scrollTop = Math.min(top, Math.max(0, node.scrollHeight - node.clientHeight));
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
+	};
+	syncVirtualLayoutToDom.current = (instance) => {
+		const content = virtualContent.current;
+		const node = scroller.current;
+		if (!virtualized || !content || viewportResize.current || (node && notRendered(node))) return;
+		const total = instance.getTotalSize();
+		if (content.style.height !== `${total}px`) content.style.height = `${total}px`;
+		renderedVirtualHeight.current = total;
+		for (const item of instance.getVirtualItems()) {
+			const element = instance.elementsCache.get(item.key);
+			if (element instanceof HTMLElement) {
+				const nextTransform = `translateY(${item.start - virtualScrollMargin}px)`;
+				if (element.style.transform !== nextTransform) element.style.transform = nextTransform;
+			}
+		}
 	};
 
 	// Keeps a settled turn's row still under a reader who scrolled up, while its rows
@@ -6217,7 +6973,8 @@ export function Timeline({
 	const captureSettle = useCallback((key: string): SettleAnchor | undefined => {
 		const node = scroller.current;
 		if (!node || !initialLayoutDone.current || notRendered(node)) return undefined;
-		const folded = !groups.some((group) => group.key === key && !group.live);
+		const settled = groups.find((group) => group.key === key && !group.live);
+		const folded = !settled;
 		if (folded && !(pinnedRef.current && groups.some((group) => group.folded?.members.some((member) => member.key === key)))) return undefined;
 		const wrapper = Array.from(virtualContent.current?.children ?? [])
 			.find((child) => (child as HTMLElement).dataset.chatTurn === key);
@@ -6240,6 +6997,7 @@ export function Timeline({
 			following,
 			index,
 			offset: index >= 0 ? rects[index]!.top - top : 0,
+			splitBySteer: Boolean(settled?.splitBySteer),
 		};
 	}, [groups]);
 	// ...and put the view back right after, before paint. A reader following the end
@@ -6265,6 +7023,14 @@ export function Timeline({
 		if (virtualized && wrapper?.isConnected && Number.isInteger(virtualIndex)) {
 			spacerTakes(settle.following);
 			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height));
+			// A row the same commit added (a message that split the turn) still stands at
+			// the estimate; measure it too, or the end below lands past the real one and
+			// the view drops back when the row is measured a frame later.
+			for (const row of Array.from(virtualContent.current?.children ?? []) as HTMLElement[]) {
+				const at = Number(row.dataset.index);
+				if (!Number.isInteger(at) || at === virtualIndex || virtualizer.itemSizeCache.has(virtualItemKey(at))) continue;
+				virtualizer.resizeItem(at, Math.round(row.getBoundingClientRect().height));
+			}
 			const total = virtualizer.getTotalSize();
 			if (virtualContent.current) virtualContent.current.style.height = `${total}px`;
 			renderedVirtualHeight.current = total;
@@ -6316,7 +7082,10 @@ export function Timeline({
 		for (const row of liveRows) row.style.display = "";
 		updateScrollbar();
 		// A hidden window would hold the slide until the reader returns, then play it.
-		if (reducedMotionRef.current || pageHidden() || typeof Element.prototype.animate !== "function") return;
+		// A turn that settled while the reader was away (a cached copy caught up as the
+		// chat opens, or rows landing just after it was shown again) was never on screen
+		// as live: it lands in place, as history does, with nothing sliding into it.
+		if (settle.splitBySteer || reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
 		rows.forEach((row, at) => {
 			// The row the hold keeps in place is measured on every re-place, so it must not move.
 			if (row === held || !row.isConnected || row.parentElement !== turn) return;
@@ -6332,7 +7101,7 @@ export function Timeline({
 			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
-	}, [virtualized, virtualizer, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold]);
+	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate]);
 
 	// Rows above the view come and go: an older page loads in, or a reload re-reads the
 	// chat's pages from its new newest row and drops the oldest ones (every send does
@@ -6367,7 +7136,7 @@ export function Timeline({
 		if (!row) return;
 		// Reading layout clamps scrollTop first when rows dropped above shrank the log.
 		const delta = elements.get(row.key)!.getBoundingClientRect().top - node.getBoundingClientRect().top - row.offset;
-		// Moves a glide in flight (a send) along with the view, so it carries on from here.
+		// Moves a glide in flight along with the view, so it carries on from here.
 		if (Math.abs(delta) >= 0.5) shiftScroll(delta);
 		// The whole move since before the commit, clamp included: the settle restore
 		// adds it to the position it noted then.
@@ -6390,6 +7159,9 @@ export function Timeline({
 		updateScrollbar();
 	}, [updateScrollbar]);
 
+	useLayoutEffect(() => {
+		if (endRequest.current === "instant") syncScrollLayout();
+	}, [composerSends, localEchos, sentMessageIds, syncScrollLayout]);
 	useEffect(() => {
 		syncScrollLayout();
 	}, [pinned, snapshot.latestSequence, groups.length, messageEdit?.turnId, syncScrollLayout]);
@@ -6441,8 +7213,8 @@ export function Timeline({
 		const content = scrollContent.current;
 		const mutations = new MutationObserver(() => { anchorGeometry.current = null; });
 		if (content) mutations.observe(content, {
-			subtree: true, childList: true, characterData: true, attributes: true,
-			attributeFilter: ["class", "style", "hidden", "open", "data-chat-scroll-anchor"],
+			subtree: true, childList: true, attributes: true,
+			attributeFilter: ["hidden", "open", "data-chat-scroll-anchor"],
 		});
 		contentMutations.current = mutations;
 		return () => {
@@ -6640,9 +7412,9 @@ export function Timeline({
 			if (!node || pinnedRef.current || !liveTurnRef.current) return;
 			const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
 			if (distance > relatchBand(node)) return;
-			requestGlideToEnd();
+			requestEnd("smooth");
 		}, RELATCH_AFTER_MS);
-	}, [clearRelatch, requestGlideToEnd]);
+	}, [clearRelatch, requestEnd]);
 	useEffect(() => clearRelatch, [clearRelatch]);
 
 	function onScroll() {
@@ -6956,38 +7728,41 @@ export function Timeline({
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
+	if (timelineItems.length === 0 && groups.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
 		return null;
 	}
 
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
 		<ChatSubagentLinks open={openSubagentSession}>
-		{hasSubagentSpawns || (hasOlder && subagentPanelEnabled) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
+		{readsSubagentSessions ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
 		{subagentPanel?.container ? createPortal(
 			// A search match in a child's step opens the child here, so its folds read the
 			// revealed row the way the timeline's do.
 			<RevealedChatActivity.Provider value={revealedActivity}>
+			<HideLiveStartup.Provider value={false}>
 			<SubagentPanel
 				subagents={subagents}
 				sessions={subagentSessions}
 				openId={openSubagentId}
 				onOpen={setOpenSubagentId}
 				onBack={closeSubagent}
+				inTab={subagentsInTabs}
 				harness={snapshot.harness}
 				models={subagentPanel.models}
 				disclosureOverrides={activityDisclosureOverrides}
 				onDisclosureChange={onActivityDisclosureChange}
 			/>
+			</HideLiveStartup.Provider>
 			</RevealedChatActivity.Provider>,
 			subagentPanel.container,
 		) : null}
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
+		<LiveStepMemories.Provider value={liveStepMemories}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
-		<TimeStampedMessages.Provider value={timeStamped}>
-		<UnstartedTurns.Provider value={unstartedTurns}>
+		<TimeStampedMessages.Provider value={timeStamps}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7015,6 +7790,7 @@ export function Timeline({
 				<DraftAnnotationMarkers draftScope={draftScope} conversationId={snapshot.conversationId}
 					contentRef={scrollContent} viewportRef={scroller} activeId={editingAnnotation?.excerpt.id} onOpen={openAnnotation} onActiveRemoved={closeEditingAnnotation} />
 			)}
+			<TurnEndAnnouncement quiet={hideWakeTurns} turns={groups} viewportRef={scroller} />
 			<div
 				ref={scrollerRef}
 				tabIndex={-1}
@@ -7029,7 +7805,7 @@ export function Timeline({
 				onPointerDown={onViewportPointerDown}
 				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
-				aria-live="polite"
+				aria-live="off"
 				aria-label="Conversation"
 				data-telemetry-surface="chat"
 				style={virtualized ? { overflowAnchor: "none" } : undefined}
@@ -7045,21 +7821,18 @@ export function Timeline({
 								type="button"
 								size="sm"
 								variant="quiet"
-								disabled={loadingOlder}
+								loading={loadingOlder} loadingLabel="Loading"
 								onClick={onLoadOlder}
 							>
-								{loadingOlder ? (
-									<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								) : null}
 								Load earlier messages
 							</Button>
 						</div>
 					) : null}
 					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
-					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
+					<div ref={virtualContent} className={virtualized ? "relative w-full" : paddedRows ? "flex min-w-0 flex-col" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
-						const renderTurn = (turn: TimelineGroup) => {
+						const renderTurn = (turn: TimelineGroup, joinedAboveTurn = false, joinedBelowTurn = false) => {
 							const retrySelected = !retryControl?.turnId || retryControl.turnId === turn.turnId;
 							const retryableTurn = turn.turnId ? retryableTurns.get(turn.turnId) : undefined;
 							const retry =
@@ -7085,7 +7858,10 @@ export function Timeline({
 							return (
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
-									group={turn}
+									group={turn.liveRowOf ?? turn}
+									liveRowOnly={Boolean(turn.liveRowOf)}
+									replyStart={replyStartFor(turn.items)}
+									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
 										? loginLines?.get(turn.turnId)
@@ -7124,7 +7900,6 @@ export function Timeline({
 										inlineEditOutcomeNotice)}
 									branchPoints={branchPoints}
 									editableTurns={editableTurns}
-									newHumanMessageIds={turnNewHumanMessageIds(turn, newHumanMessageIds)}
 									onActivateBranch={canActivateBranch ? activateBranch : undefined}
 									activateBranchPending={activateBranchPending}
 									activateBranchDisabled={activateBranchDisabled || Boolean(durableTurn)}
@@ -7136,7 +7911,9 @@ export function Timeline({
 									canRollback={Boolean(onRollback && turn.turnId && turn.rollbackable)}
 									rollbackDisabled={rollbackDisabled}
 									busy={turnShowsApproval(turn) ? busy : undefined}
-									queued={Boolean(turn.turnId && queued.has(turn.turnId))}
+									queued={Boolean(!queuedInline && turn.turnId && queued.has(turn.turnId))}
+									joinedAboveTurn={joinedAboveTurn}
+									joinedBelowTurn={joinedBelowTurn}
 								/>
 								</ForkableTurnContext.Provider>
 							);
@@ -7148,11 +7925,19 @@ export function Timeline({
 								data-index={index}
 								// A turn drawn as bubbles: its bubbles take the tailed shape (styles.css).
 								data-bubble-turn={(botEraLook ? botEraLook.bubbles : bubbleReplies) && botEraGroups[index] ? "" : undefined}
-								style={row ? {
-									position: "absolute", top: 0, left: 0, width: "100%",
-									transform: `translateY(${row.start - virtualScrollMargin}px)`,
-								} : !group.live ? { contain: "layout style" } : undefined}
-								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
+								style={{
+									...(row ? {
+										position: "absolute", top: 0, left: 0, width: "100%",
+										transform: `translateY(${row.start - virtualScrollMargin}px)`,
+									} as const : !group.live ? { contain: "layout style" } as const : undefined),
+									paddingTop: rowGapsAbove?.[index].gap,
+									...(rowGapsAbove && index > 0 ? { "--bubble-row-gap": `${rowGapsAbove[index].gap}px` } as CSSProperties : undefined),
+								}}
+								// A message straight under one from the same side: the corners where they meet tighten (styles.css).
+								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
+								data-bubble-bot-joined={rowGapsAbove?.[index].joined === "bot" ? "" : undefined}
+								data-bubble-bot-joins-below={rowGapsAbove?.[index + 1]?.joined === "bot" ? "" : undefined}
+								data-chat-scroll-anchor={groupHasHumanPrompt(group) && !waits(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>
 								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
@@ -7168,7 +7953,7 @@ export function Timeline({
 										onOpenChange={onActivityDisclosureChange}
 										renderTurn={renderTurn}
 									/>
-								) : renderTurn(group)}
+								) : renderTurn(group, plainJoinedAbove[index], plainJoinedAbove[index + 1])}
 								</BotEraGroup>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
@@ -7188,9 +7973,9 @@ export function Timeline({
 						>
 							{rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
 						</LiveResponseStatus>
-					) : turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
+					) : !hideWakeTurns && turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
 						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} startupLabel={turn.agentPending ? pendingTurnLabel : undefined} task="Thinking" />
-					) : openingPending && !groups.some((group) => group.live) ? (
+					) : openingPending && (!hideWakeTurns || openingStartupLabel) && !groups.some((group) => group.live) ? (
 						// Before the brief has a turn of its own (still being created).
 						<LiveResponseStatus startedAt={openingStartedAt} startupLabel={openingStartupLabel} />
 					) : null}
@@ -7242,7 +8027,7 @@ export function Timeline({
 					role="scrollbar"
 					data-testid="chat-conversation-minimap"
 					data-crowded={minimapCrowdedRef.current}
-					data-minimap-side={minimapSide}
+					data-minimap-side="left"
 					tabIndex={minimapEnabled && !minimapCrowdedRef.current ? 0 : -1}
 					aria-hidden={minimapCrowdedRef.current}
 				aria-label="Conversation scrollbar"
@@ -7257,19 +8042,14 @@ export function Timeline({
 				onWheel={onScrollbarWheel}
 				onKeyDown={onScrollbarKeyDown}
 				onFocus={() => {
-						if (!minimapEnabled || minimapCrowdedRef.current || scrollbar.markers.length === 0) return;
-					setHoveredMarker(
-						Math.min(
-							scrollbar.markers.length - 1,
-							Math.round((scrollbar.percent / 100) * (scrollbar.markers.length - 1)),
-						),
-					);
+					// A press focuses the track too: keep the tick under the pointer.
+					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					setHoveredMarker(scrollbar.current);
 				}}
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
-						"group/scroll absolute inset-y-3 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
-						minimapSide === "left" ? "left-1" : "right-1",
+						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
 							? "opacity-100"
@@ -7278,7 +8058,7 @@ export function Timeline({
 					)}
 				>
 					{/* Kept while crowded: widening the chat reveals the track without a rerender. */}
-					<div className="absolute inset-0 cursor-grab group-active/scroll:cursor-grabbing">
+					<div className="chat-scroll-track absolute inset-0">
 						{markerTicks}
 				</div>
 
@@ -7290,7 +8070,7 @@ export function Timeline({
 						role="tooltip"
 						className={cn(
 							"chat-scroll-preview pointer-events-none absolute z-20 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)",
-							minimapSide === "left" ? "left-full ml-3" : "right-full mr-3",
+							"left-full ml-3",
 						)}
 						style={{
 							top: `clamp(4rem, ${scrollbar.markers[hoveredMarker].top}px, calc(100% - 4rem))`,
@@ -7318,16 +8098,16 @@ export function Timeline({
 					variant="secondary"
 					aria-label="Jump to latest"
 					title="Jump to latest"
-					onClick={requestGlideToEnd}
+					onClick={() => requestEnd("smooth")}
 					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
 					<ArrowDown aria-hidden="true" className="size-icon-lg" />
 				</Button>
 			) : null}
 		</div>
-		</UnstartedTurns.Provider>
 		</TimeStampedMessages.Provider>
 		</FirstNewMessage.Provider>
+		</LiveStepMemories.Provider>
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
@@ -7344,11 +8124,17 @@ export function Timeline({
  */
 const LIVE_STEP_MIN_MS = 900;
 
+type LiveStepMemory = { shownAt: Map<string, number>; waited: Set<string>; startedAt: Map<string, string>; doneAtMount?: Set<string> };
+
+/** A working row drawn apart from its turn keeps the turn's step memory, by the turn's key. */
+const LiveStepMemories = createContext<Map<string, LiveStepMemory> | undefined>(undefined);
+
 /**
  * The step the live row names in place of its own row: the newest step that is
- * running, or pending while nothing waits on the reader. Once no step is in
- * progress, the newest one stays on the row until it has been there for
- * LIVE_STEP_MIN_MS, so each step shows beside the loader before it moves up into
+ * running, or pending while nothing waits on the reader. A pending step right
+ * behind an unfinished one may not have started, so it is `waiting` and stays
+ * hidden. Once no step is in progress, the newest one stays on the row until it
+ * has been there for LIVE_STEP_MIN_MS, so each step shows beside the loader before it moves up into
  * the list. Only a step that completed stays: one that failed or was stopped goes
  * straight to its row, which says so. A step that was already done when the turn
  * mounted (a session reopened mid-turn) never comes back to the row. A step in a
@@ -7358,9 +8144,17 @@ const LIVE_STEP_MIN_MS = 900;
  * While the row shows a retry or the setup checklist (`paused`), it cannot show a
  * step, so every step keeps its own row.
  */
-function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActivity | undefined {
+function useLiveRowStep(group: TimelineGroup, paused: boolean): {
+	step?: ConversationActivity;
+	stepStartedAt?: string;
+	waiting: Set<string>;
+} {
 	const [, setTick] = useState(0);
-	const memory = useRef<{ shownAt: Map<string, number>; doneAtMount?: Set<string> }>({ shownAt: new Map() });
+	const own = useRef<LiveStepMemory>({ shownAt: new Map(), waited: new Set(), startedAt: new Map() });
+	const shared = useContext(LiveStepMemories);
+	if (group.liveRowBelow && shared && !shared.has(group.key)) shared.set(group.key, own.current);
+	if (!group.liveRowBelow) shared?.delete(group.key);
+	const memory = (group.liveRowBelow ? shared?.get(group.key) : undefined) ?? own.current;
 	const parents = new Set<string>();
 	for (const item of group.items) {
 		if (item.kind === "activity" && item.detail?.parentProviderItemId) parents.add(item.detail.parentProviderItemId);
@@ -7374,33 +8168,47 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActi
 					!(item.providerItemId && parents.has(item.providerItemId)),
 			)
 		: [];
-	memory.current.doneAtMount ??= new Set(steps.filter((step) => !stepInProgress(step)).map((step) => step.id));
+	memory.doneAtMount ??= new Set(steps.filter((step) => !stepInProgress(step)).map((step) => step.id));
 
 	const now = Date.now();
+	const waiting = new Set<string>();
+	for (const [index, step] of steps.entries()) {
+		if (!stepInProgress(step)) continue;
+		const behind = index > 0 && stepInProgress(steps[index - 1]!);
+		if (behind && step.status === "pending") {
+			waiting.add(step.id);
+			memory.waited.add(step.id);
+		} else if (memory.waited.delete(step.id) && !behind) {
+			memory.startedAt.set(step.id, new Date(now).toISOString());
+		}
+	}
 	let step = paused
 		? undefined
 		: [...steps]
 				.reverse()
-				.find((candidate) => candidate.status === "running" || (candidate.status === "pending" && !group.blocked));
+				.find(
+					(candidate) =>
+						candidate.status === "running" || (candidate.status === "pending" && !group.blocked && !waiting.has(candidate.id)),
+				);
 	const latest = steps.at(-1);
-	if (!paused && !step && latest?.status === "completed" && !memory.current.doneAtMount.has(latest.id)) {
-		const shownAt = memory.current.shownAt.get(latest.id);
+	if (!paused && !step && latest?.status === "completed" && !memory.doneAtMount.has(latest.id)) {
+		const shownAt = memory.shownAt.get(latest.id);
 		if (shownAt === undefined || now - shownAt < LIVE_STEP_MIN_MS) step = latest;
 	}
-	if (step && !memory.current.shownAt.has(step.id)) memory.current.shownAt.set(step.id, now);
+	if (step && !memory.shownAt.has(step.id)) memory.shownAt.set(step.id, now);
 
 	// A finished step on the row moves up once its time is out.
 	const holding = step && !stepInProgress(step) ? step.id : undefined;
 	useEffect(() => {
 		if (!holding) return;
-		const shownAt = memory.current.shownAt.get(holding) ?? Date.now();
+		const shownAt = memory.shownAt.get(holding) ?? Date.now();
 		const timer = window.setTimeout(
 			() => setTick((tick) => tick + 1),
 			Math.max(0, shownAt + LIVE_STEP_MIN_MS - Date.now()) + 20,
 		);
 		return () => window.clearTimeout(timer);
-	}, [holding]);
-	return step;
+	}, [holding, memory]);
+	return { step, stepStartedAt: step && (memory.startedAt.get(step.id) ?? step.createdAt), waiting };
 }
 
 /**
@@ -7419,6 +8227,7 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	ref?: Ref<HTMLDivElement>;
 }) {
 	const [isPresent, safeToRemove] = usePresence();
+	const entranceGate = useContext(ChatEntrance);
 	const row = useRef<HTMLDivElement | null>(null);
 	const setRow = useCallback((node: HTMLDivElement | null) => {
 		row.current = node;
@@ -7433,18 +8242,23 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	});
 	useEffect(() => {
 		if (isPresent) return;
-		const duration = reducedMotion ? 0 : LIVE_ROW_EXIT_MS;
+		// A turn that settled while the reader was away goes without a fade (see restoreSettle).
+		const duration = reducedMotion || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
 		// A script animation, as motion's exit was: restoreSettle hides the row for
 		// a moment as the turn settles, which would cancel a CSS transition.
 		const fade = duration > 0 && typeof row.current?.animate === "function"
 			? row.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: cssEase(EASE_OUT), fill: "forwards" })
 			: undefined;
+		// Without a fade it is gone at once, not drawn over the answer until the timer runs.
+		const hidden = fade ? undefined : row.current;
+		hidden?.style.setProperty("opacity", "0");
 		const timer = window.setTimeout(() => remove.current?.(), duration);
 		return () => {
 			window.clearTimeout(timer);
 			fade?.cancel();
+			hidden?.style.removeProperty("opacity");
 		};
-	}, [isPresent, reducedMotion]);
+	}, [isPresent, reducedMotion, entranceGate]);
 	return (
 		<div
 			ref={setRow}
@@ -7466,6 +8280,9 @@ const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	liveRowOnly = false,
+	replyStart,
+	reserveWorkingRow,
 	harness,
 	activityDisclosureOverrides,
 	onActivityDisclosureChange,
@@ -7501,14 +8318,18 @@ const TurnGroup = memo(function TurnGroup({
 	login,
 	busy,
 	queued,
-	newHumanMessageIds,
 	startup,
 	setupHoldsLiveRow = false,
 	onSelectAnnotation,
 	workerUpdates = false,
 	hideWakeTurns = false,
+	joinedAboveTurn = false,
+	joinedBelowTurn = false,
 }: {
 	group: TimelineGroup;
+	liveRowOnly?: boolean;
+	replyStart?: number;
+	reserveWorkingRow: boolean;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
 	onActivityDisclosureChange: (key: string, open: boolean) => void;
@@ -7519,7 +8340,7 @@ const TurnGroup = memo(function TurnGroup({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
 	messageEdit?: MessageEditDraft;
 	onStartMessageEdit: (message: ConversationMessage) => void;
@@ -7550,7 +8371,6 @@ const TurnGroup = memo(function TurnGroup({
 	busy?: boolean;
 	/** This turn was recorded but not sent, so its message can say so. */
 	queued: boolean;
-	newHumanMessageIds: ReadonlySet<string>;
 	/** The opening turn of a starting session: its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { label?: string };
 	/** Setup holds the live row of this turn's live group, so it shows no compaction there. */
@@ -7559,11 +8379,14 @@ const TurnGroup = memo(function TurnGroup({
 	workerUpdates?: boolean;
 	/** Orchestrator V2: leave out turns AO opened (reports, wakes) and worker rows; the chat shows only the user's turns. */
 	hideWakeTurns?: boolean;
+	joinedAboveTurn?: boolean;
+	joinedBelowTurn?: boolean;
 }) {
 	const hostId = useContext(ChatHostId);
 	const batched = useContext(BatchedReportsContext);
 	const updateIndex = useContext(WorkerUpdateIndexContext);
 	const endedSpawns = useContext(EndedSpawnsContext);
+	const queuedPromptActions = useContext(QueuedPromptActions);
 	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
 	const bubbleReplies = useContext(BubbleReplies);
 	const openSubagent = useContext(OpenSubagentContext);
@@ -7579,7 +8402,9 @@ const TurnGroup = memo(function TurnGroup({
 		() => {
 			// A worker the turn spawned draws under the turn as its own row, not as a step,
 			// until it has ended without answering and the row is gone.
-			const flowItems = turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item));
+			const flowItems = turnFlowItems(group).filter(
+				(item) => !isEmptyAssistantPlaceholder(item) && (endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)),
+			);
 			// A turn's later compactions leave its flow before it is cut into runs, so the
 			// steps between them still read as one run.
 			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
@@ -7587,13 +8412,10 @@ const TurnGroup = memo(function TurnGroup({
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- turnFlowItems reads only these fields of the group.
 		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, group.turnId, firstCompactionId, endedSpawns],
 	);
-	// A review round arrives as one message per comment; it draws as one event, or in
-	// Developer Mode, a PR's comments and failing CI draw as one line.
-	const developerMode = useUiStore((state) => state.developerMode);
 	const bursts = useMemo(() => {
 		const singles = runs.map((run) => (run.kind === "single" ? run.items[0] : undefined));
-		return developerMode ? pullRequestBursts(singles) : reviewBursts(singles);
-	}, [developerMode, runs]);
+		return pullRequestBursts(singles);
+	}, [runs]);
 	const lastAssistantId = [...group.items]
 		.reverse()
 		.find((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "")?.id;
@@ -7621,13 +8443,13 @@ const TurnGroup = memo(function TurnGroup({
 		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
-	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !compactionToldOutcome);
+	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.outcome.sentAgain && !group.switchReplacesOutcome && !compactionToldOutcome);
 	// Only the failure is told once: the turn can still be retried.
 	const compactionRetry = compactionToldFailure ? retry : undefined;
 	// A message refused for its login, in a turn that did nothing else, says what
 	// happens to it under its own bubble, so the turn needs no outcome of its own.
 	const loginNoteMessageId = login?.align === "end"
-		? group.items.find((item) => item.kind === "message" && item.role === "user" && item.origin === "human")?.id
+		? group.items.find((item) => item.kind === "message" && item.role === "user" && (item.origin === "human" || relayedVia(item)?.automation))?.id
 		: undefined;
 	// Counted here, not in the outcome, so a failure shown as a login note counts too.
 	// A usage limit carries no failure code of its own, so it is named here; any
@@ -7643,6 +8465,7 @@ const TurnGroup = memo(function TurnGroup({
 	if (group.outcome) {
 		for (let index = runs.length - 1; index >= 0; index -= 1) {
 			const item = runs[index]?.items[0];
+			if (bubbleReplies && item?.kind === "activity" && item.activityKind === "user_input") break;
 			if (item?.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
 				finalAssistantRunIndex = index;
 				break;
@@ -7655,17 +8478,21 @@ const TurnGroup = memo(function TurnGroup({
 	const firstWorkIndex = runs.findIndex((run) => !isHumanRun(run.items[0]));
 	const leadingHumanCount = firstWorkIndex < 0 ? runs.length : firstWorkIndex;
 	const humanRuns = runs.slice(0, leadingHumanCount);
+	// Mentioned bots read below the turn's reply, whenever their notices landed.
+	const botRuns = runs.filter(isBotReplyRun);
 	const workedRuns = runs.filter(
-		(_run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex,
+		(run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex && !isBotReplyRun(run),
 	);
 	const finalRun = finalAssistantRunIndex >= 0 ? runs[finalAssistantRunIndex] : undefined;
 	// Questions, errors, and system warnings stay readable after the turn settles, and
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
+	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
+		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7702,7 +8529,7 @@ const TurnGroup = memo(function TurnGroup({
 	// opens onto its command and output; its own row joins the steps above when it
 	// is done and has had its moment on the live row. While a compaction holds the
 	// live row, the step keeps its own row.
-	const liveStep = useLiveRowStep(group, liveRowTaken || Boolean(liveCompaction));
+	const { step: liveStep, stepStartedAt, waiting: waitingSteps } = useLiveRowStep(group, liveRowTaken || Boolean(liveCompaction));
 	// An agent can compact many times in one long turn. The turn keeps one row for
 	// them, where the first happened, and its figures follow the newest one the live
 	// row is not already showing, so a new compaction changes the numbers in place.
@@ -7714,7 +8541,9 @@ const TurnGroup = memo(function TurnGroup({
 		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
-	const renderRun = (run: TimelineRun) => {
+	const botCall = useBotCall(group.items, bubbleReplies ? liveTask : undefined);
+	const turnFollowUps = useTurnFollowUps(group.turnId);
+	const renderRun = (run: TimelineRun, userCluster?: UserMessageCluster) => {
 		if (run.kind === "subagents") {
 			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
 			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
@@ -7737,9 +8566,9 @@ const TurnGroup = memo(function TurnGroup({
 			return shownCompaction ? renderSingleRun({ ...run, items: [shownCompaction] }) : null;
 		}
 		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
-		if (run.kind !== "activities") return renderSingleRun(run);
+		if (run.kind !== "activities") return renderSingleRun(run, undefined, userCluster);
 		const activities = run.items.filter(
-			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id,
+			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id && !waitingSteps.has(item.id),
 		);
 		if (activities.length === 0) return null;
 		return (
@@ -7755,7 +8584,11 @@ const TurnGroup = memo(function TurnGroup({
 	const handleTurnRollback = useCallback(() => {
 		if (group.turnId) onRollback(group.turnId);
 	}, [onRollback, group.turnId]);
-	const renderSingleRun = (run: TimelineRun, beforeActions?: ReactNode) => (
+	const renderSingleRun = (
+		run: TimelineRun,
+		beforeActions?: ReactNode,
+		userCluster?: UserMessageCluster,
+	) => (
 		<TimelineItem
 			key={run.key}
 			item={run.items[0]!}
@@ -7785,9 +8618,9 @@ const TurnGroup = memo(function TurnGroup({
 			activateBranchError={activateBranchError}
 			busy={busy}
 			queued={queued}
-			newHumanMessageIds={newHumanMessageIds}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
+			settled={Boolean(group.splitBySteer)}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
 					? handleTurnRollback
@@ -7800,6 +8633,12 @@ const TurnGroup = memo(function TurnGroup({
 				? <LoginStatusNote status={login.status} {...(login.ownRetry && retry ? { retry } : {})} />
 				: undefined}
 			beforeActions={beforeActions}
+			userJoinedAbove={userCluster?.joinedAbove}
+			userCompactGapAbove={userCluster?.compactGapAbove}
+			userJoinedBelow={userCluster?.joinedBelow}
+			disclosureKey={`${group.key}:sent:${run.key}`}
+			disclosureOpen={Boolean(activityDisclosureOverrides[`${group.key}:sent:${run.key}`])}
+			onDisclosureChange={onActivityDisclosureChange}
 		/>
 	);
 	// One flat keyed list rather than a slot per section, so a run keeps its element
@@ -7816,11 +8655,11 @@ const TurnGroup = memo(function TurnGroup({
 			onOpenChange={(open) => onActivityDisclosureChange(key, open)}
 		/>
 	);
-	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
+	const renderWorkerRun = (run: TimelineRun, userCluster?: UserMessageCluster): ReactNode | ReactNode[] => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		const updates = item ? workerUpdatesOf(item) : [];
 		// Any chat draws its subagents' results as that line.
-		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
+		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run, userCluster);
 		// Orchestrator V2 shows worker traffic only where a worker needs the user.
 		if (hideWakeTurns && updates.length > 0) {
 			const needed = updates.filter((update) => needsYouNow(updateIndex, update));
@@ -7841,21 +8680,69 @@ const TurnGroup = memo(function TurnGroup({
 		const waiting = (item.kind === "message" ? item.role === "user" : isSteer(item))
 			? [...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].filter((update) => needsYouNow(updateIndex, update))
 			: [];
-		if (waiting.length === 0) return renderRun(run);
-		return [renderRun(run), reportsLine(`${run.key}:waiting`, waiting)];
+		if (botReactionOf(item)) return waiting.length ? reportsLine(`${run.key}:waiting`, waiting) : [];
+		if (waiting.length === 0) return renderRun(run, userCluster);
+		return [renderRun(run, userCluster), reportsLine(`${run.key}:waiting`, waiting)];
+	};
+	const hasWaitingReportsUnder = (run: TimelineRun): boolean => {
+		const item = run.items[0];
+		return Boolean(
+			workerUpdates &&
+			item &&
+			(item.kind === "message" ? item.role === "user" : isSteer(item)) &&
+			[...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].some((update) => needsYouNow(updateIndex, update)),
+		);
+	};
+	const userRunCanJoin = (run: TimelineRun | undefined, direction: "above" | "below"): boolean => {
+		const item = run?.kind === "single" ? run.items[0] : undefined;
+		if (!item) return false;
+		if (workerUpdates && (workerUpdatesOf(item).length > 0 || Boolean(botReactionOf(item)))) return false;
+		if (direction === "below" && hasWaitingReportsUnder(run!)) return false;
+		if (isClubbableHumanMessage(item, direction)) {
+			if (queued) return false;
+			if (item.turnId && queuedPromptActions?.get(item.turnId)?.waits) return false;
+			if (item.turnId && messageEdit?.turnId === item.turnId) return false;
+			if (direction === "below") {
+				if (item.id === loginNoteMessageId) return false;
+				if (item.turnId && onActivateBranch && branchPoints.has(item.turnId)) return false;
+			}
+			return true;
+		}
+		return direction === "above" ? isClubbableHumanSteerAbove(item) : isClubbableHumanSteer(item);
 	};
 	const sentUpdates = (run: TimelineRun) => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		const updates = workerUpdates && !hideWakeTurns && item && !isUserQueuePrompt(item) ? workerUpdatesOf(item) : [];
 		return updates.length > 0 && updates[0]?.state === undefined && !batched?.under.get(item!.id)?.length ? updates : undefined;
 	};
-	const renderWorkerRuns = (list: readonly TimelineRun[]): ReactNode[] => {
+	const renderWorkerRuns = (
+		list: readonly TimelineRun[],
+		edge?: { joinedAboveFirst?: boolean; joinedBelowLast?: boolean },
+	): ReactNode[] => {
 		const out: ReactNode[] = [];
 		for (let start = 0; start < list.length;) {
 			let end = start;
 			while (end < list.length && sentUpdates(list[end]!)) end += 1;
 			if (end - start < 2) {
-				out.push(...[renderWorkerRun(list[start]!)].flat());
+				const current = list[start]!;
+				const prev = start > 0 ? list[start - 1] : undefined;
+				const next = list[start + 1];
+				const currentCanAbove = userRunCanJoin(current, "above");
+				const currentCanBelow = userRunCanJoin(current, "below");
+				const siblingJoinedAbove = Boolean(
+					prev && currentCanAbove && userRunCanJoin(prev, "below") && canClubUserPair(prev.items[0]!, current.items[0]!),
+				);
+				const turnJoinedAbove = Boolean(start === 0 && edge?.joinedAboveFirst && currentCanAbove);
+				const siblingJoinedBelow = Boolean(
+					next && currentCanBelow && userRunCanJoin(next, "above") && canClubUserPair(current.items[0]!, next.items[0]!),
+				);
+				const turnJoinedBelow = Boolean(start === list.length - 1 && edge?.joinedBelowLast && currentCanBelow);
+				const joinedAbove = siblingJoinedAbove || turnJoinedAbove;
+				const joinedBelow = siblingJoinedBelow || turnJoinedBelow;
+				const userCluster = joinedAbove || joinedBelow
+					? { joinedAbove, compactGapAbove: siblingJoinedAbove, joinedBelow }
+					: undefined;
+				out.push(...[renderWorkerRun(current, userCluster)].flat());
 				start += 1;
 				continue;
 			}
@@ -7868,41 +8755,64 @@ const TurnGroup = memo(function TurnGroup({
 					open={keys.some((key) => activityDisclosureOverrides[key])}
 					onOpenChange={(open) => keys.forEach((key) => onActivityDisclosureChange(key, open))}
 				>
-					<WorkerUpdateRows updates={sent.flatMap((run) => sentUpdates(run)!)} />
+					<WorkerUpdateRows updates={sent.flatMap((run) => sentUpdates(run)!)} timeOnly />
 				</BackgroundUpdates>,
 			);
 			start = end;
 		}
 		return out;
 	};
-	const body: ReactNode[] = renderWorkerRuns(humanRuns);
+	const leadingRuns = group.responseSwitch ? humanRuns.slice(1) : humanRuns;
+	const humanEndsTurn = joinedBelowTurn && !group.outcome && workedRuns.length === 0 && !finalRun && botRuns.length === 0;
+	const body: ReactNode[] = renderWorkerRuns(leadingRuns, {
+		joinedAboveFirst: joinedAboveTurn && !group.responseSwitch,
+		joinedBelowLast: humanEndsTurn,
+	});
+	if (group.responseSwitch) {
+		body.unshift(<ProviderSwitchMarker key="response-switch" activity={group.responseSwitch}
+			response={group.live ? "resuming" : group.outcome?.state === "completed" ? "resumed" : undefined} />);
+	}
 	const tail = workedRuns.at(-1);
-	const tailIsReply = group.live && tail?.kind === "single" && tail.items[0].kind === "message" && tail.items[0].role === "assistant";
+	const tailIsReply = group.live && tail !== undefined && isReplyRun(tail);
+	const tailItem = tail?.items[0];
+	const quiet = hideWakeTurns && !group.awaited;
+	const typing = Boolean(quiet && tailIsReply && tailItem?.kind === "message" && tailItem.streaming && !rendersNothing(tail!));
+	const showsLiveRow = Boolean(group.live) && (!quiet || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
+	const planStep = group.live && !quiet ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
+	const replyReplacesStatus = !quiet && !group.answered && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
+		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
 	// retry shows in the same row. The setup checklist shares it too, so the handoff
 	// from setup to work does not move anything.
+	const idleTask = group.responseSwitch ? t("status.working") : tailIsReply ? undefined : "Thinking";
 	const workingRow =
-		startup || group.live ? (
+		(startup || showsLiveRow) && (liveRowOnly || !group.liveRowBelow) ? (
 			<LiveResponseStatus
 				entranceKey={`live:${group.key}`}
 				startedAt={group.liveStartedAt}
 				startupLabel={startup ? startupStatusLabel(startup, t) : group.liveStartupLabel}
 				failed={startup?.failed}
+				typing={typing}
 				// Between steps the agent is still working out what to do next, so the row
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
 				// on the reader's answer is not thinking, and one writing its reply is
 				// writing, so both keep the timer alone.
-				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked && !tailIsReply ? "Thinking" : undefined}
-				step={liveStep}
-				replies={runs.reduce((count, run) => count + run.items.filter((item) => item.kind === "message" && item.role === "assistant").length, 0)}
-				compaction={liveCompaction}
+				task={quiet ? undefined : liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked ? idleTask : undefined}
+				step={quiet ? undefined : liveStep}
+				call={quiet ? undefined : botCall}
+				planStep={planStep}
+				stepStartedAt={stepStartedAt}
+				blocked={group.live && group.blocked}
+				compaction={quiet ? undefined : liveCompaction}
 				reconnect={group.liveProviderFailure ? reconnectCopy(group.liveProviderFailure) : undefined}
 				startupPeek={startup && !startup.failed && startup.steps.length > 0 ? <SessionStartup {...startup} /> : undefined}
 			>
 				{startup?.failed ? <SessionStartup {...startup} /> : null}
 			</LiveResponseStatus>
 		) : null;
+	const workingAboveReply = group.responseSwitch && !bubbleReplies && !liveRowOnly;
+	if (workingAboveReply && workingRow) body.push(<div key="response-working">{workingRow}</div>);
 	const outcome = group.outcome;
 	// "Worked for" heads every settled turn with how long it ran. With work to fold it
 	// is the fold, opening onto the steps; a turn that went straight to its answer has
@@ -7937,7 +8847,10 @@ const TurnGroup = memo(function TurnGroup({
 		cardsLeft = cardsLeft.filter((spawn) => !due.includes(spawn));
 		return [spawnCards(due)];
 	};
-	const renderRunsWithCards = (list: readonly TimelineRun[]): ReactNode[] => {
+	const renderRunsWithCards = (
+		list: readonly TimelineRun[],
+		edge?: { joinedAboveFirst?: boolean; joinedBelowLast?: boolean },
+	): ReactNode[] => {
 		const out: ReactNode[] = [];
 		let from = 0;
 		list.forEach((run, index) => {
@@ -7946,15 +8859,16 @@ const TurnGroup = memo(function TurnGroup({
 			out.push(...renderWorkerRuns(list.slice(from, index)), ...cards);
 			from = index;
 		});
-		return [...out, ...renderWorkerRuns(list.slice(from))];
+		return [...out, ...renderWorkerRuns(list.slice(from), edge)];
 	};
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
+	const emptyEarlierSegment = Boolean(group.earlierSegment && !hasFoldedWork && noticeRuns.length === 0 && !finalRun);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		// A bubbles chat never has one: it shows what the bot says, never its steps.
-		outcome && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
+		outcome && !emptyEarlierSegment && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -7963,9 +8877,9 @@ const TurnGroup = memo(function TurnGroup({
 					key="turn-worked-summary"
 					// A turn that settled while the window was hidden is already settled
 					// when the reader returns; its fade would only start then.
-					initial={pageHidden() ? false : { opacity: 0 }}
+					initial={pageHidden() || group.splitBySteer ? false : { opacity: 0 }}
 					animate={{ opacity: 1 }}
-					transition={{ duration: reducedMotion ? 0 : MOTION_S.slow, ease: EASE_OUT }}
+					transition={{ duration: reducedMotion || group.splitBySteer ? 0 : MOTION_S.slow, ease: EASE_OUT }}
 					data-turn-worked=""
 				>
 					<TurnWorkSummary
@@ -7985,71 +8899,79 @@ const TurnGroup = memo(function TurnGroup({
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
-	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || run.kind === "subagents") : workedRuns));
+	if (!outcome) body.push(...renderRunsWithCards(
+		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run) || run.kind === "subagents") : workedRuns,
+		{ joinedBelowLast: joinedBelowTurn && !finalRun && botRuns.length === 0 },
+	));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
+	body.push(...renderWorkerRuns(botRuns));
+	const endsTurn = Boolean(outcome) && !group.earlierSegment;
+	if (endsTurn) for (const kind of turnFollowUps.fired) body.push(<FollowUpFiredLabel key={`turn-${kind}-fired`} kind={kind} />);
+	if (endsTurn && turnFollowUps.set.length > 0) body.push(<TurnFollowUpLines key="turn-follow-ups" followUps={turnFollowUps.set} hinted={turnFollowUps.hinted} />);
 	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
-	// A bubbles chat shows one face per response, beside its first bubble. It is picked
-	// from the replies drawn above, so the face always has a bubble to sit beside.
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
 		if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return [];
 		const command = (ranCommand(item.detail) ?? item.detail?.command)?.trim();
 		return command ? [{ command, failed: item.status === "failed" }] : [];
 	});
-	const leadReplyId = !bubbleReplies
-		? undefined
-		: [...workedRuns.filter(isReplyRun), ...(finalReply && finalRun ? [finalRun] : [])]
-			.map((run) => run.items[0])
-			.find((item) => item?.kind === "message" && item.text.trim() !== "")?.id;
+	const showResults = group.outcome?.state === "completed" && Boolean(copyableMessageId);
 	return (
 		<TurnCommandRuns.Provider value={commandRuns}>
-		<BubbleLeadReply.Provider value={leadReplyId}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
 		    settles fades where it was rather than against some outer ancestor. */}
-		<div className="relative flex min-w-0 flex-col gap-2.5">
-			{body}
+		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
+			<TurnResults
+				diff={showResults ? group.diff : undefined}
+				reportedArtifacts={showResults ? group.artifacts : undefined}
+				items={group.items}
+				onReview={onOpenFiles}
+				onOpenFile={onOpenFile}
+				onOpenArtifact={onOpenArtifact}
+			>
+			{liveRowOnly ? null : body}
+			{reserveWorkingRow && bubbleReplies && !workingRow && group.items.some((item) =>
+				item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted")
+			) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md">&nbsp;</div> : null}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
 			    settles the row fades away and "Worked for" takes over at the top of the
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			<AnimatePresence initial={false} mode="popLayout">
-				{workingRow ? (
-					<LiveRowPresence
-						key="turn-working"
-						reducedMotion={Boolean(reducedMotion)}
-						// Under a reply, sit where that reply's action row will (its 4px
-						// gap, not the turn's 10px).
-						className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
-					>
-						{workingRow}
-					</LiveRowPresence>
-				) : null}
-			</AnimatePresence>
+			{!workingAboveReply && !replyReplacesStatus && (liveRowOnly || !group.liveRowBelow) && !group.splitBySteer ? (
+				<AnimatePresence initial={false} mode="popLayout">
+					{workingRow ? (
+						<LiveRowPresence
+							key="turn-working"
+							reducedMotion={Boolean(reducedMotion)}
+							// Under a reply, sit where that reply's action row will (its 4px
+							// gap, not the turn's 10px).
+							className={cn("overflow-hidden", tailIsReply && !liveRowOnly && "-mt-1.5")}
+						>
+							{workingRow}
+						</LiveRowPresence>
+					) : null}
+				</AnimatePresence>
+			) : null}
 			{/* Both of these are current state of the turn rather than steps in it, which
 			    is why they sit at its end, under the live row: a checklist that ticks
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
-			{/* Changed-files review is a settled result, not live activity. Keep it
-			    below the completed assistant response and its bottom action row. */}
-			{(group.diff || group.artifacts?.length) && group.outcome?.state === "completed" && copyableMessageId ? (
-				<TurnResults
-					diff={group.diff}
-					reportedArtifacts={group.artifacts}
-					items={group.items}
-					onReview={onOpenFiles}
-					onOpenFile={onOpenFile}
-					onOpenArtifact={onOpenArtifact}
+			{group.plan && !bubbleReplies && !liveRowOnly ? (
+				<TurnPlan
+					plan={group.plan}
+					live={group.live && !quiet}
+					stopped={Boolean(group.outcome && group.outcome.state !== "completed" && group.outcome.state !== "recovered")}
+					stateKey={group.turnId}
 				/>
 			) : null}
-			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
+			</TurnResults>
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
 			    it on its outcome's row instead. One whose compaction row already said
@@ -8062,7 +8984,8 @@ const TurnGroup = memo(function TurnGroup({
 					rollbackDisabled={rollbackDisabled}
 				/>
 			) : null}
-			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome ? (
+			{group.switchPending && !liveRowOnly ? <ProviderSwitchMarker activity={{ createdAt: group.outcome?.completedAt ?? "", detail: { event: "provider_switch", switching: true } }} /> : null}
+			{group.outcome && group.outcome.state !== "completed" && endsWithOutcome && !loginNoteMessageId ? (
 				<TurnOutcome
 					state={group.outcome.state}
 					sessionEnded={group.outcome.sessionEnded}
@@ -8082,20 +9005,9 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
-		</BubbleLeadReply.Provider>
 		</TurnCommandRuns.Provider>
 	);
 });
-
-/** The one live state that has no row of its own: a decision the reader has to make. */
-function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
-	if (!blocked) return null;
-	return (
-		<span role="alert" className="sr-only">
-			The agent is waiting for your decision.
-		</span>
-	);
-}
 
 const TimelineItem = memo(function TimelineItem({
 	item,
@@ -8124,16 +9036,22 @@ const TimelineItem = memo(function TimelineItem({
 	activateBranchError,
 	busy,
 	queued,
-	newHumanMessageIds,
 	showCopy,
 	live,
+	settled,
 	onRollback,
 	rollbackDisabled,
 	retry,
 	onSelectAnnotation,
 	status,
 	beforeActions,
+	userJoinedAbove,
+	userCompactGapAbove,
+	userJoinedBelow,
 	pullRequestBurst,
+	disclosureKey,
+	disclosureOpen = false,
+	onDisclosureChange,
 }: {
 	item: ConversationItem;
 	harness?: string;
@@ -8165,10 +9083,10 @@ const TimelineItem = memo(function TimelineItem({
 	 * so. A group is one turn, so this holds for every item in it.
 	 */
 	queued?: boolean;
-	newHumanMessageIds: ReadonlySet<string>;
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
+	settled?: boolean;
 	/** Undo this finished turn from the answer that owns its copy action. */
 	onRollback?: () => void;
 	/** Keep the action row mounted while another turn is running. */
@@ -8180,9 +9098,20 @@ const TimelineItem = memo(function TimelineItem({
 	status?: ReactNode;
 	/** What an answer introduced, between its prose and its action row. */
 	beforeActions?: ReactNode;
-	/** This message's PR feedback burst (see `pullRequestBursts` and `reviewBursts`): the messages it draws for, or null when another draws it. */
+	userJoinedAbove?: boolean;
+	userCompactGapAbove?: boolean;
+	userJoinedBelow?: boolean;
+	/** This message's PR feedback burst (see `pullRequestBursts`): the messages it draws for, or null when another draws it. */
 	pullRequestBurst?: readonly ConversationMessage[] | null;
+	/** Where this row's open state is kept, so Find can open an opening brief that holds a match. */
+	disclosureKey?: string;
+	disclosureOpen?: boolean;
+	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
+	// A bot's chat (drawn as bubbles) offers no Edit on the user's messages.
+	const bubbleChat = useContext(BubbleReplies);
+	const hasCommentMarkers = Boolean(useContext(CommentMarkersContext));
+	const wrapCompactGap = !bubbleChat && Boolean(userCompactGapAbove) && hasCommentMarkers && item.sequence !== undefined;
 	if (item.kind === "message") {
 		if (item.role === "assistant") {
 			return (
@@ -8191,6 +9120,7 @@ const TimelineItem = memo(function TimelineItem({
 						message={item}
 						showCopy={showCopy}
 						live={live}
+						settled={settled}
 						onRollback={onRollback}
 						rollbackDisabled={rollbackDisabled}
 						beforeActions={beforeActions}
@@ -8207,13 +9137,15 @@ const TimelineItem = memo(function TimelineItem({
 		// sent through the API, which AO can store as the human's.
 		if (item.origin === "human" && !relayedVia(item)) {
 			const editAvailable = Boolean(
-				item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
+				!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
 			);
-			const editing = Boolean(item.turnId && messageEdit?.turnId === item.turnId);
-			return (
+			// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
+			const editing = !bubbleChat && Boolean(item.turnId && messageEdit?.turnId === item.turnId);
+			const human = (
 				<CommentTarget
 					asideId={item.asideId}
 					authorName={item.authorName}
+					className={wrapCompactGap ? "-mt-1.5" : undefined}
 					finished={!queued && !editing && (item.delivery === undefined || item.delivery === "accepted")}
 					kind="user_message"
 					sequence={item.sequence}
@@ -8224,8 +9156,6 @@ const TimelineItem = memo(function TimelineItem({
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					queued={queued}
-					animateIn={newHumanMessageIds.has(itemKey(item))}
-					entranceKey={itemKey(item)}
 					onEdit={editAvailable ? (_turnID, text) => onSubmitMessageEdit(text) : undefined}
 					editing={editing}
 					editText={editing ? messageEdit?.text : undefined}
@@ -8246,18 +9176,33 @@ const TimelineItem = memo(function TimelineItem({
 					activateBranchError={activateBranchError}
 					onSelectAnnotation={onSelectAnnotation}
 					status={status}
+					joinedAbove={userJoinedAbove}
+					compactGapAbove={wrapCompactGap ? false : userCompactGapAbove}
+					joinedBelow={userJoinedBelow}
 				/>
 				</CommentTarget>
 			);
+			if (!isOpeningBrief(item) || editing) return human;
+			return (
+				<OpeningBrief
+					message={item}
+					queued={queued}
+					status={status}
+					open={disclosureOpen}
+					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
+				/>
+			);
 		}
+		// The note that asks a new orchestrator to open its chat is for the agent only.
+		if (isOrchestratorGreetingNote(item)) return null;
 		// An earlier message of its PR feedback burst draws this one.
 		if (pullRequestBurst === null) return null;
 		// The row is the message's focus target, so a search hit or a link to the
 		// message (a PR event, a notice) lands on it like any other message.
 		return (
 			<div className="min-w-0" data-chat-focus-id={item.id}>
-				<FromAgent item={item} queued={queued}>
-					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
+				<FromAgent item={item} queued={queued} status={status}>
+					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} queued={queued} />} />
 				</FromAgent>
 			</div>
 		);
@@ -8269,7 +9214,7 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} onDecide={onDecide} busy={busy} />;
 	}
 	if (item.activityKind === "user_input") {
-		return item.status === "pending" ? null : <ElicitationHistory activity={item} harness={harness} />;
+		return item.status === "pending" ? <PendingBotQuestion activity={item} /> : <ElicitationHistory activity={item} harness={harness} />;
 	}
 	if (isCompaction(item)) {
 		return <CompactionMarker activity={item} />;
@@ -8295,8 +9240,16 @@ const TimelineItem = memo(function TimelineItem({
 				) : item.detail?.pullRequestEvent && item.detail.origin === "automation" && !item.detail.senderSessionId ? (
 					<SteeredPullRequestEvent activity={item} />
 				) : (
-					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
-						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
+					<CommentTarget asideId={item.detail?.asideId} className={wrapCompactGap ? "-mt-1.5" : undefined} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
+						<SteerMessage
+							activity={item}
+							sessionId={sessionId}
+							apiBaseUrl={apiBaseUrl}
+							onSelectAnnotation={onSelectAnnotation}
+							joinedAbove={userJoinedAbove}
+							compactGapAbove={wrapCompactGap ? false : userCompactGapAbove}
+							hideFooter={userJoinedBelow}
+						/>
 					</CommentTarget>
 				)}
 			</FromAgent>
@@ -8306,8 +9259,9 @@ const TimelineItem = memo(function TimelineItem({
 	// provider turn AO never correlated. The turn-level checklist cannot show it, so
 	// the row carries it. AO cannot tell when such work stops, so its step never spins.
 	if (item.activityKind === "plan") {
+		if (bubbleChat) return null;
 		const plan = activityPlan(item);
-		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
+		return plan ? <TurnPlan plan={plan} stateKey={item.id} earlier={item.detail?.earlier === true} /> : <ActivityRow activity={item} />;
 	}
 	return <ActivityRow activity={item} />;
 });
@@ -8334,21 +9288,86 @@ const isSilentProviderSwitch = (item: ConversationItem): boolean =>
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
  * can arrive before its message does; it then takes the id of the echo still showing.
  */
+/** The pending question a bot's chat asks in the timeline (BotQuestion); any other stays in the dock. */
+function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
+	const question = useContext(BotQuestion);
+	if (question?.id !== activity.id) return null;
+	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} superseded={question.superseded} />;
+}
+
 /**
  * One turn group's look. A bot's chat draws bubbles only in the bot's stretch.
  * The orchestrator's own chat (`look` set) draws that stretch as the bot's chat
- * drew it: its face, its bubbles and Copy alone under a reply.
+ * drew it: its face, its bubbles, no turn changes and Copy alone under a reply.
+ * A bot's chat draws the orchestrator's stretch with its turn changes, as V1 did.
  */
 function BotEraGroup({ look, bot, bubbles, children }: { look: { face: ReactNode; bubbles: boolean } | undefined; bot: boolean; bubbles: boolean; children: ReactNode }) {
-	if (!look) return <BubbleReplies.Provider value={bubbles && bot}>{children}</BubbleReplies.Provider>;
+	if (!look && !bot) {
+		return (
+			<HideTurnChanges.Provider value={false}>
+				<BubbleReplies.Provider value={false}>{children}</BubbleReplies.Provider>
+			</HideTurnChanges.Provider>
+		);
+	}
+	if (!look) return <BubbleReplies.Provider value={bubbles}>{children}</BubbleReplies.Provider>;
 	if (!bot) return <>{children}</>;
 	return (
 		<LiveWorkingMarkOverride.Provider value={look.face}>
 			<TurnActionsCopyOnly.Provider value>
-				<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+				<HideTurnChanges.Provider value>
+					<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+				</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
+}
+
+function withResponseSwitches(groups: TimelineGroup[], snapshot: ConversationSnapshot): TimelineGroup[] {
+	let harness = snapshot.harness;
+	for (let index = groups.length - 1; index >= 0; index--) {
+		const group = groups[index]!;
+		const first = group.items[0];
+		if (snapshot.switchingTurnId && group.turnId === snapshot.switchingTurnId && group.outcome?.state === "interrupted" && !group.switchReplacesOutcome) {
+			const next = groups[index + 1]?.items[0];
+			group.switchReplacesOutcome = true;
+			group.switchPending = !(next?.kind === "activity" && next.detail?.event === "provider_switch");
+		}
+		for (let i = group.items.length - 1; i >= 0; i--) {
+			const item = group.items[i];
+			if (item?.kind === "activity" && item.detail?.event === "provider_switch") harness = item.detail.sourceHarness ?? harness;
+		}
+		if (first?.kind !== "message" || !first.continuation || !first.clientMessageId?.startsWith("switch-continue:")) continue;
+		const previous = groups[index - 1];
+		const marker = previous?.items.at(-1);
+		if (previous && marker?.kind === "activity" && marker.detail?.event === "provider_switch" && marker.id === `local-switch:${first.clientMessageId}`) {
+			group.responseSwitch = marker;
+			harness = marker.detail.sourceHarness ?? harness;
+			if (previous.items.length === 1) {
+				index -= 1;
+				groups.splice(index, 1);
+			} else {
+				previous.items = previous.items.slice(0, -1);
+			}
+		}
+		const source = groups[index - 1];
+		if (source?.outcome?.state !== "interrupted") continue;
+		source.switchReplacesOutcome = true;
+		if (group.responseSwitch) continue;
+		const from = snapshot.turns.find((turn) => turn.id === source.turnId);
+		const to = snapshot.turns.find((turn) => turn.id === group.turnId);
+		group.responseSwitch = {
+			createdAt: first.createdAt,
+			detail: {
+				event: "provider_switch",
+				sourceHarness: harness,
+				targetHarness: harness,
+				sourceModel: from?.model,
+				targetModel: to?.model,
+				targetEffort: to?.reasoningEffort,
+			},
+		};
+	}
+	return groups;
 }
 
 function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly ConversationLocalEcho[]): ConversationItem[] {
@@ -8412,6 +9431,7 @@ function echoMatchesItem(
 	item: ConversationItem,
 	backgroundQueuedTurnIds: ReadonlySet<string>,
 ): boolean {
+	if (isHumanSteer(item)) return Boolean(item.detail?.clientMessageId) && item.detail?.clientMessageId === echo.clientMessageId;
 	if (item.kind !== "message" || item.role !== "user" || item.origin !== "human") return false;
 	if (echo.opening) return true;
 	// A background wake keeps its echo in the timeline while the durable turn sits queued.
@@ -8420,12 +9440,6 @@ function echoMatchesItem(
 	// Rows from a sender that supplied no key fall back to the turn id, then to text and time.
 	if (echo.turnId) return item.turnId === echo.turnId;
 	return item.text === echo.text && item.createdAt >= echo.createdAt;
-}
-
-/** Guidance the user typed into a running turn, not a steer from another AO session. */
-function isHumanSteer(item: ConversationItem): item is ConversationActivity {
-	return item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId &&
-		(item.detail?.origin ?? "human") === "human";
 }
 
 /**
@@ -8453,7 +9467,7 @@ function sentMessageHistory(
 	const texts = [
 		...sent.map((item) => item.kind === "message" ? item.text : item.detail?.text ?? item.summary),
 		...localEchos
-			.filter((echo) => !echo.queued && !human.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)))
+			.filter((echo) => !echo.queued && !snapshot.items.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)))
 			.map((echo) => echo.text),
 	];
 	return texts.reduce<string[]>((history, text) => {
@@ -8479,8 +9493,17 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.anchor === b.anchor &&
 		a.turnId === b.turnId &&
 		a.live === b.live &&
+		a.awaited === b.awaited &&
+		a.answered === b.answered &&
+		a.liveRowBelow === b.liveRowBelow &&
+		(a.liveRowOf === b.liveRowOf || Boolean(a.liveRowOf && b.liveRowOf && sameGroup(a.liveRowOf, b.liveRowOf))) &&
+		a.switchReplacesOutcome === b.switchReplacesOutcome &&
+		a.switchPending === b.switchPending &&
+		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
+		Boolean(a.earlierSegment) === Boolean(b.earlierSegment) &&
+		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
@@ -8571,7 +9594,7 @@ function foldBackground(groups: readonly TimelineGroup[], index: WorkerUpdateInd
 		// that ended before it answered keeps it until the next turn, since that line is where
 		// the chat says so, and then lets the turn go.
 		const spawnWaiting = waitingSpawns(group.items.flatMap((item) => spawnedWorker(item) ?? []), spawnedSessionIds(group.items), index, endedSpawns).length > 0;
-		const judged = outcome && !teamWorking && !spawnWaiting ? turnStanding(group.items, outcome, index, carried) : "yours";
+		const judged = outcome && !teamWorking && !spawnWaiting ? turnStanding(group.items, outcome, index, carried, group.plan) : "yours";
 		const standing = !group.turnId || !queued?.has(group.turnId) ? judged : judged === "background" ? "waiting" : "yours";
 		if (standing !== "background" && standing !== "waiting" && standing !== "failed") {
 			close();
@@ -8724,7 +9747,12 @@ function sameSubagents(a: GroupSubagents | undefined, b: GroupSubagents | undefi
  * is the newest row when it was sent; `acceptedAfterSequence`, the newest when the
  * daemon accepted it, which is where the daemon's own row lands.
  */
-type SteerEcho = { clientMessageId: string; text: string; createdAt: string; turnId: string; sentAfterSequence: number; acceptedAfterSequence?: number };
+type SteerEcho = { clientMessageId: string; text: string; createdAt: string; turnId: string; sentAfterSequence: number; acceptedAfterSequence?: number; excerpts?: ChatDraftExcerptReference[] };
+
+/** A steer's excerpt drawn on its echo as the daemon will record it. */
+function steerEchoExcerpt({ id, order, conversationId, messageId, revision, text, comment, snapshot }: ChatDraftExcerptReference) {
+	return { type: "excerpt", text, excerpt: { reference: { id, order, conversationId, messageId, revision, text, comment, snapshot }, selectedText: text } };
+}
 
 /** Whether this row is the daemon's record of the steer. */
 function steerEchoArrived(item: ConversationItem, echo: SteerEcho): boolean {
@@ -8787,6 +9815,7 @@ type SettleAnchor = {
 	/** For a reader who scrolled up: the first row they could see, and how far down. */
 	index: number;
 	offset: number;
+	splitBySteer?: boolean;
 };
 
 /** How long after a login a waiting turn still runs again by itself. */
@@ -8795,15 +9824,27 @@ const LOGIN_RETRY_WINDOW_MS = 60_000;
 type TimelineGroup = {
 	key: string;
 	turnId?: string;
+	/** A part of a turn that a steer or a turn beside it cut off; the last part ends the turn. */
+	earlierSegment?: true;
 	/** Where this group sits in the timeline: the lowest sequence it contains. */
 	anchor: number;
 	items: ConversationItem[];
+	/** Orchestrator V2: the user waits for this live turn, so it shows its work. */
+	awaited?: boolean;
+	/** The user answered an earlier question after the last thing this live wake said. */
+	answered?: boolean;
+	/** Rows arrived after this live turn, so its working row draws in the chat's last row. */
+	liveRowBelow?: true;
+	/** That last row: the turn whose working row it draws. */
+	liveRowOf?: TimelineGroup;
 	outcome?: {
 		/**
 		 * `unknown`: the controller stopped while the turn ran, so nothing reported how it ended.
 		 * `not_run`: it ended before the agent started on it (ConversationTurn.notRun).
 		 */
 		state: "completed" | "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+		/** Stopped for the user's newer message and run again: the later turn tells how it ended. */
+		sentAgain?: boolean;
 		/** An interrupted Cloud turn its session's end cut off (ConversationTurn.sessionEnded). */
 		sessionEnded?: ConversationTurn["sessionEnded"];
 		/** An interrupted Cloud turn a person stopped, when known (ConversationTurn.stoppedBy). */
@@ -8831,14 +9872,16 @@ type TimelineGroup = {
 	liveProviderFailure?: ConversationActivity;
 	/** The provider accepted this turn, so there is history it can be asked to drop. */
 	rollbackable?: boolean;
-	/** An account switch stopped this turn; its notice replaces the outcome. */
-	accountSwitched?: boolean;
+	switchReplacesOutcome?: boolean;
+	switchPending?: boolean;
+	responseSwitch?: Pick<ConversationActivity, "detail" | "createdAt">;
 	/** Subagents' steps, read from the whole conversation. See `withSubagentSteps`. */
 	subagents?: GroupSubagents;
 	/** Every compaction of this group's AO turn, across its groups. See `withTurnCompactions`. */
 	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
+	splitBySteer?: boolean;
 };
 
 type GroupSubagents = {
@@ -8874,8 +9917,8 @@ const NO_SUBAGENT_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
 const NO_REPORTS: ReadonlyMap<string, SessionReport> = new Map();
 
 /** Reads the chat's subagent sessions. Mounted only for a chat that has some, or history that may. */
-function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession>) => void }) {
-	const sessions = useSubagentSessions(sessionId, useContext(ChatHostId));
+function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession> | undefined) => void }) {
+	const sessions = useContext(SubagentSourceContext).useSessions(sessionId, useContext(ChatHostId));
 	useEffect(() => onSessions(sessions), [onSessions, sessions]);
 	return null;
 }
@@ -8922,6 +9965,45 @@ function groupPreview(group: TimelineGroup): GroupPreview {
 			: firstActivity?.detail?.text || firstActivity?.detail?.output || firstActivity?.summary;
 	const detail = detailSource ? previewText(detailSource, 240) : undefined;
 	return { title, detail: detail && detail !== title ? detail : undefined };
+}
+
+/** Who says an item, as a bubbles chat draws it; steps and notes it does not draw say nothing. */
+function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
+	if (item.kind === "message") return item.role === "user" ? (item.origin === "human" ? "user" : undefined) : "bot";
+	if (item.kind === "activity") {
+		if (isSteer(item)) return "user";
+		if (item.activityKind === "user_input" || item.detail?.event === "orchestrator_message") return "bot";
+	}
+	return undefined;
+}
+
+/** Whether a turn ends with the bot's outcome bubble, such as a failure with no reply. */
+function endsOnOutcome(group: TimelineGroup) {
+	const outcome = group.outcome;
+	if (!outcome || outcome.state === "completed" || outcome.sentAgain || group.switchReplacesOutcome) return false;
+	return outcome.state !== "interrupted" || Boolean(outcome.sessionEnded || outcome.stoppedBy || outcome.error);
+}
+
+/** A message the time stamps count: one the bubbles chat draws, less one an outside tool relayed (it draws as a relay row). */
+function stampable(item: ConversationItem): boolean {
+	return drawnAsMessage(item) && (item.kind !== "message" || !relayedVia(item));
+}
+
+/**
+ * The space above a turn in a bubbles chat, and which side's bubbles join the turn above:
+ * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) or the
+ * "New messages" line opens the turn.
+ */
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined): { gap: number; joined?: "user" | "bot" } {
+	if (!above) return { gap: 0 };
+	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
+	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
+	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
+	const firstMessage = group.items.find(stampable);
+	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return { gap: CHAT_TURN_GAP };
+	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
+	if (first === last && !groupHasHumanPrompt(group)) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
+	return { gap: 12 };
 }
 
 function groupHasHumanPrompt(group: TimelineGroup): boolean {
@@ -9023,18 +10105,26 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	// Only a login for the account this session runs on fixes it.
 	const provider = agentAccountProviderFor(snapshot.harness);
 	const stored = useUiStore((state) => state.loginReturn);
-	const own = stored?.sessionId === snapshot.sessionId ? stored : undefined;
+	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	const binding = useSessionAgentAccounts(readsAccount ? snapshot.sessionId : undefined);
+	const accountPending = readsAccount && (binding.isPending || binding.fetchStatus !== "idle");
+	const known = readsAccount && !accountPending && binding.isSuccess ? binding.data : undefined;
+	const accountId = provider ? known?.[provider] : undefined;
+	const own = stored?.sessionId === snapshot.sessionId && stored.agentId === snapshot.harness &&
+		Boolean(stored.cloud) === cloud && stored.hostId === hostId ? stored : undefined;
+	const changedAccount = Boolean(own?.accountId && known && own.accountId !== accountId);
 	// A login seen for one refused message does not cover another: the agent refused
 	// the message sent again (a chat that never saw it running sees only that), so
 	// the user is signed out once more.
-	const loginSpent = Boolean(refusedId && own?.settled && own.turnId !== refusedId);
+	const loginSpent = changedAccount || Boolean(refusedId && own?.settled && own.turnId !== refusedId);
 	const loginReturn = loginSpent ? undefined : own;
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const forRefused = (turnId?: string) => !turnId || turnId === refusedId;
 	// Sending it again was refused (the daemon or the network), also from the
 	// signed-out band before any login: the band says what failed and offers it once more.
 	const sendError = refusedId && forRefused(retryControl?.turnId) ? retryControl?.error : undefined;
-	const loggedIn = loginReturn?.loggedInAt !== undefined || loginConfirmed;
+	const loggedInAt = accountPending || (readsAccount && loginReturn?.accountId && binding.isError) ? undefined : loginReturn?.loggedInAt;
+	const loggedIn = loggedInAt !== undefined || loginConfirmed;
 	// The message this chat sends again on its own, from the moment it starts until
 	// that send settles: the retry's own pending state shows a render later, and the
 	// band must not offer Send again for a message already on its way.
@@ -9045,80 +10135,43 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		? "sending"
 		: sendError
 			? "failed"
-			: loginReturn?.loggedInAt !== undefined
-				? loginReturn.settled ? "loggedIn" : "sending"
+			: loggedInAt !== undefined
+				? loginReturn?.settled ? "loggedIn" : "sending"
 				: loginConfirmed ? "loggedIn"
 					: loginReturn ? "waiting" : "signedOut";
 	const retryTurn = useStableCallback(retryControl?.retry);
 	const sendAgain = useStableCallback(() => {
 		if (refusedId && !newWorkDisabled) void Promise.resolve(retryTurn(refusedId)).catch(() => undefined);
 	});
-	// The account this session runs on, read as soon as a login is on offer, so Log
-	// in signs in that account rather than this computer's CLI login. A remote
-	// host's accounts are not readable from here, and the cloud's login is its own.
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
-	const [sessionAccount, setSessionAccount] = useState<{ sessionId: string; provider: string; accountId?: string }>();
-	useEffect(() => {
-		if (!readsAccount || !provider) return;
-		const sessionId = snapshot.sessionId;
-		let current = true;
-		void fetchSessionAgentAccounts(sessionId).then((accounts) => {
-			if (current) setSessionAccount({ sessionId, provider, accountId: accounts[provider] });
-		}).catch(() => undefined);
-		return () => {
-			current = false;
-		};
-	}, [provider, readsAccount, snapshot.sessionId]);
 	const logIn = useStableCallback(() => {
 		const ui = useUiStore.getState();
 		const sessionId = snapshot.sessionId;
-		const known = sessionAccount?.sessionId === sessionId && sessionAccount.provider === provider ? sessionAccount : undefined;
-		const accountId = known?.accountId;
-		// Not read yet: read it while the Harness page opens, and count no login until
-		// it is known, so only that account's login brings the user back. A session
-		// with no account of its own, a read that fails, and a remote host take any
-		// login for the agent.
-		const reading = !known && readsAccount ? provider : undefined;
+		const retryBinding = readsAccount && binding.isError && !accountPending;
+		if (retryBinding) void binding.refetch();
+		const pending = accountPending || retryBinding;
 		ui.startLoginReturn({
 			sessionId,
 			agentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			...(accountId ? { accountId } : {}),
-			...(reading ? { accountPending: true } : {}),
+			...(cloud ? { cloud: true } : {}),
+			...(pending ? { accountPending: true } : {}),
 		});
-		if (reading) {
-			// A login started since for another agent is not this read's to change.
-			const agentId = snapshot.harness;
-			const ours = () => {
-				const waiting = useUiStore.getState().loginReturn;
-				return waiting?.sessionId === sessionId && waiting.agentId === agentId;
-			};
-			void fetchSessionAgentAccounts(sessionId).then(
-				(accounts) => {
-					if (!ours()) return;
-					const store = useUiStore.getState();
-					const found = accounts[reading];
-					store.setLoginReturnAccount(sessionId, found);
-					// Settings opened before the account was known: sign in that saved account.
-					if (found && store.settingsModal?.scope === "global") {
-						useUiStore.setState({ accountLogin: found });
-					}
-				},
-				() => {
-					if (ours()) useUiStore.getState().setLoginReturnAccount(sessionId, undefined);
-				},
-			);
-		}
 		ui.openGlobalSettings("harness", {
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			harnessView: cloud ? "cloud" : "local",
-			...(accountId ? { loginAccountId: accountId } : { startLogin: true }),
+			...(accountId ? { loginAccountId: accountId } : { startLogin: !cloud && !pending }),
 			preserveProject: true,
 		});
 	});
 	useEffect(() => {
 		const ui = useUiStore.getState();
+		if (loginReturn?.accountPending) {
+			if (!readsAccount) ui.clearLoginReturn(snapshot.sessionId);
+			else if (!accountPending) ui.setLoginReturnAccount(snapshot.sessionId, accountId);
+			return;
+		}
 		if (loginSpent) {
 			ui.clearLoginReturn(snapshot.sessionId);
 			return;
@@ -9132,10 +10185,10 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 			if (loginReturn.loggedInAt !== undefined || !settingsOpen) ui.clearLoginReturn(snapshot.sessionId);
 			return;
 		}
-		if (loginReturn.loggedInAt === undefined || loginReturn.settled) return;
+		if (loggedInAt === undefined || loginReturn.settled) return;
 		// A login that took long ago, or a chat busy with something else, leaves the
 		// message for the user to send again.
-		if (!queued || Date.now() - loginReturn.loggedInAt > LOGIN_RETRY_WINDOW_MS || activeTurn(snapshot) || retryControl?.pending || newWorkDisabled) {
+		if (!queued || Date.now() - loggedInAt > LOGIN_RETRY_WINDOW_MS || activeTurn(snapshot) || retryControl?.pending || newWorkDisabled) {
 			ui.settleLoginReturn(snapshot.sessionId, refusedId);
 			return;
 		}
@@ -9146,7 +10199,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		void Promise.resolve(retryTurn(refusedId)).catch(() => undefined).finally(() => {
 			setAutoSending((current) => current === refusedId ? undefined : current);
 		});
-	}, [loginReturn, loginSpent, newWorkDisabled, queued, refusedId, retryControl?.pending, retryTurn, settingsOpen, snapshot]);
+	}, [accountId, accountPending, loggedInAt, loginReturn, loginSpent, newWorkDisabled, queued, readsAccount, refusedId, retryControl?.pending, retryTurn, settingsOpen, snapshot]);
 	const lines = useMemo(() => {
 		const map = new Map<string, TurnOutcomeLogin>();
 		for (const turn of snapshot.turns) {
@@ -9295,9 +10348,6 @@ function previewText(value: string, limit: number): string {
 	return plain.length > limit ? `${plain.slice(0, limit - 1).trimEnd()}…` : plain;
 }
 
-/** Sessions whose header already slid in on arrival from the new chat page. */
-const headerSlidSessions = new Set<string>();
-
 /** The first turn has an outcome, so the opening brief no longer reads as pending. */
 function firstTurnSettled(snapshot: ConversationSnapshot): boolean {
 	const first = snapshot.turns[0];
@@ -9346,6 +10396,46 @@ function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: Readonl
 	}
 	return merged.length === groups.length ? groups : merged;
 }
+
+/** A live turn's working row goes under what arrived after the turn, as the chat's last row. */
+function withLiveRowLast(groups: TimelineGroup[], quietWork: boolean): TimelineGroup[] {
+	const at = groups.findLastIndex((group) => group.live && !group.folded && (!quietWork || group.awaited || Boolean(group.liveProviderFailure)));
+	const turn = groups[at];
+	if (!turn || turn.items.length === 0 || turn.liveStartupLabel) return groups;
+	if (!groups.slice(at + 1).some((group) => group.items.length > 0)) return groups;
+	const above: TimelineGroup = { ...turn, liveRowBelow: true };
+	const row: TimelineGroup = {
+		key: `${turn.key}:live-row`,
+		turnId: turn.turnId,
+		anchor: groups.at(-1)!.anchor + 0.0005,
+		items: [],
+		live: true,
+		liveStartedAt: turn.liveStartedAt,
+		awaited: turn.awaited,
+		liveRowOf: above,
+	};
+	return [...groups.slice(0, at), above, ...groups.slice(at + 1), row];
+}
+
+function collapseEmptyModeSwitches(groups: TimelineGroup[]) {
+	const modeOf = (group?: TimelineGroup) => group?.items[0] && orchestratorModeMarker(group.items[0]);
+	if (!groups.some(modeOf)) return { visibleGroups: groups, tailBot: undefined };
+
+	let mode: "v1" | "v2" | undefined;
+	const visibleGroups = groups.flatMap((group, index) => {
+		const target = modeOf(group);
+		if (!target) return [group];
+		mode ??= target === "v1" ? "v2" : "v1";
+		if (group.items.length === 1 && modeOf(groups[index + 1])) return [];
+		if (target === mode) return group.items.length === 1 ? [] : [{ ...group, items: group.items.slice(1) }];
+		mode = target;
+		return [group];
+	});
+	return { visibleGroups, tailBot: mode === "v2" };
+}
+
+const sentEcho = (item: ConversationItem) =>
+	item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted" || item.delivery === "held");
 
 /**
  * Group items by the turn that produced them, so a completed turn can be closed
@@ -9416,6 +10506,27 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		groups.push(group);
 	}
 
+	// A turn held at a usage limit closes on its outcome even when a view hides all it holds.
+	const lastSequence = snapshot.items.at(-1)?.sequence ?? 0;
+	for (const [index, turn] of snapshot.turns.entries()) {
+		if (turn.state !== "failed" || !turn.usageLimit || turn.rolledBack || turn.hasRetryAttempt || groupForTurn.has(turn.id)) continue;
+		if (snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id)) continue;
+		const next = snapshot.turns.slice(index + 1).map((entry) => groupForTurn.get(entry.id)).find(Boolean);
+		const sequence = turn.anchorSequence ?? (next ? next.anchor - 0.5 : lastSequence + 0.5);
+		const group: TimelineGroup = {
+			key: turn.groupKey ?? `${turn.id}-limit`,
+			turnId: turn.id,
+			anchor: sequence,
+			items: [{
+				kind: "message", id: `usage-limit:${turn.id}`, turnId: turn.id, sequence, revision: 0,
+				role: "assistant", origin: "daemon", text: "", streaming: false,
+				createdAt: turn.completedAt ?? turn.requestedAt,
+			}],
+		};
+		groupForTurn.set(turn.id, group);
+		groups.push(group);
+	}
+
 	groups.sort((a, b) => a.anchor - b.anchor);
 
 	// The last turn that carries a copy of a list that spans turns. A superseded copy
@@ -9464,6 +10575,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 				// whole list rather than subtracting a copy the reader never saw.
 				if (current) previousSpanning = turn.plan;
 			}
+			if (turn.plan.earlier) {
+				// An earlier attempt's plan is drawn by its own row, where that attempt ended.
+				const own = group.plan;
+				group.plan = undefined;
+				group.items = group.items.flatMap((item) => (item.kind !== "activity" || !item.detail?.earlier ? [item] : own ? [ownPlanRow(item, own)] : []));
+			}
 		}
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;
@@ -9471,7 +10588,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.blocked = group.items.some(
 			(item) =>
 				item.kind === "activity" &&
-				(item.activityKind === "approval" || item.activityKind === "user_input") &&
+				(item.activityKind === "approval" || (item.activityKind === "user_input" && !outlivesTurn(item))) &&
 				item.status === "pending",
 		);
 		group.liveProviderFailure = [...group.items]
@@ -9488,16 +10605,21 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			continue;
 		}
 		if (turn.state === "running" || turn.state === "queued" || turn.state === "cancelled") continue;
+		const stoppedBeforeStart = turn.state === "interrupted" && !turn.startedAt;
+		if (stoppedBeforeStart && !turn.notRun && !turn.sessionEnded && !turn.stoppedBy && !turn.errorMessage &&
+			group.items.every((item) => item.kind === "message" && item.role === "user" &&
+				item.origin === "automation" && !item.continuation && !isUserQueuePrompt(item))) continue;
 		group.rollbackable = Boolean(turn.providerTurnId);
-		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
+		group.switchReplacesOutcome = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
+			sentAgain: turn.state === "interrupted" && snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id) || undefined,
 			sessionEnded: turn.state === "interrupted" ? turn.sessionEnded : undefined,
 			stoppedBy: turn.state === "interrupted" ? turn.stoppedBy : undefined,
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.
-			durationMs: turn.notRun || (turn.state === "interrupted" && !turn.startedAt) ? undefined : settledTurnDuration(turn),
+			durationMs: turn.notRun || stoppedBeforeStart ? undefined : settledTurnDuration(turn),
 			error: turn.errorMessage || (turn.state === "failed"
 				? [...group.items].reverse().find(
 					(item): item is ConversationActivity => item.kind === "activity" && item.activityKind === "error",
@@ -9516,7 +10638,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
 	const beside = turnsBeside(groups, byTurn);
-	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? []));
+	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds));
 	if (!conversation) return inDrawOrder(split, groups, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
@@ -9547,39 +10669,6 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, groups, byTurn);
-}
-
-/**
- * What a turn planned, out of a list the agent keeps across turns.
- *
- * Claude re-sends its whole task list into every turn that touches it, so a new
- * prompt's list opens with the steps the last prompt already finished. Those are
- * the earlier turn's work, and its own plan shows them. Each turn keeps the rest:
- * the steps it added, and any it inherited unfinished. A turn that only re-sent
- * finished steps planned nothing of its own.
- *
- * Matched by count, not by text alone: prompts reuse step names ("Print the
- * file"), and each step the earlier turn finished accounts for one copy only, so
- * a later turn's own step of the same name stays. A step the daemon marks worked
- * stays too: this turn reopened and finished it again, which the final copies
- * alone cannot show.
- */
-function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan | undefined): ConversationPlan | undefined {
-	if (!previous) return plan;
-	const finishedBefore = new Map<string, number>();
-	for (const step of previous.steps) {
-		if (step.status === "completed") finishedBefore.set(step.text, (finishedBefore.get(step.text) ?? 0) + 1);
-	}
-	if (finishedBefore.size === 0) return plan;
-	const steps = plan.steps.filter((step) => {
-		const carried = step.status === "completed" ? finishedBefore.get(step.text) ?? 0 : 0;
-		if (carried === 0) return true;
-		// The carried copy either way; a reopened one still shows.
-		finishedBefore.set(step.text, carried - 1);
-		return Boolean(step.worked);
-	});
-	if (steps.length === plan.steps.length) return plan;
-	return steps.length ? { ...plan, steps } : undefined;
 }
 
 /** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */
@@ -9770,26 +10859,98 @@ function withSubagentSteps(segment: TimelineGroup, conversation: ConversationSub
 	return { ...segment, subagents: { steps, stepIds, live, stopped: conversation.stopped } };
 }
 
+type UserMessageCluster = {
+	joinedAbove?: boolean;
+	compactGapAbove?: boolean;
+	joinedBelow?: boolean;
+};
+
+function isClubbableHumanMessage(item: ConversationItem | undefined, direction: "above" | "below"): item is ConversationMessage {
+	if (!item || item.kind !== "message" || item.role !== "user" || item.origin !== "human") return false;
+	if (item.continuation || item.fromAside || item.asideId) return false;
+	if (relayedVia(item) || isOpeningBrief(item)) return false;
+	if (item.delivery && item.delivery !== "accepted" && item.delivery !== "sending") return false;
+	const { showBubble, hasLeadMedia } = humanMessageClusterShape(item);
+	return showBubble && (direction === "below" || !hasLeadMedia);
+}
+
+function isClubbableHumanSteerAbove(item: ConversationItem | undefined): item is ConversationActivity {
+	if (!item || item.kind !== "activity" || !isSteer(item)) return false;
+	if (item.detail?.senderSessionId?.trim()) return false;
+	if ((item.detail?.origin ?? "human") !== "human" || relayedVia(item)) return false;
+	if (item.detail?.asideId || item.detail?.deliveredBeforeDelete) return false;
+	if (item.detail?.pullRequestEvent || steeredBrowserFeedback(item)) return false;
+	const { showBubble, hasLeadMedia } = steerActivityClusterShape(item);
+	return showBubble && !hasLeadMedia;
+}
+
+function isClubbableHumanSteer(item: ConversationItem | undefined): item is ConversationActivity {
+	if (!item || item.kind !== "activity" || !isSteer(item)) return false;
+	if (item.detail?.senderSessionId?.trim()) return false;
+	if ((item.detail?.origin ?? "human") !== "human" || relayedVia(item)) return false;
+	if (item.detail?.asideId || item.detail?.pending || item.detail?.deliveredBeforeDelete) return false;
+	if (item.detail?.pullRequestEvent || steeredBrowserFeedback(item)) return false;
+	return steerActivityClusterShape(item).showBubble;
+}
+
+function userClusterAuthor(item: ConversationItem): string | undefined {
+	if (item.kind === "message") return item.authorName?.trim() || undefined;
+	if (item.kind === "activity") return item.detail?.authorName?.trim() || undefined;
+	return undefined;
+}
+
+function canClubUserPair(upper: ConversationItem, lower: ConversationItem): boolean {
+	if (userClusterAuthor(upper) !== userClusterAuthor(lower)) return false;
+	if (isSteer(upper) && (lower.kind !== "activity" || !isSteer(lower) || Boolean(lower.detail?.pending))) return false;
+	return true;
+}
+
+function isEmptyAssistantPlaceholder(item: ConversationItem | undefined): boolean {
+	return item?.kind === "message" && item.role === "assistant" && item.text.trim() === "";
+}
+
+function hasVisibleWorkItem(item: ConversationItem, hiddenStepIds?: ReadonlySet<string>): boolean {
+	if (hiddenStepIds?.has(item.id)) return false;
+	if (isHumanRun(item)) return false;
+	if (isEmptyAssistantPlaceholder(item)) return false;
+	return true;
+}
+
 /**
  * A steer is the user speaking, so it opens a new visual turn even though the
  * provider keeps running the same one: everything before it settles into its own
- * "Worked for" row, and the steer starts a fresh Working row and reply. A turn that
+ * "Worked for" row, and the steer starts a fresh Working row and reply. Back-to-back
+ * steers with no agent work in between stay clubbed in one segment. A turn that
  * starts beside this one cuts it the same way, so this turn's later rows draw below it,
  * and so does a live turn's Working row before it has any. Only the last segment carries
  * the live state, outcome, diff and plan of the real turn.
  */
-function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): TimelineGroup[] {
+function splitTurn(
+	group: TimelineGroup,
+	beside: readonly TimelineGroup[],
+	hiddenStepIds?: ReadonlySet<string>,
+): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
 		({ index, key: `beside:${turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
-	const cuts = group.items.flatMap((item, index) => {
-		if (index === 0) return [];
-		if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId) {
-			return [{ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence }];
+	const cuts: Array<{ index: number; key: string; startedAt: string; anchor: number }> = [];
+	let segmentHasWork = false;
+	for (let index = 0; index < group.items.length; index += 1) {
+		const item = group.items[index]!;
+		if (index > 0) {
+			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && segmentHasWork) {
+				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });
+				segmentHasWork = false;
+				continue;
+			}
+			const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
+			if (turn) {
+				cuts.push({ ...cutAt(index, turn), anchor: item.sequence });
+				segmentHasWork = false;
+			}
 		}
-		const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
-		return turn ? [{ ...cutAt(index, turn), anchor: item.sequence }] : [];
-	});
+		if (hasVisibleWorkItem(item, hiddenStepIds)) segmentHasWork = true;
+	}
 	const waitingOn = group.live ? startedBetween(group.items.at(-1)!.sequence, Infinity) : undefined;
 	if (waitingOn) cuts.push(cutAt(group.items.length, waitingOn));
 	if (cuts.length === 0) return [group];
@@ -9823,11 +10984,14 @@ function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): Time
 			};
 		}
 		const endedAt = segmentStarts[index + 1]!;
+		const splitBySteer = cuts[index]?.key.startsWith("steer:") ?? false;
 		return {
 			key,
 			turnId: group.turnId,
+			earlierSegment: true as const,
 			anchor,
 			items,
+			...(splitBySteer ? { splitBySteer: true } : {}),
 			outcome: {
 				state: "completed" as const,
 				durationMs:
@@ -9844,6 +11008,11 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 }
 
 /** Conversation records that stay readable outside a settled turn's folded work. */
+function isBotReplyRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return item?.kind === "activity" && item.detail?.event === "bot_reply";
+}
+
 /** A run of the agent's own words: what a bubbles chat keeps of a turn's work. */
 function isReplyRun(run: TimelineRun): boolean {
 	const item = run.items[0];
@@ -9875,15 +11044,10 @@ const EMPTY_DISCLOSURE_OVERRIDES: Readonly<Record<string, boolean>> = Object.fre
 
 /**
  * What a turn reads of the timeline-wide flags, so a send or steer redraws only
- * the turns it changes. A turn uses the new-message ids only for its own human
- * messages' entrance, `editBusy` only in the message being edited, and `busy`
- * only on an approval card; other turns get the same value every time and keep
- * their memoized render.
+ * the turns it changes. A turn uses `editBusy` only in the message being edited,
+ * and `busy` only on an approval card; other turns get the same value every time
+ * and keep their memoized render.
  */
-const NO_NEW_HUMAN_MESSAGES: ReadonlySet<string> = new Set();
-function turnNewHumanMessageIds(group: TimelineGroup, ids: ReadonlySet<string>): ReadonlySet<string> {
-	return ids.size > 0 && group.items.some((item) => ids.has(itemKey(item))) ? ids : NO_NEW_HUMAN_MESSAGES;
-}
 function turnEditing(group: TimelineGroup, edit: MessageEditDraft | undefined): boolean {
 	return Boolean(edit && group.items.some((item) => item.kind === "message" && item.turnId === edit.turnId));
 }
@@ -9896,7 +11060,7 @@ const outlived = new WeakSet<ConversationItem>();
 
 /** An AO action filed under a turn the timeline drops, as a turn-less row; anything else unchanged. */
 function outlivingAction(item: ConversationItem, dropped: ReadonlySet<string>): ConversationItem {
-	if (item.kind !== "activity" || item.activityKind !== "ao_action" || !item.turnId || !dropped.has(item.turnId)) return item;
+	if (item.kind !== "activity" || (item.activityKind !== "ao_action" && item.detail?.event !== "bot_reply") || !item.turnId || !dropped.has(item.turnId)) return item;
 	let detached = detachedActions.get(item);
 	if (!detached) {
 		detached = { ...item, turnId: undefined };
@@ -9906,8 +11070,21 @@ function outlivingAction(item: ConversationItem, dropped: ReadonlySet<string>): 
 	return detached;
 }
 
+// Forgotten by pruning, kept while the app runs so Undo can restore its notes or a late arrival settle them.
+const forgottenCarried = new Map<string, { entry: CarriedByMessage; notes: ReadonlyMap<string, string>; restored?: true }>();
+
 const carriedRows = new WeakMap<ConversationItem, ConversationItem>();
 const carriedInto = new WeakMap<ConversationItem, string>();
+
+/** The items with each answer back where it was sent. */
+function withAnswers(items: readonly ConversationItem[], answers: readonly ConversationItem[]): ConversationItem[] {
+	const list = [...items];
+	for (const answer of answers) {
+		const next = list.findIndex((item) => item.sequence > answer.sequence);
+		list.splice(next < 0 ? list.length : next, 0, answer);
+	}
+	return list;
+}
 
 function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelivery[], moved: ReadonlySet<string>): ConversationItem[] {
 	if (deliveries.length === 0) return items;
@@ -9952,6 +11129,12 @@ function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelive
 			return row;
 		})
 		.sort((a, b) => a.sequence - b.sequence);
+}
+
+/** A question still waiting for an answer: a bubbles chat asks it as a card in the conversation. */
+function isPendingQuestionRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return run.kind === "single" && item?.kind === "activity" && item.activityKind === "user_input" && item.status === "pending";
 }
 
 /** Mirrors the items `TimelineItem` draws nothing for, so they cannot fill an empty accordion. */
@@ -10040,7 +11223,7 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void }) {
 	const promptSet = kind === "chat" ? undefined : WELCOME_PROMPTS[kind];
 	const showPrompts = promptsAllowed && promptSet !== undefined;
 	const promptsOpen = showPrompts && promptsWanted;
@@ -10058,19 +11241,22 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 	// stack's full room is known from the first frame even when a restored draft
 	// keeps the prompts hidden, and it never changes as typing hides or shows them.
 	// The composer keeps that room above it, so it stays put.
+	const stackRef = useRef<HTMLDivElement>(null);
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const leadRef = useRef<HTMLDivElement>(null);
 	const ghostRef = useRef<HTMLUListElement>(null);
-	const [promptsHeight, setPromptsHeight] = useState(0);
 	useLayoutEffect(() => {
 		const heading = headingRef.current;
 		const ghost = ghostRef.current;
 		const leadBox = leadRef.current;
+		const stack = stackRef.current;
+		const dock = stack?.closest<HTMLElement>(".cursor-chat-composer-dock") ?? null;
 		if (!heading) return;
 		const measure = () => {
 			const ghostHeight = ghost?.offsetHeight ?? 0;
-			setPromptsHeight(ghostHeight);
-			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
+			const room = (leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight;
+			stack?.style.setProperty("--welcome-prompts-height", `${ghostHeight}px`);
+			dock?.style.setProperty("--welcome-room", `${room}px`);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
@@ -10079,8 +11265,9 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 		if (leadBox) observer.observe(leadBox);
 		return () => {
 			observer.disconnect();
+			dock?.style.removeProperty("--welcome-room");
 		};
-	}, [hasLead, onRoom, showPrompts]);
+	}, [hasLead, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => (promptSet?.prompts ?? []).map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
@@ -10099,8 +11286,8 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 		</li>
 	));
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
+		<div ref={stackRef} className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box][data-suggest-open]>*>&]:pointer-events-none [[data-chat-composer-box][data-suggest-open]>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
@@ -10112,11 +11299,11 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 				// The `/` and `@` menus open where the heading stands, so it steps aside for them.
 				// Anchored on the composer box alone: a group-has variant would restyle the app
 				// on every DOM change (style-invalidation.test.ts).
-				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
+				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box][data-suggest-open]>*>&]:opacity-0 sm:text-3xl"
 			>
 				{heading}
 			</Heading>
-			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
+			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? "var(--welcome-prompts-height, 0px)" : 0 }} />
 			{showPrompts ? (
 				<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
 					{chips()}
@@ -10127,11 +11314,11 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 					<motion.div
 						key="welcome-prompts"
 						className="pointer-events-auto absolute inset-x-0 bottom-0"
-						initial={{ opacity: 0, y: promptsHeight }}
+						initial={{ opacity: 0, y: "100%" }}
 						// Rise with the heading, on the heading's curve, fading in a little behind it.
 						animate={{ opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.slow, delay: 0.06, ease: EASE_OUT } } }}
 						// Sink with the heading; the fade finishes before they reach the composer.
-						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
+						exit={{ opacity: 0, y: "100%", transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
 						<ul aria-label={promptSet ? t(promptSet.label) : undefined} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}

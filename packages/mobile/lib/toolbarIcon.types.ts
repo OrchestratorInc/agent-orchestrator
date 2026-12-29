@@ -61,6 +61,8 @@ export const materialDrawableNames = [
 	"laptop",
 	"lightbulb",
 	"logout",
+	"mark_email_read",
+	"mark_email_unread",
 	"mic",
 	"more_horiz",
 	"more_vert",

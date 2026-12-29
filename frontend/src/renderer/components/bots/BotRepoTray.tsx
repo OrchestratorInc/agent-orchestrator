@@ -57,10 +57,10 @@ export function BotRepoTray({ bot }: { bot: BotView }) {
 			) : (
 				<>
 					<BotRepoAdder
-						orchestrator={bot.orchestrator}
 						disabled={ops.savingRepos || adding.settingUp}
 						existingPaths={bot.repos.map((repo) => repo.path)}
 						onAdd={adding.add}
+						onAddFolders={adding.addFolders}
 						trigger={trayTrigger}
 					/>
 					{adding.element ? <div className="basis-full pt-1">{adding.element}</div> : null}

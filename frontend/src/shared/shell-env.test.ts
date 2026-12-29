@@ -115,9 +115,16 @@ describe("buildDaemonEnv", () => {
 		expect(env.TERM).toBe("screen-256color");
 	});
 
-	it("replaces TERM=dumb because tmux attach needs clear-screen support", () => {
+	it("replaces TERM=dumb because terminal programs need clear-screen support", () => {
 		const env = buildDaemonEnv({ ...minimalProcessEnv, TERM: "dumb" }, null, {});
 		expect(env.TERM).toBe("xterm-256color");
+	});
+
+	it("drops the AppImage runtime variables so daemon children do not inherit them", () => {
+		const appImageEnv = { APPIMAGE: "/home/u/AO.AppImage", APPDIR: "/tmp/.mount_AO", OWD: "/home/u", ARGV0: "AO.AppImage" };
+		const env = buildDaemonEnv({ ...minimalProcessEnv, ...appImageEnv }, { PATH: "/usr/bin", ...appImageEnv }, { AO_APPIMAGE: "/home/u/AO.AppImage" });
+		for (const key of Object.keys(appImageEnv)) expect(env).not.toHaveProperty(key);
+		expect(env.AO_APPIMAGE).toBe("/home/u/AO.AppImage");
 	});
 
 });

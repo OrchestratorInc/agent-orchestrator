@@ -616,7 +616,7 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		{name: "only a session message is not a human prompt", md: domain.SessionMetadata{LatestInteractionAt: message}, want: time.Time{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, true).HumanPromptAt
+			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, false, true).HumanPromptAt
 			if !got.Equal(tt.want) {
 				t.Fatalf("HumanPromptAt = %v, want %v", got, tt.want)
 			}

@@ -123,7 +123,10 @@ export function useRestoreSession(): (sessionId: string, hostId?: string, cloudO
 					}
 					return { status: "error", message, code };
 				}
-				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+				await Promise.all([
+					queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
+					!hostId && queryClient.invalidateQueries({ queryKey: ["session", sessionId], exact: true }),
+				]);
 				if (data?.restoreMode === "saved_prompt") {
 					void aoBridge.notifications
 						.show({

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { unknownAgentReadiness } from "./agent-select-options";
 import { chosenProjectConfig, projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, saveProjectDefaults, withChosenAgents } from "./project-defaults";
 
 describe("project defaults", () => {
@@ -42,7 +43,8 @@ describe("project defaults", () => {
 
 	it("starts projects on the chosen agents while they are ready, otherwise the ranked pick", () => {
 		const ranked = { orchestratorAgent: "claude-code", workerAgent: "claude-code", reviewerAgent: "claude-code" };
-		const agents = [{ id: "claude-code", effectiveReadiness: "ready" }, { id: "codex", effectiveReadiness: "ready" }, { id: "amp", effectiveReadiness: "not_ready" }];
+		const agent = (id: string, effectiveReadiness: "ready" | "not_ready") => ({ ...unknownAgentReadiness(id, id), effectiveReadiness });
+		const agents = [agent("claude-code", "ready"), agent("codex", "ready"), agent("amp", "not_ready")];
 		const chosen = { ...readProjectDefaults(), review: true, assignedIssues: false, fixChecks: true, fixReviewComments: true };
 		expect(withChosenAgents(ranked, agents, null)).toEqual(ranked);
 		expect(withChosenAgents(ranked, agents, { ...chosen, orchestratorAgent: "codex", workerAgent: "amp" }))

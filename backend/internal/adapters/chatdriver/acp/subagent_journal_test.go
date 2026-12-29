@@ -226,9 +226,6 @@ func TestJournalDrainSkipsATurnThatLaunchedNothing(t *testing.T) {
 }
 
 func TestJournalDrainDeadlineCoversThePollsReadInFlight(t *testing.T) {
-	saved, savedPoll := subagentJournalDrainFor, subagentJournalPollEvery
-	subagentJournalDrainFor, subagentJournalPollEvery = 200*time.Millisecond, 5*time.Millisecond
-	t.Cleanup(func() { subagentJournalDrainFor, subagentJournalPollEvery = saved, savedPoll })
 	journal := &countingJournal{block: true, started: make(chan struct{}, 8), ended: make(chan error, 8)}
 	conv := journalTestConversation(journal)
 	conv.activeTurn = "turn-1"

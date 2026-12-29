@@ -11,5 +11,5 @@ export const actionMenuItemClass =
 export const actionMenuDestructiveItemClass =
 	"text-destructive focus:text-destructive [&_svg]:text-destructive focus:[&_svg]:text-destructive";
 
-export const actionMenuLabelClass = "px-2 py-1.5 text-caption tracking-wide text-passive";
+export const actionMenuLabelClass = "px-2 py-1.5 text-caption text-muted-foreground";
 export const actionMenuSeparatorClass = "-mx-1 my-1 h-px bg-border";

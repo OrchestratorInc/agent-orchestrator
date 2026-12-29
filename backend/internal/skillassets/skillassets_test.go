@@ -3,6 +3,7 @@ package skillassets
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -433,5 +434,47 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 	}
 	if _, err := InstallManaged(skills); err == nil {
 		t.Fatal("install replaced a using-ao folder the user made after removing ours")
+	}
+}
+
+func TestEmbeddedFolderGuidanceOrganizesSessionsDirectly(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"using-ao/commands/folder.md", "It is not a feature request: do it yourself, right away. Don't start a worker, open an issue or change code for it."},
+		{"using-ao/commands/folder.md", `"Here", "these" and "my sessions" mean your own list`},
+		{"using-ao/commands/folder.md", "belongs to another orchestrator or another computer, you can't change it from here. Say so"},
+		{"using-ao/commands/folder.md", "Only when the user asks. Never make, fill, rename or delete folders on your own."},
+		{"using-ao/orchestrator-v2.md", "do it yourself right away, never through a worker"},
+		{"using-ao/SKILL.md", "do it yourself, not as a code change"},
+	} {
+		body, err := files.ReadFile(tc.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.path, err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(body)), " "), tc.want) {
+			t.Errorf("%s is missing %q", tc.path, tc.want)
+		}
+	}
+}
+
+func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
+	body, err := files.ReadFile("using-ao/orchestrator-v2.md")
+	if err != nil {
+		t.Fatalf("read orchestrator-v2.md: %v", err)
+	}
+	text := string(body)
+	for _, link := range regexp.MustCompile(`\]\((commands/[a-z-]+\.md)\)`).FindAllStringSubmatch(text, -1) {
+		if _, err := files.ReadFile("using-ao/" + link[1]); err != nil {
+			t.Errorf("orchestrator-v2.md links missing guide %s", link[1])
+		}
+	}
+	for _, want := range []string{"`spawn`", "`subagent`", "`send`", "`session`", "`follow-up`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("orchestrator-v2.md is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"commands/automation.md", "| `automation`", "| `wake`", "commands/setup.md", "commands/device.md", "commands/task.md"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("orchestrator-v2.md lists %q, which a V2 orchestrator does not use", unwanted)
+		}
 	}
 }

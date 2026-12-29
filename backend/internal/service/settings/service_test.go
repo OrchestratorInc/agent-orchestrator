@@ -32,6 +32,10 @@ func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, t
 func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetStandaloneDefault(context.Context, domain.StandaloneDefault, time.Time) error {
+	return nil
+}
+
 func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.Time) error {
 	return nil
 }
@@ -40,7 +44,7 @@ func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Tim
 	return nil
 }
 
-func (*hibernationSettingsStore) SetCanvas(context.Context, bool, time.Time) error {
+func (*hibernationSettingsStore) SetBackgroundCI(context.Context, bool, time.Time) error {
 	return nil
 }
 

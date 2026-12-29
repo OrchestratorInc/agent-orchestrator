@@ -7,7 +7,7 @@ The desktop sidebar shows every registered project and its sessions. Add a repos
 
 ## Add projects
 
-Use **Add project** in the desktop app, or register an existing local repository:
+In the desktop app, click **+** next to **Projects** and choose **Import a repo** to clone one, **Open a local folder** for a repository already on disk, or **Open a workspace** for a folder of repositories. From the CLI, register an existing local repository:
 
 ```bash
 ao project add --path /absolute/path/to/web --id web
@@ -15,7 +15,7 @@ ao project add --path /absolute/path/to/api --id api
 ao project ls
 ```
 
-`ao project add` requires a local path. It does not clone remote URLs. `ao start` only resolves and opens the desktop app; it does not register the current directory.
+`ao project add` requires a local path. It does not clone remote URLs; use **Import a repo** in the app for that. `ao start` only resolves and opens the desktop app; it does not register the current directory.
 
 ## Workspace and Scratch projects
 
@@ -29,7 +29,7 @@ Scratch projects use plain directories managed by Orchestrator. For work without
 
 ## Give each project its own roles
 
-Open each project's settings and choose its worker, orchestrator, model, rules, setup, reviewers, and automatic review default. Select the global default session interface in **Settings → General**; override it per task. Project configuration is typed and independent; changing one project does not set global YAML defaults for the others.
+Open each project's settings (its row menu → **Project settings**). **Agents** sets the worker, orchestrator, and reviewer agents and their models; **Scripts** holds setup and cleanup steps; **General** holds the automatic review default. Set worker and orchestrator rules with `ao project set-config`. Select the global **Default session interface** in **Settings → General**. From the CLI, `ao spawn --mode chat|tui` overrides it for one session; if Chat cannot start, New task can offer **Create as Terminal UI** for an agent that has one (or **Start without approvals** when only the approval mode is missing). Project configuration is typed and independent; changing one project does not set global YAML defaults for the others.
 
 ## Spawn in the right project
 
@@ -51,7 +51,7 @@ ao session ls --project api
 ao session ls --project api --json
 ```
 
-To check daemon health, use [`ao status`](/cli#ao-status). It does not list sessions.
+To check daemon health, use [`ao status`](/cli#ao-status). It does not list sessions. The [command reference](/cli/commands) lists every flag.
 
 ## Stop and clean up
 

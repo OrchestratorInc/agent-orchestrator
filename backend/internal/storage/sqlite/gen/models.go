@@ -183,23 +183,27 @@ type AgentSwitchFailureReceipt struct {
 }
 
 type AppSetting struct {
-	ID                   int64
-	DefaultSessionMode   domain.SessionMode
-	UpdatedAt            time.Time
-	CloudOffering        bool
-	HarnessDefaults      string
-	VersionRefresh       bool
-	ComputerUse          bool
-	SessionRetentionDays int64
-	AccountHandoff       bool
-	LimitHistory         bool
-	CommitAttribution    bool
-	SkillSharing         bool
-	BotsExperience       bool
-	Canvas               bool
-	ClaudeInChrome       string
-	ArchiveOnMerge       bool
-	OrchestratorMode     string
+	ID                                int64
+	DefaultSessionMode                domain.SessionMode
+	UpdatedAt                         time.Time
+	CloudOffering                     bool
+	HarnessDefaults                   string
+	VersionRefresh                    bool
+	ComputerUse                       bool
+	SessionRetentionDays              int64
+	AccountHandoff                    bool
+	LimitHistory                      bool
+	CommitAttribution                 bool
+	SkillSharing                      bool
+	Canvas                            bool
+	ClaudeInChrome                    string
+	ArchiveOnMerge                    bool
+	OrchestratorMode                  string
+	NotificationsRevamp               bool
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
+	StandaloneDefault                 string
+	BackgroundCI                      bool
 }
 
 type Automation struct {
@@ -256,27 +260,24 @@ type AwakeState struct {
 	Document string
 }
 
-type Bot struct {
-	ID            domain.BotID
-	OwnerID       string
-	Name          string
-	Color         string
-	Settings      string
-	Runtime       domain.BotRuntime
-	HomeSessionID *domain.SessionID
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+type BotMention struct {
+	OriginSessionID domain.SessionID
+	OriginProjectID domain.ProjectID
+	ClientMessageID string
+	OriginName      string
+	TargetProjectID domain.ProjectID
+	TargetSessionID domain.SessionID
+	TargetName      string
+	State           domain.BotMentionState
+	NeedsInputTold  int64
+	Reply           string
+	ReplyShared     int64
+	CreatedAt       time.Time
 }
 
-type BotRepo struct {
-	ID            domain.BotRepoID
-	BotID         domain.BotID
-	Name          string
-	Path          string
-	OriginURL     string
-	DefaultBranch string
-	Setup         string
-	AddedAt       time.Time
+type CancelledMove struct {
+	MoveID      string
+	CancelledAt time.Time
 }
 
 type ChangeLog struct {
@@ -297,6 +298,17 @@ type ChatAttachmentLease struct {
 	ReclaimingAtMs sql.NullInt64
 	ReclaimedAtMs  sql.NullInt64
 	Accepting      int64
+}
+
+type CloudSessionAccess struct {
+	CloudSessionID  string
+	OrgID           string
+	Name            string
+	ProjectName     string
+	Request         string
+	OutsideFeedback string
+	State           string
+	AskedAt         time.Time
 }
 
 type CodexAccountSwitch struct {
@@ -352,6 +364,7 @@ type Conversation struct {
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
 	ConfigOptionsRevision      int64
+	ReplacedApprovalMode       sql.NullString
 }
 
 type ConversationActivity struct {
@@ -436,6 +449,9 @@ type ConversationMessage struct {
 	SenderDisplayName   string
 	Continuation        int64
 	AuthoredByUser      int64
+	SenderHostID        string
+	SenderHostSessionID string
+	SenderHostProjectID string
 }
 
 type ConversationMessagesFt struct {
@@ -475,36 +491,40 @@ type ConversationSteerDelivery struct {
 }
 
 type ConversationTurn struct {
-	ID                    string
-	ConversationID        string
-	HandledBySessionID    domain.SessionID
-	ProviderTurnID        string
-	ControllerGeneration  string
-	State                 domain.TurnState
-	ErrorMessage          string
-	RequestedAt           time.Time
-	StartedAt             sql.NullTime
-	CompletedAt           sql.NullTime
-	DiffJson              string
-	RolledBackAt          sql.NullTime
-	PlanJson              string
-	BranchID              string
-	PromotionStartedAt    sql.NullTime
-	PromotedToTurnID      sql.NullString
-	RetryOfTurnID         sql.NullString
-	HandledByReviewID     sql.NullString
-	UsageLimitResetsAt    sql.NullTime
-	UsageLimitAutoResume  int64
-	UsageLimitResumeError string
-	BatchedInput          int64
-	ProviderInputText     string
-	FailureCode           string
-	BatchDeliveryKind     string
-	BatchDeliverySteerID  string
-	ArtifactsJson         string
-	ReleasedAfterSequence sql.NullInt64
-	ReleasedRank          sql.NullInt64
-	ProviderSwitchJson    string
+	ID                             string
+	ConversationID                 string
+	HandledBySessionID             domain.SessionID
+	ProviderTurnID                 string
+	ControllerGeneration           string
+	State                          domain.TurnState
+	ErrorMessage                   string
+	RequestedAt                    time.Time
+	StartedAt                      sql.NullTime
+	CompletedAt                    sql.NullTime
+	DiffJson                       string
+	RolledBackAt                   sql.NullTime
+	PlanJson                       string
+	BranchID                       string
+	PromotionStartedAt             sql.NullTime
+	PromotedToTurnID               sql.NullString
+	RetryOfTurnID                  sql.NullString
+	HandledByReviewID              sql.NullString
+	UsageLimitResetsAt             sql.NullTime
+	UsageLimitAutoResume           int64
+	UsageLimitResumeError          string
+	BatchedInput                   int64
+	ProviderInputText              string
+	FailureCode                    string
+	BatchDeliveryKind              string
+	BatchDeliverySteerID           string
+	ArtifactsJson                  string
+	ReleasedAfterSequence          sql.NullInt64
+	ReleasedRank                   sql.NullInt64
+	ProviderSwitchJson             string
+	Model                          string
+	ReasoningEffort                string
+	UsageLimitArmVersion           int64
+	UsageLimitRequiresVerification int64
 }
 
 type DeletedSessionAccountUsage struct {
@@ -570,6 +590,11 @@ type ModelUsageEvent struct {
 	ProviderMessageID     sql.NullString
 }
 
+type MoveCloneFolder struct {
+	Path      string
+	CreatedAt time.Time
+}
+
 type Notification struct {
 	ID          string
 	SessionID   domain.SessionID
@@ -596,6 +621,7 @@ type OrchestratorDigestItem struct {
 	CreatedAt   time.Time
 	DeliveredAt sql.NullTime
 	DeliveredIn string
+	Detail      string
 }
 
 type OrchestratorFollowUp struct {
@@ -617,6 +643,24 @@ type OrchestratorFollowUp struct {
 	RelatedRef         string
 	Attempts           int64
 	MaxAttempts        int64
+	PRSeen             string
+	Outcome            string
+	CreatedTurnID      string
+	FiredTurnID        string
+	RequestedBy        string
+}
+
+type OrchestratorOpenWake struct {
+	WakeKey   string
+	SessionID string
+	Data      string
+	OpenedAt  time.Time
+}
+
+type OrchestratorPromptLaunch struct {
+	SessionID            string
+	ControllerGeneration string
+	PromptKey            string
 }
 
 type OrchestratorRoutineRun struct {
@@ -747,6 +791,25 @@ type PRReviewThread struct {
 	Side         string
 }
 
+type PRSubscription struct {
+	ID           string
+	SessionID    string
+	PRURL        string
+	PRNumber     int64
+	EventsJson   string
+	Note         string
+	HeadSha      string
+	BaselineJson string
+	Status       string
+	DeliveryID   string
+	DeliveryHead string
+	DeliveryCI   string
+	FiredEvent   string
+	FiredSummary string
+	CreatedAt    time.Time
+	ClosedAt     sql.NullTime
+}
+
 type PRURLAlias struct {
 	AliasURL     string
 	CanonicalURL string
@@ -764,6 +827,7 @@ type Project struct {
 	RootManaged      int64
 	OrchestratorID   string
 	IdentityRevision int64
+	DefaultColor     string
 }
 
 type Report struct {
@@ -862,6 +926,13 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	ReviewerEffort          string
+	Instructions            string
+}
+
+type ScmViewerLogin struct {
+	Scope string
+	Login string
 }
 
 type Session struct {
@@ -953,14 +1024,15 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 type SessionAgentAccount struct {
@@ -985,8 +1057,7 @@ type SessionArtifact struct {
 }
 
 type SessionArtifactVersion struct {
-	SessionID    domain.SessionID
-	Path         string
+	ArtifactID   string
 	Version      int64
 	Sha256       string
 	Size         int64
@@ -996,12 +1067,6 @@ type SessionArtifactVersion struct {
 	Source       string
 	Harness      string
 	RestoredFrom int64
-}
-
-type SessionBotRepo struct {
-	SessionID domain.SessionID
-	BotRepoID domain.BotRepoID
-	Position  int64
 }
 
 type SessionCleanupFact struct {
@@ -1020,6 +1085,19 @@ type SessionCommitAttribution struct {
 	SessionID string
 	CoAuthor  string
 	PRFooter  sql.NullInt64
+}
+
+type SessionFolder struct {
+	ID        string
+	ProjectID sql.NullString
+	Name      string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+type SessionFolderMember struct {
+	SessionID string
+	FolderID  string
 }
 
 type SessionFork struct {
@@ -1069,19 +1147,29 @@ type SessionInterfaceTransition struct {
 }
 
 type SessionInterfaceTransitionMessage struct {
-	ID              int64
-	TransitionID    string
-	Message         string
-	CreatedAt       time.Time
-	DeliveredAt     sql.NullTime
-	ClientMessageID string
-	SenderSessionID string
-	AuthoredByUser  bool
+	ID                  int64
+	TransitionID        string
+	Message             string
+	CreatedAt           time.Time
+	DeliveredAt         sql.NullTime
+	ClientMessageID     string
+	SenderSessionID     string
+	AuthoredByUser      bool
+	SenderName          string
+	SenderHostID        string
+	SenderHostSessionID string
+	SenderHostProjectID string
 }
 
 type SessionNumFloor struct {
 	IDPrefix string
 	MaxNum   int64
+}
+
+type SessionRead struct {
+	SessionID string
+	ReplyAt   sql.NullTime
+	ReadAt    sql.NullTime
 }
 
 type SessionSearchDeleted struct {
@@ -1163,6 +1251,12 @@ type ShellTerminal struct {
 	EndedAt                   sql.NullTime
 	LastAgentHarness          string
 	AgentConversationID       string
+}
+
+type SwitchContinueOutcome struct {
+	ConversationID string
+	IdempotencyKey string
+	ResultJson     string
 }
 
 type TelemetryEvent struct {

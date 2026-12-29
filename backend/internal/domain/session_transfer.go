@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -12,9 +14,10 @@ type SessionTransfer struct {
 	TransferID string                `json:"transferId"`
 	Source     SessionTransferSource `json:"source"`
 	// RepoKey identifies the repository; the destination project must match it.
-	RepoKey string `json:"repoKey"`
-	Branch  string `json:"branch"`
-	HeadSHA string `json:"headSha"`
+	RepoKey        string `json:"repoKey"`
+	CurrentRepoKey string `json:"currentRepoKey,omitempty"`
+	Branch         string `json:"branch"`
+	HeadSHA        string `json:"headSha"`
 	// PreservedRef names the uncommitted work in the bundle; empty when there was none.
 	PreservedRef string `json:"preservedRef,omitempty"`
 	// Archive is the one file the move carries; nil when origin has all the
@@ -42,6 +45,38 @@ type SessionTransfer struct {
 	IssueID         IssueID         `json:"issueId,omitempty"`
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty"`
 	PullRequests    []string        `json:"pullRequests,omitempty"`
+	// Artifacts counts the artifact files the move leaves on the source.
+	Artifacts *ArtifactTotals `json:"artifacts,omitempty"`
+	// BrowserTemporary keeps the session's browser signed out where it moves.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
+	// QueuedMessages are the messages still waiting for the agent when it
+	// stopped, oldest first. The destination delivers them.
+	QueuedMessages []SessionTransferMessage `json:"queuedMessages,omitempty"`
+	// OtherAgentMessages are not Sendable, mostly because they were queued for an
+	// agent other than Harness. The destination must not deliver them; the source tells the user.
+	OtherAgentMessages []SessionTransferMessage `json:"otherAgentMessages,omitempty"`
+}
+
+// SessionTransferMessage is a message a moved agent had not taken yet.
+type SessionTransferMessage struct {
+	Text           string `json:"text"`
+	AuthoredByUser bool   `json:"authoredByUser,omitempty"`
+	SenderName     string `json:"senderName,omitempty"`
+	// ForAgent is the agent the message waited to switch to.
+	ForAgent AgentHarness `json:"forAgent,omitempty"`
+	// Unsure is set while a terminal is typed the message, and stays when nothing confirms it arrived.
+	Unsure bool `json:"unsure,omitempty"`
+}
+
+// Sendable is false for a message the user must send, or check, themselves.
+func (m SessionTransferMessage) Sendable() bool { return m.ForAgent == "" && !m.Unsure }
+
+// UnsentNote tells the user about a message that is not Sendable.
+func (m SessionTransferMessage) UnsentNote() string {
+	if m.Unsure {
+		return "A queued message may not have reached the agent after a move. Check the terminal, and send it again if it is missing: " + m.Text
+	}
+	return fmt.Sprintf("Moving this session took a queued message for %s off the queue without sending it. Send it to %s again if you still need it: %s", m.ForAgent, m.ForAgent, m.Text)
 }
 
 // SessionTransferSource names the session a transfer came from.
@@ -85,6 +120,21 @@ type SessionMovedTo struct {
 
 // Pending reports a move that was prepared but not yet finished.
 func (m SessionMovedTo) Pending() bool { return m.SessionID == "" }
+
+// CurrentRepoKey returns key under its repository's current name when renames records a rename, or "".
+func CurrentRepoKey(key string, renames []RepositoryRename) string {
+	for _, r := range renames {
+		if key == r.Host+"/"+r.OldName {
+			return r.Host + "/" + r.Name
+		}
+	}
+	return ""
+}
+
+// RepoKeysMatch reports whether a and b share a non-empty repository key.
+func RepoKeysMatch(a, b []string) bool {
+	return slices.ContainsFunc(a, func(key string) bool { return key != "" && slices.Contains(b, key) })
+}
 
 // TransferRepoKey names the repository a move must find on the other
 // computer: RepositoryKey, or the remote without credentials when it names no

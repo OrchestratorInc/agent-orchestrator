@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewDocumentThemeStyle, type ThemePreference, type ThemeStyle } from "../../lib/theme";
 import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
@@ -18,6 +18,8 @@ import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { DataRetentionSection } from "./DataRetentionSection";
+import { CloudSkillsPage } from "./CloudSkillsPage";
+import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
@@ -29,9 +31,11 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
-import { BotsExperienceRow } from "./BotsExperienceRow";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
-import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
+import { labelForHost } from "../../lib/host-clients";
+import { cloudHostOrg, LOCAL_HOST } from "../../lib/hosts";
+import { useSettings, useUpdateBackgroundCI, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -221,7 +225,7 @@ function SessionRetentionRow() {
 	const choices = SESSION_RETENTION_DAYS.includes(days) || days === 0 ? SESSION_RETENTION_DAYS : [...SESSION_RETENTION_DAYS, days].sort((a, b) => a - b);
 	const options: SettingsOption<string>[] = [
 		{ value: "0", label: t("settings.sessionRetention.never") },
-		...choices.map((choice) => ({ value: String(choice), label: t("settings.sessionRetention.afterDays", { days: choice }) })),
+		...choices.map((choice) => ({ value: String(choice), label: t("settings.sessionRetention.afterDays", { count: choice }) })),
 	];
 	return (
 		<SettingsRow
@@ -390,6 +394,8 @@ export function GeneralSettingsSection({
 	titleHidden?: boolean;
 }) {
 	const { t } = useTranslation();
+	const [skillsPage, setSkillsPage] = useState<"closed" | "open" | "returning">("closed");
+	const skillsPageContext = useMemo(() => ({ open: () => setSkillsPage("open"), returning: skillsPage === "returning" }), [skillsPage]);
 	const themePreference = useUiStore((state) => state.themePreference);
 	const setThemePreference = useUiStore((state) => state.setThemePreference);
 	const themeStyle = useUiStore((state) => state.themeStyle);
@@ -458,8 +464,10 @@ export function GeneralSettingsSection({
 		{ value: "tr", label: t("settings.language.tr") },
 	] satisfies SettingsOption<AppLocale>[];
 
+	if (skillsPage === "open") return <CloudSkillsPage onBack={() => setSkillsPage("returning")} />;
+
 	return (
-		<>
+		<CloudSkillsPageContext.Provider value={skillsPageContext}>
 			{/* Appearance */}
 			<SettingsSection title={t("settings.appearance")} titleHidden={titleHidden} grouped>
 				<SettingsRow label={t("settings.theme")}>
@@ -484,6 +492,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
 				<PointerCursorRow />
+				<LegacySidebarRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -599,20 +608,16 @@ export function GeneralSettingsSection({
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
-				{developerMode && <CanvasRow />}
-				{developerMode && <PRViewRow />}
-				{developerMode && <ModularSidebarRow />}
-				{developerMode && <LeftSidebarV2Row />}
-				{developerMode && <ProjectInstructionsRow />}
+				{developerMode && <BackgroundCIRows />}
+				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <OrchestratorModeRow />}
-				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
 			</SettingsSection>
-		</>
+		</CloudSkillsPageContext.Provider>
 	);
 }
 
@@ -726,6 +731,27 @@ function CommitAttributionRow() {
 	);
 }
 
+function LegacySidebarRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const legacySidebar = useUiStore((state) => state.legacySidebar);
+	const setLegacySidebar = useUiStore((state) => state.setLegacySidebar);
+	if (settings?.orchestratorMode !== "v2") return null;
+	return (
+		<SettingsRow label={t("settings.legacySidebar")} description={t("settings.legacySidebarHint")}>
+			<Switch
+				aria-label={t("settings.legacySidebar")}
+				checked={legacySidebar}
+				onCheckedChange={(enabled) => {
+					if (!setLegacySidebar(enabled)) {
+						useUiStore.getState().showGlobalToast(t("settings.legacySidebarSaveFailed"), undefined, "error");
+					}
+				}}
+			/>
+		</SettingsRow>
+	);
+}
+
 function PointerCursorRow() {
 	const { t } = useTranslation();
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
@@ -737,25 +763,32 @@ function PointerCursorRow() {
 	);
 }
 
-/**
- * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
- * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
- */
-function CanvasRow() {
+function BackgroundCIRows() {
+	const hosts = useConnectedHosts().filter((id) => id !== LOCAL_HOST && cloudHostOrg(id) === undefined);
+	return (
+		<>
+			<BackgroundCIRow />
+			{hosts.map((id) => <BackgroundCIRow key={id} hostId={id} />)}
+		</>
+	);
+}
+
+function BackgroundCIRow({ hostId }: { hostId?: string }) {
 	const { t } = useTranslation();
-	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateCanvas();
-	if (settings?.canvas === undefined) return null;
+	const { settings } = useSettings(hostId);
+	const { update, saving, error } = useUpdateBackgroundCI(hostId);
+	if (settings?.backgroundCi === undefined) return null;
+	const label = hostId ? t("settings.backgroundCiHost", { host: labelForHost(hostId) ?? hostId }) : t("settings.backgroundCi");
 	return (
 		<SettingsRow
-			label={t("settings.canvas")}
+			label={label}
 			description={
 				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
-					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
+					{error ? t("settings.backgroundCiSaveFailed") : t("settings.backgroundCiHint")}
 				</span>
 			}
 		>
-			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
+			<Switch aria-label={label} checked={settings.backgroundCi} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }
@@ -772,50 +805,14 @@ function SplitPanesRow() {
 	);
 }
 
-/** Developer Mode-only switch for the PR view: a PR's own tab, comments, stacks and actions. Off by default. */
-function PRViewRow() {
+/** Developer Mode-only switch for the reworked notifications (lib/notifications-revamp). Off by default. */
+function NotificationsRevampRow() {
 	const { t } = useTranslation();
-	const prView = useUiStore((state) => state.prView);
-	const setPRView = useUiStore((state) => state.setPRView);
+	const notificationsRevamp = useUiStore((state) => state.notificationsRevamp);
+	const setNotificationsRevamp = useUiStore((state) => state.setNotificationsRevamp);
 	return (
-		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
-			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
-function ModularSidebarRow() {
-	const { t } = useTranslation();
-	const modularSidebar = useUiStore((state) => state.modularSidebar);
-	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
-	return (
-		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
-			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the redesigned left sidebar (components/SidebarV2). Off by default. */
-function LeftSidebarV2Row() {
-	const { t } = useTranslation();
-	const leftSidebarV2 = useUiStore((state) => state.leftSidebarV2);
-	const setLeftSidebarV2 = useUiStore((state) => state.setLeftSidebarV2);
-	return (
-		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
-			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
-function ProjectInstructionsRow() {
-	const { t } = useTranslation();
-	const projectInstructions = useUiStore((state) => state.projectInstructions);
-	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
-	return (
-		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
-			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
+		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
+			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
 		</SettingsRow>
 	);
 }

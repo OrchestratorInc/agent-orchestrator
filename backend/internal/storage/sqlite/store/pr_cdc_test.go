@@ -300,6 +300,110 @@ func TestReviewRunCDC_EmitsOnInsertAndLifecycleUpdates(t *testing.T) {
 	}
 }
 
+func TestReviewerSurfaceAndConfigCDC(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	cursor, err := s.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextPayloads := func() []map[string]any {
+		t.Helper()
+		events, err := s.EventsAfter(ctx, cursor, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []map[string]any
+		for _, ev := range events {
+			cursor = ev.Seq
+			if ev.Type != cdc.EventSessionUpdated || ev.SessionID != string(rec.ID) {
+				continue
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+				t.Fatalf("unmarshal payload: %v", err)
+			}
+			out = append(out, payload)
+		}
+		return out
+	}
+
+	if ok, err := s.SetSessionReviewerConfig(ctx, rec.ID, domain.ReviewerCodex, domain.AgentConfig{Model: "gpt-5"}, now); err != nil || !ok {
+		t.Fatalf("SetSessionReviewerConfig: ok=%v err=%v", ok, err)
+	}
+	got := nextPayloads()
+	if len(got) != 1 || got[0]["reviewerConfigChanged"] != true || got[0]["reviewerHarness"] != string(domain.ReviewerCodex) {
+		t.Fatalf("reviewer config change events = %#v, want 1 reviewerConfigChanged event", got)
+	}
+	if ok, err := s.SetSessionReviewerConfig(ctx, rec.ID, domain.ReviewerCodex, domain.AgentConfig{Model: "gpt-5"}, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("SetSessionReviewerConfig no-op: ok=%v err=%v", ok, err)
+	}
+	if got := nextPayloads(); len(got) != 0 {
+		t.Fatalf("unchanged reviewer config emitted %#v, want none", got)
+	}
+	if ok, err := s.SetSessionAutoReview(ctx, rec.ID, true, now.Add(2*time.Second)); err != nil || !ok {
+		t.Fatalf("SetSessionAutoReview: ok=%v err=%v", ok, err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewerConfigChanged"] != true || got[0]["autoReviewEnabled"] != true {
+		t.Fatalf("auto-review toggle events = %#v, want 1 reviewerConfigChanged event", got)
+	}
+
+	review := domain.Review{
+		ID:                    "rev-surface-1",
+		SessionID:             rec.ID,
+		ProjectID:             rec.ProjectID,
+		Harness:               domain.ReviewerCodex,
+		PRURL:                 "https://example/pr/1",
+		ReviewerHandleID:      "codex-pane",
+		ReviewerActivityState: domain.ActivityIdle,
+		InterfaceMode:         domain.ReviewerInterfaceTUI,
+		CreatedAt:             now,
+		UpdatedAt:             now,
+	}
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["reviewId"] != review.ID || got[0]["reviewerHandleId"] != "codex-pane" {
+		t.Fatalf("review insert events = %#v, want 1 reviewSurface event", got)
+	}
+	if err := s.ClearReviewerHandleByHarness(ctx, rec.ID, domain.ReviewerCodex); err != nil {
+		t.Fatal(err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["reviewerHandleId"] != "" {
+		t.Fatalf("clear handle events = %#v, want 1 reviewSurface event with empty handle", got)
+	}
+	if err := s.ClearReviewerHandleByHarness(ctx, rec.ID, domain.ReviewerCodex); err != nil {
+		t.Fatal(err)
+	}
+	if got := nextPayloads(); len(got) != 0 {
+		t.Fatalf("redundant clear handle emitted %#v, want none", got)
+	}
+	if ok, err := s.UpdateReviewActivity(ctx, review.ID, domain.ActivityExited, "", ""); err != nil || !ok {
+		t.Fatalf("UpdateReviewActivity: ok=%v err=%v", ok, err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["reviewerActivityState"] != string(domain.ActivityExited) {
+		t.Fatalf("review activity events = %#v, want 1 reviewSurface event with exited activity", got)
+	}
+	if err := s.ArchiveReviewsBySession(ctx, rec.ID, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["isArchived"] != true {
+		t.Fatalf("archive review events = %#v, want 1 reviewSurface event with isArchived=true", got)
+	}
+}
+
 // Pruning regression: Replace must still drop threads that are no longer in
 // the observed listing, otherwise stale rows accumulate. Seed two threads,
 // then re-poll with only one; the missing thread must be gone, while the

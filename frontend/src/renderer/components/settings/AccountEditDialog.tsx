@@ -36,7 +36,8 @@ export function AccountEditDialog({ account, label, takenColors, onSave, onClose
 	return <ConfirmDialog open
 		title={t("settings.agentAccounts.editTitle")}
 		description={label}
-		confirmLabel={t(pending ? "settings.agentAccounts.saving" : "settings.agentAccounts.save")}
+		busyLabel={t("settings.agentAccounts.saving")}
+		confirmLabel={t("settings.agentAccounts.save")}
 		busy={pending}
 		error={error || undefined}
 		initialFocusRef={nameRef}

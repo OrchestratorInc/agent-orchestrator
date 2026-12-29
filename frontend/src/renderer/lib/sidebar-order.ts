@@ -1,4 +1,3 @@
-import { isBotSession } from "./bots";
 import {
 	attentionZone,
 	isOrchestratorSession,
@@ -39,6 +38,10 @@ export function pinnedFirst<T>(items: readonly T[], idOf: (item: T) => string, p
 	if (pinnedIds.length === 0) return [...items];
 	const pinned = new Set(pinnedIds);
 	return [...items.filter((item) => pinned.has(idOf(item))), ...items.filter((item) => !pinned.has(idOf(item)))];
+}
+
+export function orderedSidebarProjects(workspaces: readonly WorkspaceSummary[], projectOrder: readonly string[], pinnedProjectIds: readonly string[]) {
+	return pinnedFirst(applyOrder(workspaces, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
 }
 
 /** A worker the user pinned. Pins live in the session's own sidebar group. */
@@ -94,11 +97,116 @@ export function orderGroupSessions(
 }
 
 /**
+ * A project's sessions in the order its list shows them: pinned sessions outside
+ * folders, then its folders, then the rest. Each part keeps the incoming order.
+ * Folder keys without a listed session (archived, deleted, offline) are skipped.
+ * With `pinnedFolder`, every pinned session goes in `pinned`, filed or not, for the list's Pinned folder.
+ */
+export function arrangeProjectSessions<T extends { key: string; session: WorkspaceSession }, F extends { sessionKeys: readonly string[] }>(
+	entries: readonly T[],
+	folders: readonly F[],
+	pinnedFolder = false,
+): { pinned: T[]; folders: { folder: F; entries: T[] }[]; rest: T[] } {
+	const grouped = folders.map((folder) => ({ folder, entries: [] as T[] }));
+	const folderOf = new Map(grouped.flatMap((group) => group.folder.sessionKeys.map((key) => [key, group] as const)));
+	const pinned: T[] = [];
+	const rest: T[] = [];
+	for (const entry of entries) {
+		const isPinned = isPinnedWorker(entry.session);
+		((pinnedFolder && isPinned ? undefined : folderOf.get(entry.key)?.entries) ?? (isPinned ? pinned : rest)).push(entry);
+	}
+	return { pinned, folders: grouped, rest };
+}
+
+/** A session's slot in one part of its group's saved order: next to the session `id`. */
+export type SessionSlot = { id: string; edge: "before" | "after" };
+export type SessionPlace = SessionSlot & { key: string; pinned: boolean };
+/** Saves a dragged place, and returns how to undo it: back beside its nearest old neighbour that `stays`, or out of the order when none does. */
+export type PlaceSession = (place: SessionPlace) => (stays: (key: string) => boolean) => void;
+
+/** Moves a session within one part of its group. The other part keeps it until its pin settles. */
+export function placeInGroupOrder(order: GroupOrder, { key, pinned, id, edge }: SessionPlace): GroupOrder {
+	const part = pinned ? "pinned" : "rest";
+	const next = order[part].filter((other) => other !== key);
+	const at = next.indexOf(id);
+	if (at < 0) return order;
+	next.splice(edge === "after" ? at + 1 : at, 0, key);
+	return { ...order, [part]: next };
+}
+
+/** Adds the rows a list shows but its order does not place yet, on top as they show; one whose pin is still saving keeps its old slot too. */
+export function coverGroupOrder(order: GroupOrder, shown: GroupOrder): GroupOrder {
+	const cover = (saved: readonly string[], keys: readonly string[]) => [...keys.filter((key) => !saved.includes(key)), ...saved];
+	return { pinned: cover(order.pinned, shown.pinned), rest: cover(order.rest, shown.rest) };
+}
+
+/** A session's own slot in its group: next to the nearest neighbour that still `stays` there. Null when none does. */
+export function slotAmong(keys: readonly string[], key: string, stays: (key: string) => boolean): SessionSlot | null {
+	const at = keys.indexOf(key);
+	if (at < 0) return null;
+	const above = keys.slice(0, at).reverse().find(stays);
+	if (above !== undefined) return { id: above, edge: "after" };
+	const below = keys.slice(at + 1).find(stays);
+	return below === undefined ? null : { id: below, edge: "before" };
+}
+
+/** One place in a list with folders that keeps its own order: a folder's sessions, or the loose ones. */
+export type DropGroup = { id: string; keys: readonly string[] };
+/** A band of the list, and the drop target it stands for: a folder to file in, a row to land above, or a group's end. */
+export type DropZone = { over: string; top: number; bottom: number };
+type BoxOf = (id: string) => { top: number; bottom: number } | undefined;
+
+export function groupEndDropId(groupId: string): string {
+	return `end:${groupId}`;
+}
+
+/** The bands a dragged session can be over, top to bottom. `groups` ends with the loose sessions, `rootId`. */
+export function sessionDropZones(groups: readonly DropGroup[], rootId: string, boxOf: BoxOf): DropZone[] {
+	const zones: DropZone[] = [];
+	for (const { id, keys } of groups) {
+		const rows = keys.flatMap((key) => {
+			const box = boxOf(key);
+			return box ? [{ key, top: box.top, bottom: box.bottom }] : [];
+		});
+		const folder = id === rootId ? undefined : boxOf(id);
+		if (folder) zones.push({ over: id, top: folder.top, bottom: rows[0]?.top ?? folder.bottom });
+		if (rows.length === 0) {
+			const bottom = zones.at(-1)?.bottom;
+			if (id === rootId && bottom !== undefined) zones.push({ over: rootId, top: bottom, bottom });
+			continue;
+		}
+		let top = rows[0].top;
+		for (const row of rows) {
+			const middle = (row.top + row.bottom) / 2;
+			zones.push({ over: row.key, top, bottom: middle });
+			top = middle;
+		}
+		zones.push({ over: groupEndDropId(id), top, bottom: folder?.bottom ?? rows[rows.length - 1].bottom });
+	}
+	return zones;
+}
+
+/** The bands a dragged folder can be over: above each folder, or after the last one. */
+export function folderDropZones(folderIds: readonly string[], rootId: string, boxOf: BoxOf): DropZone[] {
+	return sessionDropZones([{ id: rootId, keys: folderIds }], rootId, boxOf);
+}
+
+export function dropZoneAt(zones: readonly DropZone[], y: number): DropZone | undefined {
+	return zones.filter((zone) => zone.top <= y).at(-1);
+}
+
+/** The id the sidebar keeps a list's Pinned folder's fold under. It is not a folder the daemon keeps. */
+export function pinnedFolderId(scopeKey: string): string {
+	return `@pinned:${scopeKey}`;
+}
+
+/**
  * `sessionOrders` key the Sessions list publishes under while it is not grouped
- * by project (flat or by folder): every listed session's `sessionUiKey`, in the
+ * by project: every listed session's `sessionUiKey`, in the
  * order shown. Keyboard navigation then follows that list instead.
  */
 export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
+export const FLAT_ATTENTION_ORDER_KEY = "@sidebar/attention";
 
 export type SidebarNavSession = {
 	sessionId: string;
@@ -108,6 +216,7 @@ export type SidebarNavSession = {
 };
 
 export type SidebarOrderInput = {
+	includeCollapsed?: boolean;
 	workspaces: readonly WorkspaceSummary[];
 	remoteWorkspaces?: readonly WorkspaceSummary[];
 	/** Saved drag order of the project list. */
@@ -116,12 +225,6 @@ export type SidebarOrderInput = {
 	pinnedProjectIds?: readonly string[];
 	/** Drag order of each project's sessions, keyed by `sessionUiKey(projectId, hostId)`. */
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
-	/**
-	 * Also return the sessions a flat or folder view lists but does not show
-	 * (inside a collapsed folder), after the shown ones. The attention jumps
-	 * use this: a session that needs the person is a target wherever it is.
-	 */
-	includeHidden?: boolean;
 };
 
 /**
@@ -132,7 +235,7 @@ function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
 ): WorkspaceSession[] {
-	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
+	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true);
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
 	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));
@@ -143,15 +246,15 @@ function listedSessions(
  * them: Sessions (the projectless agents), then projects (pinned first) in the
  * user's order, then remote hosts. Each group lists its own pinned sessions
  * first. A session is listed once, keyed by host. Keyboard navigation and the
- * ⌘1–9 jump both walk this list so they always agree with what is on screen.
+ * V1 ⌘1–9 jump both walk this list so they always agree with what is on screen.
  */
 export function buildSidebarSessionOrder({
+	includeCollapsed = false,
 	workspaces,
 	remoteWorkspaces = [],
 	projectOrder = [],
 	pinnedProjectIds = [],
 	sessionOrders,
-	includeHidden = false,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -179,25 +282,21 @@ export function buildSidebarSessionOrder({
 	};
 	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
-	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
+	const orderedProjects = orderedSidebarProjects(projects, projectOrder, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
 	for (const workspace of remoteWorkspaces) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
-	const flatOrder = sessionOrders?.[FLAT_SESSION_ORDER_KEY];
+	const flatOrder = (includeCollapsed && sessionOrders?.[FLAT_ATTENTION_ORDER_KEY]) || sessionOrders?.[FLAT_SESSION_ORDER_KEY];
 	if (!flatOrder) return entries;
-	// Flat or folder view: walk the rows in the order shown. Sessions that view
-	// does not list (inside a collapsed folder) are skipped.
+	// Flat list: walk the rows in the order shown.
 	const byKey = new Map(entries.map((entry) => [sessionUiKey(entry.sessionId, entry.hostId), entry]));
-	const shown = flatOrder.flatMap((key) => {
+	return flatOrder.flatMap((key) => {
 		const entry = byKey.get(key);
 		return entry ? [entry] : [];
 	});
-	if (!includeHidden) return shown;
-	const shownKeys = new Set(flatOrder);
-	return [...shown, ...entries.filter((entry) => !shownKeys.has(sessionUiKey(entry.sessionId, entry.hostId)))];
 }
 
 function pinnedTime(session: WorkspaceSession): number {

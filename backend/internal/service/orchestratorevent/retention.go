@@ -27,7 +27,7 @@ type RetentionStore interface {
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 }
 
-// Retention deletes delivered V2 reports and digest items older than each project's retention.reportsDays, once a day.
+// Retention deletes delivered reports and digest items older than each project's retention.reportsDays, once a day.
 type Retention struct {
 	store RetentionStore
 	// exclusive runs each delete with report delivery paused, so a delete never races a claim.

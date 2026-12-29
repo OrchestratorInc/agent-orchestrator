@@ -11,6 +11,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { BubbleReplies } from "./ChatTimelineItems";
 import { chatFixture } from "../../lib/chat-fixture";
 import type { ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { renderChat as render } from "../../test/render-chat";
@@ -99,6 +100,21 @@ describe("ChatWorkspace retry", () => {
 		render(<ChatWorkspace snapshot={limitedEventSnapshot()} retryControl={{ retry: vi.fn(), setAutoResume }} />);
 		await userEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
 		expect(setAutoResume).toHaveBeenCalledWith("turn-1", true);
+	});
+
+	it("says the limit in a bot's chat when the limited turn holds nothing it shows", () => {
+		const snapshot = limitedEventSnapshot();
+		snapshot.items = [];
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
+		expect(screen.getByText("Usage limit reached")).toBeInTheDocument();
+		unmount();
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.getByText("I've reached my usage limit, so I can't reply right now.")).toBeInTheDocument();
+		expect(screen.getByText("You've hit your session limit")).toBeInTheDocument();
 	});
 
 	it("resumes a limited turn an event started when the reset is unknown", async () => {

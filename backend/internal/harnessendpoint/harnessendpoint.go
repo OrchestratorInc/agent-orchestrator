@@ -512,7 +512,7 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return Status{}, errors.Errorf("create %s endpoint dir: %w", agentID, err)
 	}
-	if err := writeFileAtomic(path, data); err != nil {
+	if err := WriteFileAtomic(path, data); err != nil {
 		return Status{}, errors.Errorf("write %s endpoint: %w", agentID, err)
 	}
 	status, _, err := s.Status(agentID)
@@ -857,10 +857,10 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// writeFileAtomic writes data owner-only via a same-directory temp file and
+// WriteFileAtomic writes data owner-only via a same-directory temp file and
 // rename, so a crash cannot leave a truncated config and the key is never
 // readable by other users, even briefly (CreateTemp opens files 0600).
-func writeFileAtomic(path string, data []byte) error {
+func WriteFileAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".endpoint-*.tmp")
 	if err != nil {
 		return err

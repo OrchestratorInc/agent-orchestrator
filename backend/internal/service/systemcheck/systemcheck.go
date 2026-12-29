@@ -1,5 +1,5 @@
 // Package systemcheck reports lightweight executable prerequisites the desktop
-// app checks before showing the board: git, tmux (macOS/Linux only), one agent
+// app checks before showing the board: git, one agent
 // executable, and the advisory GitHub CLI. It also supports a deeper,
 // user-triggered agent-harness inventory check, which is intentionally
 // excluded from first-render startup.
@@ -10,8 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -19,12 +17,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
-	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
 
 // Requirement is one named startup gate check.
 type Requirement struct {
-	ID        string `json:"id" enum:"git,tmux,harness,gh,github-auth" description:"Stable requirement identifier."`
+	ID        string `json:"id" enum:"git,harness,gh,github-auth" description:"Stable requirement identifier."`
 	Label     string `json:"label" description:"Human-readable requirement name."`
 	Satisfied bool   `json:"satisfied" description:"Whether this requirement is currently met."`
 	Required  bool   `json:"required" description:"Whether this requirement blocks the overall Ready state."`
@@ -97,7 +94,6 @@ func (s *Service) CheckStartup(ctx context.Context) (Report, error) {
 	}
 	return reportFor([]Requirement{
 		s.checkGit(),
-		s.checkTmux(),
 		s.checkStartupHarness(ctx),
 		s.checkGH(),
 	}), nil
@@ -146,7 +142,6 @@ func (s *Service) Check(ctx context.Context) (Report, error) {
 
 	requirements := []Requirement{
 		s.checkGit(),
-		s.checkTmux(),
 		s.checkHarness(ctx),
 		s.checkGH(),
 		s.checkGitHubAuth(ctx),
@@ -172,30 +167,6 @@ func (s *Service) checkGit() Requirement {
 		return Requirement{ID: "git", Label: "git", Required: true, Detail: "git was not found on PATH."}
 	}
 	return Requirement{ID: "git", Label: "git", Satisfied: true, Required: true, Detail: path}
-}
-
-func (s *Service) checkTmux() Requirement {
-	if runtime.GOOS == "windows" {
-		// tmux is a macOS/Linux-only requirement: AO uses the built-in ConPTY
-		// terminal runtime on Windows instead, so this always passes there.
-		return Requirement{
-			ID: "tmux", Label: "tmux", Satisfied: true, Required: true,
-			Detail: "Not required on Windows — Orchestrator uses the built-in ConPTY terminal runtime instead of tmux.",
-		}
-	}
-	configured := strings.TrimSpace(os.Getenv("AO_TMUX_BINARY"))
-	resolution, err := tmuxbin.ResolveWith(configured, os.Executable, s.executables.LookPath)
-	if err != nil || resolution.Path == "" {
-		detail := "tmux was not found on PATH; it is required on macOS/Linux to start sessions."
-		if configured != "" {
-			detail = "Orchestrator's bundled tmux is missing or not executable: " + configured
-		}
-		return Requirement{
-			ID: "tmux", Label: "tmux", Required: true,
-			Detail: detail,
-		}
-	}
-	return Requirement{ID: "tmux", Label: "tmux", Satisfied: true, Required: true, Detail: resolution.Path}
 }
 
 func (s *Service) checkHarness(ctx context.Context) Requirement {

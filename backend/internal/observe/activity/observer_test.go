@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,18 @@ type fakeSessions struct {
 	err  error
 }
 
-func (f fakeSessions) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f fakeSessions) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	return f.rows, f.err
+}
+
+func (f fakeSessions) ListRunningHarnesses(context.Context) ([]domain.AgentHarness, error) {
+	var harnesses []domain.AgentHarness
+	for _, row := range f.rows {
+		if !row.IsTerminated && row.Activity.State != domain.ActivityExited && !slices.Contains(harnesses, row.Harness) {
+			harnesses = append(harnesses, row.Harness)
+		}
+	}
+	return harnesses, f.err
 }
 
 type fakeSink struct {

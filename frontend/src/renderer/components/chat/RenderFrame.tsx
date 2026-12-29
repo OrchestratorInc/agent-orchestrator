@@ -168,7 +168,6 @@ function RenderDocument({
 			title={page.title}
 			allow="clipboard-write *"
 			sandbox="allow-scripts allow-forms"
-			loading="lazy"
 			onLoad={() => {
 				postTheme();
 				if (keepLoadedSrc) setLoadedSrc((current) => current ?? shownSrc);
@@ -540,9 +539,9 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 		</RenderAction>
 	) : null;
 	return (
-		<div className="group/render relative min-w-0">
-			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
-			<div className="absolute end-1 top-1 flex gap-1">
+		<div className="min-w-0">
+			{/* Give the host actions their own row so the page can use every pixel of the iframe. */}
+			<div className="flex flex-wrap justify-end gap-1 px-1 pb-1">
 				{wrapAction}
 				{browserPanelAction}
 				<RenderAction
@@ -566,6 +565,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 					<Maximize2 className="size-icon-sm" />
 				</RenderAction>
 			</div>
+			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
 			<Dialog open={expanded} onOpenChange={setExpanded}>
 				<DialogContent
 					aria-describedby={undefined}

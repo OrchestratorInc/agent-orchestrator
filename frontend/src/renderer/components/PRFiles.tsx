@@ -36,6 +36,7 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 	return (
 		<div className="contents" data-telemetry-zone="files.review">
 			<WorkspaceReviewPane
+				allowVerticalScrollChaining
 				annotation={annotation}
 				canOpenInCenter={false}
 				filter=""

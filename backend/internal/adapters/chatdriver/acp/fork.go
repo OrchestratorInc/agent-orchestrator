@@ -57,7 +57,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		conv.discard()
 		return nil, err
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServersWithBrowserCapability(cfg.MCPServers, init.AgentCapabilities.McpCapabilities, conv.browserCapability(launchCfg.Env))
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -87,7 +87,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		}
 	}
 	// Cancellation tears down the destination host before releasing the source.
-	forkCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	forkCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.UnstableForkSession(forkCtx, acpsdk.UnstableForkSessionRequest{
 		SessionId: acpsdk.SessionId(sourceID), Cwd: cfg.WorkspacePath,

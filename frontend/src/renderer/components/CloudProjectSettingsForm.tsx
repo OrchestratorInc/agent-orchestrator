@@ -11,29 +11,35 @@ import { changedParameterOverrides, parameterOverridesUpdate } from "../lib/code
 import { CoderTemplateOptions } from "./CoderTemplateOptions";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
-import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
 import { AgentAvatar } from "./AgentAvatar";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
+import { OrchestratorObjectiveSettings } from "./projectbots/OrchestratorObjectiveSettings";
+import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings";
+import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./settings/SettingsRow";
+import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 import { useUiStore } from "../stores/ui-store";
 
 export const cloudProjectSettingsQueryKey = (baseUrl: string, orgId: string, projectId: string) => ["cloud-project-settings", baseUrl, orgId, projectId] as const;
 
-export function CloudProjectSettingsAdapter({ projectId, cloudOrgId, section = "general", onSaveState }: {
+export function CloudProjectSettingsAdapter({ projectId, cloudOrgId, section = "general", onSaveState, asOrchestrator = false }: {
 	projectId: string;
 	cloudOrgId: string;
+	/** The project runs Orchestrator V2, so the form shows it as its orchestrator. */
+	asOrchestrator?: boolean;
 	section?: SettingsSection;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
@@ -50,20 +56,26 @@ export function CloudProjectSettingsAdapter({ projectId, cloudOrgId, section = "
 	}, [loadError, onSaveState, ready, query.refetch]);
 	if (loadError) return <p className="px-(--settings-row-inset) text-sm text-error" role="alert">{loadError}</p>;
 	if (!query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	return <CloudSettingsAdapter key={`${cloudOrgId}/${projectId}`} project={query.data} section={section} onSaveState={onSaveState} />;
+	return <CloudSettingsAdapter key={`${cloudOrgId}/${projectId}/${asOrchestrator}`} project={query.data} section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} />;
 }
 
-function CloudSettingsAdapter({ project, section, onSaveState }: { project: CloudCpProject; section: SettingsSection; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
+function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }: { project: CloudCpProject; section: SettingsSection; asOrchestrator: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
 	const connections = useProviderConnections();
 	const opencodeCredential = connectedCredentialType(connections.data, "opencode");
 	const queryClient = useQueryClient();
 	const saved = useRef(cloudProjectSettingsDraft(project));
+	// Orchestrator V2 names the page after the orchestrator; the project keeps its own name.
+	const savedName = useRef(project.identity?.name ?? project.displayName);
+	const row = useWorkspaceQuery().data?.find((candidate) => candidate.id === project.id && candidate.cloudOrgId === project.orgId);
+	const projectList = useCloudProjectsQuery({ enabled: asOrchestrator });
+	const editorDraft = (values: CloudProjectSettingsDraft) => ({ ...toEditorDraft(values), ...(asOrchestrator ? { displayName: savedName.current } : {}) });
 	// Coder settings belong only to a project that runs on Coder: the provider
 	// stored on the project, else the org's default, and only while the org's
 	// offering includes coder. Any other project (and every B2C org) sees none.
-	const offering = useCloudOffering();
+	// The project's organization, which settings can open without it being the active one.
+	const offering = useCloudOffering(true, project.orgId);
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
@@ -75,10 +87,22 @@ function CloudSettingsAdapter({ project, section, onSaveState }: { project: Clou
 	const intakeVisible = !standalone;
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
+	const publish = (updated: CloudCpProject) => {
+		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
+		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+	};
 	const save = async (values: ProjectSettingsDraft) => {
-		const patch = cloudProjectSettingsPatch(saved.current, toCloudDraft(values));
+		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
 		let updated: CloudCpProject | undefined;
-		try {
+		const name = values.displayName.trim();
+		// First, so a name another orchestrator has stops the save before anything else changes.
+		if (asOrchestrator && name !== savedName.current) {
+			updated = (await client.setOrchestratorIdentity(project.orgId, project.id, { name })).project;
+			savedName.current = updated.identity?.name ?? name;
+			// Shown at once: the rename stands even when the rest of the save fails.
+			publish(updated);
+		}
+		if (!asOrchestrator || Object.keys(patch).length > 0) try {
 			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
 		} catch (error) {
 			// A control plane from before the co-author setting or the intake label
@@ -97,14 +121,19 @@ function CloudSettingsAdapter({ project, section, onSaveState }: { project: Clou
 		}
 		if (updated) {
 			saved.current = cloudProjectSettingsDraft(updated);
-			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
-			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+			publish(updated);
 		}
-		return { values: toEditorDraft(saved.current) };
+		return { values: editorDraft(saved.current) };
 	};
-	return <ProjectSettingsEditor initialValues={toEditorDraft(cloudProjectSettingsDraft(project))} section={section}
+	const extra = usesCoder || intakeVisible ? <>
+		{intakeVisible ? <CloudIntakeStatus project={project} /> : null}
+		{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
+	</> : undefined;
+	// An orchestrator made without a repository has pull requests once one is added.
+	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
+	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: !standalone, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: !standalone, coAuthorCommits: !standalone, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
@@ -116,10 +145,20 @@ function CloudSettingsAdapter({ project, section, onSaveState }: { project: Clou
 			...additionalRepos.map((repo, index) => ({ label: t("settings.cloudProject.additionalRepositoryN", { defaultValue: "Additional repository {{number}}", number: index + 1 }), value: repo.url, href: repo.url }))]),
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
-		generalExtra={usesCoder || intakeVisible ? <>
-			{intakeVisible ? <CloudIntakeStatus project={project} /> : null}
-			{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
-		</> : undefined}
+		generalExtra={extra} orchestratorExtra={extra}
+		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} name={project.identity?.name ?? project.displayName} look={project.identity?.color}
+			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
+		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
+			editsRules={offering.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)}
+			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
+		repositories={!asOrchestrator ? undefined : row
+			? <OrchestratorReposSettings workspace={row} name={project.identity?.name ?? project.displayName} color={project.identity?.color} target={{ cloudOrgId: project.orgId }} />
+			: projectList.isLoading
+				? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>
+				: <div className="flex flex-wrap items-center gap-3 px-(--settings-row-inset)">
+					<p role="alert" className="text-sm text-error">{t("settings.cloudProject.repositoriesUnavailable")}</p>
+					<Button type="button" size="sm" variant="secondary" onClick={() => { void projectList.refetch(); }}>{t("settings.compute.retry")}</Button>
+				</div>}
 		modelScope={(agent) => agent === "opencode" && opencodeCredential ? credentialModelScope(opencodeCredential) : ""}
 		// The models offered are Cloud's for the account, so a saved model is one its sessions run.
 		cloudOrgId={project.orgId}
@@ -484,7 +523,7 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, autoReview: values.autoReview,
-		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits,
+		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
 		intakeEnabled: values.intake.enabled, intakeRepo: values.intake.repo, intakeAssignee: values.intake.assignee, intakeLabel: values.intake.label,
 		workerAgent: values.worker.agent, orchestratorAgent: values.orchestrator.agent, reviewerHarness: values.reviewer.agent,
 		workerModel: values.worker.agentConfig.model, orchestratorModel: values.orchestrator.agentConfig.model, reviewerModel: values.reviewer.agentConfig.model,
@@ -512,6 +551,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, sessionPrefix: values.sessionPrefix, autoReview: values.autoReview,
 		workersRequestReview: values.workersRequestReview ?? false,
 		coAuthorCommits: values.coAuthorCommits ?? true,
+		digestEnabled: values.digestEnabled ?? false,
 		intake: { enabled: values.intakeEnabled, repo: values.intakeRepo, assignee: values.intakeAssignee, label: values.intakeLabel ?? "" },
 		worker: role("worker"), orchestrator: role("orchestrator"), reviewer: role("reviewer"),
 	};

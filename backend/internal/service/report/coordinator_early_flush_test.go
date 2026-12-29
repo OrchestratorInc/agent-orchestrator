@@ -556,3 +556,25 @@ func TestCoordinatorHoldsASubagentsResultForAParentThatCannotTakeIt(t *testing.T
 		t.Fatalf("submissions = %#v report = %+v, want it held for the parent", got, h.store.reports[0])
 	}
 }
+
+// A V2 done report waits out its gather window: the early-flush debounce is
+// shorter, but the orchestrator was promised the window.
+func TestCoordinatorEarlyFlushKeepsTheGatherWindow(t *testing.T) {
+	start := time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)
+	h := newEarlyFlushHarness(start)
+	h.store.setSessions(earlyOrchestrator(), earlyWorker("a", domain.ActivityIdle, start.Add(-time.Minute)))
+	done := doneAt("done-a", "a", start, "finished")
+	gather := start.Add(domain.ReportEarlyFlushDebounce + 5*time.Second)
+	done.FilterDecision, done.FilterReason, done.AvailableAt = domain.ReportFilterWake, domain.ReportReasonGather, gather
+	h.store.add(done)
+
+	h.now = start.Add(domain.ReportEarlyFlushDebounce)
+	if h.run(t); len(h.delivery.submitted()) != 0 {
+		t.Fatal("delivered before the gather window closed")
+	}
+	h.now = gather
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 1 || !strings.Contains(got[0].message, "finished") {
+		t.Fatalf("submissions after the gather window = %#v", got)
+	}
+}

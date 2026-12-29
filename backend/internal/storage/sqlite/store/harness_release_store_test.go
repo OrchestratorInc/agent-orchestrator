@@ -113,8 +113,14 @@ func TestLiveClaimKeepsTheOldReleaseThroughAPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := s.PutOrchestratorPromptLaunch(ctx, chat.ID, "gen-1", "prompt-1"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.ClaimLiveChatControllerGeneration(ctx, chat.ID, "gen-2"); err != nil {
 		t.Fatal(err)
+	}
+	if key, found, err := s.OrchestratorPromptLaunch(ctx, chat.ID, "gen-2"); err != nil || !found || key != "prompt-1" {
+		t.Fatalf("prompt after a live reconnect = %q, %v, %v", key, found, err)
 	}
 	if err := s.PruneSessionHarnessReleases(ctx); err != nil {
 		t.Fatal(err)
@@ -133,6 +139,12 @@ func TestLiveClaimKeepsTheOldReleaseThroughAPrune(t *testing.T) {
 	}
 	if current.StaleBinary == nil || current.StaleBinary.Version != "2.0.0" {
 		t.Fatalf("stale mark after a live claim = %+v, want it kept on gen-2", current.StaleBinary)
+	}
+	if err := s.ClaimChatControllerGeneration(ctx, chat.ID, "gen-3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.OrchestratorPromptLaunch(ctx, chat.ID, "gen-3"); err != nil || found {
+		t.Fatalf("a new process inherited the old prompt: %v, %v", found, err)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -28,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 // ControlDeps carries the daemon-control hooks the router exposes, such as the
@@ -66,12 +69,46 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 
 	r.Use(middleware.RequestID)
 	r.Use(caller.Middleware)
+	r.Use(caller.RefuseHost)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
 	gate := newAccessGate(deps.Access, r, deps.Sessions)
 	api.access.Check = gate.check
 	api.conversations.Root = r
+	api.conversations.Sessions = api.sessions
 	r.Use(gate.middleware)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if isFileCommand(req) {
+				route := chi.NewRouteContext()
+				if r.Match(route, req.Method, routePath(req)) {
+					switch route.RoutePattern() {
+					case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
+						decoded, finish := openFileCommand(w, req)
+						defer finish()
+						if decoded == nil {
+							return
+						}
+						req = decoded
+					}
+				}
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
+	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
+	if deps.Sessions != nil {
+		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
+	}
+	r.Use(guard.middleware)
+	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}
+	if v2Guard.mode == nil && deps.OrchestratorMode != nil {
+		v2Guard.mode = func(ctx context.Context) (domain.OrchestratorMode, error) { return deps.OrchestratorMode(ctx), nil }
+	}
+	if deps.Sessions != nil {
+		v2Guard.orchestrator = orchestratorSessionCheck(deps.Sessions)
+	}
+	r.Use(v2Guard.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -91,7 +128,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
 	mountTelemetry(r, cfg, deps.Telemetry, deps.SessionStateCounts)
-	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit)
+	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit, deps.LoadOrchestratorMode)
 	mountUsageFlush(r, deps.UsageFlush)
 	mountTelemetryIdentity(r, deps.TelemetryIdentity)
 	mountMobile(r, deps.Mobile)
@@ -122,8 +159,8 @@ func mountUsageFlush(r chi.Router, flush func(context.Context)) {
 // mountSessionStates serves the desktop main process (loopback, no Origin):
 // the live-session status counts for the ao.app.active heartbeat, and the
 // quit call that sends ao.sessions.state_snapshot and the open
-// ao.sessions.state_rollup. Counts only: no session IDs or names.
-func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool)) {
+// ao.sessions.state_rollup. Counts and mode only: no session IDs or names.
+func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool), loadMode func(context.Context) (domain.OrchestratorMode, error)) {
 	forbidden := func(w http.ResponseWriter) {
 		envelope.WriteJSON(w, http.StatusForbidden, map[string]any{"status": "forbidden", "service": daemonmeta.ServiceName})
 	}
@@ -136,6 +173,11 @@ func mountSessionStates(r chi.Router, counts func(context.Context) map[string]an
 		if counts != nil {
 			if c := counts(req.Context()); c != nil {
 				out = c
+			}
+		}
+		if loadMode != nil {
+			if mode, err := loadMode(req.Context()); err == nil {
+				out["orchestrator_mode"] = mode
 			}
 		}
 		envelope.WriteJSON(w, http.StatusOK, out)
@@ -263,6 +305,7 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/remote-host/devices", c.PairDevice)
 	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
 	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
+	r.Post("/api/v1/mobile/view-only", c.ViewOnly)
 	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
 	r.Post("/api/v1/mobile/tailscale", c.Tailscale)
 }
@@ -600,6 +643,7 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 		"status":       status,
 		"service":      daemonmeta.ServiceName,
 		"pid":          os.Getpid(),
+		"platform":     runtime.GOOS,
 		"ipv6Loopback": ipv6Loopback,
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
@@ -624,17 +668,22 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 // Wake policy can alter host power and remains desktop/loopback-only.
 func mountAwake(r chi.Router, c *controllers.AwakeController) {
 	r.Get("/api/v1/awake", c.Status)
-	r.Get("/api/v1/awake/observations", c.Observe)
 	r.Post("/api/v1/awake/sessions", c.Start)
-	r.Post("/api/v1/awake/sessions/{awakeId}/end", c.End)
-	r.Post("/api/v1/awake/sessions/{awakeId}/extend", c.Extend)
-	r.Put("/api/v1/awake/settings", c.Settings)
-	r.Put("/api/v1/awake/rules", c.Rules)
-	r.Post("/api/v1/awake/low-power/authorize", c.AuthorizeLowPower)
-	r.Post("/api/v1/awake/low-power/revoke", c.RevokeLowPower)
 	r.Post("/api/v1/awake/stop", c.Stop)
 	r.Post("/api/v1/awake/resume", c.Resume)
-	r.Post("/api/v1/awake/recover", c.Recover)
-	r.Delete("/api/v1/awake/history", c.ClearHistory)
-	r.Post("/api/v1/awake/downloads", c.Downloads)
+}
+
+func isFileCommand(req *http.Request) bool {
+	return req.Method == http.MethodPost && req.Header.Get(attachmentUploadHeader) == "1" && messagefiles.IsUpload(req)
+}
+
+func openFileCommand(w http.ResponseWriter, req *http.Request) (*http.Request, func()) {
+	rc := http.NewResponseController(w)
+	finish := func() { _ = rc.SetReadDeadline(time.Time{}) }
+	decoded, err := controllers.WithMessageFiles(rc, req)
+	if err != nil {
+		envelope.WriteAPIError(w, req, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", err.Error(), nil)
+		return nil, finish
+	}
+	return decoded, finish
 }

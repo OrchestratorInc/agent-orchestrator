@@ -9,6 +9,7 @@
  * `blob:` sources are read in place.
  */
 
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
 import { aoBridge } from "../../lib/bridge";
 
@@ -31,12 +32,12 @@ async function loadChatImage(url: string): Promise<ImageBytes> {
 		return aoBridge.chatImage.fetch(resolved.toString());
 	}
 	const response = await fetch(resolved);
-	if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-	if (loopback && Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) throw new Error("Image is too large");
+	if (!response.ok) throw new AoError("CHAT_IMAGE_FETCH_FAILED", `Image request failed (${response.status})`);
+	if (loopback && Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) throw new AoError("CHAT_IMAGE_TOO_LARGE", "Image is too large");
 	const blob = await response.blob();
 	const mimeType = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-	if (loopback && !mimeType.startsWith("image/")) throw new Error("Not an image");
-	if (loopback && blob.size > MAX_CHAT_IMAGE_BYTES) throw new Error("Image is too large");
+	if (loopback && !mimeType.startsWith("image/")) throw new AoError("CHAT_IMAGE_INVALID_TYPE", "Not an image");
+	if (loopback && blob.size > MAX_CHAT_IMAGE_BYTES) throw new AoError("CHAT_IMAGE_TOO_LARGE", "Image is too large");
 	return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType };
 }
 
@@ -52,10 +53,10 @@ async function toPng({ bytes, mimeType }: ImageBytes): Promise<Uint8Array> {
 		canvas.width = image.naturalWidth;
 		canvas.height = image.naturalHeight;
 		const context = canvas.getContext("2d");
-		if (!context) throw new Error("Canvas is unavailable");
+		if (!context) throw new AoError("CHAT_IMAGE_CANVAS_UNAVAILABLE", "Canvas is unavailable");
 		context.drawImage(image, 0, 0);
 		const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-		if (!png) throw new Error("Could not encode image");
+		if (!png) throw new AoError("CHAT_IMAGE_ENCODE_FAILED", "Could not encode image");
 		return new Uint8Array(await png.arrayBuffer());
 	} finally {
 		URL.revokeObjectURL(objectUrl);
@@ -77,15 +78,99 @@ export function chatImageSaveName(url: string, label: string, mimeType: string):
 	}
 	if (/\.[A-Za-z0-9]{2,5}$/.test(fromUrl)) return fromUrl;
 	const stem = (fromUrl || label).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || "image";
-	return `${stem}.${extension}`;
+	return stem.toLowerCase().endsWith(`.${extension}`) ? stem : `${stem}.${extension}`;
 }
 
-export async function copyChatImage(url: string): Promise<void> {
-	await aoBridge.clipboard.writeImage(await toPng(await loadChatImage(url)));
+export async function copyChatImage(url: string, isCurrent: () => boolean = () => true): Promise<void> {
+	const png = await toPng(await loadChatImage(url));
+	if (isCurrent()) await aoBridge.clipboard.writeImage(png);
+}
+
+const CLOUD_ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
+/** The same cap the main process puts on a Cloud read, so a huge file never sits whole in the renderer. */
+const MAX_ARTIFACT_MEDIA_BYTES = 100 * 1024 * 1024;
+
+/** Whether a failed read was refused by the host, as an expired link is; the reads name the status in their message. */
+export function isLinkRefused(error: unknown): boolean {
+	return error instanceof Error && /request failed \((?:401|403)\)/.test(error.message);
+}
+
+async function readCapped(response: Response): Promise<Uint8Array> {
+	const tooLarge = () => new AoError("ARTIFACT_MEDIA_TOO_LARGE", "File is too large to save from here (over 100 MB)");
+	if (Number(response.headers.get("content-length")) > MAX_ARTIFACT_MEDIA_BYTES) {
+		await response.body?.cancel().catch(() => undefined);
+		throw tooLarge();
+	}
+	if (!response.body) return new Uint8Array(await response.arrayBuffer());
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (let read = await reader.read(); !read.done; read = await reader.read()) {
+		size += read.value.byteLength;
+		if (size > MAX_ARTIFACT_MEDIA_BYTES) {
+			await reader.cancel().catch(() => undefined);
+			throw tooLarge();
+		}
+		chunks.push(read.value);
+	}
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
+/**
+ * Reads an artifact's image or video the way its element loaded it: here when it
+ * loaded with CORS (the daemon and remote-host proxies), otherwise through the
+ * main process, since a control plane sends no CORS headers even on localhost.
+ */
+async function readArtifactMedia(url: string, cors: boolean, kind: "image" | "video"): Promise<ImageBytes> {
+	const resolved = new URL(url, window.location.href);
+	if (cors || (resolved.protocol !== "http:" && resolved.protocol !== "https:")) {
+		const response = await fetch(resolved);
+		if (!response.ok) throw new AoError("ARTIFACT_MEDIA_FETCH_FAILED", `Media request failed (${response.status})`);
+		const mimeType = (response.headers.get("content-type") ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+		return { bytes: await readCapped(response), mimeType };
+	}
+	if (resolved.pathname.includes(CLOUD_ARTIFACT_FILES_ROUTE)) {
+		// The bytes come without a type; an SVG decodes only with its own, which its name gives.
+		const extension = resolved.pathname.slice(resolved.pathname.lastIndexOf(".") + 1).toLowerCase();
+		const mimeType = Object.keys(EXTENSION_BY_MIME).find((type) => EXTENSION_BY_MIME[type] === extension || (extension === "jpeg" && type === "image/jpeg")) ?? "";
+		return { bytes: await aoBridge.cloudArtifact.fetch(resolved.toString()), mimeType };
+	}
+	if (kind === "image") return aoBridge.chatImage.fetch(resolved.toString());
+	throw new AoError("ARTIFACT_MEDIA_UNREADABLE", "This file can't be read");
+}
+
+/** The name to offer for a saved artifact file: the label's file name, else the URL's, else a generic one. */
+export function artifactMediaSaveName(url: string, label: string, kind: "image" | "video", mimeType: string): string {
+	const named = (value: string) => /\.[A-Za-z0-9]{2,5}$/.test(value) ? value : "";
+	let fromUrl = "";
+	try {
+		const { pathname } = new URL(url, "http://localhost/");
+		fromUrl = decodeURIComponent(pathname.slice(pathname.lastIndexOf("/") + 1));
+	} catch {
+		// An unparsable URL falls back to a generic name.
+	}
+	return named(label.slice(label.lastIndexOf("/") + 1)) || named(fromUrl) || (kind === "image" ? `image.${EXTENSION_BY_MIME[mimeType] ?? "png"}` : "video.mp4");
+}
+
+export async function copyArtifactImage(url: string, cors: boolean): Promise<void> {
+	await aoBridge.clipboard.writeImage(await toPng(await readArtifactMedia(url, cors, "image")));
 }
 
 /** Resolves false when the user cancels the save dialog. */
-export async function saveChatImage(url: string, label: string): Promise<boolean> {
+export async function saveArtifactMedia(url: string, label: string, cors: boolean, kind: "image" | "video"): Promise<boolean> {
+	const media = await readArtifactMedia(url, cors, kind);
+	return aoBridge.chatImage.save({ name: artifactMediaSaveName(url, label, kind, media.mimeType), bytes: media.bytes });
+}
+
+/** Resolves false when the user cancels the save dialog. */
+export async function saveChatImage(url: string, label: string | { fileName: string }): Promise<boolean> {
 	const image = await loadChatImage(url);
-	return aoBridge.chatImage.save({ name: chatImageSaveName(url, label, image.mimeType), bytes: image.bytes });
+	const name = typeof label === "string" ? chatImageSaveName(url, label, image.mimeType) : label.fileName;
+	return aoBridge.chatImage.save({ name, bytes: image.bytes });
 }

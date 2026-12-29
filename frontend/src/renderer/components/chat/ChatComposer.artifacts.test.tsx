@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Activity } from "react";
+import { Activity, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactGroup } from "../../lib/artifacts";
@@ -16,7 +17,25 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "", userId: "" }),
 }));
 
+// An artifact's tile draws its thumbnail, which may ask the Cloud for access.
+let queryClient: QueryClient;
+function Providers({ children }: { children: ReactNode }) {
+	return (
+		<QueryClientProvider client={queryClient}>
+			<TooltipProvider>{children}</TooltipProvider>
+		</QueryClientProvider>
+	);
+}
+
 beforeEach(() => {
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	// The thumbnail waits to be on screen; jsdom has no IntersectionObserver.
+	vi.stubGlobal("IntersectionObserver", class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+		takeRecords() { return []; }
+	});
 	window.localStorage.clear();
 	mocks.groups = [{
 		id: "p1",
@@ -28,17 +47,20 @@ beforeEach(() => {
 	vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("# hello", { headers: { "content-type": "text/markdown" } }));
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
 
 describe("ChatComposer artifact picker", () => {
 	it("keeps the plain attach button without the picker", () => {
-		render(<ChatComposer onSend={vi.fn()} onStageAttachments={vi.fn()} />, { wrapper: TooltipProvider });
+		render(<ChatComposer onSend={vi.fn()} onStageAttachments={vi.fn()} />, { wrapper: Providers });
 		expect(screen.getByRole("button", { name: "Attach a file" })).toBeInTheDocument();
 	});
 
 	it("attaches a picked artifact as a file with the message", async () => {
 		const onSend = vi.fn();
-		render(<ChatComposer draftSessionId="composer-artifact-pick" onSend={onSend} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		render(<ChatComposer draftSessionId="composer-artifact-pick" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
@@ -54,7 +76,7 @@ describe("ChatComposer artifact picker", () => {
 
 	it("says which artifact could not be read", async () => {
 		vi.mocked(globalThis.fetch).mockImplementation(async () => new Response("", { status: 500 }));
-		render(<ChatComposer draftSessionId="composer-artifact-fail" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		render(<ChatComposer draftSessionId="composer-artifact-fail" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
@@ -68,11 +90,11 @@ describe("ChatComposer artifact picker", () => {
 		let finish!: (response: Response) => void;
 		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }));
 		const onSend = vi.fn();
-		render(<ChatComposer draftSessionId="composer-artifact-slow" onSend={onSend} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		render(<ChatComposer draftSessionId="composer-artifact-slow" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
-		expect(await screen.findByRole("status")).toHaveTextContent("Adding artifacts (1)");
+		expect(await screen.findByRole("status", { name: "Attaching notes.md" })).toBeInTheDocument();
 
 		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), "summarise");
 		await userEvent.click(screen.getByLabelText("Message the agent"));
@@ -84,7 +106,7 @@ describe("ChatComposer artifact picker", () => {
 	});
 
 	it("reopens the + menu on its own rows after an artifact was added", async () => {
-		render(<ChatComposer draftSessionId="composer-artifact-reopen" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		render(<ChatComposer draftSessionId="composer-artifact-reopen" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
@@ -98,7 +120,7 @@ describe("ChatComposer artifact picker", () => {
 		let fail!: () => void;
 		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { fail = () => resolve(new Response("", { status: 500 })); }));
 		const onSend = vi.fn();
-		render(<ChatComposer draftSessionId="composer-artifact-send-fail" onSend={onSend} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		render(<ChatComposer draftSessionId="composer-artifact-send-fail" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
@@ -125,7 +147,7 @@ describe("ChatComposer artifact picker", () => {
 		});
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
 		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
-		render(<ChatComposer draftSessionId="composer-artifact-partial" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		render(<ChatComposer draftSessionId="composer-artifact-partial" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Browse all artifacts…" }));
@@ -142,11 +164,11 @@ describe("ChatComposer artifact picker", () => {
 		let finish!: () => void;
 		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { finish = () => resolve(new Response("# hello", { headers: { "content-type": "text/markdown" } })); }));
 		const ui = (mode: "visible" | "hidden") => (
-			<TooltipProvider>
+			<Providers>
 				<Activity mode={mode}>
 					<ChatComposer draftSessionId="composer-artifact-hidden" onSend={vi.fn()} holdAttachments artifactPicker />
 				</Activity>
-			</TooltipProvider>
+			</Providers>
 		);
 		const view = render(ui("visible"));
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -156,7 +178,7 @@ describe("ChatComposer artifact picker", () => {
 		await act(async () => finish());
 		view.rerender(ui("visible"));
 		await screen.findByLabelText("Remove notes.md");
-		expect(screen.queryByText(/Adding artifacts/)).toBeNull();
+		expect(screen.queryByRole("status", { name: "Attaching notes.md" })).toBeNull();
 	});
 
 	it("stops a waiting send when its read lands while the chat is hidden, and says why on return", async () => {
@@ -164,11 +186,11 @@ describe("ChatComposer artifact picker", () => {
 		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { fail = () => resolve(new Response("", { status: 500 })); }));
 		const onSend = vi.fn();
 		const ui = (mode: "visible" | "hidden") => (
-			<TooltipProvider>
+			<Providers>
 				<Activity mode={mode}>
 					<ChatComposer draftSessionId="composer-artifact-hidden-send" onSend={onSend} holdAttachments artifactPicker />
 				</Activity>
-			</TooltipProvider>
+			</Providers>
 		);
 		const view = render(ui("visible"));
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -201,11 +223,11 @@ describe("ChatComposer artifact picker", () => {
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
 		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
 		const ui = (mode: "visible" | "hidden") => (
-			<TooltipProvider>
+			<Providers>
 				<Activity mode={mode}>
 					<ChatComposer draftSessionId="composer-artifact-hidden-batch" onSend={vi.fn()} holdAttachments artifactPicker />
 				</Activity>
-			</TooltipProvider>
+			</Providers>
 		);
 		const view = render(ui("visible"));
 		// Picked one at a time, so each read lands as its own deferred batch.

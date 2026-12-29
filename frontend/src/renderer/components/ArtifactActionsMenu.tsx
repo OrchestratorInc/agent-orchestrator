@@ -10,6 +10,7 @@ import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { isBrowserArtifactPath } from "../../shared/editor-handoff";
 import { useOpenArtifactInBrowser, useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { deleteSessionArtifactFile, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { artifactVersionQueryOptions } from "../hooks/useArtifactVersions";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -17,7 +18,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, savedArtifactKey } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
@@ -33,6 +34,7 @@ import { ShareArtifactMenuPopover, useHostShareLinks, useShareAccess, useShareAv
 import { isUnplayableShareVideo, type CloudShareFile } from "../../shared/cloud-share";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 const ERROR_CLEAR_MS = 5_000;
 
@@ -83,8 +85,10 @@ export function ArtifactActionsMenu({
 	artifact,
 	downloadUrl,
 	hostId,
+	notesPathShared,
 	session,
 	viewingHistoricalVersion = false,
+	previewVersion = null,
 	iconOnly = false,
 	verticalDots = false,
 	share,
@@ -104,7 +108,11 @@ export function ArtifactActionsMenu({
 	downloadUrl?: string;
 	hostId?: string;
 	session: Pick<WorkspaceSession, "id" | "cloud">;
+	/** Another of the session's files was renamed from this one's path: deleting it keeps the notes kept by that path alone. */
+	notesPathShared?: boolean;
 	viewingHistoricalVersion?: boolean;
+	/** The saved version on screen, which Copy contents copies; null is the live file. */
+	previewVersion?: number | null;
 	iconOnly?: boolean;
 	/** Draws the icon-only trigger as a vertical ellipsis. */
 	verticalDots?: boolean;
@@ -167,18 +175,22 @@ export function ArtifactActionsMenu({
 			const links = await prepareUnpublish(
 				shareBaseUrl,
 				share ? targets.map(() => share) : targets,
-				{ deleting: [{ hostId, sessionId: session.id, path: artifact.path }] },
+				{ deleting: [{ hostId, sessionId: session.id, path: artifact.path, id: artifact.id }] },
 			);
 			await (session.cloud
 				? cloudClient.deleteSessionArtifact(session.cloud.orgId, session.id, artifact.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: artifact.path, sessionId: session.id, hostId }));
+			// Unsent comments on it have nothing left to point at.
+			useArtifactCommentsStore.getState().pruneArtifact(session.id, artifact.path, session.cloud ? undefined : hostId, artifact.id, notesPathShared);
 			return links.unpublish();
 		},
 		onSuccess: async (linksLive) => {
 			setConfirmingDelete(false);
 			warnLinksStillLive(t, linksLive);
 			evictArtifactFramesForArtifact(session.id, artifact.path, hostId);
-			useArtifactsViewStore.getState().unpinArtifact(artifactKey({ sessionId: session.id, path: artifact.path, hostId }));
+			const saved = { id: artifact.id, sessionId: session.id, path: artifact.path, hostId };
+			// Under its path too: a pin saved before IDs moves to its ID only on the Artifacts page.
+			for (const id of [savedArtifactKey(saved), artifactKey(saved)]) useArtifactsViewStore.getState().unpinArtifact(id);
 			onDeleted?.();
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: session.cloud ? cloudSessionsQueryKey : workspaceQueryKeyForHost(hostId) }),
@@ -230,14 +242,22 @@ export function ArtifactActionsMenu({
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
 	};
+	const readShownText = async (): Promise<string> => {
+		if (previewVersion !== null) {
+			const cloud = session.cloud ? { client: cloudClient, orgId: session.cloud.orgId } : undefined;
+			const saved = await queryClient.fetchQuery(artifactVersionQueryOptions({ cloud, hostId, path: artifact.path, sessionId: session.id, version: previewVersion }));
+			if (saved.truncated) throw new Error(t("artifacts.versionTooLargeToCopy"));
+			return saved.content;
+		}
+		const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl ?? cloudFileUrl, t("files.error.loadArtifact"), Boolean(session.cloud)));
+		if (detail.binary) throw new Error(t("artifacts.notText"));
+		return detail.contentTruncated ? readIssueContent() : detail.content;
+	};
 	const copy = async () => {
 		open.reset();
 		setCopyError("");
 		try {
-			const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl ?? cloudFileUrl, t("files.error.loadArtifact"), Boolean(session.cloud)));
-			// A cloud file is known to be text only once it is read.
-			if (session.cloud && detail.binary) throw new Error(t("artifacts.notText"));
-			await aoBridge.clipboard.writeText(detail.content);
+			await aoBridge.clipboard.writeText(await readShownText());
 		} catch (error) {
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
@@ -359,14 +379,14 @@ export function ArtifactActionsMenu({
 			{!sidebar || local || session.cloud ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 				{iconOnly ? (
 					canShare && share ? (
-						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen}>
+						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen} revision={artifact.updatedAt}>
 							<span className="inline-flex">{menuTrigger}</span>
 						</ShareArtifactMenuPopover>
 					) : <span className="inline-flex">{menuTrigger}</span>
 				) : menuTrigger}
 				<DropdownMenuContent
 					align={iconOnly ? "end" : "start"}
-					className="min-w-44"
+					className="min-w-menu-trigger"
 					data-browser-native-overlay="true"
 					// Focus goes to the share panel, not back to the trigger, which would close it.
 					onCloseAutoFocus={(event) => {

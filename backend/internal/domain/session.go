@@ -30,9 +30,6 @@ type SessionKind string
 const (
 	KindWorker       SessionKind = "worker"
 	KindOrchestrator SessionKind = "orchestrator"
-	// KindBot is a bot's long-lived home session. It is separate from
-	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
-	KindBot SessionKind = "bot"
 	// KindSubagent is a helper another session started. It is a chat, is left
 	// out of session lists, and ends with its parent.
 	KindSubagent SessionKind = "subagent"
@@ -106,11 +103,9 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
-// RequestedOutputOnboarding marks the standalone chat a new user starts by
-// typing in the desktop's first-run chat. Its deliverable is an answer about
-// Orchestrator and, at most, a first project: the worker prompt is replaced by
-// the onboarding guide (session_manager/onboarding_prompt.go).
-const RequestedOutputOnboarding RequestedOutput = "onboarding"
+// RequestedOutputLegacyOnboarding is stored on sessions from the removed
+// first-run onboarding chat. Read-only: Valid rejects it for new spawns.
+const RequestedOutputLegacyOnboarding RequestedOutput = "onboarding"
 
 // RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
 // routine. It is hidden from the user, reports to the orchestrator, and is
@@ -119,7 +114,7 @@ const RequestedOutputRoutine RequestedOutput = "routine"
 
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
-	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
+	return k == "" || k == RequestedOutputArtifact
 }
 
 // HasPR reports whether a session's output includes a claimed/observed PR.
@@ -146,17 +141,24 @@ const (
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
 
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
 	// ID is the artifact's identity, kept across renames. It is empty for a
 	// file AO does not track yet.
-	ID        string              `json:"id,omitempty"`
-	Path      string              `json:"path"`
-	Name      string              `json:"name"`
-	Kind      SessionArtifactKind `json:"kind" enum:"html,markdown,file"`
-	Size      int64               `json:"size"`
-	UpdatedAt time.Time           `json:"updatedAt"`
-	ShareURL  string              `json:"shareUrl,omitempty"`
+	ID          string              `json:"id,omitempty"`
+	DeleteToken string              `json:"deleteToken,omitempty"`
+	Path        string              `json:"path"`
+	Name        string              `json:"name"`
+	Kind        SessionArtifactKind `json:"kind" enum:"html,markdown,file"`
+	Size        int64               `json:"size"`
+	UpdatedAt   time.Time           `json:"updatedAt"`
+	ShareURL    string              `json:"shareUrl,omitempty"`
 	// ShareAccess is who ShareURL opens for, as the desktop last recorded it:
 	// restricted (invited people only) or anyone. Empty when not recorded.
 	ShareAccess string `json:"shareAccess,omitempty"`
@@ -168,17 +170,25 @@ type SessionArtifactFile struct {
 	PreviousPaths []string `json:"previousPaths,omitempty"`
 }
 
+// CountedArtifact binds a listed artifact ID to the file seen at its path.
+type CountedArtifact struct {
+	ID          string
+	DeleteToken string
+}
+
 // FileIdentity names a file on disk independently of its path: a rename keeps
 // it, while a copy or a newly written file gets another. Birth is the file's
-// creation time in nanoseconds, zero where the platform does not report it; a
-// file without one is never taken for a renamed file, because an inode number
-// alone is reused once its file is deleted.
+// creation time in nanoseconds, zero where the platform does not report it or
+// a rename can change it; a file with neither it nor a Generation is never taken
+// for a renamed file, because an inode number alone is reused once its file is
+// deleted.
 //
 // Linux birth times come from a coarse clock, so a file written right after
 // another is deleted can get both its inode and its birth time. There
 // Generation, the inode's generation number, tells them apart; where the file
 // system has none, ModTime does instead, and a file renamed and then modified
-// before AO next looks counts as a new file.
+// before AO next looks counts as a new file. On Windows Ino is the NTFS file
+// index, and Generation the part of it that counts its reuse.
 type FileIdentity struct {
 	Dev        uint64
 	Ino        uint64
@@ -189,15 +199,18 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
 // complete enough to tell.
 func (f FileIdentity) SameFile(other FileIdentity) bool {
-	return f.Ino != 0 && f.Birth != 0 && f == other
+	return f.Ino != 0 && (f.Birth != 0 || f.Generation != 0) && f == other
 }
 
 // SessionArtifactRecord is the stored identity of one tracked file or bundle
@@ -261,9 +274,11 @@ type SessionArtifactFileUpdate struct {
 }
 
 // SessionArtifactVersion is one immutable snapshot of a session artifact file.
+// It belongs to the artifact, whose path when it was read is Path.
 // Its content is the blob named by SHA256 in the session's version store;
 // ModTime is the file's observed modification time when it was captured.
 type SessionArtifactVersion struct {
+	ArtifactID  string
 	SessionID   SessionID
 	Path        string
 	Version     int64
@@ -328,6 +343,15 @@ type SessionImportSource struct {
 	HistoryThrough int64 `json:"historyThrough,omitempty"`
 }
 
+// CloudOrigin names the Cloud session that started a session on this computer.
+type CloudOrigin struct {
+	SessionID   string `json:"sessionId"`
+	Name        string `json:"name"`
+	ProjectName string `json:"projectName"`
+	// Walled means the owner had to allow the Cloud session first. AO Cloud reads it.
+	Walled bool `json:"walled"`
+}
+
 // SessionMetadata is the typed, off-status metadata for a session: operational
 // handles and seed inputs used by Session Manager and reaper.
 type SessionMetadata struct {
@@ -366,7 +390,7 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
-	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	// EngagedAt is when the session was last restored, had a manual desktop merge, or last took a person's steer, queued message, answer, or side-chat question.
 	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
@@ -470,28 +494,32 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
-	// BotID is set on every session a bot starts, including its home session.
-	// Bot sessions have no project.
-	BotID BotID `json:"botId,omitempty"`
-	// BotRepoID is which of the bot's repos the session works in. Empty for
-	// the home session, a scratch session, or after the repo was removed.
-	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
-	OwnerID         string    `json:"-"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them. On a subagent it marks a tab
+	// chat (IsTabChat).
+	StartedByUser bool `json:"-"`
+	// CloudOrigin is the Cloud session that started this one on this computer.
+	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
+	// BrowserTemporary opens this session's browser signed out, with its own data.
+	BrowserTemporary bool   `json:"browserTemporary,omitempty"`
+	OwnerID          string `json:"-"`
+	OwnerName        string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
 	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
-	ClientRequestID        string       `json:"-"`
-	ClientRequestHash      string       `json:"-"`
-	ClientRequestCommitted bool         `json:"-"`
-	IssueID                IssueID      `json:"issueId,omitempty"`
-	Kind                   SessionKind  `json:"kind"`
-	Harness                AgentHarness `json:"harness,omitempty"`
+	ClientRequestID        string `json:"-"`
+	ClientRequestHash      string `json:"-"`
+	ClientRequestCommitted bool   `json:"-"`
+	// FileIn is the folder a new session is filed in as its row is written, made then when it is new.
+	FileIn  *SessionFolder `json:"-"`
+	IssueID IssueID        `json:"issueId,omitempty"`
+	Kind    SessionKind    `json:"kind"`
+	Harness AgentHarness   `json:"harness,omitempty"`
 	// ReviewerHarness is this session's preferred reviewer. Empty delegates to
 	// the project configuration.
 	ReviewerHarness   ReviewerHarness `json:"reviewerHarness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`
@@ -699,15 +727,15 @@ type SessionProvisionStep struct {
 // still checks live provider work and view leases under its controller gate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
-		// Orchestrators and bot home sessions stay awake: workers report to them.
-		s.Kind != KindOrchestrator && s.Kind != KindBot &&
+		// Orchestrators stay awake: workers report to them.
+		s.Kind != KindOrchestrator &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
 }
 
-// LiveSubagent is an unarchived subagent's parent and state.
+// LiveSubagent is an unarchived subagent's parent and state. Tab chats are not listed.
 type LiveSubagent struct {
 	ID              SessionID
 	ParentSessionID SessionID
@@ -758,12 +786,25 @@ func (s SessionRecord) BorrowsWorkspace() bool {
 	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
 }
 
+// IsTabChat reports a chat the user opened in a tab beside its parent. It is
+// theirs: it never reports to its parent or shows in the parent's status.
+func (s SessionRecord) IsTabChat() bool {
+	return s.Kind == KindSubagent && s.StartedByUser
+}
+
 // RuntimeReleased reports that AO ended the current terminal launch on purpose
 // and kept the session stopped. That launch's runtime is gone by design, so its
 // death is not a crash; a resume starts a new launch, which this never covers.
 func (s SessionRecord) RuntimeReleased() bool {
 	launch := s.Metadata.RuntimeLaunchID
 	return s.Activity.State == ActivityExited && launch != "" && s.Metadata.RuntimeReleasedLaunchID == launch
+}
+
+// MidTurnForMergeArchive distinguishes a finished turn from an unanswered prompt.
+func (r SessionRecord) MidTurnForMergeArchive() bool {
+	return r.Activity.State == ActivityActive || r.Activity.State == ActivityBlocked ||
+		(r.Activity.State == ActivityWaitingInput &&
+			r.Metadata.ConversationCheckpointState == ConversationCheckpointPrompt && !r.Metadata.ConversationCheckpointUnsettled)
 }
 
 // SessionControllerOwner is the durable identity of the process/controller

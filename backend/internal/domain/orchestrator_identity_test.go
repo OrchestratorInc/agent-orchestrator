@@ -36,3 +36,19 @@ func TestOrchestratorIdentityLimitsSharedWithCloud(t *testing.T) {
 		})
 	}
 }
+
+func TestPRWatchMax(t *testing.T) {
+	for _, c := range []struct{ set, want int }{{0, DefaultPRWatchLimit}, {12, 12}, {MaxWatchedPRs, MaxWatchedPRs}, {MaxWatchedPRs + 9, MaxWatchedPRs}} {
+		if got := (OrchestratorIdentity{PRWatchLimit: c.set}).PRWatchMax(); got != c.want {
+			t.Errorf("PRWatchMax(%d) = %d, want %d", c.set, got, c.want)
+		}
+	}
+	if (OrchestratorIdentity{PRWatchLimit: MaxWatchedPRs + 1}).Validate() == nil {
+		t.Error("a limit over the computer's cap was valid")
+	}
+	i := OrchestratorIdentity{Objective: "a", PRWatch: true, PRWatchLimit: 20}
+	i.SetObjective("b")
+	if i.PRWatchLimit != 0 || i.PRWatch {
+		t.Errorf("a new objective kept the old limit: %+v", i)
+	}
+}

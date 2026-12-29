@@ -41,6 +41,19 @@ describe("content operations", () => {
 		expect(input.value).toBe("old!");
 	});
 
+	it.each(["fill", "type"])("rejects %s on a read-only field without changing it", (op) => {
+		const input = document.getElementById("email") as HTMLInputElement;
+		input.readOnly = true;
+		const changed = vi.fn();
+		input.addEventListener("input", changed);
+		input.addEventListener("change", changed);
+		expect(() => handleContentRequest(document, registry, request(op, { ref: refFor("Email"), text: "new" }))).toThrow(
+			expect.objectContaining({ code: "ELEMENT_NOT_EDITABLE" }),
+		);
+		expect(input.value).toBe("old");
+		expect(changed).not.toHaveBeenCalled();
+	});
+
 	it.each([["email", "me@example.test"], ["number", "123"]])("types into %s fields and emits input", (type, text) => {
 		const input = document.getElementById("email") as HTMLInputElement;
 		input.type = type;

@@ -31,9 +31,9 @@ describe("PR feedback sent with the user's message", () => {
 			/>,
 		);
 		const typed = screen.getByText("please also bump the version");
-		const rows = screen.getAllByTestId("pull-request-event");
+		const rows = screen.getAllByTestId("pull-request-feedback");
 		expect(rows).toHaveLength(1);
-		expect(rows[0]).toHaveTextContent("2 review comments on #5");
+		expect(rows[0]).toHaveTextContent("2 comments from alice on #5");
 		expect(typed.compareDocumentPosition(rows[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 });

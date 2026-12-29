@@ -105,7 +105,7 @@ func run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 		return Relay(ctx, in, out, target, authorization)
 	}
 	daemon := NewDaemonClient()
-	s := newServer(daemon, version)
+	s := newServer(daemon, SessionConfigFromEnv(), version)
 	var reports sync.WaitGroup
 	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
 	defer reports.Wait()
@@ -155,7 +155,10 @@ func Launch(ctx context.Context, in io.Reader, out, errOut io.Writer, target, au
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-	return errors.WithStack(cmd.Run())
+	if err = cmd.Run(); err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return errors.WithStack(err)
 }
 
 // Relay passes MCP messages from in to the HTTP tool server at target and writes its answers on out, until in ends.

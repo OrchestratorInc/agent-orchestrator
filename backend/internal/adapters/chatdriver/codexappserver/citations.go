@@ -77,7 +77,7 @@ func (f *citationFormatter) observeNotification(n notification, defaultThreadID 
 }
 
 func (f *citationFormatter) observeItem(threadID, turnID string, item codexproto.ThreadItem) {
-	if item.Type != itemWebSearch || len(item.Results) == 0 {
+	if item.Type != codexproto.ThreadItemTypeWebSearch || len(item.Results) == 0 {
 		return
 	}
 	key := citationTurnKey{threadID: threadID, turnID: turnID}

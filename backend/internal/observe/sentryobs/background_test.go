@@ -175,6 +175,10 @@ func TestFaultCodesAreTitledAndTimeoutsDetected(t *testing.T) {
 			t.Fatalf("expected state %s registered as a fault", code)
 		}
 	}
+	if !IsFault("UNSUPPORTED_EFFORT", errors.New("unsupported model effort")) ||
+		IsFault("UNSUPPORTED_EFFORT", fmt.Errorf("refused: %w", ErrCallerInput)) {
+		t.Fatal("IsFault did not separate a daemon fault from refused caller input")
+	}
 	if !IsServerTimeout(http.StatusServiceUnavailable, fmt.Errorf("git: %w", context.DeadlineExceeded)) ||
 		IsServerTimeout(http.StatusServiceUnavailable, errors.New("database is locked")) ||
 		IsServerTimeout(http.StatusInternalServerError, context.DeadlineExceeded) {

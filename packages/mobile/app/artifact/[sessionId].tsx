@@ -1,7 +1,10 @@
+import { InlineBanner } from "../../lib/InlineBanner";
+import { LoadingState } from "../../lib/LoadingState";
+import { Image as ExpoImage } from "expo-image";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, ActivityIndicator, FlatList, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { AccessibilityInfo, FlatList, Image, Keyboard, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { ArtifactTextTooLargeError } from "../../lib/api";
@@ -32,18 +35,20 @@ import { sourceKey, useRetryAfterVerified, useVerifiedFor, useVerifiedOnMount } 
 import { findHost } from "../../lib/hosts";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { Feather } from "../../lib/icons";
+import { imageDecodeMultiplier, previewDecodesAtViewSize } from "../../lib/imageDecode";
 import { imageSourceForPlatform } from "../../lib/imageSource";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { MermaidDiagram } from "../../lib/MermaidDiagram";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { ToastHost } from "../../lib/Toast";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { toolbarIcon } from "../../lib/toolbarIcon";
-import { font, fontScaleCap, iconSize, radius, space, type } from "../../lib/tokens";
+import { font, fontScaleCap, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
-import { useInlinedArtifactPage } from "../../lib/useInlinedArtifactPage";
+import { localPageFile, useLocalArtifactPage } from "../../lib/artifactPageFolder";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
 import { ViewModeControl, type ViewMode } from "../../lib/view-mode-control";
 import { ARTIFACT_MEDIA_PLAYBACK, artifactMediaActiveScript, artifactMediaGateScript } from "../../lib/artifactMediaPlayback";
@@ -91,12 +96,12 @@ function ArtifactViewerContent() {
 	const path = String(rawPath ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const app = useApp();
-	const { currentHostId } = app;
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
-	const t = useTheme();
+	const machine = !backend && !cloud ? appMachine : "ok";
 	const styles = useThemedStyles(makeStyles);
 	const { artifacts, loading } = useSessionArtifacts(hostMatches ? sessionId : "", backend);
 	// A listed file's modified time, so a document's regenerated image is not served from cache.
@@ -256,10 +261,9 @@ function ArtifactViewerContent() {
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifact unavailable" message={unavailable} /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
-	const machine = !backend && !cloud ? machineState(app) : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="The artifact loads once the app reconnects." /></View>;
-	if (!backend || (!artifacts && loading)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="The artifact loads once the app reconnects." /></View>;
+	if (!backend || (!artifacts && loading)) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	if (!artifact || !pages) {
 		// A file the session does not list (a worker report's link): media, a PDF,
 		// an image or a binary file gets its own viewer; anything else opens as
@@ -519,7 +523,7 @@ function StripPreview({ backend, sessionId, artifact, failed, visible, versionOf
 	const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;
 	const verified = useVerifiedOnMount(backend);
 	const previewing = verified && !wanted && hasContentThumbnail(artifact) && !failed;
-	if (picture) return <Image accessibilityIgnoresInvertColors source={imageSourceForPlatform(picture)} resizeMode="cover" onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
+	if (picture) return <ExpoImage accessibilityIgnoresInvertColors source={picture} contentFit="cover" cachePolicy="memory-disk" enforceEarlyResizing={previewDecodesAtViewSize(artifact.size)} recyclingKey={picture.uri} onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
 	if (previewing) return <ArtifactThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} versionOf={versionOf} onFailed={() => onFailed(artifact.path, artifact.updatedAt)} />;
 	return <Feather name={visual.icon} size={18} color={visual.color} />;
 }
@@ -539,7 +543,6 @@ function PagerTitle({ title, position, actions }: { title: string; position: str
 
 const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, active, versionOf, onAsk }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; active: boolean; versionOf: (path: string) => string | undefined; onAsk: (quote?: string) => void }) {
 	const styles = useThemedStyles(makeStyles);
-	const t = useTheme();
 	// Only the page on screen opens a comment. Checked when asked, not passed as
 	// a new handler, so a long document is not drawn again each time it moves
 	// on or off screen.
@@ -556,13 +559,13 @@ const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, 
 	// when it checks for a verified connection, not when the page mounted; this
 	// page then builds the stream again from the verified connection.
 	const playable = useVerifiedFor(backend, active && (kind === "video" || kind === "audio") ? "play" : null);
-	if (!verified) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!verified) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	const source = backend.webSource(sessionId, artifact.path);
 	if (!source) return <Unavailable title="This artifact can't be opened" message="Its path isn't one the phone can request." />;
 	const file = { sessionId, path: artifact.path };
 	switch (kind) {
 		case "html":
-			return <ArtifactWeb backend={backend} file={file} version={artifact.updatedAt} page={file} active={active} />;
+			return <ArtifactWeb backend={backend} file={file} version={artifact.updatedAt} page={file} active={active} versionOf={versionOf} />;
 		case "svg":
 			return <ArtifactWeb backend={backend} file={file} version={artifact.updatedAt} />;
 		case "video":
@@ -602,7 +605,8 @@ function NoPreview({ artifact, cloud }: { artifact: Pick<SessionArtifact, "path"
  * for a Cloud session, which has no machine, from its artifacts in the app.
  */
 function useOpenOnMachineHint(cloud: boolean): string {
-	const { currentHostId, hostStates } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const fallbackHostName = useAppSelector((state) => state.hostStates.find((item) => item.hostId === currentHostId)?.name);
 	const [host, setHost] = useState<{ id: string; name: string; platform: string }>();
 	useEffect(() => {
 		if (cloud || !currentHostId) return;
@@ -614,7 +618,7 @@ function useOpenOnMachineHint(cloud: boolean): string {
 	}, [cloud, currentHostId]);
 	if (cloud) return OPEN_CLOUD_FILE_HINT;
 	const saved = host?.id === currentHostId ? host : undefined;
-	const name = saved?.name || hostStates.find((state) => state.hostId === currentHostId)?.name;
+	const name = saved?.name || fallbackHostName;
 	return openOnMachineHint(name, saved?.platform);
 }
 
@@ -625,7 +629,6 @@ function useOpenOnMachineHint(cloud: boolean): string {
  * Cloud's), the file opens as a page, as before.
  */
 function UnlistedSized({ backend, sessionId, artifact, versionOf }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; versionOf: (path: string) => string | undefined }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const key = `${sessionId}|${artifact.path}|${artifact.updatedAt}`;
 	const [size, setSize] = useState<{ key: string; bytes?: number }>();
@@ -640,7 +643,7 @@ function UnlistedSized({ backend, sessionId, artifact, versionOf }: { backend: A
 			.catch(() => { if (!controller.signal.aborted) setSize({ key }); });
 		return () => controller.abort();
 	}, [artifact.path, backend, key, sessionId]);
-	if (size?.key !== key) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (size?.key !== key) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	if (size.bytes === undefined) {
 		const source = backend.webSource(sessionId, artifact.path);
 		return source ? <ArtifactWeb backend={backend} file={{ sessionId, path: artifact.path }} version="" /> : <Unavailable title="This artifact can't be opened" message="Its path isn't one the phone can request." />;
@@ -655,7 +658,6 @@ function UnlistedSized({ backend, sessionId, artifact, versionOf }: { backend: A
  * cannot read a file's start (Cloud) opens it as a page.
  */
 function LargeArtifact({ backend, sessionId, artifact }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const key = `${sessionId}|${artifact.path}|${artifact.updatedAt}`;
 	const [probe, setProbe] = useState<{ key: string; binary: boolean }>();
@@ -671,22 +673,30 @@ function LargeArtifact({ backend, sessionId, artifact }: { backend: ArtifactsBac
 			.catch(() => { if (!controller.signal.aborted) setProbe({ key, binary: false }); });
 		return () => controller.abort();
 	}, [artifact.path, backend, key, sessionId]);
-	if (probe?.key !== key) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (probe?.key !== key) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	if (probe.binary) return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 	return <ArtifactWeb backend={backend} file={{ sessionId, path: artifact.path }} version={artifact.updatedAt} />;
 }
 
-function ArtifactWeb({ backend, file, version, page, active = true }: {
+/** A page loaded from its folder on the phone may navigate within that folder, and to the web. */
+const LOCAL_PAGE_ORIGINS = ["http://*", "https://*", "file://*"];
+/** A folder's URI ending in a slash, so a folder named after it with more on the end (a page built beside it) does not match. */
+const folderPrefix = (folder: string) => folder.endsWith("/") ? folder : `${folder}/`;
+
+const noVersion = () => undefined;
+
+function ArtifactWeb({ backend, file, version, page, active = true, versionOf = noVersion }: {
 	backend: ArtifactsBackend;
 	/** The file the web view loads by itself, from its source on the live connection. */
 	file: { sessionId: string; path: string };
 	version: string;
-	/** An HTML page, loaded with the files it links inlined. */
+	/** An HTML page, loaded from the phone with the files it links kept beside it. */
 	page?: { sessionId: string; path: string };
 	/** The pager's page on screen; a neighbour's media is held until it is shown. */
 	active?: boolean;
+	/** A listed file's modified time, so a page whose image the agent rewrote is built again. */
+	versionOf?: (path: string) => string | undefined;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const web = useRef<WebView>(null);
 	const [error, setError] = useState<string>();
@@ -702,22 +712,27 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 	const [attempt, setAttempt] = useState(0);
 	// Bound to this file: a link to another file reuses this view, and a Retry
 	// still waiting must not reload (and scroll back up) that file's page.
+	const [waiting, setWaiting] = useState<Promise<void>>();
+	useEffect(() => setWaiting(undefined), [backend, file.sessionId, file.path]);
 	const retryAfterVerified = useRetryAfterVerified(backend, `${file.sessionId}\n${file.path}`);
-	// A machine's page is drawn with the files it links inlined. Cloud's loads
-	// from its signed address, as the desktop frames it: that keeps the control
-	// plane's sandbox on it, and its own links work.
-	const inline = Boolean(page) && !backend.cloud;
-	const inlined = useInlinedArtifactPage({ enabled: inline, backend, sessionId: page?.sessionId ?? "", path: page?.path ?? "", version });
-	// An inlined page carries AO's theme bootstrap; it takes the app's live theme, as a chat frame does.
+	// A machine's page is drawn from a folder on the phone, with the files it
+	// links copied beside it (artifactPageFolder.ts). Cloud's loads from its
+	// signed address, as the desktop frames it: that keeps the control plane's
+	// sandbox on it, and its own links work.
+	const local = Boolean(page) && !backend.cloud;
+	const kept = useLocalArtifactPage({ enabled: local, backend, sessionId: page?.sessionId ?? "", path: page?.path ?? "", version, versionOf, attempt });
+	// A kept page carries AO's theme bootstrap; it takes the app's live theme, as a chat frame does.
 	const theme = useRenderTheme();
 	const themeRef = useRef(theme);
 	themeRef.current = theme;
-	// Written in for first paint (a page from memory has no theme fragment); a change is posted.
-	const html = useMemo(() => inlined.html && withRenderTheme(inlined.html, themeRef.current), [inlined.html]);
+	// Written in for first paint (a page from the phone has no theme fragment); a change is posted.
+	// No file (the OS cleared the cache under it): the page opens from its URL, and Retry builds it again.
+	const pageFile = useMemo(() => kept.page && localPageFile(kept.page, withRenderTheme(kept.page.html, themeRef.current)), [kept.page]);
+	const folder = pageFile ? kept.page?.folder : undefined;
 	const loaded = useRef(false);
 	useEffect(() => {
-		if (inlined.html && loaded.current) web.current?.injectJavaScript(renderThemeScript(theme));
-	}, [inlined.html, theme]);
+		if (pageFile && loaded.current) web.current?.injectJavaScript(renderThemeScript(theme));
+	}, [pageFile, theme]);
 	// An HTML page plays its media inline, and a neighbour in the pager holds it
 	// (see artifactMediaGateScript) without reloading, so its scroll and form
 	// state stay. The gate is written for the page as it is now, so a view
@@ -732,8 +747,8 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 	// says so and offers Retry rather than renewing forever.
 	const renewed = useRef(false);
 	useEffect(() => { renewed.current = false; }, [version]);
-	// Inlining failed: the page still opens from its URL.
-	if (!source || !verified || (inline && !inlined.html && !inlined.failed)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	// Building the page failed: it still opens from its URL.
+	if (!source || !verified || (local && !kept.page && !kept.failed)) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	return (
 		<View style={styles.screen}>
 			<WebView
@@ -742,14 +757,24 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 				// The relaxed policy covers the page's frames too, so the gate goes into each.
 				injectedJavaScriptBeforeContentLoadedForMainFrameOnly={!pageView}
 				// A new version of the file reloads the page, and so does Retry.
-				key={`${version}|${inlined.html ? "inline" : "url"}|${attempt}`}
+				key={`${version}|${pageFile ? "local" : "url"}|${attempt}`}
 				ref={web}
-				// Inlined, the page loads from memory with no origin: it needs no
-				// cookie, and it cannot reach the daemon.
-				source={html ? { html } : source}
+				// From its folder on the phone, the page needs no cookie and cannot
+				// reach the daemon. iOS grants it that folder alone. Android's file
+				// access is on for this page, which covers every load it makes: an
+				// <img> or frame could show another of the app's files, though its
+				// scripts still cannot read any file (file URLs stay off). Neither
+				// can navigate to a file outside the folder.
+				source={pageFile ? { uri: pageFile } : source}
+				{...(folder ? {
+					allowFileAccess: true,
+					allowingReadAccessToURL: folder,
+					originWhitelist: LOCAL_PAGE_ORIGINS,
+					onShouldStartLoadWithRequest: (request: { url: string }) => !request.url.startsWith("file:") || request.url.startsWith(folderPrefix(folder)),
+				} : undefined)}
 				// Cloud's page is as the agent wrote it, with no theme: on white, as
 				// a browser (and the desktop's frame) shows it.
-				style={[styles.web, backend.cloud && !html && styles.paper]}
+				style={[styles.web, backend.cloud && !pageFile && styles.paper]}
 				// Under the clear glass bar, the page scrolls on beneath it.
 				contentInsetAdjustmentBehavior="automatic"
 				// Android: the page keeps its own drags (panning a wide or zoomed page, a
@@ -757,11 +782,11 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 				// then left through the strip. iOS hands the gesture over natively.
 				nestedScrollEnabled
 				startInLoadingState
-				renderLoading={() => <View style={styles.webLoading}><ActivityIndicator color={t.accent} /></View>}
+				renderLoading={() => <View style={styles.webLoading}><LoadingState label="Loading artifact" /></View>}
 				onLoadStart={() => setError(undefined)}
 				onLoadEnd={() => {
 					loaded.current = true;
-					if (inlined.html) web.current?.injectJavaScript(renderThemeScript(theme));
+					if (pageFile) web.current?.injectJavaScript(renderThemeScript(theme));
 					// A change while the page was loading was posted before the gate could take it.
 					if (pageView) web.current?.injectJavaScript(artifactMediaActiveScript(active));
 				}}
@@ -773,24 +798,39 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 						backend.renew();
 						return;
 					}
-					setError(status === 404 ? (backend.cloud ? "This file is no longer in the session's artifacts." : "The worker no longer has this file.") : backend.cloud ? "This artifact didn't load. Retry." : "This artifact didn't load. Retry, or check it on that machine.");
+					setError(status === 404 ? (backend.cloud ? "This file is no longer in the session's artifacts." : "The worker no longer has this file.") : backend.cloud ? "This artifact didn't load." : "This artifact didn't load. Check it on that machine.");
 				}}
 				onError={(event) => setError(event.nativeEvent.description || "This artifact didn't load.")}
+				// The page's own process stopped (most often out of memory): say so,
+				// with Retry, rather than leave a blank page. The app itself stays up.
+				onRenderProcessGone={() => setError("This page stopped. It may be too large for the phone.")}
+				onContentProcessDidTerminate={() => setError("This page stopped. It may be too large for the phone.")}
 			/>
 			{error ? (
-				<View accessibilityRole="alert" style={styles.webError}>
-					<Feather name="alert-triangle" size={iconSize.sm} color={t.red} />
-					<Text style={styles.webErrorText}>{error}</Text>
-					<Pressable onPress={() => {
-						renewed.current = false;
-						// Not a reload of the address on screen: once verified, the page is
-						// built again from the address the machine answered on. The error
-						// and its Retry stay up until then, since nothing reloads before.
-						retryAfterVerified(() => {
-							setError(undefined);
-							setAttempt((n) => n + 1);
-						});
-					}}><Text style={styles.retryText}>Retry</Text></Pressable>
+				<View style={styles.webError}>
+					<InlineBanner
+						accessibilityRole="alert"
+						tone="danger"
+						icon="fileText"
+						title="Couldn't open this page"
+						body={error}
+						action="Retry"
+						progress={waiting ? "Reopening page…" : undefined}
+						onPress={waiting ? undefined : () => {
+							renewed.current = false;
+							// Not a reload of the address on screen: once verified, the page is
+							// built again from the address the machine answered on. The error
+							// and its Retry stay up until then, since nothing reloads before.
+							const pending = retryAfterVerified(() => {
+								setError(undefined);
+								setAttempt((n) => n + 1);
+							});
+							if (pending) {
+								setWaiting(pending);
+								void pending.finally(() => setWaiting((current) => current === pending ? undefined : current));
+							}
+						}}
+					/>
 				</View>
 			) : null}
 		</View>
@@ -818,7 +858,6 @@ const MAX_CACHED_IMAGE_BYTES = 25 * 1024 * 1024;
  */
 function ArtifactImage({ backend, sessionId, artifact, source }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource }) {
 	const styles = useThemedStyles(makeStyles);
-	const t = useTheme();
 	const [failed, setFailed] = useState(false);
 	const entry = useMemo(() => artifactCacheEntry(backend.key, sessionId, artifact.path, artifact.updatedAt), [artifact.path, artifact.updatedAt, backend.key, sessionId]);
 	// Only a listed size is trusted: an unlisted file says 0 (unknown), and could be
@@ -840,6 +879,8 @@ function ArtifactImage({ backend, sessionId, artifact, source }: { backend: Arti
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [entry, settled]);
 	const [ratio, setRatio] = useState(() => imageRatios.get(source.uri) ?? 1);
+	// The size the image is drawn at: Android decodes it near that size (see imageDecode.ts).
+	const [drawn, setDrawn] = useState<{ width: number; height: number }>();
 	const shownUri = current.uri ?? (current.network ? source.uri : undefined);
 	useEffect(() => {
 		if (!shownUri) return;
@@ -860,7 +901,7 @@ function ArtifactImage({ backend, sessionId, artifact, source }: { backend: Arti
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [shownUri, source.uri]);
 	if (failed) return <Unavailable title="This image didn't load" message="The phone may not support its format. Open it on the machine instead." />;
-	if (!shownUri) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!shownUri) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	return (
 		<ScrollView style={styles.screen} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.imageContent} maximumZoomScale={4} minimumZoomScale={1} centerContent>
 			<Image
@@ -868,6 +909,15 @@ function ArtifactImage({ backend, sessionId, artifact, source }: { backend: Arti
 				accessibilityLabel={artifact.name}
 				accessibilityIgnoresInvertColors
 				resizeMode="contain"
+				// Android: decoded near the size it is drawn, whether it comes from the
+				// phone or the machine, never whole: a large screenshot decoded whole
+				// is more than Android will draw, and the app closed. iOS already does.
+				resizeMethod="resize"
+				resizeMultiplier={drawn ? imageDecodeMultiplier(drawn.width, drawn.height, PixelRatio.get()) : 1}
+				onLayout={(event: LayoutChangeEvent) => {
+					const { width, height } = event.nativeEvent.layout;
+					setDrawn((previous) => previous?.width === width && previous.height === height ? previous : { width, height });
+				}}
 				onError={() => {
 					// A copy that cannot be drawn (cut or corrupt) goes, and the machine's is tried.
 					if (current.uri) {
@@ -889,7 +939,6 @@ type TextKind = "markdown" | "text" | "table" | "diagram";
 
 function ArtifactText({ backend, sessionId, artifact, kind, versionOf, onAsk }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; kind: TextKind; versionOf: (path: string) => string | undefined; onAsk: (quote: string) => void }) {
 	const glassInset = useGlassBarInset();
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// Re-read whenever the poll reports a newer version of the file.
 	const key = `${sessionId}|${artifact.path}|${artifact.updatedAt}`;
@@ -917,8 +966,8 @@ function ArtifactText({ backend, sessionId, artifact, kind, versionOf, onAsk }: 
 		if (backend.webSource(sessionId, artifact.path)) return <LargeArtifact backend={backend} sessionId={sessionId} artifact={artifact} />;
 	}
 	if (text === undefined) {
-		if (state?.key === key && state.error) return <Unavailable title="Couldn't load the artifact" message={state.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
-		return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+		if (state?.key === key && state.error) return <Unavailable title="Couldn't load the artifact" message={state.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setState(null); setAttempt((n) => n + 1); }} />} />;
+		return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
 	}
 	if (looksBinary(text)) return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 	// A long file shows its start: a text view is laid out whole, on Android on the UI thread.
@@ -986,16 +1035,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	web: { flex: 1, backgroundColor: t.bgBase },
 	paper: { backgroundColor: "#ffffff" },
 	webLoading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
-	webError: { position: "absolute", left: 12, right: 12, bottom: 16, minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: 12, borderCurve: "continuous", borderWidth: 1, borderColor: t.tintRed, backgroundColor: t.bgElevated, paddingHorizontal: space.md, paddingVertical: space.sm },
-	webErrorText: { fontFamily: "Geist_400Regular", flex: 1, color: t.textSecondary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	retryText: { fontFamily: "Geist_600SemiBold", color: t.accent, fontSize: type.caption1.fontSize, fontWeight: "600" },
+	webError: { position: "absolute", left: space.xs, right: space.xs, bottom: space.lg },
 	imageContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: space.lg },
 	image: { width: "100%" },
 	document: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	code: { padding: space.lg, paddingBottom: space.xxxl },
 	codeText: { fontFamily: t.fontMono, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	truncated: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.tintAmber },
-	truncatedText: { fontFamily: "Geist_400Regular", color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	truncatedText: { fontFamily: font.regular, color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	notice: { position: "absolute", top: space.md, alignSelf: "center", backgroundColor: t.bgElevated, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, paddingHorizontal: space.lg, paddingVertical: space.sm },
 	noticeText: { fontFamily: font.medium, fontSize: type.footnote.fontSize, color: t.textPrimary },
 });

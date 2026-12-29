@@ -200,16 +200,17 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 			) : (
 				<>
 					<Button
+						loading={startLogin.isPending} loadingLabel={t("startup.githubLoginStarting")}
 						type="button"
 						variant="primary"
 						className="w-full"
-						disabled={startLogin.isPending || (loginRunning && !loginEnded)}
+						disabled={loginRunning && !loginEnded}
 						onClick={() => {
 							if (loginEnded && terminal) closeTerminal(terminal.handleId, { onSuccess: () => { terminalQuery.clear(); setTerminalState("idle"); signIn(); } });
 							else signIn();
 						}}
 					>
-						{startLogin.isPending ? t("startup.githubLoginStarting") : loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
+						{loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
 					</Button>
 					{startLogin.isError ? <p className="text-xs text-destructive" role="alert">{startLogin.error.message}</p> : null}
 					{terminal ? (
@@ -342,7 +343,7 @@ export function FirstRunImport({
 						<p className="min-w-0 text-pretty text-control leading-5 text-foreground">
 							{preview.isPending
 								? t("sessionImport.reading")
-								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel)) })}
+								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id))) })}
 						</p>
 					</div>
 				</div>

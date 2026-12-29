@@ -396,7 +396,8 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		Short: "Create, select, or close a browser tab",
 		Args:  noArgs,
 	}
-	tabCmd.AddCommand(&cobra.Command{
+	var tabNewShow bool
+	tabNew := &cobra.Command{
 		Use:   "new [url]",
 		Short: "Open a new tab, optionally navigating to a URL",
 		Args:  atMostOneArg,
@@ -405,17 +406,30 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			if len(args) == 1 {
 				actionArgs["url"] = args[0]
 			}
+			if tabNewShow {
+				actionArgs["show"] = true
+			}
 			return ctx.runBrowserAction(cmd, "tab-new", actionArgs, jsonOutput)
 		},
-	})
-	tabCmd.AddCommand(&cobra.Command{
+	}
+	tabNew.Flags().BoolVar(&tabNewShow, "show", false, "also bring the new tab to the front of the Browser panel")
+	tabCmd.AddCommand(tabNew)
+
+	var tabSelectShow bool
+	tabSelect := &cobra.Command{
 		Use:   "select <tab-id>",
 		Short: "Make a browser tab active",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "tab-select", map[string]any{"tabId": args[0]}, jsonOutput)
+			actionArgs := map[string]any{"tabId": args[0]}
+			if tabSelectShow {
+				actionArgs["show"] = true
+			}
+			return ctx.runBrowserAction(cmd, "tab-select", actionArgs, jsonOutput)
 		},
-	})
+	}
+	tabSelect.Flags().BoolVar(&tabSelectShow, "show", false, "also switch the Browser panel to this tab")
+	tabCmd.AddCommand(tabSelect)
 	tabCmd.AddCommand(&cobra.Command{
 		Use:   "close [tab-id]",
 		Short: "Close a browser tab, defaulting to the active tab",
@@ -886,6 +900,8 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No browser tabs.")
 			return err
 		}
+		activeTabID, _ := result["activeTabId"].(string)
+		panelTabID, _ := result["panelTabId"].(string)
 		var output strings.Builder
 		for _, raw := range tabs {
 			tab, _ := raw.(map[string]any)
@@ -896,7 +912,11 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 			if active, _ := tab["active"].(bool); active {
 				marker = "*"
 			}
-			if _, err := fmt.Fprintf(&output, "%s %s\t%s\t%s\n", marker, id, title, currentURL); err != nil {
+			panelNote := ""
+			if panelTabID != "" && id == panelTabID && panelTabID != activeTabID {
+				panelNote = "\t(panel)"
+			}
+			if _, err := fmt.Fprintf(&output, "%s %s\t%s\t%s%s\n", marker, id, title, currentURL, panelNote); err != nil {
 				return err
 			}
 		}
@@ -905,6 +925,16 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 			browserUntrustedText(strings.TrimSuffix(output.String(), "\n")),
 		)
 		return err
+	}
+	if action == "tab-new" || action == "tab-select" {
+		if id, ok := result["id"].(string); ok && id != "" {
+			if currentURL, ok := result["url"].(string); ok && currentURL != "" {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Tab %s\n%s\n", id, browserUntrustedText(currentURL))
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Tab %s\n", id)
+			return err
+		}
 	}
 	if strings.HasPrefix(action, "network-") {
 		return writeBrowserNetworkResult(cmd, action, result)

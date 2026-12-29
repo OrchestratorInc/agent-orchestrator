@@ -44,9 +44,11 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
 		useRouter: () => router,
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
+		useIsFocused: () => true,
 	};
 });
 vi.mock("react-native", () => ({
+	Text: "Text",
 	Alert: { alert: fixtures.alert }, Linking: { openURL: vi.fn(async () => {}) },
 	Platform: fixtures.platform, StyleSheet: { create: (styles: object) => styles }, View: "View",
 }));
@@ -79,6 +81,7 @@ vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuil
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
+vi.mock("expo-linking", () => ({}));
 vi.mock("expo-updates", () => ({ isEnabled: false, updateId: null, channel: null, runtimeVersion: "1", useUpdates: () => ({}) }));
 vi.mock("./account", async () => {
 	const React = await import("react");

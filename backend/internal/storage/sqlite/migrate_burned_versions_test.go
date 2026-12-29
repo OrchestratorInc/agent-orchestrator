@@ -353,8 +353,50 @@ var shippedMigrations = map[int64]string{
 	20261214200600000: "20261214200600000_orchestrator_routine_missed.sql",
 	20261215065337461: "20261215065337461_reviewer_workspace_checkout.sql",
 	20261215102110633: "20261215102110633_orchestrator_wake_outcomes.sql",
+	20261215114559574: "20261215114559574_session_reads.sql",
+	20261215125113438: "20261215125113438_session_reads_cdc.sql",
 	20261216132855659: "20261216132855659_retire_browser_approval_notifications.sql",
 	20261216135312664: "20261216135312664_session_engaged_at.sql",
+	20261217141834809: "20261217141834809_orchestrator_digest_item_detail.sql",
+	20261217160000000: "20261217160000000_orchestrator_blocked_reports.sql",
+	20261217205044000: "20261217205044000_read_resolved_notifications.sql",
+	20261218190633118: "20261218190633118_agent_accounts_opencode.sql",
+	20261219043000000: "20261219043000000_conversation_replaced_approval_mode.sql",
+	20261219163000000: "20261219163000000_turn_finished_notifications.sql",
+	20261219170000000: "20261219170000000_notifications_revamp.sql",
+	20261219190000000: "20261219190000000_orchestrator_notifications.sql",
+	20261219200000000: "20261219200000000_pr_facts_covering_indexes.sql",
+	20261219210000000: "20261219210000000_drop_bots.sql",
+	20261220024236444: "20261220024236444_conversation_turn_model.sql",
+	20261220092013000: "20261220092013000_session_started_by_user.sql",
+	20261220140754261: "20261220140754261_orchestrator_pr_watches.sql",
+	20261220211156101: "20261220211156101_conversation_message_delta_cdc.sql",
+	20261220215437495: "20261220215437495_review_surface_and_config_cdc.sql",
+	20261221090000000: "20261221090000000_standalone_default.sql",
+	20261221150535087: "20261221150535087_session_cloud_origin.sql",
+	20261222063955221: "20261222063955221_orchestrator_prompt_launches.sql",
+	20261222090000782: "20261222090000782_bot_mentions.sql",
+	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
+	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
+	20261223155716666: "20261223155716666_session_browser_temporary.sql",
+	20261224060000000: "20261224060000000_allow_freebuff_harness.sql",
+	20261224100449762: "20261224100449762_switch_continue_outcomes.sql",
+	20261224165821249: "20261224165821249_orchestrator_open_wakes.sql",
+	20261224171214639: "20261224171214639_follow_up_turns.sql",
+	20261224200401603: "20261224200401603_transition_message_sender_name.sql",
+	20261225053208824: "20261225053208824_artifact_versions_by_artifact_id.sql",
+	20261225112603162: "20261225112603162_cloud_session_access.sql",
+	20261225195901742: "20261225195901742_session_folders.sql",
+	20261225210433599: "20261225210433599_project_default_colors.sql",
+	20261226075709114: "20261226075709114_follow_up_requested_by.sql",
+	20261226145254391: "20261226145254391_message_sender_host.sql",
+	20261227083221414: "20261227083221414_cancelled_moves.sql",
+	20261227094250228: "20261227094250228_follow_up_needs_user.sql",
+	20261227111242049: "20261227111242049_usage_limit_verification.sql",
+	20261228113901318: "20261228113901318_settled_interaction_session_cdc.sql",
+	20261228153519405: "20261228153519405_scm_viewer_logins.sql",
+	20261228163417316: "20261228163417316_pr_subscriptions.sql",
+	20261228190505137: "20261228190505137_review_run_focus.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -405,7 +447,13 @@ func burnedVersion(v int64) bool {
 		// 20261211201920090 was retire_browser_approval_notifications' draft
 		// number before main's 20261215102110633_orchestrator_wake_outcomes.sql
 		// landed above it and rebuilt the notifications table.
-		v == 20261211201920090
+		v == 20261211201920090 ||
+		// 20261217180000000 and 20261218054600000 were drop_bots' draft numbers
+		// before main's migrations through 20261219190000000 landed above them.
+		v == 20261217180000000 || v == 20261218054600000 ||
+		// Draft numbers of the Freebuff harness migration.
+		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
+		v == 20261219191000000 || v == 20261219201000000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

@@ -9,6 +9,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 
 type Row = { name: string; value: string; visible: boolean };
@@ -20,31 +21,37 @@ const rowsFromEnv = (env?: Record<string, string>): Row[] =>
 function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 	const rows: Row[] = [];
 	const names = new Set<string>();
-	for (const [index, source] of text.split(/\r?\n/).entries()) {
-		const line = source.trim();
+	const lines = text.split(/\r?\n/);
+	for (let index = 0; index < lines.length; index++) {
+		const invalidLine = index + 1;
+		const line = lines[index].trimStart();
 		if (!line || line.startsWith("#")) continue;
 		const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-		if (!match) return { rows: [], invalidLine: index + 1 };
+		if (!match) return { rows: [], invalidLine };
 		const name = match[1];
 		const folded = name.toUpperCase();
-		if (folded.startsWith("AO_") || names.has(folded)) return { rows: [], invalidLine: index + 1 };
+		if (folded.startsWith("AO_") || names.has(folded)) return { rows: [], invalidLine };
 		names.add(folded);
-		let value = match[2].trim();
+		let value = match[2];
 		if (value.startsWith('"') || value.startsWith("'")) {
-			const quoted = /^(['"])(.*)\1(?:\s*#.*)?$/.exec(value);
-			if (!quoted) return { rows: [], invalidLine: index + 1 };
-			value = quoted[2];
-			if (quoted[1] === '"') value = value.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
+			const doubleQuoted = value.startsWith('"');
+			const body = doubleQuoted ? String.raw`"((?:\\[\s\S]|[^"\\])*)"` : "'([^']*)'";
+			const closed = new RegExp(`^${body}`);
+			while (!closed.test(value) && index + 1 < lines.length) value += `\n${lines[++index]}`;
+			const quoted = new RegExp(String.raw`^${body}[ \t]*(?:#.*)?\s*$`).exec(value);
+			if (!quoted) return { rows: [], invalidLine };
+			value = quoted[1];
+			if (doubleQuoted) value = value.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
 		} else {
 			value = value.replace(/\s+#.*$/, "").trimEnd();
 		}
-		if (value.includes("\0")) return { rows: [], invalidLine: index + 1 };
+		if (value.includes("\0")) return { rows: [], invalidLine };
 		rows.push({ name, value, visible: false });
 	}
 	return { rows };
 }
 
-export function ProjectEnvironmentSettings({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
+export function ProjectEnvironmentSettings({ projectId, onSaveState, asOrchestrator = false }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void; asOrchestrator?: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const query = useQuery({
@@ -52,17 +59,17 @@ export function ProjectEnvironmentSettings({ projectId, onSaveState }: { project
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading) return <div aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
-	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
+	if (query.isLoading) return <div aria-busy="true" aria-label={t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
+	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
 	const save = async (env: Record<string, string>) => {
 		// Refresh before the whole-config PUT so this page cannot erase changes made elsewhere.
 		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 		if (current.error) throw apiErrorException(current.error);
-		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t("settings.project.degraded"));
+		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 		const project = current.data.project as Project;
 		const { error: updateError } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
@@ -236,8 +243,18 @@ function VariablesEditor({ initial, description, note, readOnly = false, persist
 			{rows.map((row, index) => <div className="settings-row-bar gap-2" key={index}>
 				<input aria-label={`${t("settings.project.envName")} ${index + 1}`} className="settings-field-control h-(--size-settings-action-height) min-w-0 flex-1 rounded-[var(--field-radius,var(--radius-md))]!" placeholder={t("settings.project.envName")} value={row.name} onChange={(event) => update(rows.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
 				<input aria-label={`${t("settings.project.envValue")} ${index + 1}`} autoComplete="off" className="settings-field-control h-(--size-settings-action-height) min-w-0 flex-1 rounded-[var(--field-radius,var(--radius-md))]!" placeholder={t("settings.project.envValue")} type={row.visible ? "text" : "password"} value={row.value} onChange={(event) => update(rows.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} />
-				<Button aria-label={row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")} className="shrink-0" onClick={() => update(rows.map((item, i) => i === index ? { ...item, visible: !item.visible } : item))} size="icon-sm" title={row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")} type="button" variant="quiet">{row.visible ? <EyeOff className="size-icon-sm" aria-hidden="true" /> : <Eye className="size-icon-sm" aria-hidden="true" />}</Button>
-				<Button aria-label={t("settings.project.removeVariable", { name: row.name || index + 1 })} className="shrink-0" onClick={() => update(rows.filter((_, i) => i !== index))} size="icon-sm" title={t("settings.project.removeVariable", { name: row.name || index + 1 })} type="button" variant="destructive-ghost"><Trash2 className="size-icon-sm" aria-hidden="true" /></Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button aria-label={row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")} className="shrink-0" onClick={() => update(rows.map((item, i) => i === index ? { ...item, visible: !item.visible } : item))} size="icon-sm" type="button" variant="quiet">{row.visible ? <EyeOff className="size-icon-sm" aria-hidden="true" /> : <Eye className="size-icon-sm" aria-hidden="true" />}</Button>
+					</TooltipTrigger>
+					<TooltipContent>{row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")}</TooltipContent>
+				</Tooltip>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button aria-label={t("settings.project.removeVariable", { name: row.name || index + 1 })} className="shrink-0" onClick={() => update(rows.filter((_, i) => i !== index))} size="icon-sm" type="button" variant="destructive-ghost"><Trash2 className="size-icon-sm" aria-hidden="true" /></Button>
+					</TooltipTrigger>
+					<TooltipContent>{t("settings.project.removeVariable", { name: row.name || index + 1 })}</TooltipContent>
+				</Tooltip>
 			</div>)}
 		</ProjectSettingsSection>
 		<div className="flex items-center justify-end gap-2">

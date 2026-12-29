@@ -267,7 +267,7 @@ describe("HarnessModelsPanel", () => {
 		// Back on Claude Code, its own save still blocks the next edit.
 		rerender(panel("claude-code"));
 		expect(screen.getByLabelText("Add a model ID")).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Adding" })).toBeDisabled();
 		finishFirst({});
 		await waitFor(() => expect(screen.getByLabelText("Add a model ID")).toBeEnabled());
 		await userEvent.type(screen.getByLabelText("Add a model ID"), "claude-next");
