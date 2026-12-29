@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -139,6 +140,29 @@ func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
 	unlock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A spawn waiting behind another orchestrator start must still end at its
+// deadline, or it holds an automation launch slot and blocks shutdown.
+func TestOrchestratorSpawnStopsWaitingAtItsDeadline(t *testing.T) {
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: newFakeStore()})
+	defer svc.lockOrchestratorProject("mer")()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var apiError *apierr.Error
+		if !errors.As(err, &apiError) || apiError.Code != "SPAWN_TIMEOUT" {
+			t.Fatalf("Spawn = %v, want SPAWN_TIMEOUT", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Spawn still waits for the project after its deadline")
 	}
 }
 

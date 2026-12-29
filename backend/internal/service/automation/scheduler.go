@@ -112,11 +112,11 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 	var launches sync.WaitGroup
 	launchErrs := make([]error, len(claims))
 	for i, run := range claims {
-		s.setLaunching(run.ID, true)
+		s.markLaunching(run.ID, 1)
 		launches.Go(func() {
 			defer sentryobs.RecoverBackground()
 			err := s.dispatchWhenFree(ctx, store, run, now)
-			s.setLaunching(run.ID, false)
+			s.markLaunching(run.ID, -1)
 			if err != nil {
 				launchErrs[i] = errors.Errorf("automation run %s: %w", run.ID, err)
 				return
@@ -146,17 +146,18 @@ func (s *Service) dispatchWhenFree(ctx context.Context, store schedulerStore, ru
 	return s.dispatch(ctx, store, run, now)
 }
 
-func (s *Service) setLaunching(id domain.AutomationRunID, active bool) {
+// markLaunching counts attempts, because a released run can be claimed again
+// before the attempt that released it has cleared its own mark.
+func (s *Service) markLaunching(id domain.AutomationRunID, change int) {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
-	if active {
-		s.launching[id] = true
-	} else {
+	s.launching[id] += change
+	if s.launching[id] == 0 {
 		delete(s.launching, id)
 	}
 }
 
-func (s *Service) launchingRuns() map[domain.AutomationRunID]bool {
+func (s *Service) launchingRuns() map[domain.AutomationRunID]int {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	return maps.Clone(s.launching)
@@ -380,7 +381,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 	}
 	var problems []error
 	for _, run := range runs {
-		if launching[run.ID] {
+		if launching[run.ID] > 0 {
 			continue
 		}
 		if run.Status == domain.AutomationRunSpawning {
