@@ -1131,7 +1131,7 @@ describe("HarnessSettingsSection", () => {
 		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: {} } as never);
 		renderSection();
 		const page = await findAgentRow("perplexity");
-		expect(within(page).queryByRole("button", { name: "Log in again" })).toBeNull();
+		expect(within(page).queryByRole("button", { name: "Change login" })).toBeNull();
 		await userEvent.click(within(page).getByRole("button", { name: "Connect" }));
 		const dialog = screen.getByRole("dialog", { name: "Connect this computer to Perplexity?" });
 		expect(dialog).toHaveTextContent("run commands and read or change files on this computer");
@@ -2715,7 +2715,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		renderSection();
 		const row = await findAgentRow("command-code");
-		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Change login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
 
@@ -2784,7 +2784,7 @@ describe("HarnessSettingsSection", () => {
 	const completeCommandCodeTerminalLogin = async () => {
 		renderSection();
 		const row = await findAgentRow("command-code");
-		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Change login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
 		return row;
@@ -2833,7 +2833,7 @@ describe("HarnessSettingsSection", () => {
 
 		renderSection();
 		const row = await findAgentRow("stakpak");
-		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Change login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
 
