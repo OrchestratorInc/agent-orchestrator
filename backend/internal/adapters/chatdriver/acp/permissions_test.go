@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -482,5 +483,498 @@ func TestSetApprovalModeAppliesMidTurn(t *testing.T) {
 		t.Fatalf("RequestPermission after resolve: %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for resolved RequestPermission")
+	}
+}
+
+func TestRequestPermissionTimeoutNotice(t *testing.T) {
+	const sensitiveCommand = "curl -H 'Authorization: Bearer secret-token' https://internal.example"
+	const sensitiveTitle = "Run sensitive command"
+
+	for _, tc := range []struct {
+		name               string
+		preTimeoutMessage  bool
+		action             string
+		toolStatus         acpsdk.ToolCallStatus
+		afterTool          string
+		stopReason         acpsdk.StopReason
+		promptErr          error
+		wantSelected       acpsdk.PermissionOptionId
+		wantResolvedBy     string
+		wantEmptyDetail    bool
+		wantResolvedAbsent bool
+		wantNotice         bool
+		wantTurnState      domain.TurnState
+	}{
+		{name: "command fails then end_turn", action: "timeout", stopReason: acpsdk.StopReasonEndTurn,
+			wantResolvedBy: "timeout", wantNotice: true, wantTurnState: domain.TurnStateCompleted},
+		{name: "command fails then cancelled stop reason", action: "timeout", stopReason: acpsdk.StopReasonCancelled,
+			wantResolvedBy: "timeout", wantNotice: true, wantTurnState: domain.TurnStateInterrupted},
+		{name: "command fails then rpc request cancelled", action: "timeout",
+			promptErr:      &acpsdk.RequestError{Code: -32800, Message: "Request cancelled"},
+			wantResolvedBy: "timeout", wantNotice: true, wantTurnState: domain.TurnStateInterrupted},
+		{name: "timed-out tool completes then end_turn", action: "timeout", toolStatus: acpsdk.ToolCallStatusCompleted,
+			stopReason: acpsdk.StopReasonEndTurn, wantResolvedBy: "timeout", wantNotice: true, wantTurnState: domain.TurnStateCompleted},
+		{name: "pre-timeout assistant message settled at turn end", preTimeoutMessage: true, action: "timeout",
+			stopReason: acpsdk.StopReasonEndTurn, wantResolvedBy: "timeout", wantNotice: true, wantTurnState: domain.TurnStateCompleted},
+		{name: "explicit reject", action: "reject", stopReason: acpsdk.StopReasonEndTurn,
+			wantSelected: "reject_once", wantTurnState: domain.TurnStateCompleted},
+		{name: "normal approve", action: "approve", toolStatus: acpsdk.ToolCallStatusCompleted,
+			stopReason: acpsdk.StopReasonEndTurn, wantSelected: "allow_once", wantTurnState: domain.TurnStateCompleted},
+		{name: "cancelled request", action: "cancel_request", stopReason: acpsdk.StopReasonEndTurn,
+			wantEmptyDetail: true, wantTurnState: domain.TurnStateCompleted},
+		{name: "local interrupt after timeout", action: "timeout", afterTool: "local_interrupt",
+			stopReason: acpsdk.StopReasonCancelled, wantResolvedBy: "timeout", wantTurnState: domain.TurnStateInterrupted},
+		{name: "local interrupt with rpc request cancelled", action: "timeout", afterTool: "local_interrupt",
+			promptErr:      &acpsdk.RequestError{Code: -32800, Message: "Request cancelled"},
+			wantResolvedBy: "timeout", wantTurnState: domain.TurnStateInterrupted},
+		{name: "context canceled after timeout", action: "timeout", promptErr: context.Canceled,
+			wantResolvedBy: "timeout", wantTurnState: domain.TurnStateInterrupted},
+		{name: "detach during approval", action: "detach", stopReason: acpsdk.StopReasonEndTurn,
+			wantResolvedAbsent: true},
+		{name: "continued with assistant reply", action: "timeout", afterTool: "continue_reply",
+			stopReason: acpsdk.StopReasonEndTurn, wantResolvedBy: "timeout", wantTurnState: domain.TurnStateCompleted},
+		{name: "continued with follow-up tool", action: "timeout", afterTool: "continue_tool",
+			stopReason: acpsdk.StopReasonEndTurn, wantResolvedBy: "timeout", wantTurnState: domain.TurnStateCompleted},
+		{name: "later turn stays clean", action: "timeout", afterTool: "next_turn",
+			stopReason: acpsdk.StopReasonEndTurn, wantTurnState: domain.TurnStateCompleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expired := make(chan time.Time)
+			restore := timeAfter
+			timeAfter = func(time.Duration) <-chan time.Time { return expired }
+			t.Cleanup(func() { timeAfter = restore })
+
+			conv := newPermissionTestConversation()
+			conv.providerScopeID = "scope-1"
+			conv.events = make(chan ports.ChatEvent, 32)
+			options := offered(acpsdk.PermissionOptionKindAllowOnce, acpsdk.PermissionOptionKindRejectOnce)
+			notify := func(update acpsdk.SessionUpdate) {
+				t.Helper()
+				if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+					SessionId: "sess-1", Update: update,
+				}); err != nil {
+					t.Fatalf("SessionUpdate: %v", err)
+				}
+			}
+
+			if tc.preTimeoutMessage {
+				msgID := "msg-before-approval"
+				notify(acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+					MessageId: &msgID, Content: acpsdk.TextBlock("Running the command now."),
+				}})
+			}
+			notify(acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "tool-exec", Title: sensitiveTitle, Kind: acpsdk.ToolKindExecute,
+				Status: acpsdk.ToolCallStatusPending, RawInput: map[string]any{"command": sensitiveCommand},
+			}})
+
+			reqCtx, cancelReq := context.WithCancel(context.Background())
+			defer cancelReq()
+			done := make(chan acpsdk.RequestPermissionResponse, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				resp, err := conv.RequestPermission(reqCtx, acpsdk.RequestPermissionRequest{
+					ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "tool-exec", RawInput: map[string]any{"command": sensitiveCommand}},
+					Options:  options,
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				done <- resp
+			}()
+
+			var requested ports.ChatEvent
+			deadline := time.After(2 * time.Second)
+			for requested.Kind != ports.ChatEventApprovalRequested {
+				select {
+				case ev := <-conv.events:
+					requested = ev
+				case <-deadline:
+					t.Fatal("timed out waiting for ChatEventApprovalRequested")
+				}
+			}
+
+			switch tc.action {
+			case "timeout":
+				close(expired)
+			case "reject":
+				if err := conv.ResolveRequest(context.Background(), requested.RequestID, ports.ChatDecision{ID: "reject_once"}); err != nil {
+					t.Fatalf("ResolveRequest reject: %v", err)
+				}
+			case "approve":
+				if err := conv.ResolveRequest(context.Background(), requested.RequestID, ports.ChatDecision{ID: "allow_once"}); err != nil {
+					t.Fatalf("ResolveRequest approve: %v", err)
+				}
+			case "cancel_request":
+				cancelReq()
+			case "detach":
+				conv.mu.Lock()
+				conv.detaching = true
+				conv.mu.Unlock()
+				cancelReq()
+			}
+
+			select {
+			case resp := <-done:
+				if tc.wantSelected != "" {
+					if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != tc.wantSelected {
+						t.Fatalf("response = %#v, want %q", resp, tc.wantSelected)
+					}
+				} else if resp.Outcome.Cancelled == nil {
+					t.Fatalf("response = %#v, want cancelled outcome", resp)
+				}
+			case err := <-errCh:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for RequestPermission response")
+			}
+
+			if tc.action != "detach" {
+				toolStatus := tc.toolStatus
+				if toolStatus == "" {
+					toolStatus = acpsdk.ToolCallStatusFailed
+				}
+				notify(acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "tool-exec", Status: &toolStatus,
+				}})
+			}
+
+			switch tc.afterTool {
+			case "local_interrupt":
+				attempt := &interruptAttempt{turnID: "turn-1", done: make(chan struct{})}
+				close(attempt.done)
+				conv.mu.Lock()
+				conv.interrupt = attempt
+				conv.mu.Unlock()
+				conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: tc.stopReason}, tc.promptErr)
+			case "continue_reply":
+				notify(acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+					Content: acpsdk.TextBlock("Skipping that command and continuing."),
+				}})
+				conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: tc.stopReason}, tc.promptErr)
+			case "continue_tool":
+				notify(acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+					ToolCallId: "tool-edit", Title: "Edit README.md", Kind: acpsdk.ToolKindEdit, Status: acpsdk.ToolCallStatusInProgress,
+				}})
+				conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: tc.stopReason}, tc.promptErr)
+			case "next_turn":
+				conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil)
+				sawFirstNotice := false
+				for len(conv.events) > 0 {
+					ev := <-conv.events
+					if ev.Kind == ports.ChatEventActivityCompleted && ev.ActivityKind == domain.ActivityKindSystem {
+						sawFirstNotice = true
+					}
+				}
+				if !sawFirstNotice {
+					t.Fatal("first timed-out turn did not emit notice")
+				}
+				conv.mu.Lock()
+				conv.activeTurn = "turn-2"
+				conv.mu.Unlock()
+				conv.finishPrompt("turn-2", acpsdk.PromptResponse{StopReason: tc.stopReason}, tc.promptErr)
+			default:
+				conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: tc.stopReason}, tc.promptErr)
+			}
+
+			var (
+				resolvedEvent *ports.ChatEvent
+				noticeEvent   *ports.ChatEvent
+				completed     *ports.ChatEvent
+				noticeIndex   = -1
+				completeIndex = -1
+			)
+			for idx := 0; len(conv.events) > 0; idx++ {
+				ev := <-conv.events
+				switch {
+				case ev.Kind == ports.ChatEventApprovalResolved:
+					copyEv := ev
+					resolvedEvent = &copyEv
+				case ev.Kind == ports.ChatEventActivityCompleted && ev.ActivityKind == domain.ActivityKindSystem:
+					if noticeEvent != nil {
+						t.Fatalf("unexpected second system notice: %#v", ev)
+					}
+					copyEv := ev
+					noticeEvent = &copyEv
+					noticeIndex = idx
+				case ev.Kind == ports.ChatEventTurnCompleted:
+					copyEv := ev
+					completed = &copyEv
+					completeIndex = idx
+				}
+			}
+
+			if tc.wantTurnState != "" && (completed == nil || completed.TurnState != tc.wantTurnState || completed.Err != nil) {
+				t.Fatalf("completed = %#v, want state %q and nil error", completed, tc.wantTurnState)
+			}
+			if !tc.wantNotice && noticeEvent != nil {
+				t.Fatalf("unexpected timeout notice: %#v", noticeEvent)
+			}
+			if tc.wantNotice {
+				if noticeEvent == nil {
+					t.Fatal("missing approval-timeout system notice")
+				}
+				if noticeIndex >= completeIndex {
+					t.Fatalf("notice emitted at index %d after turn completion %d", noticeIndex, completeIndex)
+				}
+				if noticeEvent.ProviderTurnID != "turn-1" || noticeEvent.ProviderItemID == "" ||
+					noticeEvent.ActivityStatus != domain.ActivityStatusCompleted {
+					t.Fatalf("notice metadata = %#v", noticeEvent)
+				}
+				summaryLower := strings.ToLower(noticeEvent.Summary)
+				if !strings.Contains(summaryLower, "timed out") || !strings.Contains(summaryLower, "30") ||
+					(!strings.Contains(summaryLower, "continue") && !strings.Contains(summaryLower, "message")) {
+					t.Fatalf("notice summary %q does not explain the 30-minute timeout and next step", noticeEvent.Summary)
+				}
+				var noticeDetail map[string]string
+				if err := json.Unmarshal(noticeEvent.Detail, &noticeDetail); err != nil {
+					t.Fatalf("unmarshal notice detail %q: %v", noticeEvent.Detail, err)
+				}
+				if strings.TrimSpace(noticeDetail["event"]) == "" || strings.TrimSpace(noticeDetail["text"]) == "" {
+					t.Fatalf("notice detail = %#v, want non-empty event and text", noticeDetail)
+				}
+				combined := noticeEvent.Summary + "\n" + string(noticeEvent.Detail)
+				for _, leaked := range []string{sensitiveCommand, "secret-token", sensitiveTitle, requested.RequestID} {
+					if strings.Contains(combined, leaked) {
+						t.Fatalf("timeout notice disclosed request data %q: %s", leaked, combined)
+					}
+				}
+			}
+
+			if tc.wantResolvedAbsent && resolvedEvent != nil {
+				t.Fatalf("unexpected approval.resolved on detach: %#v", resolvedEvent)
+			}
+			if tc.wantResolvedBy != "" {
+				if resolvedEvent == nil {
+					t.Fatal("missing ChatEventApprovalResolved")
+				}
+				if len(resolvedEvent.Detail) == 0 {
+					t.Fatalf("approval.resolved detail is empty, want resolvedBy=%q", tc.wantResolvedBy)
+				}
+				var resolvedDetail map[string]string
+				if err := json.Unmarshal(resolvedEvent.Detail, &resolvedDetail); err != nil {
+					t.Fatalf("unmarshal approval resolved detail %q: %v", resolvedEvent.Detail, err)
+				}
+				if resolvedDetail["resolvedBy"] != tc.wantResolvedBy {
+					t.Fatalf("resolvedBy = %q, want %q", resolvedDetail["resolvedBy"], tc.wantResolvedBy)
+				}
+			}
+			if tc.wantEmptyDetail {
+				if resolvedEvent == nil {
+					t.Fatal("missing ChatEventApprovalResolved for cancelled request")
+				}
+				if len(resolvedEvent.Detail) != 0 {
+					t.Fatalf("cancelled request resolved detail = %q, want empty", resolvedEvent.Detail)
+				}
+			}
+		})
+	}
+}
+
+func TestRequestPermissionTimeoutRaceWithResolveRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		persistSucceed bool
+	}{
+		{name: "persistence succeeds", persistSucceed: true},
+		{name: "persistence fails", persistSucceed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expired := make(chan time.Time)
+			restore := timeAfter
+			timeAfter = func(time.Duration) <-chan time.Time { return expired }
+			t.Cleanup(func() { timeAfter = restore })
+
+			clientToHostR, clientToHostW := io.Pipe()
+			hostToClientR, hostToClientW := io.Pipe()
+			t.Cleanup(func() {
+				_ = clientToHostW.Close()
+				_ = clientToHostR.Close()
+				_ = hostToClientW.Close()
+				_ = hostToClientR.Close()
+			})
+
+			conv := newPermissionTestConversation()
+			conv.providerScopeID = "scope-1"
+			conv.events = make(chan ports.ChatEvent, 32)
+			conv.closing = make(chan struct{})
+			conv.proc = &process{terminate: func() error { return nil }}
+			conv.conn = acpsdk.NewClientSideConnection(conv, clientToHostW, hostToClientR)
+			options := offered(acpsdk.PermissionOptionKindAllowOnce, acpsdk.PermissionOptionKindRejectOnce)
+
+			if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+				SessionId: "sess-1",
+				Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+					ToolCallId: "tool-exec", Title: "Run shell command", Kind: acpsdk.ToolKindExecute,
+					Status: acpsdk.ToolCallStatusPending,
+				}},
+			}); err != nil {
+				t.Fatalf("tool_call update: %v", err)
+			}
+
+			permDone := make(chan acpsdk.RequestPermissionResponse, 1)
+			permErr := make(chan error, 1)
+			go func() {
+				resp, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+					ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "tool-exec"},
+					Options:  options,
+				})
+				if err != nil {
+					permErr <- err
+					return
+				}
+				permDone <- resp
+			}()
+
+			var requested ports.ChatEvent
+			deadline := time.After(2 * time.Second)
+			for requested.Kind != ports.ChatEventApprovalRequested {
+				select {
+				case ev := <-conv.events:
+					requested = ev
+				case <-deadline:
+					t.Fatal("timed out waiting for ChatEventApprovalRequested")
+				}
+			}
+
+			resolveErr := make(chan error, 1)
+			go func() {
+				resolveErr <- conv.ResolveRequest(context.Background(), requested.RequestID, ports.ChatDecision{ID: "allow_once"})
+			}()
+
+			hostLine := make(chan []byte, 1)
+			hostReadErr := make(chan error, 1)
+			go func() {
+				line, err := bufio.NewReader(clientToHostR).ReadBytes('\n')
+				if err != nil {
+					hostReadErr <- err
+					return
+				}
+				hostLine <- line
+			}()
+
+			var frame struct {
+				ID json.RawMessage `json:"id"`
+			}
+			select {
+			case err := <-hostReadErr:
+				t.Fatalf("read interaction command: %v", err)
+			case raw := <-hostLine:
+				if err := json.Unmarshal(raw, &frame); err != nil || len(frame.ID) == 0 {
+					t.Fatalf("decode interaction command %q: %v", raw, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for persistent interaction command")
+			}
+
+			select {
+			case expired <- time.Now():
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out triggering approval timer")
+			}
+
+			select {
+			case resp := <-permDone:
+				t.Fatalf("RequestPermission returned %#v before persistence settled", resp)
+			case err := <-permErr:
+				t.Fatalf("RequestPermission failed early: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+
+			var reply string
+			if tc.persistSucceed {
+				reply = `{"jsonrpc":"2.0","id":` + string(frame.ID) + `,"result":{"eventId":"acp-host:1"}}` + "\n"
+			} else {
+				reply = `{"jsonrpc":"2.0","id":` + string(frame.ID) + `,"error":{"code":-32603,"message":"host unavailable"}}` + "\n"
+			}
+			if _, err := hostToClientW.Write([]byte(reply)); err != nil {
+				t.Fatalf("write host reply: %v", err)
+			}
+
+			select {
+			case err := <-resolveErr:
+				if tc.persistSucceed && err != nil {
+					t.Fatalf("ResolveRequest: %v", err)
+				}
+				if !tc.persistSucceed && err == nil {
+					t.Fatal("ResolveRequest succeeded despite persistence error")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for ResolveRequest")
+			}
+
+			select {
+			case resp := <-permDone:
+				if tc.persistSucceed {
+					if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow_once" {
+						t.Fatalf("response = %#v, want allow_once", resp)
+					}
+				} else if resp.Outcome.Cancelled == nil {
+					t.Fatalf("response = %#v, want cancelled outcome", resp)
+				}
+			case err := <-permErr:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for RequestPermission")
+			}
+
+			conv.mu.Lock()
+			_, stillPending := conv.pending[requested.RequestID]
+			conv.mu.Unlock()
+			if stillPending {
+				t.Fatalf("request %q left orphaned in pending map", requested.RequestID)
+			}
+
+			status := acpsdk.ToolCallStatusFailed
+			if tc.persistSucceed {
+				status = acpsdk.ToolCallStatusCompleted
+			}
+			if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+				SessionId: "sess-1",
+				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "tool-exec", Status: &status,
+				}},
+			}); err != nil {
+				t.Fatalf("tool_call_update: %v", err)
+			}
+			conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil)
+
+			var resolvedEvent, noticeEvent *ports.ChatEvent
+			for len(conv.events) > 0 {
+				ev := <-conv.events
+				switch {
+				case ev.Kind == ports.ChatEventApprovalResolved:
+					copyEv := ev
+					resolvedEvent = &copyEv
+				case ev.Kind == ports.ChatEventActivityCompleted && ev.ActivityKind == domain.ActivityKindSystem:
+					copyEv := ev
+					noticeEvent = &copyEv
+				}
+			}
+
+			if tc.persistSucceed {
+				if noticeEvent != nil {
+					t.Fatalf("unexpected timeout notice after winning answer: %#v", noticeEvent)
+				}
+				if resolvedEvent == nil || !strings.Contains(string(resolvedEvent.Detail), `"decision":"allow_once"`) {
+					t.Fatalf("resolved event = %#v, want decision allow_once", resolvedEvent)
+				}
+				return
+			}
+			if noticeEvent == nil {
+				t.Fatal("missing approval-timeout system notice after failed persistence")
+			}
+			if resolvedEvent == nil {
+				t.Fatal("missing ChatEventApprovalResolved after failed persistence")
+			}
+			var resolvedDetail map[string]string
+			if err := json.Unmarshal(resolvedEvent.Detail, &resolvedDetail); err != nil {
+				t.Fatalf("unmarshal approval resolved detail %q: %v", resolvedEvent.Detail, err)
+			}
+			if resolvedDetail["resolvedBy"] != "timeout" {
+				t.Fatalf("resolvedBy = %q, want timeout", resolvedDetail["resolvedBy"])
+			}
+		})
 	}
 }
