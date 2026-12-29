@@ -6,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { daemonExitWasUngraceful, planDaemonAutoRestart } from "./daemon-auto-restart";
+import { unrealDefaults, usesPublicOpenRouter } from "./unreal-defaults";
 import { keepDaemonAlive } from "./daemon-owner";
 import { createListenPortScanner, parseRunFile } from "../shared/daemon-discovery";
 import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
@@ -33,7 +34,9 @@ const controllerSource = source.statements.filter((node) => {
 		(target === "ipcMain.handle" && ["daemon:start", "daemon:stop", "daemon:restart", "daemon:getStatus"].includes(channel.text)) ||
 		(target === "app.on" && channel.text === "before-quit")
 	);
-}).map((node) => node.getText(source)).join("\n");
+}).map((node) => node.getText(source)).join("\n")
+	// The VM executes a script, so reproduce Vite's build-time replacement.
+	.replaceAll("import.meta.env.VITE_AO_UNREAL_OPENROUTER", "routerBuildFlag");
 const controller = ts.transpileModule(controllerSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const probeSource = ts.transpileModule(source.statements.filter((node) =>
 	ts.isFunctionDeclaration(node) && node.name?.text === "readDaemonProbe",
@@ -111,6 +114,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		existsSync: () => true, keepDaemonAlive,
 		waitForFile: async () => true, BUNDLED_DAEMON_WAIT_MS: 10_000, bundledDaemonMissingMessage, daemonExitReason,
 		childStdioDrained, DAEMON_EXIT_DRAIN_MS: 250,
+		routerBuildFlag: undefined, unrealDefaults, usesPublicOpenRouter, publicRouterDaemons: new WeakSet(),
 		spawn, daemonEnv, browserRuntimeToken: "test-only", createListenPortScanner,
 		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000, DAEMON_PROBE_TIMEOUT_MS: 2000,
 		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, appendDaemonOutput: vi.fn(), slowDaemonStartupStatus: () => ({ state: "starting" }),
