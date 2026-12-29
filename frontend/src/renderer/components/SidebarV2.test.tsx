@@ -40,6 +40,7 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { resetPRTabs } from "../lib/pr-tabs";
+import { publishSavedRows } from "../lib/sidebar-snapshot";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 import { FOLDER_HOME_DROP_ID } from "./SidebarProjectFolders";
 
@@ -751,6 +752,22 @@ describe("Sessions and orchestrators", () => {
 		// No orchestrator yet, so choosing the project starts one instead of opening the board.
 		await waitFor(() => expect(spawnMock).toHaveBeenCalledWith("proj-1", "sidebar", false, undefined));
 		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("starts nothing from the Projects menu while the saved list is shown", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", undefined, none, () => "ready", true);
+		try {
+			renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+			await user.click(screen.getByRole("button", { name: "Orchestrators" }));
+			await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
+			await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, search: { cloud: false } }));
+			expect(spawnMock).not.toHaveBeenCalled();
+		} finally {
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
 	});
 
 	it("opens bots and offers New orchestrator in the collapsed rail", async () => {

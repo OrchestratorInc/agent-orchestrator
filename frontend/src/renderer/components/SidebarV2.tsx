@@ -49,7 +49,7 @@ import { canLeaveSharedProject, useLeaveShareSupported } from "../lib/leave-shar
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
-import { readChatAhead } from "../lib/bot-navigation";
+import { useReadOrchestratorChatAhead } from "../hooks/useReadOrchestratorChatAhead";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
@@ -161,6 +161,8 @@ import { NeedsYouSection } from "./SessionQuickDetails";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import type { SidebarSourceNotice } from "../hooks/useSidebarLists";
+import { SidebarListsSkeleton, SidebarSourceNotices } from "./SidebarSourceNotices";
 import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -459,6 +461,9 @@ type SidebarProps = {
 	/** Chrome height to clear when underTopbar is set. Defaults to --size-toolbar. */
 	topbarOffset?: "toolbar" | "titlebar" | "trafficLights" | "session";
 	workspaceError?: string;
+	/** Nothing is known of the lists yet. */
+	loading?: boolean;
+	sourceNotices?: readonly SidebarSourceNotice[];
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -571,11 +576,15 @@ type SessionRowMutations = {
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
+const NO_SOURCE_NOTICES: readonly SidebarSourceNotice[] = [];
+
 export const SidebarV2 = memo(function SidebarV2({
 	inlineSidebarToggle = false,
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
+	loading = false,
+	sourceNotices = NO_SOURCE_NOTICES,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -743,6 +752,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
+	// A machine's own heading says that it is away, not that its lists are missing.
+	const unshownNotices = useMemo(() => {
+		const headed = new Set(orchestratorPlacesLabelled(orchestratorLayout) ? orchestratorLayout.places.map((place) => place.hostId) : []);
+		return sourceNotices.filter((notice) => !notice.hostId || !headed.has(notice.hostId) || remoteHosts.some((host) => host.hostId === notice.hostId && host.status === "connected" && !host.missedCheck));
+	}, [orchestratorLayout, remoteHosts, sourceNotices]);
+	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0 && remoteWorkspaces.length === 0;
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
 	const localAvatars = useProjectAvatars(projectWorkspaces);
 	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
@@ -1353,9 +1368,10 @@ export const SidebarV2 = memo(function SidebarV2({
 							onInitializeProject={onInitializeProject}
 							onOpenExistingProject={openExistingProject}
 						/>
+						{loading && !workspaceError ? <SidebarListsSkeleton /> : (
 						<SidebarSectionsSplit
-							extraSection={!workspaceError && !isIconRail && sharedSections.length > 0}
-							orchestrators={!workspaceError && !isIconRail ? (
+							extraSection={!rowsHidden && !isIconRail && sharedSections.length > 0}
+							orchestrators={!rowsHidden && !isIconRail ? (
 							<OrchestratorsSection
 								expandedBots={expandedBots}
 								toggleWorkers={toggleWorkers}
@@ -1379,7 +1395,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									<p className="mt-1 text-caption text-passive">{workspaceError}</p>
 								</div>
 							) : null}
-							{!workspaceError ? (
+							{!rowsHidden ? (
 								<SectionBody open={sessionsOpen} className="min-h-0 flex-initial">
 									<SidebarSectionScroller
 										className={SECTION_LIST_SCROLLER_CLASS}
@@ -1399,7 +1415,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									</SidebarSectionScroller>
 								</SectionBody>
 							) : null}
-							{!workspaceError && !isIconRail && sharedSections.length > 0 ? (
+							{!rowsHidden && !isIconRail && sharedSections.length > 0 ? (
 								<>
 									<SidebarSectionHeader
 										data-shared-header=""
@@ -1424,9 +1440,11 @@ export const SidebarV2 = memo(function SidebarV2({
 								</>
 							) : null}
 						</SidebarSectionsSplit>
+						)}
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
+			{isCollapsed ? null : <SidebarSourceNotices notices={unshownNotices} />}
 			</>
 			)}
 
@@ -2551,25 +2569,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		: { to: "/projects/$projectId", params: { projectId: project.id }, search: { cloud: project.kind === CLOUD_PROJECT_KIND } });
 	const botViewActive = useProjectBotViewActive(project, true);
 	const openBotView = useOpenProjectBotView(project);
-	const queryClient = useQueryClient();
-	const chatReadTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(chatReadTimerRef.current), []);
-	const readChat = () => {
-		clearTimeout(chatReadTimerRef.current);
-		if (!orchestrator || botViewActive) return;
-		if (project.hostId) {
-			if (orchestrator.mode !== "chat") return;
-			if (queryClient.getQueryState(conversationQueryKey(orchestrator.id, project.hostId))?.data !== undefined) refreshRemoteConversationOnce(queryClient, orchestrator.id, project.hostId);
-			else void queryClient.prefetchInfiniteQuery(conversationQueryOptions(orchestrator.id, project.hostId));
-			return;
-		}
-		if (queryClient.getQueryState(conversationQueryKey(orchestrator.id))?.isInvalidated) refreshLocalConversationOnce(queryClient, orchestrator.id);
-		else void readChatAhead(queryClient, orchestrator.id, orchestrator);
-	};
-	const readChatWhenResting = () => {
-		clearTimeout(chatReadTimerRef.current);
-		chatReadTimerRef.current = setTimeout(readChat, CHAT_PREFETCH_REST_MS);
-	};
+	const { read: readChat, readWhenResting: readChatWhenResting, cancel: cancelChatRead } = useReadOrchestratorChatAhead(orchestrator, project.hostId, botViewActive);
 	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
@@ -2709,7 +2709,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								}}
 								onMouseEnter={readChatWhenResting}
 								onMouseMove={readChatWhenResting}
-								onMouseLeave={() => clearTimeout(chatReadTimerRef.current)}
+								onMouseLeave={cancelChatRead}
 								onFocus={readChat}
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;

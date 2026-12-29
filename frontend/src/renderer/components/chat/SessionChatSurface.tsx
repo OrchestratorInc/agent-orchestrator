@@ -1380,7 +1380,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return (
 			<Centered>
 				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
-				<span className="text-xs text-muted-foreground">Loading conversation…</span>
+				<span className="text-xs text-muted-foreground">Loading conversation</span>
 			</Centered>
 		);
 	}
@@ -1426,7 +1426,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	return (
 		<>
-		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
+		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
@@ -1453,7 +1453,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				hostAway={hostMissedCheck !== undefined}

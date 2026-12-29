@@ -537,6 +537,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	sending,
 	editingTurnId,
 	canSteer,
+	canSteerMessage,
 	canSendNow,
 	canSteerNext,
 	steerNextRequest,
@@ -560,6 +561,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	sending?: boolean;
 	editingTurnId?: string;
 	canSteer?: boolean;
+	canSteerMessage?: (message: ConversationMessage) => boolean;
 	/** Nothing is running, so the next message can be sent now rather than steered. */
 	canSendNow?: boolean;
 	canSteerNext?: boolean;
@@ -713,7 +715,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (next.resetContext) {
+		if (next.resetContext || canSteerMessage?.(next.message) === false) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -724,6 +726,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		});
 	}, [
 		canSteerNext,
+		canSteerMessage,
 		displayMessages,
 		handledSteerNextRequest,
 		nextQueuedTurnId,
@@ -901,7 +904,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering || resetContext ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
+											{...(steering || resetContext || canSteerMessage?.(message) === false ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}
