@@ -9625,14 +9625,17 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", () => {
+  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", async () => {
     const key = sessionUiKey("sess-1");
     const row = pr(7, "open");
     function Host() {
       const state = useUiStore((ui) => ui.inspectorSessions[key]);
+      // Closed, the panel stays visible while it slides shut.
+      const [shown, setShown] = useState(false);
+      if (state?.isOpen && !shown) setShown(true);
       return (
         <SessionInspector
-          isInspectorVisible={state?.isOpen ?? false}
+          isInspectorVisible={shown}
           onViewChange={(view) => useUiStore.getState().setInspectorView(key, view)}
           session={session([row], { outputType: "pr" })}
           view={state?.view ?? "summary"}
@@ -9643,6 +9646,12 @@ describe("SessionInspector modular sidebar", () => {
     const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
 
     const first = show();
+    act(() => openPR(key, row.url));
+    expect(openTabs()).toEqual([`pr:${row.url}`]);
+
+    // Closing that last tab leaves no Files tab for the next PR to join.
+    await userEvent.click(screen.getByRole("button", { name: /^Close Pull request #7,/ }));
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
     act(() => openPR(key, row.url));
     expect(openTabs()).toEqual([`pr:${row.url}`]);
     first.unmount();

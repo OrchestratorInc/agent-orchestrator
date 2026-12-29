@@ -131,7 +131,7 @@ import { terminalTabActionClassName } from "./TerminalTabFrame";
 import type { BrowserViewModel, ClosedBrowserTab } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
-import { isBrowserInspectorView, mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
 import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
@@ -748,15 +748,19 @@ export const SessionInspector = memo(function SessionInspector({
 	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
 	// Likewise keep a Computer Use selection while the session's timeline loads.
 	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
+	// Its last tab closed, the V2 sidebar still counts as visible while it slides shut.
+	const closingEmpty = useUiStore((state) =>
+		!summaryShown && requestedView === "summary" && uiSessionId !== undefined
+		&& state.inspectorSessions[uiSessionId] !== undefined && !inspectorIsOpen(state.inspectorSessions, uiSessionId));
 	useLayoutEffect(() => {
 		// A closed sidebar saves no fallback, or opening a PR would bring up a Files tab nobody asked for.
-		if (!isInspectorVisible) return;
+		if (!isInspectorVisible || closingEmpty) return;
 		// Until the session loads, its tabs are unknown: keep the requested view.
 		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
 		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, isInspectorVisible, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, closingEmpty, isInspectorVisible, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const storedSummary = !summaryShown && storedOpenTabs?.includes("summary") === true;
 	const dockedSummary = !summaryShown && dockedSet.has("summary");
 	useEffect(() => {
@@ -894,17 +898,16 @@ export const SessionInspector = memo(function SessionInspector({
 		// Every tab can close, Summary too. Closing the last one closes the
 		// sidebar, which opens on Summary next time, or in V2 on its first panel.
 		if (nextTabIds.length === 0) {
-			const restView: InspectorView = summaryShown ? "summary" : (availableViewDefs[0]?.id ?? "summary");
-			setInternalOpenTabs([restView]);
-			setInternalView(restView);
+			setInternalOpenTabs(["summary"]);
+			setInternalView("summary");
 			if (uiSessionId) {
 				closeInspectorTab(uiSessionId, target);
 				if (closingBrowserTabId) closeInspectorTab(uiSessionId, "browser");
-				// That panel is kept as a tab, so the next panel opened joins it.
-				openInspectorTab(uiSessionId, restView);
+				// Summary is kept as a tab, so the next panel opened joins it. V2 drops it, so the next one opens alone.
+				openInspectorTab(uiSessionId, "summary");
 				useUiStore.getState().setInspectorOpen(uiSessionId, false);
 			}
-			onViewChange?.(restView);
+			onViewChange?.("summary");
 			return;
 		}
 		const neighbor = target === view
@@ -928,7 +931,7 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [sideTabs, availableViewDefs, browserView, closeInspectorTab, defaultView, onViewChange, openInspectorTab, openTabIds, summaryShown, uiSessionId, view]);
+	}, [sideTabs, browserView, closeInspectorTab, defaultView, onViewChange, openInspectorTab, openTabIds, uiSessionId, view]);
 	// A tab dragged to the center pane closes here the same way a click on its
 	// close button does: the neighbour comes forward, or the sidebar closes.
 	const closeTabRef = useRef(handleCloseTab);
