@@ -651,7 +651,7 @@ func (s *Service) applySameAgentSwitchSettings(
 			// effort) so later option writes read the new model from the catalog.
 			if !modelOptionSpecified && req.Model != "" {
 				var changed bool
-				syncOpts, _, syncChanged, syncErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.Model, func(opt ports.ChatConfigOption) bool {
+				syncOpts, syncChanged, syncErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.Model, func(opt ports.ChatConfigOption) bool {
 					return opt.Category == "model" || opt.ID == "model"
 				})
 				if syncErr != nil {
@@ -693,7 +693,7 @@ func (s *Service) applySameAgentSwitchSettings(
 				}
 			}
 			if !effortOptionSpecified && req.ReasoningEffort != "" {
-				effortOpts, _, effortChanged, effortErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.ReasoningEffort, func(opt ports.ChatConfigOption) bool {
+				effortOpts, effortChanged, effortErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.ReasoningEffort, func(opt ports.ChatConfigOption) bool {
 					return opt.Category == "thought_level" || opt.ID == "thought_level" || opt.ID == "reasoning_effort"
 				})
 				if effortErr != nil {
@@ -760,9 +760,9 @@ func (s *Service) syncSelectConfigOption(
 	listed []ports.ChatConfigOption,
 	targetValue string,
 	matches func(ports.ChatConfigOption) bool,
-) ([]ports.ChatConfigOption, domain.ConversationSettings, bool, error) {
+) ([]ports.ChatConfigOption, bool, error) {
 	if targetValue == "" {
-		return nil, controller.Settings(), false, nil
+		return nil, false, nil
 	}
 	for _, opt := range listed {
 		if !matches(opt) || opt.Type != ports.ChatConfigOptionSelect || opt.Current.Select == targetValue {
@@ -773,11 +773,11 @@ func (s *Service) syncSelectConfigOption(
 		}
 		opts, err := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: targetValue})
 		if err != nil {
-			return nil, domain.ConversationSettings{}, false, err
+			return nil, false, err
 		}
-		return opts, controller.Settings(), true, nil
+		return opts, true, nil
 	}
-	return nil, controller.Settings(), false, nil
+	return nil, false, nil
 }
 
 func (s *Service) countQueuedTurns(ctx context.Context, conversationID string) int {
