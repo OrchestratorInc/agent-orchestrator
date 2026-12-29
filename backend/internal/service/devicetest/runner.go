@@ -512,8 +512,11 @@ func extractZip(archive, destDir, platform string) error {
 	}
 	defer r.Close()
 
-	cleanDest := filepath.Clean(destDir) + string(filepath.Separator)
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	absDestDir, err := filepath.Abs(destDir)
+	if err != nil {
+		return fmt.Errorf("resolving extraction directory: %w", err)
+	}
+	if err := os.MkdirAll(absDestDir, 0o755); err != nil {
 		return err
 	}
 	count := 0
@@ -528,8 +531,9 @@ func extractZip(archive, destDir, platform string) error {
 			return fmt.Errorf("unsafe path in archive: %q", f.Name)
 		}
 
-		dest := filepath.Join(destDir, clean)
-		if !strings.HasPrefix(dest, cleanDest) {
+		dest := filepath.Join(absDestDir, clean)
+		rel, relErr := filepath.Rel(absDestDir, dest)
+		if relErr != nil || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("path escapes extraction directory: %q", f.Name)
 		}
 
