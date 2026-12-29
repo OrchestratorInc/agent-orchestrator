@@ -282,8 +282,11 @@ export function scopeFiles(manifest: WorkspaceFilesResponse, scope: ScopeKind, l
 	}
 }
 
+const ESCAPED_LOCAL_BRANCH_RE = /^(?:refs\/heads\/)*refs\/remotes\//;
+const ENCODED_LOCAL_BRANCH_RE = /^refs\/heads\/(?:refs\/heads\/)*refs\/remotes\//;
+
 export function branchDisplayName(name: string): string {
-	if (name.startsWith("refs/heads/refs/remotes/")) return name.slice("refs/heads/".length);
+	if (ENCODED_LOCAL_BRANCH_RE.test(name)) return name.slice("refs/heads/".length);
 	if (name.startsWith("refs/remotes/")) return name.slice("refs/remotes/".length);
 	return name;
 }
@@ -315,7 +318,7 @@ export function branchTargetOf(row: WorkspaceBranch): FilesBranchTarget {
 	if (row.kind === "pull_request") return { kind: "pull_request", number: row.prNumber ?? 0, url: row.prUrl ?? "", branch: row.name, tipSha: row.tipSha };
 	const name = row.kind === "remote"
 		? `refs/remotes/${row.name}`
-		: row.name.startsWith("refs/remotes/")
+		: ESCAPED_LOCAL_BRANCH_RE.test(row.name)
 			? `refs/heads/${row.name}`
 			: row.name;
 	return { kind: "branch", name, tipSha: row.tipSha };
@@ -331,7 +334,7 @@ export function findBranchRow(rows: readonly WorkspaceBranch[], branch: FilesBra
 		case "checked_out":
 			return rows.find((row) => row.checkedOut);
 		case "branch": {
-			if (branch.name.startsWith("refs/heads/refs/remotes/")) {
+			if (ENCODED_LOCAL_BRANCH_RE.test(branch.name)) {
 				const localName = branch.name.slice("refs/heads/".length);
 				return rows.find((row) => row.kind === "local" && row.name === localName);
 			}

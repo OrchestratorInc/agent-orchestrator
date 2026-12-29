@@ -269,16 +269,30 @@ func TestBranchViewDistinguishesLocalBranchWithRefsRemotesPrefix(t *testing.T) {
 	_, err = svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/remotes/origin/reports"})
 	requireAPIError(t, err, apierr.KindNotFound, "WORKSPACE_BRANCH_NOT_FOUND")
 
-	runGit(t, repo, "update-ref", "refs/remotes/origin/reports", remoteTip)
 	remoteDefaultStore := newFakeStore()
 	remoteDefaultStore.projects["proj"] = domain.ProjectRecord{ID: "proj", Path: repo, Config: domain.ProjectConfig{DefaultBranch: "refs/remotes/origin/reports"}}
 	remoteDefaultStore.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "proj", Metadata: domain.SessionMetadata{Branch: "session", WorkspacePath: repo}}
+	localAsFallbackDefault, err := (&Service{store: remoteDefaultStore}).GetWorkspaceHistory(ctx, "ao-1", localView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localAsFallbackDefault.View.RangeMode != WorkspaceRangeRecent || len(localAsFallbackDefault.Commits) == 0 {
+		t.Fatalf("local as fallback default = %+v, want recent mode with commits", localAsFallbackDefault)
+	}
+
+	runGit(t, repo, "update-ref", "refs/remotes/origin/reports", remoteTip)
 	localAgainstRemoteDefault, err := (&Service{store: remoteDefaultStore}).GetWorkspaceHistory(ctx, "ao-1", localView)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if localAgainstRemoteDefault.View.RangeMode != WorkspaceRangeSinceBase || localAgainstRemoteDefault.View.BaseSHA != base {
 		t.Fatalf("local against remote default view = %+v, want since_base from %s", localAgainstRemoteDefault.View, base)
+	}
+
+	runGit(t, repo, "branch", "refs/heads/refs/remotes/origin/reports", base)
+	nestedLocal, err := svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/heads/refs/heads/refs/remotes/origin/reports"})
+	if err != nil || nestedLocal.View.TipSHA != base || nestedLocal.View.Name != "refs/heads/refs/remotes/origin/reports" {
+		t.Fatalf("nested local history = %+v, %v; want tip %s", nestedLocal, err, base)
 	}
 
 	runGit(t, repo, "branch", "refs/heads/x", base)
@@ -294,7 +308,7 @@ func TestBranchViewDistinguishesLocalBranchWithRefsRemotesPrefix(t *testing.T) {
 	_, err = svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/heads/refs/remotes/origin/reports"})
 	requireAPIError(t, err, apierr.KindNotFound, "WORKSPACE_BRANCH_NOT_FOUND")
 
-	for _, bad := range []string{"refs/heads/refs/remotes/", "refs/remotes/", "refs/remotes/-x"} {
+	for _, bad := range []string{"refs/heads/refs/remotes/", "refs/heads/refs/heads/refs/remotes/", "refs/remotes/", "refs/remotes/-x"} {
 		_, err = svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: bad})
 		requireAPIError(t, err, apierr.KindInvalid, "INVALID_WORKSPACE_BRANCH")
 	}
