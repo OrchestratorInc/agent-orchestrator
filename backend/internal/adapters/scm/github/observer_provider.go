@@ -1183,7 +1183,7 @@ func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews,
 	}
 	reviewSelection := ""
 	if includeReviews {
-		reviewSelection = fmt.Sprintf(" viewerLatestReviewRequest{ id } reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s viewerDidAuthor commit{ oid } author{ login __typename } updatedAt lastEditedAt isMinimized } }", githubReviewSummaryLimit, body)
+		reviewSelection = fmt.Sprintf(" viewerLatestReviewRequest{ id } reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s commit{ oid } viewerDidAuthor author{ login __typename } updatedAt lastEditedAt isMinimized } }", githubReviewSummaryLimit, body)
 	}
 	return fmt.Sprintf(`query{
 viewer{ id }
