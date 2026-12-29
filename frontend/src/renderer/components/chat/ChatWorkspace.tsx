@@ -69,7 +69,7 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { registerChatSurface } from "../../lib/chat-context-bus";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -255,6 +255,7 @@ import {
 	type BatchedReports,
 	placeBatchedReports,
 	ReportsLine,
+	SubagentSessionsContext,
 	type WorkerUpdate,
 	type WorkerUpdateIndex,
 	WorkerUpdateRows,
@@ -2549,15 +2550,9 @@ function ChatWorkspaceContent({
 	const stablePendingUserInput = useStableValue(pendingUserInput);
 	// A review offer, and a bot's choice question, is a card in the timeline, not in the dock.
 	const questionInChat = stablePendingUserInput && asksInTimeline(stablePendingUserInput, snapshot.harness, bubbleChat) ? stablePendingUserInput : undefined;
-	// A message sent after the question is not an answer to it: the card stops taking answers.
-	const questionSuperseded = useMemo(() => {
-		if (!questionInChat) return false;
-		const at = snapshot.items.findIndex((item) => item.id === questionInChat.id);
-		return at >= 0 && snapshot.items.slice(at + 1).some((item) => (item.kind === "message" && item.role === "user" && item.origin === "human") || (item.kind === "activity" && isSteer(item) && (item.detail?.origin ?? "human") === "human" && !item.detail?.senderSessionId));
-	}, [questionInChat, snapshot.items]);
 	const botQuestion = useMemo(
-		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput, superseded: questionSuperseded } : undefined),
-		[questionInChat, snapshot.harness, onResolveInput, questionSuperseded],
+		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput } : undefined),
+		[questionInChat, snapshot.harness, onResolveInput],
 	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const hasTurn = Boolean(turn);
@@ -4520,6 +4515,12 @@ const CHAT_ESTIMATED_TURN_HEIGHT = 600;
 // Off the 1/64px layout grid, so no measured row equals it and goes uncached.
 const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200.3;
 const CHAT_TURN_GAP = 18;
+/** The gap between rows inside one turn (`gap-2.5`). */
+const CHAT_ROW_GAP = 10;
+/** A row that continues the turn above is drawn this far up into the gap (`-mt-2`), so its virtual size gives that back. */
+function tuckedBy(row: Element): number {
+	return row.hasAttribute("data-continues-turn") ? CHAT_TURN_GAP - CHAT_ROW_GAP : 0;
+}
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
  * Space the minimap needs between the text column and its track. The hovered
@@ -4534,6 +4535,8 @@ const TRANSCRIPT_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageD
 const MINIMAP_DRAG_SLOP_PX = 3;
 // A tick click's re-aim gives up after about half a second of rows still moving.
 const MARKER_REAIM_MAX_FRAMES = 30;
+/** Renders a windowed tick click may take before paint to measure the rows it lands on. */
+const MARKER_SETTLE_PASSES = 5;
 
 /**
  * Whether the minimap, in the timeline's gutter, would sit over the
@@ -5895,7 +5898,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -5915,7 +5918,7 @@ export function Timeline({
 		const startsRoutine = (item: ConversationItem) => { const worker = spawnedWorker(item); return worker !== undefined && isRoutineWorker(worker); };
 		const drawn = !collapseEmptyTurns || !groups.some((group) => group.items.some(startsRoutine)) ? groups : groups
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
-			.filter((group) => group.live || group.items.length > 0);
+			.filter(stillDraws);
 		const every = drawn;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
 		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
@@ -5964,7 +5967,7 @@ export function Timeline({
 			if (placed.some((group) => group.items.some(repeats))) {
 				cleaned = placed
 					.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
-					.filter((group) => group.live || group.items.length > 0);
+					.filter(stillDraws);
 			}
 		}
 		if (!workerUpdates) return { listed: cleaned, every };
@@ -6228,7 +6231,7 @@ export function Timeline({
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
 			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height - (parseFloat(getComputedStyle(element).paddingTop) || 0) <= 0;
-			const size = drawsNothing ? -turnGap : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			const size = drawsNothing ? -turnGap : (measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT) - tuckedBy(element);
 			// Rows re-measure at the new width a frame after the viewport's last
 			// resize, with no further resize to restore after them: one above the
 			// anchored row would push it a line. Fresh from a resize run, a row that
@@ -6389,7 +6392,8 @@ export function Timeline({
 										data-chat-scroll-marker=""
 										data-scroll-target={marker.scrollTop}
 										data-marker-index={index}
-										onPointerEnter={() => setHoveredMarker(index)}
+										// Releasing a press re-enters the hit box under the pointer: keep the pressed tick.
+										onPointerEnter={() => setHoveredMarker((current) => current ?? index)}
 										className="chat-scroll-marker-hit"
 										style={{ top: marker.top }}
 									>
@@ -6417,20 +6421,23 @@ export function Timeline({
 	// while its members hold, so the row gaps and the stamped messages update only when a stamp comes or goes.
 	const timeStamped = useStableSet(useMemo(() => (bubbleReplies ? timeStampedMessageIds(groups.flatMap((group) => group.items.filter(stampable)), stampedSince) : NO_TIME_STAMPS), [bubbleReplies, groups, stampedSince]));
 	const timeStamps = useTimeStamps(timeStamped);
+	const continuesTurn = useMemo(() => groups.map((_, index) => continuesTurnAbove(groups, index)), [groups]);
 	const rowGapsAbove = useMemo(
 		() => (paddedRows
-			? groups.map((group, index): { gap: number; joined?: "user" | "bot" } => plainJoinedAbove[index]
-				? { gap: 4 }
-				: bubbleRowGapAbove(
+			? groups.map((group, index): { gap: number; joined?: "user" | "bot" } => {
+				if (plainJoinedAbove[index]) return { gap: 4 };
+				const above = bubbleRowGapAbove(
 					groups[index - 1],
 					group,
 					Boolean(bubbleChatEnabled && botEraGroups[index - 1]),
 					Boolean(bubbleChatEnabled && botEraGroups[index]),
 					timeStamped,
 					firstNewMessageId,
-				))
+				);
+				return continuesTurn[index] && above.gap === CHAT_TURN_GAP ? { ...above, gap: CHAT_ROW_GAP } : above;
+			})
 			: undefined),
-		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, firstNewMessageId],
+		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, firstNewMessageId, continuesTurn],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7024,14 +7031,14 @@ export function Timeline({
 		const virtualIndex = Number(wrapper?.dataset.index);
 		if (virtualized && wrapper?.isConnected && Number.isInteger(virtualIndex)) {
 			spacerTakes(settle.following);
-			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height));
+			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height) - tuckedBy(wrapper));
 			// A row the same commit added (a message that split the turn) still stands at
 			// the estimate; measure it too, or the end below lands past the real one and
 			// the view drops back when the row is measured a frame later.
 			for (const row of Array.from(virtualContent.current?.children ?? []) as HTMLElement[]) {
 				const at = Number(row.dataset.index);
 				if (!Number.isInteger(at) || at === virtualIndex || virtualizer.itemSizeCache.has(virtualItemKey(at))) continue;
-				virtualizer.resizeItem(at, Math.round(row.getBoundingClientRect().height));
+				virtualizer.resizeItem(at, Math.round(row.getBoundingClientRect().height) - tuckedBy(row));
 			}
 			const total = virtualizer.getTotalSize();
 			if (virtualContent.current) virtualContent.current.style.height = `${total}px`;
@@ -7387,6 +7394,7 @@ export function Timeline({
 	// Where a tick click parked the view. Landing near the end is not the reader
 	// going there, so it must not pin the chat; any other position clears it.
 	const markerParkedAt = useRef<number | undefined>(undefined);
+	const renderMarkerJump = useReducer((count: number) => count + 1, 0)[1];
 	const cancelMarkerReaim = useCallback(() => {
 		if (markerReaim.current === undefined) return;
 		window.cancelAnimationFrame(markerReaim.current);
@@ -7580,6 +7588,15 @@ export function Timeline({
 			return row ? Math.min(maxScroll, Math.max(0, row.start - promptTopInset(node.clientHeight))) : marker.scrollTop;
 		};
 		park(target());
+		// The virtualizer hears of the jump a frame late, which would paint an empty view first.
+		for (let pass = 0; pass < MARKER_SETTLE_PASSES; pass += 1) {
+			virtualizer.scrollOffset = node.scrollTop;
+			virtualizer.isScrolling = false;
+			flushSync(renderMarkerJump);
+			const next = target();
+			if (Math.abs(node.scrollTop - next) <= 1) break;
+			park(next);
+		}
 		let frames = 0;
 		let still = 0;
 		const reaim = () => {
@@ -7941,9 +7958,13 @@ export function Timeline({
 								data-bubble-bot-joins-below={rowGapsAbove?.[index + 1]?.joined === "bot" ? "" : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) && !waits(group) ? "" : undefined}
 								data-chat-turn={group.key}
+								// Drawn 8px up (18px turn gap less the 10px row gap); measureElement gives it back.
+								data-continues-turn={!paddedRows && continuesTurn[index] ? "" : undefined}
+								className="data-[continues-turn]:-mt-2"
 							>
 								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>
+								<SubagentSessionsContext.Provider value={subagentSessions}>
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
@@ -7960,6 +7981,7 @@ export function Timeline({
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
+								</SubagentSessionsContext.Provider>
 								</WorkerUpdateIndexContext.Provider>
 							</div>
 						);
@@ -9296,7 +9318,7 @@ function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
 	if (question?.id !== activity.id) return null;
 	const offer = reviewOffer(activity);
 	if (offer) return <ReviewQuestionCard key={activity.id} activity={activity} offer={offer} onResolve={question.onResolve} />;
-	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} superseded={question.superseded} />;
+	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} />;
 }
 
 /**
@@ -9886,6 +9908,8 @@ type TimelineGroup = {
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
 	splitBySteer?: boolean;
+	/** A report that came in while another turn ran, drawn where it arrived. */
+	arrivedMidTurn?: true;
 };
 
 type GroupSubagents = {
@@ -10464,7 +10488,7 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false }: { controllerStopped?: boolean } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string> } = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -10641,9 +10665,11 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	}
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
-	const beside = turnsBeside(groups, byTurn);
-	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds));
-	if (!conversation) return inDrawOrder(split, groups, byTurn);
+	const { placed, hosts, waiting } = reportsWhereTheyArrived(groups, byTurn, movedReports);
+	const beside = turnsBeside(placed, byTurn);
+	for (const [host, reports] of hosts) beside.set(host, [...(beside.get(host) ?? []), ...reports].sort((a, b) => a.anchor - b.anchor));
+	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds)), ...waiting];
+	if (!conversation) return inDrawOrder(split, placed, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
 	const parts = segments.flatMap((segment): TimelineGroup[] => {
@@ -10672,7 +10698,65 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		// simply complete keeps how it ended: a failure must not vanish with its steps.
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
-	return inDrawOrder(parts, groups, byTurn);
+	return inDrawOrder(parts, placed, byTurn);
+}
+
+/** A report drawn where it arrived, or the rest of the turn it cut: a row of that turn, so a row's gap above it rather than a turn's. */
+function continuesTurnAbove(groups: readonly TimelineGroup[], index: number): boolean {
+	const group = groups[index];
+	if (!group || index === 0) return false;
+	if (group.arrivedMidTurn) return true;
+	let above = index - 1;
+	if (!groups[above]!.arrivedMidTurn) return false;
+	while (above > 0 && groups[above]!.arrivedMidTurn) above -= 1;
+	const cut = groups[above]!;
+	return !cut.arrivedMidTurn && cut.turnId !== undefined && cut.turnId === group.turnId;
+}
+
+/** A group with rows left, still running, or ending other than completed, so a failure never vanishes with its rows. */
+function stillDraws(group: TimelineGroup): boolean {
+	return Boolean(group.live) || group.items.length > 0 || (group.outcome !== undefined && group.outcome.state !== "completed");
+}
+
+/** A report queued during another turn cuts that turn where it arrived; the reply to it stays where it happened. */
+function reportsWhereTheyArrived(groups: readonly TimelineGroup[], byTurn: ReadonlyMap<string, ConversationTurn>, movedReports?: ReadonlySet<string>): { placed: TimelineGroup[]; hosts: Map<TimelineGroup, TimelineGroup[]>; waiting: TimelineGroup[] } {
+	const isReport = (item: ConversationItem) => item.kind === "message" && item.role === "user" && workerUpdatesOf(item).some((update) => update.state !== undefined);
+	const hosts = new Map<TimelineGroup, TimelineGroup[]>();
+	const waiting: TimelineGroup[] = [];
+	const drawnElsewhere = (group: TimelineGroup) => Boolean(group.turnId && movedReports?.has(group.turnId));
+	const reportTurns = new Set(groups.filter((group) => group.turnId && !drawnElsewhere(group) && group.items[0] && isReport(group.items[0])));
+	if (reportTurns.size === 0) return { placed: [...groups], hosts, waiting };
+	const candidates = groups.filter((group) => group.turnId && !drawnElsewhere(group) && !reportTurns.has(group));
+	const ranAt = (group: TimelineGroup, when: number) => {
+		const turn = byTurn.get(group.turnId!);
+		return Date.parse(turn?.startedAt ?? "") <= when && (group.live || Date.parse(turn?.completedAt ?? "") > when);
+	};
+	const placed = groups.flatMap((group): TimelineGroup[] => {
+		if (!reportTurns.has(group)) return [group];
+		const moved = group.items.flatMap((item) => {
+			const arrived = carriedFromSequence.get(item) ?? item.sequence;
+			const host = isReport(item) ? candidates.findLast((other) => other.turnId !== group.turnId && ranAt(other, Date.parse(item.createdAt))) : undefined;
+			return host ? [{ item, host, arrived }] : [];
+		});
+		if (moved.length === 0) return [group];
+		const settled = !group.outcome || group.outcome.state === "completed";
+		const alone = moved.length === 1 && group.items.length === 1 && !group.live && settled;
+		const reports = moved.map(({ item, host, arrived }, index): TimelineGroup => {
+			const report: TimelineGroup = alone
+				? { ...group, liveStartedAt: item.createdAt, arrivedMidTurn: true }
+				: { key: index === 0 && item === group.items[0] ? group.key : `${group.key}:${item.id}`, turnId: group.turnId, anchor: item === group.items[0] ? group.anchor : arrived, items: [item], liveStartedAt: item.createdAt, arrivedMidTurn: true };
+			hosts.set(host, [...(hosts.get(host) ?? []), report]);
+			return report;
+		});
+		if (alone) return reports;
+		const movedItems = new Set(moved.map(({ item }) => item));
+		const rest = group.items.filter((item) => !movedItems.has(item));
+		const reply = { ...group, key: `${group.key}:reply`, anchor: rest[0]?.sequence ?? moved.at(-1)!.item.sequence, items: rest };
+		if (rest.length > 0) return [...reports, reply];
+		if (group.live || !settled) waiting.push(reply);
+		return reports;
+	});
+	return { placed, hosts, waiting };
 }
 
 /** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */
@@ -10788,6 +10872,7 @@ function inDrawOrder(parts: TimelineGroup[], turns: readonly TimelineGroup[], by
 		.sort((a, b) => a.at - b.at);
 	for (let index = 1; index < ended.length; index += 1) ended[index]!.lastSoFar = Math.max(ended[index]!.last, ended[index - 1]!.lastSoFar);
 	const position = (part: TimelineGroup) => {
+		if (part.arrivedMidTurn) return part.anchor;
 		const startedAt = time(part.turnId, "startedAt");
 		let low = 0;
 		let high = ended.length;
@@ -10936,7 +11021,7 @@ function splitTurn(
 ): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
-		({ index, key: `beside:${turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
+		({ index, key: `beside:${turn.arrivedMidTurn ? turn.key : turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
 	const cuts: Array<{ index: number; key: string; startedAt: string; anchor: number }> = [];
 	let segmentHasWork = false;
 	for (let index = 0; index < group.items.length; index += 1) {
@@ -11079,6 +11164,7 @@ const forgottenCarried = new Map<string, { entry: CarriedByMessage; notes: Reado
 
 const carriedRows = new WeakMap<ConversationItem, ConversationItem>();
 const carriedInto = new WeakMap<ConversationItem, string>();
+const carriedFromSequence = new WeakMap<ConversationItem, number>();
 
 /** The items with each answer back where it was sent. */
 function withAnswers(items: readonly ConversationItem[], answers: readonly ConversationItem[]): ConversationItem[] {
@@ -11130,6 +11216,7 @@ function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelive
 			const row = { ...item, sequence };
 			carriedRows.set(item, row);
 			carriedInto.set(row, carrier.turnId!);
+			carriedFromSequence.set(row, item.sequence);
 			return row;
 		})
 		.sort((a, b) => a.sequence - b.sequence);

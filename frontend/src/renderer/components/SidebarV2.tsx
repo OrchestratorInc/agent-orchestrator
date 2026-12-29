@@ -163,6 +163,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
+import { runAppShortcut } from "../hooks/useAppShortcut";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
@@ -2363,23 +2364,27 @@ function SessionsSectionHeader({
 			disclosure={{ open: sessionsOpen, toggle: () => setSessionsOpen(!sessionsOpen) }}
 			dropOver={dropOver}
 		>
-			{/* A new chat in the project last worked in (Projectless when there is
-			    none); the chat page's picker changes it before the first message. */}
+			{/* A new chat with the open orchestrator, else in the project last worked in
+			    (Projectless when there is none); the chat page's picker changes it before the first message. */}
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Button
 						aria-label={t("shell.newChat")}
 						className={SECTION_HEADER_BUTTON_CLASS}
 						data-telemetry-id="sidebar.new_session"
-						onClick={() =>
+						onClick={() => {
+							if (router?.state?.location.pathname.startsWith("/orchestrators/")) {
+								runAppShortcut({ id: "new-session" });
+								return;
+							}
 							openNewTask({
 								projectId: lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID,
 								isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
 								localWorkspaces: projects,
 								navigate,
 								requestNewTask,
-							})
-						}
+							});
+						}}
 						size="none"
 						type="button"
 						variant="quiet"

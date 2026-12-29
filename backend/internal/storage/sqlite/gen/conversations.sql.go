@@ -6741,7 +6741,7 @@ func (q *Queries) SetConversationPlanActivitySuperseded(ctx context.Context, arg
 const setConversationProviderInputText = `-- name: SetConversationProviderInputText :execrows
 UPDATE conversation_turns
 SET provider_input_text = ?
-WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = ''
+WHERE id = ? AND (state = 'queued' OR (state IN ('running', 'completed') AND provider_input_text = ''))
 `
 
 type SetConversationProviderInputTextParams struct {

@@ -2,6 +2,7 @@ package perplexity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -236,18 +237,34 @@ func TestAuthStatus(t *testing.T) {
 	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" {
 		t.Fatalf("signed in: %v %+v %v", status, identity, err)
 	}
-	for state, want := range map[string]string{`{"state":"offline"}`: "perplexity_not_connected", `{"state":"connected"}`: "perplexity_connected", `{"state":"connecting"}`: "", "broken": ""} {
+	folder, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := json.Marshal(filepath.Join(dir, "deleted"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for state, want := range map[string]string{
+		`{"state":"offline"}`: "perplexity_not_connected",
+		`{"state":"offline","workspace":` + string(folder) + `}`:    "perplexity_not_connected",
+		`{"state":"offline","workspace":` + string(missing) + `}`:   "perplexity_not_connected perplexity_folder_missing",
+		`{"state":"connected","workspace":` + string(missing) + `}`: "perplexity_connected",
+		`{"state":"connected"}`:                                     "perplexity_connected",
+		`{"state":"connecting"}`:                                    "",
+		"broken":                                                    "",
+	} {
 		if err := os.WriteFile(filepath.Join(dir, "device-state"), []byte(state), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_, _, steps, _ := p.AuthStatusWithDiagnostics(context.Background())
-		got := ""
+		var codes []string
 		for _, step := range steps {
 			if step.Method == "perplexity device status" {
-				got = step.Code
+				codes = append(codes, step.Code)
 			}
 		}
-		if got != want {
+		if got := strings.Join(codes, " "); got != want {
 			t.Errorf("device %s reported %q, want %q", state, got, want)
 		}
 	}

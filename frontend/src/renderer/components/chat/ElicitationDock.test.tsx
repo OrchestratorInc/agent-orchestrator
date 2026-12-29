@@ -11,7 +11,7 @@ import { asksInTimeline } from "./BotQuestionCard";
 import { ChatHostId } from "./ChatTimelineItems";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { ReviewQuestionCard } from "./ReviewQuestion";
-import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
+import codexInput from "../../../../../backend/pkg/chatdriver/codexappserver/testdata/user_input.json";
 
 const { host } = vi.hoisted(() => ({ host: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), id: undefined as string | undefined } }));
 vi.mock("../../lib/host-clients", async (original) => ({
