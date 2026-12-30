@@ -296,7 +296,7 @@ function TableHandles({ editor, onRun }: MenuProps) {
 					</TableHandleColumnMenuRoot>
 				</TableHandleColumnPopup>
 			</TableHandleColumnPositioner>
-			<TableHandleRowPositioner className="block" editor={editor}>
+			<TableHandleRowPositioner className="block" editor={editor} offset={-8}>
 				<TableHandleRowPopup className="block data-[state=closed]:hidden" data-artifact-comment-ui="">
 					<TableHandleRowMenuRoot>
 						<TableHandleRowMenuTrigger aria-label={t("artifacts.docs.rowActions")} className={cn(grip, "h-6 w-4")} editor={tables} title={t("artifacts.docs.rowActions")}>

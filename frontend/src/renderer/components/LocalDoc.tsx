@@ -7,9 +7,11 @@ const DocView = lazy(() => import("./DocView").then((module) => ({ default: modu
 export function LocalDoc(props: ComponentProps<typeof DocView>) {
 	return (
 		<LazyChunkBoundary>
-			<Suspense fallback={props.children}>
-				<DocView {...props} />
-			</Suspense>
+			<div className="ao-markdown-writable">
+				<Suspense fallback={props.children}>
+					<DocView {...props} />
+				</Suspense>
+			</div>
 		</LazyChunkBoundary>
 	);
 }

@@ -30,6 +30,12 @@
 	line-height: 1.65;
 }
 
+/* Room for a block's two buttons beside it, as far as the space around the page does not give it already. */
+.ao-markdown-writable .markdown-body.ao-markdown {
+	--handle-room: calc(2 * var(--size-control-sm) + var(--space-3));
+	padding-left: clamp(var(--space-6), var(--handle-room) - (100% - 52rem) / 2, var(--handle-room));
+}
+
 .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) {
 	margin-top: 1.6em;
 	margin-bottom: 0.65em;
