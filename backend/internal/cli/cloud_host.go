@@ -968,7 +968,7 @@ func (c *commandContext) cloudSteerQueued(ctx context.Context, id, turn string) 
 	case err != nil:
 		return "", err
 	}
-	for range 10 {
+	for range 50 {
 		page, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(asked.Event.Sequence, 10)}, "types": {"chat.turn_steered,chat.turn_steer_failed"}})
 		if err != nil {
 			break
