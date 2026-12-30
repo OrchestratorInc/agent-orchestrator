@@ -4,6 +4,7 @@ package cli
 
 import (
 	"encoding/json"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,6 +123,48 @@ func TestVerifyArguments(t *testing.T) {
 	}
 }
 
+func TestVerifySay(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AO_VERIFY_DIR", "")
+	if out, _, err := executeCLI(t, Deps{}, "verify", "say", "The cart is empty"); err != nil || out != "== The cart is empty\n" {
+		t.Fatalf("outside a run: err = %v, output %q", err, out)
+	}
+	t.Setenv("AO_VERIFY_DIR", dir)
+	for _, args := range [][]string{{"say", "The cart is empty"}, {"cut"}} {
+		if _, _, err := executeCLI(t, Deps{}, append([]string{"verify"}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _ := os.ReadDir(dir)
+	if len(files) != 1 {
+		t.Fatalf("files = %v", files)
+	}
+	said, _ := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if lines := strings.Split(strings.TrimSpace(string(said)), "\n"); len(lines) != 2 || !strings.Contains(lines[0], "The cart is empty") || !strings.Contains(lines[1], `"text":""`) {
+		t.Fatalf("said %q", said)
+	}
+	if _, _, err := executeCLI(t, Deps{}, "verify", "say", " "); err == nil {
+		t.Fatal("an empty subtitle must say what to use instead")
+	}
+	if _, errOut, err := executeCLI(t, Deps{}, "verify", "say", strings.Repeat("long ", 30)); err != nil || !strings.Contains(errOut, "cut it off") {
+		t.Fatalf("a long subtitle: err = %v, output %q", err, errOut)
+	}
+}
+
+func TestPageSize(t *testing.T) {
+	if got, err := pageSize("390x844"); err != nil || got != image.Pt(390, 844) {
+		t.Fatalf("size = %v, err = %v", got, err)
+	}
+	if got, err := pageSize(""); err != nil || got != (image.Point{}) {
+		t.Fatalf("size = %v, err = %v", got, err)
+	}
+	for _, bad := range []string{"390", "x", "390x", "10x10", "99999x800", "390x844x2"} {
+		if _, err := pageSize(bad); err == nil {
+			t.Errorf("%q is taken as a size", bad)
+		}
+	}
+}
+
 // A recording that fails names the browser's reason, not only its exit status.
 func TestVerifySaysWhyThereIsNoVideo(t *testing.T) {
 	browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +233,7 @@ echo "$AGENT_BROWSER_SESSION $*" >>'` + calls + `'
 	}
 	log, _ := os.ReadFile(calls)
 	session, _, _ := strings.Cut(string(log), " ")
-	want := []string{"close", "open " + app.URL, "record start " + filepath.Join(out, "video.mp4") + " --cursor", "record stop", "close", "click #add", "fail", ""}
+	want := []string{"close", "set viewport 1280 720 1.5", "open " + app.URL, "record start " + filepath.Join(out, "video.mp4") + " --cursor", "record stop", "close", "click #add", "fail", ""}
 	if got := strings.Split(strings.ReplaceAll(string(log), session+" ", ""), "\n"); session == "" || !slices.Equal(got, want) {
 		t.Fatalf("session %q, calls %q, want %q", session, got, want)
 	}

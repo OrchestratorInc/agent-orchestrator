@@ -1,0 +1,233 @@
+package verify
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+// A test that says what it does (Say) gets a demo for its video: each line is
+// a scene with that subtitle, held long enough to read it, and what lies
+// outside the scenes is left out. The whole recording stays beside it.
+const (
+	subtitlesFile = "subtitles.jsonl"
+	recordingFile = "recording.mp4"
+	failedLine    = "The test failed here."
+
+	readPerCharacter = 50 * time.Millisecond
+	readAtLeast      = 1500 * time.Millisecond
+	holdResult       = 1200 * time.Millisecond
+	longestStill     = time.Second
+	shortestScene    = 100 * time.Millisecond
+)
+
+type subtitle struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
+
+// Say starts a scene with this subtitle in the video of the run whose
+// AO_VERIFY_DIR is dir. An empty text leaves out what follows, up to the next
+// scene.
+func Say(dir, text string) error {
+	line, err := json.Marshal(subtitle{At: time.Now(), Text: strings.Join(strings.Fields(text), " ")})
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filepath.Join(dir, subtitlesFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(append(line, '\n'))
+	return errors.Join(err, file.Close())
+}
+
+type scene struct {
+	from, to time.Duration
+	text     string
+	failed   bool
+}
+
+// scenes are the parts of a recording of this length that its test spoke about.
+func scenes(dir string, started time.Time, length time.Duration, failed bool) []scene {
+	data, err := os.ReadFile(filepath.Join(dir, subtitlesFile))
+	if err != nil {
+		return nil
+	}
+	last := max(0, length-shortestScene)
+	var found []scene
+	open := false
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	for lines.Scan() {
+		var said subtitle
+		if json.Unmarshal(lines.Bytes(), &said) != nil {
+			continue
+		}
+		at := min(max(0, said.At.Sub(started)), last)
+		if open {
+			found[len(found)-1].to = max(at, found[len(found)-1].from+shortestScene)
+		}
+		if open = said.Text != ""; open {
+			found = append(found, scene{from: at, to: length, text: said.Text})
+		}
+	}
+	if failed && len(found) > 0 {
+		found = append(found, scene{from: last, to: length, text: failedLine, failed: true})
+	}
+	return found
+}
+
+// makeDemo turns the recording into the demo and one picture of its scenes'
+// ends.
+func makeDemo(ctx context.Context, recording, video, sheet string, parts []scene) error {
+	work, err := os.MkdirTemp(filepath.Dir(video), ".demo-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
+	first := filepath.Join(work, "first.png")
+	if err := ffmpeg(ctx, "-i", recording, "-frames:v", "1", first); err != nil {
+		return err
+	}
+	size, err := pictureSize(first)
+	if err != nil {
+		return err
+	}
+	var list strings.Builder
+	for i, part := range parts {
+		strip, clip := filepath.Join(work, "strip.png"), fmt.Sprintf("%03d.mp4", i)
+		height, err := drawStrip(strip, size, part)
+		if err != nil {
+			return err
+		}
+		read := max(readAtLeast, time.Duration(utf8.RuneCountInString(part.text))*readPerCharacter)
+		// A still stretch is waiting: it is cut to longestStill. The first frame
+		// stays until the subtitle is read, the last one until the result is seen.
+		filter := fmt.Sprintf(`[0:v]mpdecimate,setpts='if(eq(N,0),0,PREV_OUTPTS+min(PTS-PREV_INPTS,%.3f/TB))',fps=30,`+
+			`tpad=start_mode=clone:start_duration=%.3f:stop_mode=clone:stop_duration=%.3f,pad=iw:ih+%d[picture];`+
+			`[picture][1:v]overlay=0:main_h-overlay_h,format=yuv420p`,
+			longestStill.Seconds(), read.Seconds(), holdResult.Seconds(), height)
+		err = ffmpeg(ctx, "-ss", seconds(part.from), "-t", seconds(part.to-part.from), "-i", recording, "-i", strip,
+			"-filter_complex", filter, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", filepath.Join(work, clip))
+		if err != nil {
+			return err
+		}
+		if err := ffmpeg(ctx, "-sseof", "-0.2", "-i", filepath.Join(work, clip), "-frames:v", "1", filepath.Join(work, fmt.Sprintf("%03d.png", i))); err != nil {
+			return err
+		}
+		fmt.Fprintf(&list, "file '%s'\n", clip)
+	}
+	names := filepath.Join(work, "clips.txt")
+	if err := os.WriteFile(names, []byte(list.String()), 0o600); err != nil {
+		return err
+	}
+	if err := ffmpeg(ctx, "-f", "concat", "-i", names, "-c", "copy", "-movflags", "+faststart", video); err != nil {
+		return err
+	}
+	const across = 3
+	tile := fmt.Sprintf("scale=640:-2,tile=%dx%d:padding=8", across, (len(parts)+across-1)/across)
+	return ffmpeg(ctx, "-i", filepath.Join(work, "%03d.png"), "-vf", tile, "-frames:v", "1", sheet)
+}
+
+func seconds(d time.Duration) string { return fmt.Sprintf("%.3f", d.Seconds()) }
+
+func ffmpeg(ctx context.Context, args ...string) error {
+	out, err := aoprocess.CommandContext(ctx, "ffmpeg", append([]string{"-v", "error", "-nostdin", "-y"}, args...)...).CombinedOutput()
+	if reason := strings.TrimSpace(string(out)); err != nil && reason != "" {
+		return fmt.Errorf("ffmpeg: %s (%w)", reason, err)
+	}
+	return err
+}
+
+func pictureSize(path string) (image.Point, error) {
+	file, err := os.Open(path) //nolint:gosec // a frame this run wrote
+	if err != nil {
+		return image.Point{}, err
+	}
+	defer func() { _ = file.Close() }()
+	config, err := png.DecodeConfig(file)
+	return image.Pt(config.Width, config.Height), err
+}
+
+const stripLines = 2
+
+// drawStrip draws the strip below a picture of this size that holds the
+// scene's subtitle, and returns its height.
+func drawStrip(path string, picture image.Point, part scene) (int, error) {
+	size := 0.04 * min(float64(picture.Y), 0.9*float64(picture.X))
+	height := int(size*3.2) / 2 * 2
+	parsed, err := opentype.Parse(goregular.TTF)
+	if err != nil {
+		return 0, err
+	}
+	face, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = face.Close() }()
+	ink := color.RGBA{0xf4, 0xf4, 0xf6, 0xff}
+	if part.failed {
+		ink = color.RGBA{0xff, 0x7a, 0x70, 0xff}
+	}
+	strip := image.NewRGBA(image.Rect(0, 0, picture.X, height))
+	draw.Draw(strip, strip.Bounds(), image.NewUniform(color.RGBA{0x14, 0x15, 0x19, 0xff}), image.Point{}, draw.Src)
+	lines := wrap(part.text, stripLines, func(text string) bool {
+		return font.MeasureString(face, text) <= fixed.I(picture.X*88/100)
+	})
+	step := size * 1.3
+	top := (float64(height) - step*float64(len(lines))) / 2
+	for i, line := range lines {
+		pen := font.Drawer{Dst: strip, Src: image.NewUniform(ink), Face: face}
+		pen.Dot = fixed.Point26_6{
+			X: (fixed.I(picture.X) - pen.MeasureString(line)) / 2,
+			Y: fixed.I(int(top + step*float64(i) + size)),
+		}
+		pen.DrawString(line)
+	}
+	file, err := os.Create(path) //nolint:gosec // in this run's own folder
+	if err != nil {
+		return 0, err
+	}
+	return height, errors.Join(png.Encode(file, strip), file.Close())
+}
+
+// wrap breaks text into at most limit lines that fit. What is left over ends
+// the last line as "...".
+func wrap(text string, limit int, fits func(string) bool) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		longer := strings.TrimSpace(line + " " + word)
+		if line == "" || fits(longer) {
+			line = longer
+			continue
+		}
+		if len(lines) == limit-1 {
+			for cut := strings.Fields(line); len(cut) > 1 && !fits(line+"..."); cut = cut[:len(cut)-1] {
+				line = strings.Join(cut[:len(cut)-1], " ")
+			}
+			return append(lines, line+"...")
+		}
+		lines, line = append(lines, line), word
+	}
+	return append(lines, line)
+}

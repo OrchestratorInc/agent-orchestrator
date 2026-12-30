@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ const (
 	defaultReadyTimeout = 5 * time.Minute
 	defaultTestTimeout  = 10 * time.Minute
 	stopTimeout         = time.Minute
+	demoTimeout         = 5 * time.Minute
 	stopGrace           = 10 * time.Second
 	probeEvery          = 500 * time.Millisecond
 )
@@ -112,6 +114,9 @@ type Options struct {
 	Recipe  Recipe
 	// Browser records the run. The machine's runs share it, so they take turns.
 	Browser Browser
+	// Size is the size of the browser's page. Zero leaves a browser that is not
+	// the run's own at the size it has.
+	Size image.Point
 	// BrowserProgram is agent-browser, which gives the run a browser of its own
 	// when Browser is nil. Without either, nothing is recorded.
 	BrowserProgram string
@@ -137,15 +142,17 @@ type Step struct {
 // Result is what a run found. OK is false when any step but the recording
 // failed.
 type Result struct {
-	OK      bool     `json:"ok"`
-	Commit  string   `json:"commit"`
-	Branch  string   `json:"branch,omitempty"`
-	With    []string `json:"with,omitempty"`
-	Dirty   bool     `json:"dirty,omitempty"`
-	Steps   []Step   `json:"steps"`
-	Video   string   `json:"video,omitempty"`
-	Sheet   string   `json:"contactSheet,omitempty"`
-	NoVideo string   `json:"noVideo,omitempty"`
+	OK     bool     `json:"ok"`
+	Commit string   `json:"commit"`
+	Branch string   `json:"branch,omitempty"`
+	With   []string `json:"with,omitempty"`
+	Dirty  bool     `json:"dirty,omitempty"`
+	Steps  []Step   `json:"steps"`
+	Video  string   `json:"video,omitempty"`
+	// Recording is the whole recording when Video is a demo made from it.
+	Recording string `json:"recording,omitempty"`
+	Sheet     string `json:"contactSheet,omitempty"`
+	NoVideo   string `json:"noVideo,omitempty"`
 	// OpenPorts are ports of the app that other computers can reach.
 	OpenPorts []string `json:"openPorts,omitempty"`
 	Report    string   `json:"report,omitempty"`
@@ -365,14 +372,27 @@ func (o *Options) record(ctx context.Context, result *Result) (stop func()) {
 	}
 	video := filepath.Join(o.OutDir, "video.mp4")
 	sheet := filepath.Join(o.OutDir, "video.contact-sheet.png")
-	_ = os.Remove(video)
-	_ = os.Remove(sheet)
+	recording := filepath.Join(o.OutDir, recordingFile)
+	for _, old := range []string{video, sheet, recording, filepath.Join(o.OutDir, subtitlesFile)} {
+		_ = os.Remove(old)
+	}
 	start := []string{"record", "start", video, "--cursor"}
 	own := len(o.browserEnv) > 0
 	if !own {
 		start = append(start, "--contact-sheet")
 	}
-	err := o.Browser(ctx, "open", o.Recipe.URL)
+	// Before the recording starts: a later change squeezes the picture.
+	size := o.Size
+	if own && size == (image.Point{}) {
+		size = image.Pt(1280, 720)
+	}
+	var err error
+	if size != (image.Point{}) {
+		err = o.Browser(ctx, "set", "viewport", strconv.Itoa(size.X), strconv.Itoa(size.Y), "1.5")
+	}
+	if err == nil {
+		err = o.Browser(ctx, "open", o.Recipe.URL)
+	}
 	if err == nil {
 		err = o.Browser(ctx, start...)
 	}
@@ -395,13 +415,38 @@ func (o *Options) record(ctx context.Context, result *Result) (stop func()) {
 			return
 		}
 		result.Video = filepath.Base(video)
-		if own {
-			drawSheet(stopCtx, video, sheet, length)
+		parts := scenes(o.OutDir, started, length, !result.OK)
+		_ = os.Remove(filepath.Join(o.OutDir, subtitlesFile))
+		if len(parts) == 0 {
+			_, _ = fmt.Fprintln(o.Log, "The video has no subtitles: say what each step shows with `ao verify say`.")
+			if own {
+				drawSheet(stopCtx, video, sheet, length)
+			}
+		} else {
+			o.demo(ctx, result, video, recording, sheet, parts)
 		}
 		if _, err := os.Stat(sheet); err == nil {
 			result.Sheet = filepath.Base(sheet)
 		}
 	}
+}
+
+// demo replaces the video by one of its scenes, and keeps the recording.
+func (o *Options) demo(ctx context.Context, result *Result, video, recording, sheet string, parts []scene) {
+	_, _ = fmt.Fprintf(o.Log, "Making the video of %d scenes...\n", len(parts))
+	demoCtx, cancel := context.WithTimeout(ctx, demoTimeout)
+	defer cancel()
+	err := os.Rename(video, recording)
+	if err == nil {
+		if err = makeDemo(demoCtx, recording, video, sheet, parts); err != nil {
+			err = errors.Join(err, os.Rename(recording, video))
+		}
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(o.Log, "The video is the whole recording, without subtitles:", err)
+		return
+	}
+	result.Recording = filepath.Base(recording)
 }
 
 func (r Recipe) testTimeout() time.Duration {

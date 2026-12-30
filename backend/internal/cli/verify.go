@@ -5,14 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -27,7 +30,7 @@ const envSessionArtifactsDir = "AO_SESSION_ARTIFACTS_DIR"
 
 func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	var with []string
-	var outDir, runningURL string
+	var outDir, runningURL, size string
 	cmd := &cobra.Command{
 		Use:   "verify [-- <test command>]",
 		Short: "Start this project's app, test it, and keep a video and a report as proof",
@@ -37,7 +40,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"The repository's " + verify.RecipePath + " says how to start and test the app. A command after --\n" +
 			"replaces its test, for example a script of `ao browser` steps for the change at hand.\n" +
 			"The test gets the app's address in AO_VERIFY_URL and a folder for more files in\n" +
-			"AO_VERIFY_DIR.\n\n" +
+			"AO_VERIFY_DIR. Its `ao verify say` lines become the subtitles of the video.\n\n" +
 			"Several sessions can test on one machine at once. A recipe whose url has\n" +
 			"${AO_VERIFY_PORT} gets a free port for each run; runs on a fixed port take turns.\n" +
 			"Each checkout has its own Docker Compose project.\n\n" +
@@ -51,6 +54,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"run then has a browser of its own, which the test's `ao browser` commands use.",
 		Example: `  ao verify
   ao verify -- ./e2e/checkout-flow.sh
+  ao verify --size 390x844 -- ./e2e/phone-menu.sh
   ao verify --with feature/cart --with feature/search
   ao verify --url http://127.0.0.1:41234/`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -60,23 +64,92 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			if target, err := url.Parse(runningURL); runningURL != "" && (err != nil || target.Host == "" || target.Scheme != "http" && target.Scheme != "https") {
 				return usageError{errors.New("--url must be an http address")}
 			}
+			if _, err := pageSize(size); err != nil {
+				return usageError{err}
+			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// SIGHUP is a closed terminal, such as an ended session's: the app stops then too.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 			defer stop()
-			return ctx.verify(runCtx, cmd, with, outDir, runningURL, args)
+			page, err := pageSize(size)
+			if err != nil {
+				return usageError{err}
+			}
+			return ctx.verify(runCtx, cmd, with, outDir, runningURL, page, args)
 		},
 	}
 	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch before testing (repeatable)")
 	cmd.Flags().StringVar(&outDir, "out", "", "folder for the report, video and logs (default: the session's artifacts, or a temporary folder)")
 	cmd.Flags().StringVar(&runningURL, "url", "", "test the app that already runs at this address")
+	cmd.Flags().StringVar(&size, "size", "", "the browser page's size, such as 390x844 for a phone (default: 1280x720 in a browser of the run's own)")
 	cmd.MarkFlagsMutuallyExclusive("url", "with")
+	cmd.AddCommand(newVerifySayCommand(), newVerifyCutCommand())
 	return markJSON(cmd)
 }
 
-func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []string, outDir, runningURL string, test []string) error {
+func newVerifySayCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "say <subtitle>",
+		Short: "Start a scene with this subtitle in the video of the test that runs",
+		Long: "Start a scene with this subtitle in the video of the `ao verify` run whose test calls\n" +
+			"this. The picture waits until the subtitle is read, then shows what the test does next.\n" +
+			"What comes before the first scene is left out, and so is waiting.\n\n" +
+			"Outside a run it only prints the line, so a test's script also works alone.",
+		Example: `  ao verify say "An empty cart says so, and offers the shop"`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			text := strings.TrimSpace(args[0])
+			if text == "" {
+				return usageError{errors.New("say what the next step shows; `ao verify cut` leaves a part out")}
+			}
+			if utf8.RuneCountInString(text) > longSubtitle {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Longer than %d characters: the video may cut it off. Say one thing for each step.\n", longSubtitle)
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "== "+text)
+			return sayInVideo(text)
+		},
+	}
+}
+
+func newVerifyCutCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "cut",
+		Short: "Leave what follows out of the video, up to the next `ao verify say`",
+		Args:  cobra.NoArgs,
+		RunE:  func(*cobra.Command, []string) error { return sayInVideo("") },
+	}
+}
+
+// longSubtitle is about two lines below a 1280 x 720 page.
+const longSubtitle = 120
+
+func sayInVideo(text string) error {
+	dir := os.Getenv("AO_VERIFY_DIR")
+	if dir == "" {
+		return nil
+	}
+	return verify.Say(dir, text)
+}
+
+// pageSize reads "390x844". An empty value is no size.
+func pageSize(value string) (image.Point, error) {
+	if value == "" {
+		return image.Point{}, nil
+	}
+	width, height, _ := strings.Cut(strings.ToLower(value), "x")
+	size := image.Point{}
+	var errX, errY error
+	size.X, errX = strconv.Atoi(width)
+	size.Y, errY = strconv.Atoi(height)
+	if errX != nil || errY != nil || size.X < 200 || size.Y < 200 || size.X > 3840 || size.Y > 3840 {
+		return image.Point{}, errors.New("--size must be a page's width and height, such as 390x844")
+	}
+	return size, nil
+}
+
+func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []string, outDir, runningURL string, size image.Point, test []string) error {
 	root, err := verify.Git(ctx, ".", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return errors.New("ao verify runs in a Git checkout")
@@ -151,7 +224,7 @@ func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []
 		browserProgram = ""
 	}
 	opts := verify.Options{Root: checkout, Checkout: root, OutDir: outDir, LockDir: verify.LockDir(dataDir),
-		Recipe: recipe, Browser: c.verifyBrowser(), BrowserProgram: browserProgram, Log: log}
+		Recipe: recipe, Size: size, Browser: c.verifyBrowser(), BrowserProgram: browserProgram, Log: log}
 	if err := verify.Run(ctx, opts, result); err != nil {
 		return err
 	}

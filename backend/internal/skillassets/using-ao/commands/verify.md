@@ -41,22 +41,46 @@ add one; do not add it unasked.
 ## Show the change, not only a green test
 
 After a change a person can see, write a short script of `ao browser` steps
-that uses it as a person would, and pass it after `--`:
+that uses it as a person would, and pass it after `--`. The video is for people
+who have not read the code, so present the change as in a demo: `ao verify say`
+puts a subtitle under the picture for the steps that follow it.
 
 ```bash
 #!/bin/sh
 set -e
+ao verify say "The shop now finds a product while you type"
+ao verify say "Type \"blue shoes\": three results, no Enter needed"
 ao browser fill "#search" "blue shoes"
-ao browser click "#go"
 ao browser wait --text "3 results"
-ao browser get text "#total"
+ao verify cut                       # not worth watching: a second page load
+ao browser open "$AO_VERIFY_URL"
+ao verify say "A word that matches nothing offers the whole list"
+ao browser fill "#search" "qqq"
+ao browser wait --text "Show all products"
 ```
 
+- Open with one line on what the change does for a person. Then one idea for
+  each `say`, in the order a person meets it, and end on the result.
+- Say it before the step it is about, in plain words, on one line where you can
+  (about 60 characters): what to look at, not selectors, files or code. The
+  subtitles have Latin, Greek and Cyrillic letters, no emoji.
+- The picture stops until the subtitle is read and holds each result, so add no
+  pauses for the viewer. Waiting is cut. `ao verify cut` leaves out what follows
+  up to the next `say`: sign-ins, page loads, preparing data. What comes before
+  the first `say` is left out too.
+- To compare with the old behaviour, show it first and say "Before".
+- `--size 960x540` makes everything larger when the change is small on the page;
+  a phone page is `--size 390x844`. Do not change the page's size inside the
+  test: that squeezes the picture.
+- Watch it before you share it: look at `video.contact-sheet.png`, one picture
+  for each subtitle. If someone who never read the pull request would not
+  understand it, change the script and run it again.
+- A failed test ends the video with "The test failed here." `recording.mp4`
+  beside it is everything, uncut.
 - `AO_VERIFY_URL` is the app's address. Files the test puts in `AO_VERIFY_DIR`,
   such as a test runner's own videos, stay with the proof.
 - End the script on a check that fails when the change is broken.
-- Read the report before you say it works. A video of a page that never changed
-  proves nothing.
+- Read the report before you say it works.
 - Run it in the background when your shell tool has a short time limit. An
   interrupted run stops the app.
 
