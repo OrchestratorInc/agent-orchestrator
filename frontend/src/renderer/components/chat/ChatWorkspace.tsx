@@ -2709,12 +2709,12 @@ function ChatWorkspaceContent({
 						activity={stablePendingApproval}
 						onDecide={onDecide}
 						busy={busy || !onDecide}
-						lockedReason={onDecide ? undefined : composerLockedPlaceholder}
+						lockedReason={onDecide ? undefined : composerLockedPlaceholder ?? (savedCopy ? "Loading conversation" : undefined)}
 						embedded
 					/>
 				</ComposerLinkProvider>
 			) : undefined,
-		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
+		[busy, composerLockedPlaceholder, onDecide, savedCopy, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>

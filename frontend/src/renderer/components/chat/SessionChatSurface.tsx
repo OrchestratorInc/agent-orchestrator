@@ -1581,7 +1581,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
 				composerNotice={composerNotice}
-				onDecide={commands.resolve}
+				// Request ids can repeat after an agent restart: a decision on a stale copy could approve another command.
+				onDecide={showingSavedPage ? undefined : commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}

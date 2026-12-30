@@ -2785,8 +2785,14 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 				clearEvictedPendingFetchOverlay(client, sessionId);
 			}
 			let fetched: ConversationSnapshot;
+			const hash = hashKey(conversationQueryKey(sessionId, hostId));
+			let answers: number | undefined;
 			try {
-				fetched = await fetchConversationPage(sessionId, hostId, pageParam);
+				// A request answered on the saved copy during the read may still be open in it.
+				do {
+					answers = acceptedAnswers.get(hash);
+					fetched = await fetchConversationPage(sessionId, hostId, pageParam);
+				} while (acceptedAnswers.get(hash) !== answers);
 				if (!hostId && pageParam === undefined) {
 					for (let attempt = 0; attempt < MAX_EVICTED_OVERLAY_REREADS && consumeEvictedPendingFetchOverlay(client, sessionId); attempt += 1) {
 						fetched = await fetchConversationPage(sessionId, hostId, pageParam);

@@ -59,6 +59,7 @@ const {
 	providerSwitchMock: vi.fn(),
 	workspacePathsState: { paths: [] as string[] },
 	conversationCommandState: {
+		resolve: vi.fn(),
 		busy: false,
 		resumingAgent: false,
 		send: vi.fn(),
@@ -246,7 +247,9 @@ vi.mock("./ChatWorkspace", async () => {
 			hostAway,
 			sendBlockedReason,
 			composerLockedPlaceholder,
+			onDecide,
 		}: {
+			onDecide?: unknown;
 			sendBlockedReason?: string;
 			composerLockedPlaceholder?: string;
 			hostAway?: boolean;
@@ -346,6 +349,7 @@ vi.mock("./ChatWorkspace", async () => {
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
 					<div data-testid="send-blocked">{sendBlockedReason}</div>
 					<div data-testid="composer-locked">{composerLockedPlaceholder}</div>
+					<div data-testid="can-decide">{String(Boolean(onDecide))}</div>
 					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
@@ -1904,12 +1908,14 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByTestId("composer-locked")).toBeEmptyDOMElement();
 		expect(screen.getByTestId("send-blocked")).not.toBeEmptyDOMElement();
 		expect(screen.getByRole("status")).toHaveTextContent("Loading conversation");
+		if (page === "a saved page") expect(screen.getByTestId("can-decide")).toHaveTextContent("false");
 
 		conversationState.snapshot = snapshotFor(session.id);
 		conversationState.isLoading = false;
 		view.rerender(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(screen.getByText(`Mounted ${session.id}`)).toBe(mounted);
 		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
+		expect(screen.getByTestId("can-decide")).toHaveTextContent("true");
 	});
 
 	it("keeps orchestrator chat mounted until its conversation and provisioning are ready", () => {
