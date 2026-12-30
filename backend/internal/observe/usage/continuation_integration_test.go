@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 )
 
@@ -110,7 +111,7 @@ func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) 
 			now = now.Add(time.Minute)
 		}
 		assertTokenAggregate(t, store, session.ID, tokens)
-		calls, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "background-"+string(session.ID))
+		calls, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "background-"+string(session.ID)+"@anthropic")
 		if err != nil || !ok || calls.State != domain.UsageBindingComplete || calls.LastErrorCode != "" || calls.ProviderHint != "anthropic" {
 			t.Fatalf("background binding = %+v ok=%v err=%v, want complete on the worker's route", calls, ok, err)
 		}
@@ -129,25 +130,28 @@ func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) 
 	record(10, 1)
 	workerRoute("anthropic")
 	record(20, 2)
-	assertSettled(79)
+	workerRoute(pricing.UnidentifiedBillingRoute)
+	record(3, 1)
+	workerRoute("anthropic")
+	assertSettled(83)
 	events, err := store.ListUsageReportEvents(ctx, time.Time{}, time.Now().Add(time.Hour))
 	mustNoError(t, err)
 	routes := map[string]int{}
 	for _, event := range events {
 		routes[event.BillingProviderID]++
 	}
-	if routes["bedrock"] != 1 || routes["anthropic"] != 2 {
+	if routes["bedrock"] != 1 || routes["anthropic"] != 2 || routes[""] != 1 {
 		t.Fatalf("calls per billing route = %v, want each call kept on its own", routes)
 	}
 
-	file, err := os.OpenFile(filepath.Join(background, "background-"+string(session.ID)+".jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(filepath.Join(background, "background-"+string(session.ID)+"@anthropic.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
 	mustNoError(t, err)
 	_, err = file.WriteString(`{"type":"assistant","mess`)
 	mustNoError(t, err)
 	mustNoError(t, file.Close())
 	record(5, 1)
 	ingestAllWatchable(ctx, t, store, ingestor)
-	assertTokenAggregate(t, store, session.ID, 85)
+	assertTokenAggregate(t, store, session.ID, 89)
 
 	models, err := store.ListUsageModelAggregates(ctx, session.ID)
 	mustNoError(t, err)
@@ -160,8 +164,8 @@ func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) 
 			t.Fatalf("session id %q: err = %v, want it refused", id, err)
 		}
 	}
-	if files, err := filepath.Glob(filepath.Join(filepath.Dir(background), "*", "*")); err != nil || len(files) != 1 {
-		t.Fatalf("files = %v err=%v, want the session's own file alone", files, err)
+	if files, err := filepath.Glob(filepath.Join(filepath.Dir(background), "*", "*")); err != nil || len(files) != 3 {
+		t.Fatalf("files = %v err=%v, want one per billing route and nothing else", files, err)
 	}
 	after, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "worker-root")
 	mustNoError(t, err)

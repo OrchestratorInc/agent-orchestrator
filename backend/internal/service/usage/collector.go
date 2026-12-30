@@ -839,23 +839,23 @@ func (c *Collector) RecordBackgroundTask(
 	if harness != domain.HarnessClaudeCode || len(used) == 0 {
 		return nil
 	}
-	nativeID := backgroundUsageID(sessionID)
 	bindings, err := c.store.ListUsageBindingsForSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	var route domain.UsageBindingRecord
 	for _, binding := range bindings {
-		if binding.Harness == harness && binding.NativeRootID != nativeID &&
+		if binding.Harness == harness && !isBackgroundUsageID(sessionID, binding.NativeRootID) &&
 			binding.ProviderHint != "" && !binding.UpdatedAt.Before(route.UpdatedAt) {
 			route = binding
 		}
 	}
+	nativeID := backgroundUsagePrefix(sessionID) + route.ProviderHint
 	path, err := c.backgroundUsagePath(nativeID)
 	if err != nil {
 		return err
 	}
-	if err := appendBackgroundUsage(path, route.ProviderHint, used, c.now().UTC()); err != nil {
+	if err := appendBackgroundUsage(path, used, c.now().UTC()); err != nil {
 		return err
 	}
 	return c.RecordHook(ctx, sessionID, HookSignal{
@@ -867,8 +867,12 @@ func (c *Collector) RecordBackgroundTask(
 	})
 }
 
-func backgroundUsageID(sessionID domain.SessionID) string {
-	return "background-" + string(sessionID)
+func backgroundUsagePrefix(sessionID domain.SessionID) string {
+	return "background-" + string(sessionID) + "@"
+}
+
+func isBackgroundUsageID(sessionID domain.SessionID, nativeID string) bool {
+	return strings.HasPrefix(nativeID, backgroundUsagePrefix(sessionID))
 }
 
 func (c *Collector) backgroundUsagePath(nativeID string) (string, error) {
@@ -878,7 +882,7 @@ func (c *Collector) backgroundUsagePath(nativeID string) (string, error) {
 	return filepath.Join(c.roots.ClaudeBackground, nativeID+".jsonl"), nil
 }
 
-func appendBackgroundUsage(path, provider string, used []ports.ChatModelUsage, now time.Time) error {
+func appendBackgroundUsage(path string, used []ports.ChatModelUsage, now time.Time) error {
 	var lines bytes.Buffer
 	// Ends a line an earlier write left unfinished.
 	lines.WriteByte('\n')
@@ -886,7 +890,7 @@ func appendBackgroundUsage(path, provider string, used []ports.ChatModelUsage, n
 	for _, call := range used {
 		model, _, _ := strings.Cut(call.Model, "[")
 		if err := encoder.Encode(map[string]any{
-			"type": "assistant", "timestamp": now.Format(time.RFC3339Nano), "provider": provider,
+			"type": "assistant", "timestamp": now.Format(time.RFC3339Nano),
 			"message": map[string]any{
 				"id": uuid.NewString(), "model": model, "stop_reason": "end_turn",
 				"usage": map[string]int64{
@@ -1579,7 +1583,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 	}
 	switch binding.Harness {
 	case domain.HarnessClaudeCode:
-		if binding.NativeRootID == backgroundUsageID(session.ID) {
+		if isBackgroundUsageID(session.ID, binding.NativeRootID) {
 			break
 		}
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
@@ -2977,7 +2981,7 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 // discoverPath finds a native transcript. direct limits Claude to the
 // workspace's own project directory.
 func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct, useMissCache bool) (string, error) {
-	if harness == domain.HarnessClaudeCode && nativeID == backgroundUsageID(sessionID) {
+	if harness == domain.HarnessClaudeCode && isBackgroundUsageID(sessionID, nativeID) {
 		path, err := c.backgroundUsagePath(nativeID)
 		if err != nil {
 			return "", err
