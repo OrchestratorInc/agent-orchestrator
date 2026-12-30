@@ -16,7 +16,7 @@ ao verify --on here                                    # on this computer, whate
 ## Where it runs
 
 It runs on the machine that the person chose for new agents in the app (Settings
-> Remote access > New agents start on). When that is a remote host, `ao verify`
+> Remote hosts > New agents start on). When that is a remote host, `ao verify`
 sends this checkout there, also what is not committed, and brings the report,
 the video and the logs back to this computer. The host needs no copy of the
 project. `--on <machine>` and `--on here` choose for one run.
