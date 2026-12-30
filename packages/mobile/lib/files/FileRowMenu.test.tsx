@@ -9,6 +9,7 @@ vi.mock("react-native", async () => {
 		Platform: { OS: "ios" },
 		Pressable: ({ children, style, ...props }: { children?: React.ReactNode; style?: unknown }) =>
 			React.createElement("Pressable", { ...props, style: typeof style === "function" ? style({ pressed: false }) : style }, children),
+		View: "View",
 		useWindowDimensions: () => ({ width: 390, height: 844 }),
 	};
 });
@@ -80,6 +81,7 @@ describe("FileRowMenu", () => {
 
 	it("opens Android's menu from the row's own long press", async () => {
 		await act(async () => { renderer = create(<AndroidFileRowMenu {...props()} />); });
+		expect(renderer!.root.findAllByType("MenuView" as never)).toHaveLength(0);
 		act(() => renderer!.root.findByType("Pressable" as never).props.onLongPress());
 		expect(fixtures.show).toHaveBeenCalledOnce();
 		expect(fixtures.press).toHaveBeenCalledOnce();

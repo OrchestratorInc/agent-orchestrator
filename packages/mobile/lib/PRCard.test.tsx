@@ -66,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
@@ -172,8 +173,10 @@ describe("PRCard", () => {
 		expect(row().props.onLongPress).toBeUndefined();
 		act(() => renderer!.unmount());
 		fixture.platform.OS = "android";
-		vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { callback(); return 0; });
+		vi.useFakeTimers();
 		render();
+		const menus = () => renderer!.root.findAllByType("MenuView" as never);
+		expect(menus()).toHaveLength(0);
 		act(() => row().props.onPressIn({ nativeEvent: { locationX: 120, locationY: 30 } }));
 		act(() => row().props.onLongPress());
 		expect(fixture.show).toHaveBeenCalledTimes(1);
@@ -181,6 +184,14 @@ describe("PRCard", () => {
 		const menu = renderer!.root.findByType("MenuView" as never);
 		expect(menu.props.style).toEqual(expect.arrayContaining([{ left: 120, top: 30 }]));
 		expect(menu.findAllByType("Pressable" as never)).toHaveLength(0);
+		act(() => menu.props.onCloseMenu());
+		act(() => row().props.onLongPress());
+		act(() => { vi.runAllTimers(); });
+		expect(fixture.show).toHaveBeenCalledTimes(2);
+		expect(menus()).toHaveLength(1);
+		act(() => menus()[0].props.onCloseMenu());
+		act(() => { vi.runAllTimers(); });
+		expect(menus()).toHaveLength(0);
 	});
 
 	// Android's card is a plain view that never measures its slot: a fixed width
