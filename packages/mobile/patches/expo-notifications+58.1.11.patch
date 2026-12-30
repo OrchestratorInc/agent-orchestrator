@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
-index 769b552..42760bf 100644
+index 769b552..6a36afc 100644
 --- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
 +++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
 @@ -9,7 +9,9 @@ import android.os.Build
@@ -27,7 +27,7 @@ index 769b552..42760bf 100644
 +  private fun firstLineFits(): Boolean {
 +    val resources = context.resources
 +    val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics) }
-+    val room = (min(resources.configuration.smallestScreenWidthDp, 400) - 140) * resources.displayMetrics.density
++    val room = (min(resources.configuration.smallestScreenWidthDp, 400) - 170) * resources.displayMetrics.density
 +    return paint.measureText(notificationContent.text.orEmpty().substringBefore('\n')) <= room
 +  }
 +
