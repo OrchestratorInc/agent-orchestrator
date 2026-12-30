@@ -183,12 +183,13 @@ export function WorkerRowInteraction({
 			// another handler cancels ends here too, with success false.
 			.onEnd((event, success) => {
 				const { origin, armed } = swipe.value;
-				if (success && armed) {
+				const offset = origin + event.translationX;
+				if (success && armed && canFullSwipe && isFullSwipe(offset, rowWidth)) {
 					settle(0, event.velocityX);
 					scheduleOnRN(archive);
 					return;
 				}
-				settle(swipeReleaseTarget(origin + event.translationX, event.velocityX), event.velocityX);
+				settle(swipeReleaseTarget(offset, event.velocityX), event.velocityX);
 			})
 			.onFinalize(() => {
 				if (swipe.value.armed) swipe.value = { ...swipe.value, armed: false };
