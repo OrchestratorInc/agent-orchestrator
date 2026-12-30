@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -26,15 +27,12 @@ func (p *Plugin) ConnectorArgs(_ context.Context, servers []ports.ChatMCPServerC
 			set(base+".bearer_token_env_var", config.EnvConnectorToken)
 			continue
 		}
-		set(base+".command", server.Command)
-		set(base+".args", append([]string{}, server.Args...))
 		if server.Name == "ao" {
-			// Codex filters stdio children. Pass names only, and allow the
-			// same ten-minute script deadline plus slack as in Chat.
-			set(base+".env_vars", []string{"AO_SESSION_ID", "AO_RUN_FILE", "AO_DATA_DIR", "AO_BROWSER_CAPABILITY", config.EnvBrowserScripts, "AO_AGENT_BROWSER_URL"})
-			set(base+".tool_timeout_sec", 630)
+			args = append(args, browsertool.CodexArgs(server.Command)...)
 			continue
 		}
+		set(base+".command", server.Command)
+		set(base+".args", append([]string{}, server.Args...))
 		for _, name := range slices.Sorted(maps.Keys(server.Env)) {
 			if server.Env[name] != "Bearer "+token {
 				set(base+".env."+name, server.Env[name])

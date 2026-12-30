@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -54,7 +55,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if len(cfg.AllowedTools) != 0 || len(cfg.DisallowedTools) != 0 {
 		return nil, errors.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
 	}
-	return p.command(ctx, "", cfg.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions)
+	return p.command(ctx, "", cfg.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions, cfg.BrowserRunCommand)
 }
 
 // GetRestoreCommand resumes only a verified provider UUID and workspace.
@@ -78,11 +79,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if !available {
 		return nil, false, nil
 	}
-	cmd, err := p.command(ctx, id, cfg.Session.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions)
+	cmd, err := p.command(ctx, id, cfg.Session.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions, cfg.BrowserRunCommand)
 	return cmd, err == nil, err
 }
 
-func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, config ports.AgentConfig, permission ports.PermissionMode) ([]string, error) {
+func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, config ports.AgentConfig, permission ports.PermissionMode, browserRunCommand string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -100,6 +101,7 @@ func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, 
 	}
 	// --no-daemon disables both shared-server reuse and automatic startup.
 	cmd = append(cmd, "--no-daemon", "-c", "check_for_update_on_startup=false")
+	cmd = append(cmd, browsertool.CodexArgs(browserRunCommand)...)
 	cmd = append(cmd, flags...)
 	if workspace != "" {
 		cmd = append(cmd, "--cd", workspace)

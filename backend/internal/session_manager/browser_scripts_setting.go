@@ -50,7 +50,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 	harness, _ := ctx.Value(promptHarnessKey{}).(domain.AgentHarness)
 	if !chat {
 		switch harness {
-		case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode:
+		case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter:
 			return browserToolOnly
 		}
 		return browserStdin

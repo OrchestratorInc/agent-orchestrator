@@ -26,6 +26,7 @@ func TestLaunchPreservesNativeConfigurationAndPromptBoundary(t *testing.T) {
 	p := &Plugin{resolvedBinary: "/bin/interpreter"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		WorkspacePath: t.TempDir(), Prompt: "--dangerously-bypass-hook-trust", SystemPrompt: "private standing instructions",
+		BrowserRunCommand: "/opt/Orchestrator App/ao", Env: map[string]string{"AO_BROWSER_CAPABILITY": "keep-out"},
 		Config: ports.AgentConfig{Model: "provider/model"},
 	})
 	if err != nil {
@@ -35,6 +36,11 @@ func TestLaunchPreservesNativeConfigurationAndPromptBoundary(t *testing.T) {
 		t.Fatalf("prompt boundary: %q", cmd)
 	}
 	joined := strings.Join(cmd[:len(cmd)-2], " ")
+	if !strings.Contains(joined, `mcp_servers.ao.command="/opt/Orchestrator App/ao"`) ||
+		!strings.Contains(joined, `mcp_servers.ao.args=["mcp","--browser-run-only"]`) ||
+		!strings.Contains(joined, "AO_BROWSER_CAPABILITY") || strings.Contains(joined, "keep-out") {
+		t.Fatal("Open Interpreter must pass the browser credential by name only")
+	}
 	for _, forbidden := range []string{"private standing instructions", "developer_instructions", "model_instructions_file", "--dangerously-bypass-hook-trust", "projects="} {
 		if strings.Contains(joined, forbidden) {
 			t.Fatalf("launch unexpectedly contains %q", forbidden)
