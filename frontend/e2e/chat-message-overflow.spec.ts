@@ -226,7 +226,8 @@ test("a command row titled with a long command line stays inside the chat column
 	});
 	expect(layout.rowRight).toBeLessThanOrEqual(layout.viewportRight);
 
-	// Opening the row reveals the full command wrapped inside the chat column.
+	// Opening the row shows the command on one line inside the chat column, with the
+	// whole command in its title.
 	await row.click();
 	const commandLine = page.locator("[data-command-line] pre");
 	await expect(commandLine).toBeVisible();

@@ -123,3 +123,53 @@ export function freshnessLine({
 	// their age says nothing useful yet.
 	return { tone: "warning", text: age ? `${name}${age}` : `Reconnecting to ${name}…`, retry: true };
 }
+
+/**
+ * What a chat's composer says about its machine, or null while it answers.
+ *
+ * The chat says it in the composer rather than in a line over the
+ * conversation: sending is what an unreachable machine stops, and the field is
+ * where the eye is when it matters. The states follow the Cloud composer's
+ * language (ComposerStartingShimmer): motion while the app is getting the
+ * machine back, stillness once it is stuck.
+ *
+ * - reconnecting: the link just dropped. The pill shimmers; a message sent now
+ *   goes when the machine answers (useConversation re-sends a lost send for a
+ *   minute), so sending stays open.
+ * - unreachable: the machine is down, or answers with an error. The pill dims
+ *   and its round button becomes Retry; the draft is kept for when it is back.
+ * - offline: the phone has no network. Dimmed like unreachable, with nothing
+ *   to retry: it comes back with the phone's network.
+ */
+export type ComposerMachineState = {
+	kind: "reconnecting" | "unreachable" | "offline";
+	/** The empty field's placeholder, and what a screen reader hears. */
+	text: string;
+};
+
+export function composerMachineState({
+	machine,
+	freshness,
+	lastSyncAt,
+	phoneOffline,
+	now,
+}: {
+	machine: string | undefined;
+	freshness: MachineFreshness | undefined;
+	lastSyncAt: number;
+	phoneOffline: boolean;
+	now: number;
+}): ComposerMachineState | null {
+	const line = freshnessLine({ machine, freshness, lastSyncAt, phoneOffline, now });
+	if (!line) return null;
+	if (phoneOffline) return { kind: "offline", text: line.text };
+	if (freshness === "unreachable") return { kind: "unreachable", text: line.text };
+	// Lagging: the shimmer says it is being worked on, so the age is left to the
+	// board, where "updated 5m ago" beside a moving pill would read as stuck.
+	return { kind: "reconnecting", text: `Reconnecting to ${machine?.trim() || "your machine"}…` };
+}
+
+/** A string that changes only when the composer's state or words do, for memo keys. */
+export function composerMachineStateKey(state: ComposerMachineState | null): string {
+	return state ? `${state.kind}\n${state.text}` : "";
+}

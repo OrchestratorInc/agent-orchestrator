@@ -3,24 +3,18 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HoverCardContent } from "../ui/hover-card";
 import { Skeleton } from "../ui/skeleton";
-import { useCloudCp } from "../../hooks/useCloudCp";
 import { clampPreviewText, parseMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { loadMarkdownPreviewText, type MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
 
 export function MarkdownFrontmatterPreview({ path, source }: { path: string; source: MarkdownFilePreviewSource }) {
 	const { t } = useTranslation();
-	const cloud = useCloudCp(source.kind === "cloud");
 	const query = useQuery({
-		queryKey: source.kind === "cloud"
-			? ["markdown-frontmatter", "cloud", cloud.baseUrl, cloud.userId, source.orgId, source.sessionId, path] as const
-			: ["markdown-frontmatter", "workspace", source.hostId ?? "", source.sessionId, path] as const,
-		enabled: source.kind !== "cloud" || cloud.ready,
+		queryKey: ["markdown-frontmatter", source.hostId ?? "", source.sessionId, path] as const,
 		retry: false,
 		staleTime: 30_000,
-		queryFn: ({ signal }) => loadMarkdownPreviewText(source, path, { client: cloud.client, ready: cloud.ready, signal }),
+		queryFn: ({ signal }) => loadMarkdownPreviewText(source, path, signal),
 	});
 	const showLoading = useDelayedPending(query.isPending);
-	if (source.kind === "cloud" && !cloud.ready) return <LoadingCard />;
 	if (query.isPending) return showLoading ? <LoadingCard /> : null;
 	if (query.isError || query.data == null) return <UnavailableCard message={t("files.error.loadFile")} />;
 	const meta = parseMarkdownFrontmatter(query.data);

@@ -11,13 +11,15 @@ export type WorkerFilterMenuOptions = {
 	projects: readonly { id: string; name: string; hostId?: string; hostName?: string }[];
 	selectedProjectId: string;
 	onSelectProject: (projectId: string) => void;
+	onSearch: () => void;
 	/** The Android dot that marks a filtered board. */
 	badgeColor: ColorValue;
 };
 
 /**
- * The Workers filter as one native header menu: the projects, with the system's
- * own check on the current choice. Machines are not in it: the board's row of
+ * The Workers filter as one native header menu: Search, then the projects
+ * (where there is more than one), with the system's own check on the current
+ * choice. Machines are not in it: the board's row of
  * machine chips is the one place to choose a machine. The fallback for other
  * platforms and the shared tests: iOS draws its own in a 44pt circle
  * (./worker-filter-menu.ios), Android a Compose dropdown
@@ -33,6 +35,7 @@ export function workerFilterMenu({
 	projects,
 	selectedProjectId,
 	onSelectProject,
+	onSearch,
 	badgeColor,
 }: WorkerFilterMenuOptions): ReactElement {
 	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
@@ -46,7 +49,8 @@ export function workerFilterMenu({
 			accessibilityLabel={filtered ? `Filter workers, filtered to ${projectLabel}` : "Filter workers"}
 		>
 			{filtered && !ios ? <Stack.Toolbar.Badge style={{ backgroundColor: badgeColor }} /> : null}
-			<Stack.Toolbar.Menu inline title="Project">
+			<Stack.Toolbar.MenuAction icon={ios ? "magnifyingglass" : undefined} onPress={onSearch}>Search</Stack.Toolbar.MenuAction>
+			{projects.length > 1 ? <Stack.Toolbar.Menu inline title="Project">
 				{workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
 					<Stack.Toolbar.MenuAction
 						key={project.id}
@@ -60,7 +64,7 @@ export function workerFilterMenu({
 						{project.label}
 					</Stack.Toolbar.MenuAction>
 				))}
-			</Stack.Toolbar.Menu>
+			</Stack.Toolbar.Menu> : null}
 		</Stack.Toolbar.Menu>
 	);
 }

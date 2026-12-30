@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -63,6 +65,11 @@ func (Adapter) LookPath(file string) (string, error) {
 	return exec.LookPath(file)
 }
 
+// GitHubCLI resolves gh for onboarding and post-install verification.
+func (Adapter) GitHubCLI(ctx context.Context) (string, error) {
+	return forgecli.LookPath(ctx, "gh")
+}
+
 // RunInstall executes a server-owned installer command without interactive
 // stdin. The small Env list augments the daemon environment rather than
 // replacing PATH and the user's package-manager configuration.
@@ -80,6 +87,11 @@ func (Adapter) RunInstall(ctx context.Context, command ports.InstallCommand, std
 	env := os.Environ()
 	if command.Isolated {
 		env = installerSafeEnv(env)
+	}
+	if command.DropEnvPrefix != "" {
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			return strings.HasPrefix(strings.ToUpper(entry), command.DropEnvPrefix)
+		})
 	}
 	env = append(env, command.Env...)
 	cmd.Env = env

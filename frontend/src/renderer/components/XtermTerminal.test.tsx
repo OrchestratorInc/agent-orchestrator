@@ -546,6 +546,77 @@ describe("XtermTerminal", () => {
 		}
 	});
 
+	it("skips the quiet fit window only while the box provably has not moved since the last settled fit", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+			window.setTimeout(() => callback(performance.now()), 0),
+		);
+		vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+		const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+		const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+		try {
+			let terminal: AttachableTerminal | undefined;
+			const onReady = (ready: AttachableTerminal) => { terminal = ready; };
+			const view = render(<XtermTerminal theme="dark" onReady={onReady} />);
+			const xterm = state.lastTerminal!;
+			xterm.dimensions = { css: { cell: { width: 8, height: 16 } } };
+			state.fit.mockReturnValue({ cols: xterm.cols, rows: xterm.rows });
+
+			// The first activation (before attach) waits for a settled fit.
+			const first = terminal!.prepareForActivation();
+			await act(async () => {
+				vi.advanceTimersByTime(1_300);
+				vi.runAllTimers();
+				await first;
+			});
+
+			// The reveal after the replay: same box, cells and grid, still on screen.
+			let revealed = false;
+			void terminal!.prepareForActivation().then(() => { revealed = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(revealed).toBe(true);
+
+			// A box that moved since the last settled fit waits again.
+			width.mockReturnValue(900);
+			let moved = false;
+			void terminal!.prepareForActivation().then(() => { moved = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(true);
+
+			// A parked terminal coming back waits for its slot to settle again.
+			view.rerender(<XtermTerminal theme="dark" isVisible={false} onReady={onReady} />);
+			view.rerender(<XtermTerminal theme="dark" onReady={onReady} />);
+			let reactivated = false;
+			void terminal!.prepareForActivation().then(() => { reactivated = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(reactivated).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(reactivated).toBe(true);
+		} finally {
+			width.mockRestore();
+			height.mockRestore();
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it.each([true, false])("lets xterm drain viewport initialization before disposal (DEV=%s)", (development) => {
 		vi.stubEnv("DEV", development);
 		vi.useFakeTimers();
@@ -2637,6 +2708,24 @@ describe("XtermTerminal", () => {
 		terminal!.write(new TextEncoder().encode("old output\x1b]11;?\x07"), undefined, "replay");
 		state.lastTerminal!.dataListeners.forEach((listener) => listener("\x1b]11;rgb:f5f5/f5f5/f4f4\x07"));
 		expect(onInput).not.toHaveBeenCalled();
+	});
+
+	it("counts a write xterm rejects as a stall, not as progress", () => {
+		const onInput = vi.fn();
+		let terminal: AttachableTerminal | undefined;
+		render(<XtermTerminal theme="dark" onReady={(handle) => { terminal = handle; handle.onUserInput(onInput); }} />);
+		const done = vi.fn();
+		vi.spyOn(state.lastTerminal!, "write").mockImplementation(() => {
+			throw new Error("write data discarded, use flow control to avoid losing data");
+		});
+		terminal!.write(new TextEncoder().encode("\x1b]11;?\x07"), done, "replay");
+		// Rejected before xterm queued it. The owner's callback stays pending, so
+		// the attachment's write deadline sees a stall instead of progress.
+		expect(done).not.toHaveBeenCalled();
+		// The renderer's own replay accounting is released all the same: replies
+		// to later live output are not gated for the rest of the terminal's life.
+		state.lastTerminal!.dataListeners.forEach((listener) => listener("\x1b]11;rgb:f5f5/f5f5/f4f4\x07"));
+		expect(onInput).toHaveBeenCalledWith("\x1b]11;rgb:f5f5/f5f5/f4f4\x07", "protocol");
 	});
 
 	it("does not forward an unsolicited cursor-position-shaped input", () => {

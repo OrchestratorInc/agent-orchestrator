@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: () => "#000000" }),
 	tap: vi.fn(),
+	thumbnail: vi.fn(),
 }));
 
 vi.mock("../ThemeProvider", () => ({
@@ -20,8 +21,10 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) =>
 		React.createElement(name, props, children);
 	return {
+		NativeModules: { AOImagePaste: { thumbnailForContent: fixtures.thumbnail } },
+		ActivityIndicator: host("ActivityIndicator"),
 		Image: host("Image"),
-		Platform: { OS: "ios" },
+		Platform: { OS: "android" },
 		Pressable: host("Pressable"),
 		ScrollView: host("ScrollView"),
 		StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
@@ -114,6 +117,7 @@ describe("ComposerAttachmentTray", () => {
 		expect(removes).toHaveLength(2);
 		for (const remove of removes) {
 			const disc = remove.props.style({ pressed: false })[0];
+			expect(remove.props.android_ripple).toMatchObject({ foreground: true, borderless: false });
 			expect(remove.props.hitSlop).toBe(removeSlop);
 			expect(disc.width).toBe(iconSize.xl);
 			expect(disc.width + remove.props.hitSlop * 2).toBe(touchTarget);
@@ -126,4 +130,20 @@ describe("ComposerAttachmentTray", () => {
 		await act(async () => { renderer = create(<ComposerAttachmentTray items={[]} onRemove={vi.fn()} />); });
 		expect(renderer!.toJSON()).toBeNull();
 	});
+});
+
+it("keeps file progress in the icon row and photo progress over the image", async () => {
+	await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes, photo].map(item => ({ ...item, pending: true }))} onRemove={vi.fn()} />); });
+	const indicators = renderer!.root.findAll((node) => String(node.type) === "ActivityIndicator");
+	expect(indicators.map(node => node.props.style?.position)).toEqual([undefined, "absolute"]);
+});
+
+it("never opens the provider stream in the renderer or the optional thumbnail reader", async () => {
+	const item = { ...photo, pending: true, previewUri: "content://photos/one" };
+	await act(async () => { renderer = create(<ComposerAttachmentTray items={[item]} onRemove={vi.fn()} />); });
+	const sources = () => renderer!.root.findAll((node) => String(node.type) === "Image").map(node => node.props.source.uri);
+	expect(fixtures.thumbnail).not.toHaveBeenCalled();
+	expect(sources()).toEqual([]);
+	await act(async () => renderer!.update(<ComposerAttachmentTray items={[photo]} onRemove={vi.fn()} />));
+	expect(sources()).toEqual([photo.previewUri]);
 });

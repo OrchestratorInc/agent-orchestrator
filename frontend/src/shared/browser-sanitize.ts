@@ -28,6 +28,16 @@ export function sanitizeBrowserURL(raw: string): string {
 	}
 }
 
+/** The page's real address for an agent that can read it anyway (`page.url()`), without a login in it. */
+export function browserPageURL(raw: string): string {
+	const safe = sanitizeBrowserURL(raw);
+	if (!/^(?:https?|file):/i.test(safe) || !URL.canParse(raw)) return safe;
+	const url = new URL(raw);
+	url.username = "";
+	url.password = "";
+	return url.href;
+}
+
 export function sanitizeBrowserTitle(raw: string): string {
 	const title = raw.trim();
 	if (
