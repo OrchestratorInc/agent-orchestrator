@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -190,7 +191,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), cursorHooksFileName); err != nil {
 		return errors.Errorf("cursor.GetAgentHooks: gitignore: %w", err)
 	}
-	return nil
+	return browsertool.InstallBeside(hooksPath, "mcp.json", browsertool.TerminalCommand(cfg))
 }
 
 // installCursorStandingRule writes AO's standing instructions to an
@@ -340,7 +341,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	if err := removeCursorStandingRule(workspacePath); err != nil {
 		return errors.Errorf("cursor.UninstallHooks: %w", err)
 	}
-	return nil
+	return browsertool.InstallBeside(hooksPath, "mcp.json", "")
 }
 
 // CleanupWorkspace removes durable Cursor trust state that AO created after the

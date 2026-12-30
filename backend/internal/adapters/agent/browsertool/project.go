@@ -10,7 +10,24 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+// TerminalCommand leaves the project registry empty when the Chat client
+// already receives a managed server through ACP.
+func TerminalCommand(cfg ports.WorkspaceHookConfig) string {
+	if cfg.ChatMode {
+		return ""
+	}
+	return cfg.BrowserRunCommand
+}
+
+// InstallBeside keeps the existing hooks and the dedicated server registry
+// in the same managed ignore, including when a launch removes the registry.
+func InstallBeside(hooksPath, registryName, exe string) error {
+	s := ProjectServer{Stdio: Server(exe)}
+	return s.InstallAt(filepath.Join(filepath.Dir(hooksPath), registryName), filepath.Base(hooksPath))
+}
 
 // ProjectServer is a dedicated mcp.json entry. Filtered clients can expand
 // references to the launch environment. Never serialize its values.
