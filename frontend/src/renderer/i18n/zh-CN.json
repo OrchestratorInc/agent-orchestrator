@@ -3569,7 +3569,7 @@
 	"files.emptyTable": "此文件没有任何行。",
 	"files.imageAlt": "{{file}} 的{{side}}版本",
 	"files.diffTruncated": "差异预览已截断。",
-	"files.contentTruncated": "渲染预览已截断。",
+	"files.showingFirstPart": "仅显示前 {{shown}}，共 {{size}}。",
 	"files.copyCode": "复制代码",
 	"files.retry": "重试",
 	"files.reviewPollingStopped": "多次失败后已停止自动检查。",

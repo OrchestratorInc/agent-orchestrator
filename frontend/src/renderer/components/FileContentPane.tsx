@@ -21,6 +21,7 @@ import {
 	type WorkspaceFileDetail,
 	type FilesSource,
 } from "../hooks/useSessionWorkspaceFiles";
+import { DRAW_WHOLE_CHARS } from "../hooks/useBlocksNearScreen";
 import { usePierreFileHighlightReady } from "../hooks/usePierreFileHighlight";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { subscribeArtifactFileChanges } from "../lib/artifact-file-events";
@@ -47,7 +48,7 @@ import {
 	RetryButton,
 	type FileAnnotationModel,
 } from "./WorkspaceDiffView";
-import { BinaryArtifactPreview, ReadOnlyFileView } from "./ReadOnlyFileView";
+import { BinaryArtifactPreview, formatBytes, ReadOnlyFileView } from "./ReadOnlyFileView";
 import { FileMediaPreview } from "./FileMediaPreview";
 import { OfficePreview } from "./office/OfficePreview";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
@@ -77,20 +78,34 @@ const DEFAULT_FILES_SOURCE: FilesSource = { kind: "workspace" };
 const createReviewEditor: EditorFactory<"feedback", undefined> = (editorType, options, editStateKey) =>
 	new Editor(editorType, options, editStateKey);
 
+/** Text the reader has: a cut one shows its first part, and one cut to nothing cannot be drawn. */
+function hasText(detail: WorkspaceFileDetail): boolean {
+	return !detail.deleted && !detail.binary && (!detail.contentTruncated || detail.content !== "");
+}
+
 function canRenderMarkdown(path: string, detail: WorkspaceFileDetail): boolean {
-	return !detail.deleted && !detail.binary && !detail.contentTruncated && /\.(md|markdown)$/i.test(path);
+	return hasText(detail) && /\.(md|markdown)$/i.test(path);
 }
 
 function canRenderSvg(path: string, detail: WorkspaceFileDetail): boolean {
-	return !detail.deleted && !detail.binary && !detail.contentTruncated && isSvgPath(path);
+	return hasText(detail) && !detail.contentTruncated && isSvgPath(path);
 }
 
 function canRenderTable(path: string, detail: WorkspaceFileDetail): boolean {
-	return !detail.deleted && !detail.binary && !detail.contentTruncated && isDelimitedTextPath(path);
+	return hasText(detail) && isDelimitedTextPath(path);
 }
 
 function canRenderMermaid(path: string, detail: WorkspaceFileDetail): boolean {
-	return !detail.deleted && !detail.binary && !detail.contentTruncated && isMermaidPath(path);
+	return hasText(detail) && !detail.contentTruncated && detail.content.length <= DRAW_WHOLE_CHARS && isMermaidPath(path);
+}
+
+function canRender(path: string, detail: WorkspaceFileDetail): boolean {
+	return canRenderMarkdown(path, detail) || canRenderSvg(path, detail) || canRenderTable(path, detail) || canRenderMermaid(path, detail);
+}
+
+/** A cut text up to its last whole line. */
+function wholeLines(content: string): string {
+	return content.slice(0, content.lastIndexOf("\n") + 1) || content;
 }
 
 export function FileContentPane({
@@ -121,6 +136,7 @@ export function FileContentPane({
 	menuActions,
 	footerHost,
 	onEditingChange,
+	onLongCodeChange,
 	draftKeys,
 }: {
 	annotation: FileAnnotationModel;
@@ -167,6 +183,8 @@ export function FileContentPane({
 	footerHost?: HTMLElement | null;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
+	/** Told whether the file shows as code that is drawn only near the screen, which cannot be scaled. */
+	onLongCodeChange?: (long: boolean) => void;
 	/** Where an artifact's unsaved edit is kept while no view shows it; unset, it goes with the pane. */
 	draftKeys?: readonly string[];
 	/**
@@ -278,6 +296,24 @@ export function FileContentPane({
 	}, [active, annotationRequest, editing, selectionOrMenuActive, refreshSource]);
 	const annotationReady = !annotationRange || (active && annotationReadyRequest === annotationRequest && !query.isFetching && (!canReadLiveText || !liveText.isFetching));
 
+	const loaded = query.data;
+	const cut = Boolean(loaded?.contentTruncated && !loaded.binary && !loaded.deleted && !loaded.imageMediaType);
+	const readsMore = cut && !editing && (source.kind === "workspace" || source.kind === "pull_request" || source.kind === "snapshot") && !(mode === "diff" && loaded?.status !== "unmodified");
+	// The file's own read stops early, since it can be edited; its revision read goes further.
+	const moreText = useQuery({
+		...sessionSourceFileRevisionQueryOptions({ commitSha, path: path ?? "", scope, sessionId, hostId, side: "after", source, workspaceVersion: loaded?.workspaceVersion }),
+		enabled: readsMore && !selectionOrMenuActive,
+	});
+	const readDetail = useMemo(() => {
+		if (!loaded || !cut) return loaded;
+		const more = readsMore && moreText.data?.exists && (moreText.data.content || !loaded.content) ? moreText.data : undefined;
+		const read = more ? { ...loaded, binary: more.binary, content: more.content, contentTruncated: more.truncated, size: more.size } : loaded;
+		return read.contentTruncated ? { ...read, content: wholeLines(read.content) } : read;
+	}, [cut, loaded, moreText.data, readsMore]);
+	const longCode = Boolean(readDetail && !editing && !readDetail.binary && readDetail.content.length > DRAW_WHOLE_CHARS && !(mode === "rendered" && canRender(path ?? "", readDetail)));
+	useEffect(() => onLongCodeChange?.(longCode), [longCode, onLongCodeChange]);
+	const countedLines = useRef({ content: "", count: 1 });
+
 	const hasUnsavedChanges = Boolean(editing && query.data && draft !== query.data.content);
 	useEffect(() => {
 		if (path) markFileViewerPerformance("file-selected");
@@ -323,6 +359,11 @@ export function FileContentPane({
 		setSaveError("");
 		if (singleView) setMode(initialMode);
 	}, [initialMode, singleView]);
+	// A file sent in part, or too large to save, never opens for editing. An edit begun before it grew keeps its text.
+	const cannotEdit = Boolean(loaded && (loaded.contentTruncated || loaded.editable === false));
+	useEffect(() => {
+		if (initialEditing && cannotEdit && !draftFingerprint && !artifactDraft(draftKeys)) endEditing();
+	}, [cannotEdit, draftFingerprint, draftKeys, endEditing, initialEditing, initialRequestKey, path]);
 	// Saved or cancelled in another view of the same artifact, the edit ends here too; saved while it went on, it goes on from the saved version.
 	useEffect(() => {
 		if (!draftKeys || !editing) return;
@@ -523,7 +564,7 @@ export function FileContentPane({
 		);
 	}
 
-	const detail = query.data;
+	const detail = readDetail ?? query.data;
 	// A historical/staged view must never show the current worktree's media.
 	// Cloud serves images only, not PDFs or video.
 	const servedMedia = !cloudHostOrg(hostId) || fileMediaKind(path) === "image";
@@ -531,31 +572,42 @@ export function FileContentPane({
 		? fileMediaKind(path) : undefined;
 	const mediaOnly = Boolean(mediaKind && !detail.imageMediaType);
 	const markdownAvailable = canRenderMarkdown(path, detail);
-	const renderedAvailable = markdownAvailable || canRenderSvg(path, detail) || canRenderTable(path, detail) || canRenderMermaid(path, detail);
+	const renderedAvailable = canRender(path, detail);
 	const hasDisplayModeChoice = !singleView && !mediaOnly && (detail.status !== "unmodified" || renderedAvailable);
 	const fileName = filePathBasename(path);
-	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
+	const newerLiveText = canReadLiveText && !detail.contentTruncated && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
 	const displayDetail = newerLiveText ? { ...detail, content: liveText.data!.content, size: liveText.data!.size, fileFingerprint: liveText.data!.revision } : detail;
 	// How many lines the file has, drawn or not: a comment on a later one is on a line since deleted.
-	const lineCount = displayDetail.contentTruncated || displayDetail.binary ? undefined : displayDetail.content.replace(/\n$/, "").split("\n").length;
-	const editable = source.kind !== "snapshot" && source.kind !== "local" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
+	if (countedLines.current.content !== displayDetail.content) countedLines.current = { content: displayDetail.content, count: displayDetail.content.replace(/\n$/, "").split("\n").length };
+	const lineCount = displayDetail.contentTruncated || displayDetail.binary ? undefined : countedLines.current.count;
+	const editable = source.kind !== "snapshot" && source.kind !== "local" && !newerLiveText && !cut && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
 	const effectiveMode =
 		mediaOnly || (detail.status === "unmodified" && mode === "diff") || (mode === "rendered" && !renderedAvailable)
 			? "file"
 			: mode;
 	const officePreview = source.kind === "artifact" && detail.binary && officeKind(path) !== undefined;
 	const mediaPreview = (mediaKind || officePreview) && !editing && effectiveMode === "file";
-	const fileView = (
+	const retryMore = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void moreText.refetch({ cancelRefetch: false })} /></span>;
+	const missingText = !readsMore ? null
+		: moreText.isPending && moreText.isFetching ? <PanelMessage>{t("files.loading")}</PanelMessage>
+		: !detail.content && (moreText.error || moreText.data?.exists === false) ? <PanelMessage action={retryMore}>{moreText.error?.message || t("files.error.loadFile")}</PanelMessage>
+		: null;
+	const cutNotice = cut && !missingText && effectiveMode !== "diff" && detail.contentTruncated && detail.content ? (
+		<p className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status">
+			{t("files.showingFirstPart", { shown: formatBytes(new Blob([detail.content]).size), size: formatBytes(detail.size) })}
+		</p>
+	) : null;
+	const fileView = missingText ?? (
 		<>
 			{source.kind === "snapshot" && detail.deleted ? (
 				<p className="px-3 py-1 text-caption text-muted-foreground" role="status" title={detail.compareBaseSha}>
 					{t("files.previousVersionAt", { revision: detail.compareBaseSha?.slice(0, 12) ?? "base" })}
 				</p>
 			) : null}
-			<CompleteFileView active={active} annotationRange={annotationRange} annotationReady={annotationReady}
+			<CompleteFileView active={active} annotationRange={annotationRange} annotationReady={annotationReady && !(readsMore && moreText.isFetching)}
 				annotation={newerLiveText ? { ...annotation, begin: () => {} } : annotation}
 				detail={displayDetail}
-				editing={editing && effectiveMode === "file"}
+				editing={editing && effectiveMode === "file" && !(cut && !draftFingerprint)}
 				revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined}
 				onEditChange={changeDraft}
 				draftKeys={draftKeys}
@@ -573,11 +625,11 @@ export function FileContentPane({
 		</>
 	);
 
-	const renderedView = markdownAvailable
+	const renderedView = missingText ?? (markdownAvailable
 		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
-		: canRenderTable(path, detail) ? <TableFileView content={detail.content} path={path} />
+		: canRenderTable(path, detail) ? <TableFileView content={detail.content} cut={detail.contentTruncated} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
-		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />;
+		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />);
 	const beginEditing = () => {
 		if (onEdit) {
 			onEdit();
@@ -760,7 +812,7 @@ export function FileContentPane({
 		const fallback = (
 			<ReviewDiffBody
 				annotation={annotation}
-				detail={detail}
+				detail={query.data}
 				detailLoadedAt={query.dataUpdatedAt}
 				emptyFallback={
 					!detail.binary && !detail.contentTruncated && !detail.deleted && detail.content ? (
@@ -782,7 +834,7 @@ export function FileContentPane({
 				{effectiveMode === "diff" ? (
 					<AoDiffFile annotationRange={annotationRange} annotationReady={annotationReady}
 						annotation={annotation}
-						detail={detail}
+						detail={query.data}
 						fallback={fallback}
 						onActiveSelectionChange={setSelectionOrMenuActive}
 						scope={scope}
@@ -797,9 +849,9 @@ export function FileContentPane({
 						hideFileHeader
 					/>
 				) : effectiveMode === "rendered" && renderedAvailable ? (
-					renderedView
+					<>{cutNotice}{renderedView}</>
 				) : (
-					<div className="contents">{fileView}</div>
+					<div className="contents">{cutNotice}{fileView}</div>
 				)}
 				</EditProvider>
 				{saveErrorNode}
@@ -811,6 +863,7 @@ export function FileContentPane({
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
 			<EditProvider createEditor={createReviewEditor}>
+			{cutNotice}
 			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
 			{saveErrorNode}
@@ -845,9 +898,9 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 		};
 	}
 	const detail = { ...fileDetail, ...opened.current.text };
-	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && source.kind !== "local" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
+	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && source.kind !== "local" && detail.deleted && !detail.imageMediaType;
 	const revision = useQuery({
-		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),
+		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: "before", source, workspaceVersion: detail.workspaceVersion }),
 		enabled: needsRevision,
 	});
 	const office = source.kind === "artifact" && detail.binary && !editing ? officeKind(detail.path) : undefined;
@@ -879,7 +932,7 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 				revealLine={revealLine}
 				sessionId={sessionId}
 				hostId={hostId}
-				side={detail.deleted ? "before" : "after"}
+				side="before"
 				scope={scope}
 			/>
 		);

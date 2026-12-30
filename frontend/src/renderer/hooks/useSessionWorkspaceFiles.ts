@@ -1,4 +1,5 @@
 import { MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
+import { MAX_TEXT_PREVIEW_BYTES } from "../../../../packages/shared/files/file-formats";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -419,7 +420,7 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
 			: await readArtifactTextResponse(response));
 	// Only a complete text file can be edited: the save sends it back whole.
-	const editable = !binary && !truncated;
+	const editable = !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {
 		additions: 0,
 		binary,
@@ -455,7 +456,7 @@ async function probeLocalMedia(url: string): Promise<Response> {
  * kept as text when they are UTF-8; undefined leaves it binary.
  */
 async function cloudArtifactText(url: string, size: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean } | undefined> {
-	if (size <= 0 || size > MAX_ARTIFACT_TEXT_BYTES) return undefined;
+	if (size <= 0 || size > MAX_TEXT_PREVIEW_BYTES) return undefined;
 	let bytes: Uint8Array;
 	try {
 		bytes = await aoBridge.cloudArtifact.fetch(url);
@@ -467,13 +468,11 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 }
 
 async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
-	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-	if (!response.body && Number.isFinite(headerSize) && headerSize > MAX_ARTIFACT_TEXT_BYTES) {
-		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
-	}
-	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
+	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_TEXT_PREVIEW_BYTES);
 	const decoded = decodeArtifactText(bytes, truncated);
-	return { ...decoded, bytes, size, truncated };
+	// A cut read stops before the end, so the whole size is the one the server names.
+	const headerSize = Number(response.headers.get("content-length")) || 0;
+	return { ...decoded, bytes, size: truncated ? Math.max(size, headerSize) : size, truncated };
 }
 
 export type ArtifactSource = { content: string; fingerprint: string };

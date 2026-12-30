@@ -343,8 +343,8 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
-			// Code view (a shadow tree this search does not read) and a sorted table (rows out of order) decide nothing.
-			if (container.querySelector("diffs-container, [data-table-sorted]")) {
+			// Code view (a shadow tree this search does not read), a sorted table (rows out of order) and a text drawn in part decide nothing.
+			if (container.querySelector("diffs-container, [data-table-sorted], [data-drawn-in-part]")) {
 				window.clearTimeout(settle);
 				if (changedLines) setOutdated(queueKey, withLines(useArtifactCommentsStore.getState().outdated[queueKey] ?? [], changedLines));
 			}
