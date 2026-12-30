@@ -97,6 +97,7 @@ SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE status IN ('spawning', 'running')
+   OR (status = 'pending' AND id IN (SELECT run_id FROM automation_run_logins WHERE waiting_since IS NOT NULL))
 ORDER BY scheduled_for, id;
 
 -- The oldest run of one automation that is waiting, starting or running.
@@ -169,7 +170,11 @@ SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
 FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 WHERE r.status = 'pending'
-  AND NOT EXISTS (SELECT 1 FROM automation_run_logins l WHERE l.run_id = r.id AND l.waiting_since IS NOT NULL)
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_run_logins l JOIN automation_runs held ON held.id = l.run_id
+      WHERE held.automation_id = r.automation_id AND held.status = 'pending' AND l.waiting_since IS NOT NULL
+        AND (held.id = r.id OR a.trigger_kind = 'schedule')
+  )
   AND (a.enabled = 1 OR r.manual = 1)
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active

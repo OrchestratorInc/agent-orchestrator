@@ -879,6 +879,12 @@ func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
 	if err := store.WaitForAutomationLogin(ctx, "first", "original", later); err != nil {
 		t.Fatal(err)
 	}
+	if _, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute)); err != nil || ok {
+		t.Fatal("claimed a newer occurrence while the first waited again", err)
+	}
+	if active, err := store.ListActiveAutomationRuns(ctx); err != nil || len(active) != 1 || active[0].ID != "first" || active[0].ErrorMessage != domain.NeedsSignIn {
+		t.Fatalf("waiting run hidden: %+v %v", active, err)
+	}
 	if err := store.CreateAgentAccount(ctx, domain.AgentAccount{ID: "original", Provider: domain.AgentAccountProviderClaude, Home: t.TempDir(), CreatedAt: base}); err != nil {
 		t.Fatal(err)
 	}

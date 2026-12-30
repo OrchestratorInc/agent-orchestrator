@@ -487,7 +487,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 	}
 	var problems []error
 	for _, run := range runs {
-		if launching[run.ID] > 0 {
+		if run.Status == domain.AutomationRunPending || launching[run.ID] > 0 {
 			continue
 		}
 		if run.Status == domain.AutomationRunSpawning {

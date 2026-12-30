@@ -475,7 +475,7 @@ func (s *Store) GetAutomationRun(ctx context.Context, id domain.AutomationRunID)
 	return automationRunFromGen(row), true, nil
 }
 
-// ListActiveAutomationRuns returns spawning and running rows in occurrence order.
+// ListActiveAutomationRuns includes runs blocking later occurrences while waiting for sign-in.
 func (s *Store) ListActiveAutomationRuns(ctx context.Context) ([]domain.AutomationRun, error) {
 	rows, err := s.qr.ListActiveAutomationRuns(ctx)
 	if err != nil {
