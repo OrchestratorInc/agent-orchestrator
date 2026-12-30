@@ -25,9 +25,14 @@ func TestIsACPSessionMissing(t *testing.T) {
 		err  error
 		want bool
 	}{
-		// claude-agent-acp throws Error("Session not found"); the SDK sends it as
-		// -32603 with data.details, exactly as the user-visible error reads.
-		{"adapter", &acpsdk.RequestError{Code: -32603, Message: "Internal error",
+		{"adapter", &acpsdk.RequestError{Code: -32002, Message: "Resource not found",
+			Data: map[string]any{"sessionId": "provider-session"}}, true},
+		{"adapter host wrapped", &acpsdk.RequestError{Code: -32002, Message: "Resource not found",
+			Data: map[string]any{"providerData": map[string]any{"sessionId": "provider-session"}, "ao.persistentEventId": "e1"}}, true},
+		{"missing file", &acpsdk.RequestError{Code: -32002, Message: "Resource not found: file:///gone",
+			Data: map[string]any{"uri": "file:///gone"}}, false},
+		// Older versions throw Error("Session not found"), sent as -32603.
+		{"older adapter", &acpsdk.RequestError{Code: -32603, Message: "Internal error",
 			Data: map[string]any{"details": "Session not found"}}, true},
 		// AO's persistent host wraps prompt error data to add its event id.
 		{"host wrapped", &acpsdk.RequestError{Code: -32603, Message: "Internal error",
@@ -48,7 +53,7 @@ func TestIsACPSessionMissing(t *testing.T) {
 }
 
 // lostSessionHost is a persistent provider host whose agent answers every
-// request with claude-agent-acp's "Session not found".
+// request with claude-agent-acp's session-not-found error.
 type lostSessionHost struct {
 	conv         *conversation
 	host         net.Conn
@@ -82,7 +87,7 @@ func newLostSessionHost(t *testing.T) *lostSessionHost {
 				continue
 			}
 			h.requests <- request.Method
-			reply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"Session not found"}}}`+"\n", request.ID)
+			reply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"Resource not found","data":{"sessionId":"provider-session"}}}`+"\n", request.ID)
 			if _, err := host.Write([]byte(reply)); err != nil {
 				return
 			}
