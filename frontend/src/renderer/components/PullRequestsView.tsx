@@ -1,12 +1,17 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { GitPullRequest } from "@/components/app-icons";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
+import { LOCAL_HOST } from "../lib/hosts";
+import { useNavigateToSession } from "../lib/navigate-to-session";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
-import { countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
+import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { EmptyState } from "./EmptyState";
+import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
 import { Pressable } from "./ui/pressable";
 
@@ -14,12 +19,37 @@ type PullRequestFilter = PRState | "all";
 
 const PULL_REQUEST_FILTERS: readonly PullRequestFilter[] = ["all", ...PULL_REQUEST_STATES];
 
+export function PullRequestsView() {
+	const { t } = useTranslation();
+	return (
+		<div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="pull-requests-view">
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<GitPullRequest className="size-icon-sm" aria-hidden="true" />}>{t("pullRequests.title")}</PageTopbarTitle>} />
+			<PullRequestsList />
+		</div>
+	);
+}
+
+function PullRequestsList() {
+	const workspaceQuery = useWorkspaceQuery();
+	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
+	const openSession = useNavigateToSession();
+	return (
+		<PullRequestsTabs
+			compact={false}
+			onOpen={(row) => {
+				if (row.sessionId) openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST);
+			}}
+			rows={rows}
+		/>
+	);
+}
+
 export function SessionPullRequestsList({ session, prs, onOpen }: { session: WorkspaceSession; prs: readonly SessionPRSummary[]; onOpen: (url: string) => void }) {
 	const rows = useMemo(() => sessionPullRequestRows(session, prs), [prs, session]);
 	return <PullRequestsTabs onOpen={(row) => onOpen(row.pr.url)} rows={rows} />;
 }
 
-function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[]; onOpen: (row: PullRequestListRow) => void }) {
+function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; onOpen: (row: PullRequestListRow) => void }) {
 	const { t } = useTranslation();
 	const counts = useMemo(() => ({ all: rows.length, ...countPullRequestsByState(rows) }), [rows]);
 	const [status, setStatus] = useState<PullRequestFilter>("all");
@@ -42,7 +72,7 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 	};
 	return (
 		<section aria-label={t("pullRequests.list")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-			<div className="flex min-h-control-md shrink-0 items-center gap-1 px-2 pt-2">
+			<div className={cn("flex min-h-control-md shrink-0 items-center gap-1", compact ? "px-2 pt-2" : "pt-3 pr-4 pl-(--space-4_5)")}>
 				<div aria-label={t("pullRequests.tabs")} className="flex flex-wrap items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
 					{PULL_REQUEST_FILTERS.map((state) => (
 						<Pressable
@@ -63,7 +93,7 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 					))}
 				</div>
 			</div>
-			<div aria-labelledby={tabId(status)} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pt-2 pb-4" id={panelId} role="tabpanel">
+			<div aria-labelledby={tabId(status)} className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
 				{shown.length === 0 ? (
 					rows.length === 0 && (status === "all" || status === "open") ? (
 						// No pull requests at all gets Ruto; a filter that hides some keeps the plain line.
@@ -72,7 +102,7 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 							data-pull-requests-empty=""
 							description={t("pullRequests.emptyState.description")}
 							scene="pullRequests"
-							size="panel"
+							size={compact ? "panel" : "page"}
 							title={t("pullRequests.emptyState.title")}
 						/>
 					) : (
@@ -82,7 +112,7 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (
 							<li key={row.key}>
-								<PullRequestRow onOpen={() => onOpen(row)} row={row} />
+								<PullRequestRow compact={compact} onOpen={() => onOpen(row)} row={row} />
 							</li>
 						))}
 					</ul>
@@ -92,7 +122,7 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 	);
 }
 
-function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () => void }) {
+function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; compact: boolean; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const { pr } = row;
 	const state = prStateIcon[pr.state];
@@ -114,7 +144,10 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 	};
 	return (
 		<Pressable
-			className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 rounded-lg px-2 py-2 transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+			className={cn(
+				"group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-0.5 rounded-lg transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+				compact ? "gap-x-2 px-2 py-2" : "gap-x-3 px-3 py-2.5",
+			)}
 			data-pull-request-row={row.key}
 			data-testid="pull-request-list-row"
 			data-pr-state={pr.state}
@@ -124,6 +157,7 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 			<span className="sr-only" data-pull-request-state-label="">{stateLabel[pr.state]}</span>
 			<span className="flex min-w-0 items-baseline gap-1.5">
 				<span className="truncate text-control text-foreground">{row.title}</span>
+				{!compact && row.projectName && row.projectName !== row.title ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}
 			</span>
 			<time className="text-caption tabular-nums text-muted-foreground" dateTime={pr.updatedAt}>{formatTimeCompact(pr.updatedAt)}</time>
 			<span className="col-start-2 col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">

@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
-import { SessionPullRequestsList } from "./PullRequestsView";
+import { PullRequestsView, SessionPullRequestsList } from "./PullRequestsView";
+
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as unknown[] }));
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({ ...(await importOriginal<typeof import("@tanstack/react-router")>()), useNavigate: () => mocks.navigate }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
 
 const merged = { ...noPRDetails(), url: "https://github.com/o/r/pull/9", htmlUrl: "https://github.com/o/r/pull/9", number: 9, title: "Ship the list", state: "merged", provider: "github", repo: "o/r", author: "", sourceBranch: "", targetBranch: "", headSha: "", additions: 0, deletions: 0, changedFiles: 0, ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "https://github.com/o/r/pull/9", conflictFiles: [] }, updatedAt: "2026-12-02T00:00:00Z" } as SessionPRSummary;
 const session = { id: "s1", title: "Build it", workspaceId: "p1", workspaceName: "Project", prs: [] } as unknown as WorkspaceSession;
@@ -29,5 +34,21 @@ describe("SessionPullRequestsList", () => {
 		const empty = render(<SessionPullRequestsList onOpen={vi.fn()} prs={[]} session={session} />);
 		expect(empty.container.querySelector('[data-ruto-scene="pullRequests"]')).not.toBeNull();
 		expect(screen.getByRole("heading", { name: "No pull requests yet" })).toBeInTheDocument();
+	});
+});
+
+describe("PullRequestsView", () => {
+	it("lists pull requests from every project and opens the session that owns one", async () => {
+		const facts = (number: number) => ({ url: `https://github.com/o/r/pull/${number}`, number, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: `2026-12-0${number}T00:00:00Z` });
+		mocks.workspaces = [
+			{ id: "p1", name: "Web", sessions: [{ id: "s1", title: "Fix login", prs: [facts(1)] }] },
+			{ id: "p2", name: "API", sessions: [{ id: "s2", title: "Add route", prs: [facts(2)] }] },
+		];
+		render(<PullRequestsView />);
+		expect(screen.getByRole("heading", { level: 1, name: "Pull requests" })).toBeInTheDocument();
+		expect(screen.getAllByTestId("pull-request-list-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Add route"), expect.stringContaining("Fix login")]);
+		expect(screen.getByText("Web")).toBeInTheDocument();
+		await userEvent.click(screen.getByText("Fix login"));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "p1", sessionId: "s1" } });
 	});
 });

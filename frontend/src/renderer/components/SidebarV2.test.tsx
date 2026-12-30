@@ -1492,8 +1492,24 @@ describe("Sessions and orchestrators", () => {
 		const topNav = document.querySelector<HTMLElement>("[data-sidebar-topnav]")!;
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
+		expect(topNav).toHaveTextContent("Pull requests");
 		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
 		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).not.toBeNull();
+	});
+
+	it("opens the Pull requests page from the toolbar and marks it while it is open", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project] });
+		const toolbar = () => document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
+		const button = within(toolbar()).getByRole("button", { name: "Pull requests" });
+		expect(within(toolbar()).getAllByRole("button")[2]).toBe(button);
+		expect(button).not.toHaveAttribute("aria-current");
+		await user.click(button);
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/pull-requests" });
+		cleanup();
+		mockLocation.pathname = "/pull-requests";
+		renderSidebar({ workspaces: [project] });
+		expect(within(toolbar()).getByRole("button", { name: "Pull requests" })).toHaveAttribute("aria-current", "page");
 	});
 
 	it("groups destinations with Search and keeps the account, Devices, bell and Settings in the footer", async () => {
