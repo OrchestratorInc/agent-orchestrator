@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -338,6 +340,28 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 				t.Fatal("called the daemon")
 			}
 		})
+	}
+}
+
+func TestMCPSendsALongQuestionBackOnceThenShowsIt(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-long-question")
+	cfg := setConfigEnv(t)
+	var asked atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/conversation/questions") {
+			asked.Store(true)
+		}
+		_, _ = w.Write([]byte(`{"status":"pending","requestId":"q1"}`))
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	ask := mcpCall("ask_user", map[string]any{"questions": []any{map[string]any{"question": strings.Repeat("why ", 100) + "?"}}})
+	for call, shown := range []bool{false, true, false, true} {
+		asked.Store(false)
+		reply := runMCP(t, ask)[0]
+		if reply.Error != nil || reply.Result.IsError == shown || asked.Load() != shown {
+			t.Fatalf("call %d: shown = %v, reply = %+v, want shown %v", call+1, asked.Load(), reply, shown)
+		}
 	}
 }
 

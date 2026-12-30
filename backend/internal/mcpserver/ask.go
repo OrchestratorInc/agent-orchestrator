@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +29,22 @@ var askUserReviewTool = func() *mcp.Tool {
 
 func askUserPath(sessionID string) string { return sessionPath(sessionID, "/conversation/questions") }
 
+// longAsks holds the sessions whose last ask_user call was sent back as too long, so that the next one is always shown.
+// It outlives a server, which the HTTP service makes anew for each request.
+var longAsks sync.Map
+
+// sendBackLongAsk refuses a session's far too long question, never two calls in a row.
+func sendBackLongAsk(sessionID string, questions []askuser.Question) error {
+	if _, sentBack := longAsks.LoadAndDelete(sessionID); sentBack {
+		return nil
+	}
+	err := askuser.TooLong(questions)
+	if err != nil {
+		longAsks.Store(sessionID, struct{}{})
+	}
+	return err
+}
+
 func (s *server) callAskUser(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args askuser.Request
 	if len(req.Params.Arguments) > 0 {
@@ -42,6 +59,9 @@ func (s *server) callAskUser(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	sessionID := s.cfg.callerSession()
 	if sessionID == "" {
 		return mcpToolError(errors.New("ask_user must run inside an Orchestrator chat session (AO_SESSION_ID is not set)")), nil
+	}
+	if err := sendBackLongAsk(sessionID, questions); err != nil {
+		return mcpToolError(err), nil
 	}
 	var response askuser.Response
 	if err := s.daemon.PostJSON(ctx, askUserPath(sessionID), askuser.Request{Questions: questions}, &response); err != nil {

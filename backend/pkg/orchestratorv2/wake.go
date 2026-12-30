@@ -10,7 +10,7 @@ const (
 	SilentTag = "[silent]"
 )
 
-const askInCard = "ask with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), which notifies them. Put the context in it and don't repeat it in your reply: if there is nothing else to say, "
+const askInCard = "ask with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), which notifies them. Keep it to one short sentence, with any background in its context field, and don't repeat it in your reply: if there is nothing else to say, "
 
 // WakeEnding closes a wake on a host that reads only DigestMarker, as Cloud does.
 const WakeEnding = "Your final reply, after your last command, decides what the user hears of this wake. Plain text: they read it in their chat now. " + DigestMarker + " and then text: it can wait, so it goes to their digest, and is dropped while the digest is off. Only " + DigestMarker + ": nothing here needs them, and they see nothing. If the user asked for this, reply with only " + DigestMarker + " just while other parts of it are still running, or when they asked to hear only about something that did not happen. For text: " + ReplyRule + " If work is stuck until they answer, " + askInCard + "reply with only " + DigestMarker + "."
