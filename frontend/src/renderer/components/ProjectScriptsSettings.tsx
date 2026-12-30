@@ -338,6 +338,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 	const updateSteps = (kind: ScriptKind, steps: ScriptStepDraft[], saveNow = false) => {
 		setDrafts((current) => ({ ...current, [kind]: steps }));
 		setSavedAt(false);
+		if (mutation.isError) mutation.reset();
 		if (saveNow) saveQueued.current = true;
 	};
 	const hint = "space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted";
